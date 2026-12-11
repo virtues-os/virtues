@@ -18,7 +18,7 @@
 //! - **What the owner accepted.** A pending proposal leaves as the text it
 //!   would replace: what nobody accepted stays on the box.
 //!
-//! Applets, audio, video and files work only on the box. A block page leaves
+//! Skills, audio, video and files work only on the box. A block page leaves
 //! them out, a file or a recording as its name, and counts them for the
 //! modal.
 //!
@@ -53,7 +53,7 @@ pub struct FrozenPage {
     pub names: Vec<String>,
     /// Images that are not in Drive and so are not in the shared page.
     pub images_left_out: usize,
-    /// Applets, audio, video and files: they work only on the box, so the
+    /// Skills, audio, video and files: they work only on the box, so the
     /// shared page leaves them out.
     pub embeds_left_out: usize,
 }
@@ -176,7 +176,7 @@ struct Collected {
     /// Labels of the people, places and organizations the page names, sorted,
     /// each once.
     names: Vec<String>,
-    /// Applets, audio, video and files left out.
+    /// Skills, audio, video and files left out.
     embeds_left_out: usize,
     /// Every image's `src`, each once, for `tree_body` to fetch from Drive.
     images: BTreeSet<String>,
@@ -220,7 +220,7 @@ fn italic_paragraph(text: Option<&str>) -> Option<Node> {
 /// | a link to another site | kept |
 /// | text a proposal inserts | nothing |
 /// | text a proposal deletes | the text, unmarked |
-/// | an applet | nothing |
+/// | a skill | nothing |
 /// | audio, video, a file | its name in italics, or nothing |
 /// | an image | kept, for [`place_images`] |
 ///
@@ -304,7 +304,7 @@ fn publish_blocks(nodes: Vec<Node>, out: &mut Collected) -> Vec<Node> {
     let mut kept = Vec::with_capacity(nodes.len());
     for mut node in nodes {
         match node.kind.as_str() {
-            "applet" => out.embeds_left_out += 1,
+            "site" => out.embeds_left_out += 1,
             "figure" => publish_figure(&node, &mut kept, out),
             // A figure fence that did not convert holds the figure's fields,
             // record ids among them, as code.
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn markdown_renders_and_images_match() {
-        let html = render("# Day 1\n\n- [x] Pantheon\n- [ ] Gelato\n\n| a | b |\n|---|---|\n| 1 | 2 |");
+        let html = render("# Day 1\n\n- [x] North pier\n- [ ] Tide pools\n\n| a | b |\n|---|---|\n| 1 | 2 |");
         assert!(html.contains("<h1>Day 1</h1>"));
         assert!(html.contains("<table>"));
         assert!(html.contains("checkbox"));
@@ -749,13 +749,13 @@ mod tests {
             "<p>Ask <a href=\"/person/person_1\">⟦Nick⟧</a> about \
              <a href=\"/person/person_2\"><strong>David</strong> Okafor</a>, read \
              <a href=\"/page/page_9\">the plan</a>, open <a href=\"#notes\">notes</a>, and see \
-             <a href=\"https://example.com/rome\">a <em>site</em></a> or \
+             <a href=\"https://example.com/harbor-walk\">a <em>site</em></a> or \
              <a href=\"mailto:nick@example.com\">mail</a>.</p>",
         );
         assert_eq!(
             html,
             "<p>Ask Nick about <strong>David</strong> Okafor, read the plan, open notes, and see \
-             <a href=\"https://example.com/rome\">a <em>site</em></a> or \
+             <a href=\"https://example.com/harbor-walk\">a <em>site</em></a> or \
              <a href=\"mailto:nick@example.com\">mail</a>.</p>"
         );
         assert_eq!(got.names, ["David Okafor", "Nick"]);
@@ -773,10 +773,10 @@ mod tests {
     }
 
     #[test]
-    fn applets_and_media_stay_on_the_box_and_are_counted() {
+    fn skills_and_media_stay_on_the_box_and_are_counted() {
         let (html, got) = shared(
             "<p>Before</p>\
-             <virtues-applet ref=\"applet_user__rome\" height=\"300\"></virtues-applet>\
+             <virtues-site ref=\"harbor-walk\" height=\"300\"></virtues-site>\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <video src=\"/drive/df_2\"></video>\
              <ul><li><p>Item</p><virtues-file src=\"/drive/df_1\" data-name=\"report.pdf\"></virtues-file></li></ul>\
@@ -784,7 +784,7 @@ mod tests {
              <img src=\"https://images.example.com/photo-1\">\
              <img src=\"/drive/df_4\" alt=\"Harbour again\">",
         );
-        assert_eq!(got.embeds_left_out, 4, "an applet, audio, video and a file");
+        assert_eq!(got.embeds_left_out, 4, "a skill, audio, video and a file");
         assert_eq!(
             got.images.iter().map(String::as_str).collect::<Vec<_>>(),
             ["/drive/df_4", "https://images.example.com/photo-1"],
@@ -1004,12 +1004,12 @@ mod tests {
              <a href=\"/place/place_1\">Roscioli</a> on <virtues-del proposal=\"p1\">Friday</virtues-del>\
              <virtues-ins proposal=\"p1\">Saturday</virtues-ins>; see \
              <virtues-mention to=\"/page/page_abc\" label=\"Q3 plan\"></virtues-mention> and \
-             <a href=\"https://maps.example.com/rome\">the map</a>.</p>\
+             <a href=\"https://maps.example.com/harbor-walk\">the map</a>.</p>\
              <img src=\"/drive/df_photo\" alt=\"Colosseum\">\
              <img src=\"https://images.example.com/photo-1\" alt=\"Harbour at dusk\">\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <virtues-file src=\"/drive/df_1\"></virtues-file>\
-             <virtues-applet ref=\"applet_user__rome\"></virtues-applet>\
+             <virtues-site ref=\"harbor-walk\"></virtues-site>\
              <p>Tickets: <code>&lt;script&gt;</code></p>",
         )
         .await;
@@ -1017,12 +1017,12 @@ mod tests {
         let frozen = freeze_page(&pool, &drive, &page_id).await.unwrap();
         assert_eq!(frozen.names, ["Nick", "Roscioli"]);
         assert_eq!(frozen.images_left_out, 1);
-        assert_eq!(frozen.embeds_left_out, 3, "audio, a file and an applet");
+        assert_eq!(frozen.embeds_left_out, 3, "audio, a file and a skill");
         let html = &frozen.html;
         assert!(
             html.contains(
                 "<p>Lunch with Nick at Roscioli on Friday; see Q3 plan and \
-                 <a href=\"https://maps.example.com/rome\">the map</a>.</p>"
+                 <a href=\"https://maps.example.com/harbor-walk\">the map</a>.</p>"
             ),
             "{html}"
         );
@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(preview.embeds_left_out, 3);
         assert_eq!(preview.images_left_out, 1);
         assert_eq!(preview.names, ["Nick", "Roscioli"]);
-        assert_eq!(preview.links, ["https://maps.example.com/rome"]);
+        assert_eq!(preview.links, ["https://maps.example.com/harbor-walk"]);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1227,7 +1227,7 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_markdown_page_shares_its_saved_text(pool: PgPool) {
         let (_dir, drive) = drive_with_a_photo(&pool).await;
-        let page_id = markdown_page(&pool, "Rome", "stale").await;
+        let page_id = markdown_page(&pool, "Harbor walk", "stale").await;
         let state = crate::server::yjs::state_from_text(
             "Dinner with [⟦Nick⟧](/person/person_1). ![Colosseum](/drive/df_photo) ![Harbour](https://images.example.com/a.png)",
         );

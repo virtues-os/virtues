@@ -10,7 +10,7 @@
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { onContextGesture } from "$lib/codemirror/extensions/long-press";
+	import { onContextGesture } from "$lib/components/contextMenu/gesture";
 	import type { ViewState } from "$lib/document/nodeviews.svelte";
 
 	let { view }: { view: ViewState } = $props();
@@ -72,11 +72,10 @@
 		line-height: 0;
 	}
 
-	.doc-footnote:focus-visible,
 	.doc-footnote.selected {
-		outline: 2px solid var(--color-border-focus);
+		outline: 2px solid var(--color-primary);
 		outline-offset: 1px;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 	}
 
 	.note {
@@ -84,13 +83,13 @@
 		position: absolute;
 		bottom: 100%;
 		left: 50%;
-		z-index: 10;
+		z-index: var(--z-popover);
 		width: max-content;
 		max-width: 16rem;
 		padding: 4px 8px;
 		transform: translateX(-50%);
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		color: var(--color-foreground);
 		font-family: var(--md-body-family);

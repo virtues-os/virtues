@@ -13,7 +13,6 @@
  * - Tabs (with full split-screen support)
  */
 
-import { gettingStarted } from '$lib/stores/gettingStarted.svelte';
 import {
 	type Tab,
 	type TabType,
@@ -29,6 +28,7 @@ import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 // Re-export types for convenience
 export type { Tab, TabType, PaneState };
 export { parseRoute };
+
 
 // ============================================================================
 // Types
@@ -70,7 +70,16 @@ const TAB_STORAGE_KEY_PREFIX = 'virtues-window-tabs';
 // tabs the user had open at full width.
 const MOBILE_STORAGE_KEY = 'virtues-window-mobile';
 const TAB_STORAGE_VERSION = 10; // Per-tab navigation history (browser model)
+/** How long after the last change the tabs are saved (`persistTabState`). */
+const TAB_SAVE_DELAY_MS = 250;
 const HISTORY_CAP = 50; // Max routes kept in a single tab's history stack
+
+/**
+ * The gap between the two panes in split view, where the painting shows
+ * between two cards. SplitContainer lays the panes
+ * out with it and the window header lines their tab strips up with it.
+ */
+export const SPLIT_GUTTER_PX = 10;
 
 // Input shape for tab creation — history/historyIndex are seeded internally.
 type TabInput = Omit<Tab, 'id' | 'createdAt' | 'history' | 'historyIndex'>;
@@ -91,6 +100,10 @@ class WindowShellStore {
 		{ id: 'left', tabs: [], activeTabId: null, width: 100 }
 	]);
 	activePaneId = $state<string>('left');
+
+	/** True while the seam between the panes is held. The header's strips
+	 *  then follow the pointer instead of easing after it. */
+	paneResizing = $state(false);
 
 	// Derived - computed, not stored
 	get isSplit(): boolean {
@@ -165,6 +178,11 @@ class WindowShellStore {
 	 */
 	private visitsArmed = false;
 	private programmaticOpen = false;
+	/**
+	 * Tabs you closed, newest last, for ⌘⇧T. Each keeps its history, so a
+	 * reopened tab's Back still works. Not kept across reloads.
+	 */
+	private closedTabs: { tab: Tab; paneId: string; index: number }[] = [];
 
 	// ============================================================================
 	// Shell scope getters
@@ -293,11 +311,27 @@ class WindowShellStore {
 
 	}
 
-	handleDeepLink(path: string, rightRoute: string | null): void {
+	/**
+	 * Put the panes where an address says. `fromHistory` is the browser's
+	 * Back or Forward: there `/` names the new chat you came from. On a
+	 * load `/` names nothing, and the tabs open as they were saved.
+	 */
+	handleDeepLink(path: string, rightRoute: string | null, fromHistory = false): void {
 		this._skipUrlSync = true;
 
 		try {
-			if (path && path !== '/') {
+			const namesLeft = !!path && (fromHistory || path !== '/');
+
+			// An address without ?right= names one pane, as Back from "Open
+			// beside" does. Fold the split first, with the left pane's tab in
+			// front, so the tab you see is the one the address names. Folded
+			// after, the right pane's tab stayed in front under the left's URL.
+			if (!rightRoute && this.isSplit) {
+				if (namesLeft) this.activePaneId = 'left';
+				this.disableSplit();
+			}
+
+			if (namesLeft) {
 				// Walk per-tab history when the URL is an adjacent entry (OS back/forward
 				// mirrors the in-app buttons); otherwise focus-existing / restore.
 				this.reconcilePaneToRoute('left', path);
@@ -311,10 +345,16 @@ class WindowShellStore {
 			} else if (rightRoute) {
 				if (!this.isSplit) {
 					this.enableSplit();
+					// Forward after that Back: the tab that was beside now sits in
+					// the one pane. It moves back to the right, where finding it
+					// would otherwise light it up on the left and leave the right
+					// pane empty.
+					const { effectiveRoute } = this.identityFromRoute(rightRoute);
+					const left = this.panes[0];
+					const beside = left.tabs.find((t) => t.route === effectiveRoute && t.id !== left.activeTabId);
+					if (beside) this.moveTabToPane(beside.id, 'right');
 				}
 				this.reconcilePaneToRoute('right', rightRoute);
-			} else if (this.isSplit) {
-				this.disableSplit();
 			}
 		} finally {
 			this._skipUrlSync = false;
@@ -333,7 +373,7 @@ class WindowShellStore {
 		routeParams.delete('right');
 		const routeWithParams = routeParams.size > 0 ? `${path}?${routeParams}` : path;
 
-		this.handleDeepLink(routeWithParams, rightRoute);
+		this.handleDeepLink(routeWithParams, rightRoute, true);
 	};
 
 	// ============================================================================
@@ -363,12 +403,31 @@ class WindowShellStore {
 		return this.singleWindow ? MOBILE_STORAGE_KEY : TAB_STORAGE_KEY_PREFIX;
 	}
 
+	/**
+	 * Save the windows' tabs, a moment after the last change. Serializing
+	 * every pane and each tab's history walks the whole state and writes
+	 * localStorage synchronously, and it ran inside every tab switch's click.
+	 * Leaving the page (a reload, a quit) saves at once.
+	 */
 	private persistTabState(): void {
 		if (typeof window === 'undefined') return;
+		if (!this.#saveOnLeave) {
+			this.#saveOnLeave = true;
+			window.addEventListener('pagehide', () => this.flushTabState());
+		}
+		clearTimeout(this.#saveTimer);
+		this.#saveTimer = setTimeout(() => this.flushTabState(), TAB_SAVE_DELAY_MS);
+	}
 
+	#saveTimer: ReturnType<typeof setTimeout> | undefined;
+	#saveOnLeave = false;
+
+	private flushTabState(): void {
+		clearTimeout(this.#saveTimer);
+		this.#saveTimer = undefined;
 		const data = {
 			version: TAB_STORAGE_VERSION,
-			panes: this.panes,
+			panes: $state.snapshot(this.panes),
 			activePaneId: this.activePaneId,
 		};
 
@@ -450,7 +509,7 @@ class WindowShellStore {
 
 	private openDefaultTab(): void {
 		// Fresh sessions land on a new chat: home and chat are one place.
-		this.openTab({ type: 'chat', label: 'New chat', route: '/', icon: 'ri:chat-1-line' });
+		this.openTab({ type: 'chat', label: 'New chat', route: '/', icon: 'atlas:chats' });
 	}
 
 	/**
@@ -518,7 +577,11 @@ class WindowShellStore {
 	// Tab CRUD - Unified Implementation
 	// ============================================================================
 
-	openTab(input: TabInput, paneId?: string): string {
+	/**
+	 * Add a tab to a pane, at the end of the strip, or right after the tab you
+	 * were on with `adjacent` (a ⌘-click opens next to where you clicked).
+	 */
+	openTab(input: TabInput, paneId?: string, options?: { adjacent?: boolean }): string {
 		// One window on the phone. Every caller that means "open this somewhere"
 		// — a new tab, a tab beside, a forced-new chat — means "show this" here,
 		// and showing it is a navigation of the window already open. Replacing
@@ -540,11 +603,13 @@ class WindowShellStore {
 		};
 		const targetPaneId = this.singleWindow ? 'left' : (paneId ?? this.activePaneId);
 
-		this.updatePane(targetPaneId, pane => ({
-			...pane,
-			tabs: [...pane.tabs, tab],
-			activeTabId: id
-		}));
+		this.updatePane(targetPaneId, pane => {
+			if (!options?.adjacent) return { ...pane, tabs: [...pane.tabs, tab], activeTabId: id };
+			const at = pane.tabs.findIndex(t => t.id === pane.activeTabId);
+			const tabs = [...pane.tabs];
+			tabs.splice(at === -1 ? tabs.length : at + 1, 0, tab);
+			return { ...pane, tabs, activeTabId: id };
+		});
 
 		this.activePaneId = targetPaneId;
 		this.persistTabState();
@@ -554,22 +619,23 @@ class WindowShellStore {
 
 	/**
 	 * Route → tab dispatcher. Behavior depends on options:
-	 * - default          → navigate the active tab IN PLACE (browser model)
-	 * - forceNew: true   → always create a new tab
-	 * - focusExisting    → focus an already-open matching tab, else navigate in place
+	 * - default          → open it in the current tab (`openHere`), as a link does
+	 * - forceNew: true   → always create a new tab (`adjacent` puts it next to
+	 *                      the current one, as a ⌘-click does)
+	 * - focusExisting    → focus an already-open matching tab, else open it here
 	 *
-	 * A window is a place you walk through. Only two gestures make a new one:
-	 * the "+" on the tab bar and the explicit "open beside" (⌘-click, right-click
-	 * → Open beside). Every other door — the rail, the Home panel, New chat, New
-	 * page, search — moves the window you are in. `focusExisting` used to fall
-	 * through to *create*, and since a fresh chat lives at `/` until its first
-	 * message, the dedupe never matched a new chat: every press of New chat and
-	 * every row you clicked once was another window, nothing ever closed one,
-	 * and the layout persists, so a week produced ninety-nine tabs (2026-09-21).
+	 * Every door (the sidebar, search, a link in a page) changes the tab you
+	 * are on, so clicking through things never adds tabs, and Back returns.
+	 * A new tab is always asked for: ⌘-click, "Open in new tab", the strip's
+	 * +, New chat. `focusExisting` must never fall through to *create*: a
+	 * fresh chat lives at `/` until its first message, so a create-on-miss
+	 * dedupe opened another window on every press of New chat, and a week
+	 * produced ninety-nine tabs.
 	 */
 	openTabFromRoute(route: string, options?: {
 		label?: string;
 		forceNew?: boolean;
+		adjacent?: boolean;
 		focusExisting?: boolean;
 		preferEmptyPane?: boolean;
 		paneId?: 'left' | 'right';
@@ -580,8 +646,6 @@ class WindowShellStore {
 
 		if (options?.focusExisting) {
 			const parsed = parseRoute(route);
-			// One Setup tab: its step routes read as entity routes below.
-			if (parsed.type === 'setup') return this.openSetup(route, { paneId: options.paneId, replace: this._skipUrlSync });
 			const effectiveRoute = parsed.normalizedRoute || route;
 
 			let result: { tab: Tab; paneId: string } | undefined;
@@ -602,11 +666,10 @@ class WindowShellStore {
 				this.setActiveTab(result.tab.id);
 				return result.tab.id;
 			}
-			// Not open anywhere: go there in this window, don't add one.
+			// Not open anywhere: open it here, don't add a tab.
 		}
 
-		// Default: navigate the active tab in place.
-		return this.navigate(route, {
+		return this.openHere(route, {
 			label: options?.label,
 			paneId: options?.paneId,
 			preferEmptyPane: options?.preferEmptyPane
@@ -614,9 +677,74 @@ class WindowShellStore {
 	}
 
 	/**
+	 * Open a route in the pane's current tab: it navigates in place, and Back
+	 * returns. A pane with no tab gets one.
+	 */
+	openHere(route: string, options?: {
+		label?: string;
+		paneId?: 'left' | 'right';
+		preferEmptyPane?: boolean;
+	}): string {
+		if (this.singleWindow) return this.navigate(route, { label: options?.label });
+
+		const targetPaneId = this.pickPane(options?.paneId, options?.preferEmptyPane);
+		const pane = this.panes.find(p => p.id === targetPaneId);
+		const active = pane?.tabs.find(t => t.id === pane.activeTabId);
+		if (!pane || !active) {
+			return this.createTabFromRoute(route, { label: options?.label, paneId: targetPaneId as 'left' | 'right' });
+		}
+
+		const { effectiveRoute } = this.identityFromRoute(route);
+		if (active.route === effectiveRoute) {
+			this.setActiveTab(active.id);
+			return active.id;
+		}
+		return this.navigate(route, { label: options?.label, paneId: targetPaneId as 'left' | 'right' });
+	}
+
+	/** Which pane an open lands in: the one asked for, else an empty one when
+	 *  asked to prefer it, else the focused one. */
+	private pickPane(paneId?: 'left' | 'right', preferEmptyPane?: boolean): string {
+		if (this.singleWindow) return 'left';
+		if (preferEmptyPane && this.isSplit) {
+			if (this.panes[0].tabs.length === 0) return 'left';
+			if (this.panes[1]?.tabs.length === 0) return 'right';
+		}
+		return paneId ?? this.activePaneId;
+	}
+
+	/** The new chat in a pane that has no message yet, if there is one. */
+	emptyChatIn(paneId?: 'left' | 'right'): Tab | undefined {
+		const pane = this.panes.find(p => p.id === (paneId ?? this.activePaneId));
+		return pane?.tabs.find(t => this.isNewChatRoute(t.route));
+	}
+
+	/**
+	 * Start a new chat in a pane (the header's ✎, the strip's +, ⌘N and the Home
+	 * panel's New chat). It gets a new tab next to the one you were on, since
+	 * asking for something new means you meant to come back to that one. An
+	 * empty new chat already in the pane is reused rather than doubled.
+	 */
+	newChat(paneId?: 'left' | 'right'): string {
+		const targetPaneId = paneId ?? this.activePaneId;
+		const empty = this.emptyChatIn(targetPaneId as 'left' | 'right');
+		if (empty) {
+			this.setActiveTab(empty.id);
+			return empty.id;
+		}
+		return this.createTabFromRoute('/', { label: 'New chat', paneId: targetPaneId as 'left' | 'right', adjacent: true });
+	}
+
+	private isNewChatRoute(route: string): boolean {
+		return route === '/' || route === '/chat';
+	}
+
+	/**
 	 * Navigate the active tab of the target pane IN PLACE — swap its content and
-	 * push onto its history stack (browser model). Falls back to creating a tab
-	 * when the target pane has no active tab (e.g. an empty split pane).
+	 * push onto its history stack (browser model). Opening a link is this,
+	 * through `openHere`; so is a view moving within itself, like the day
+	 * page stepping to the next day. Falls back to creating a tab when the target
+	 * pane has no active tab (e.g. an empty split pane).
 	 */
 	navigate(route: string, options?: {
 		label?: string;
@@ -625,11 +753,7 @@ class WindowShellStore {
 	}): string {
 		const { effectiveRoute, fields } = this.identityFromRoute(route, options?.label);
 
-		let targetPaneId = this.singleWindow ? 'left' : (options?.paneId ?? this.activePaneId);
-		if (options?.preferEmptyPane && this.isSplit) {
-			if (this.panes[0].tabs.length === 0) targetPaneId = 'left';
-			else if (this.panes[1]?.tabs.length === 0) targetPaneId = 'right';
-		}
+		const targetPaneId = this.pickPane(options?.paneId, options?.preferEmptyPane);
 
 		const pane = this.panes.find(p => p.id === targetPaneId);
 		const activeTab = pane?.tabs.find(t => t.id === pane.activeTabId);
@@ -660,43 +784,6 @@ class WindowShellStore {
 		this.persistTabState();
 		this.syncActiveToUrl(true);
 		return activeTab.id;
-	}
-
-	/**
-	 * Setup's one tab. A step opens in the Setup tab already open, in
-	 * whichever pane, and joins its history; otherwise the active tab goes
-	 * there. `/setup/<step>` reads as an entity route to the generic lookup,
-	 * so `openTabFromRoute`'s focus-existing would open a second one.
-	 */
-	openSetup(route: string, options?: { paneId?: 'left' | 'right'; replace?: boolean }): string {
-		// `replace`: the address is already this route's own history entry (a
-		// deep link, or the browser's Back landing on one), so the tab takes
-		// it over rather than pushing a copy that Back would land on again.
-		const skip = this._skipUrlSync;
-		if (options?.replace) this._skipUrlSync = true;
-		let id: string;
-		try {
-			let found = this.findTab((t) => t.type === 'setup');
-			// Asked for in a particular pane (a `?right=` link): the one tab
-			// moves there rather than lighting up in the other pane.
-			if (found && options?.paneId && found.paneId !== options.paneId) {
-				this.closeTab(found.tab.id);
-				found = undefined;
-			}
-			if (!found) {
-				id = this.navigate(route, { label: 'Setup', paneId: options?.paneId });
-			} else {
-				this.setActiveTab(found.tab.id);
-				id =
-					found.tab.route === route
-						? found.tab.id
-						: this.navigate(route, { label: 'Setup', paneId: found.paneId as 'left' | 'right' });
-			}
-		} finally {
-			this._skipUrlSync = skip;
-		}
-		if (options?.replace) this.syncActiveToUrl(false);
-		return id;
 	}
 
 	/** Move the active tab of a pane back one step in its history. */
@@ -764,14 +851,11 @@ class WindowShellStore {
 		label?: string;
 		preferEmptyPane?: boolean;
 		paneId?: 'left' | 'right';
+		adjacent?: boolean;
 	}): string {
 		const { effectiveRoute, fields } = this.identityFromRoute(route, options?.label);
-		let targetPaneId = options?.paneId ?? this.activePaneId;
-		if (options?.preferEmptyPane && this.isSplit) {
-			if (this.panes[0].tabs.length === 0) targetPaneId = 'left';
-			else if (this.panes[1]?.tabs.length === 0) targetPaneId = 'right';
-		}
-		return this.openTab({ ...fields, route: effectiveRoute }, targetPaneId);
+		const targetPaneId = this.pickPane(options?.paneId, options?.preferEmptyPane);
+		return this.openTab({ ...fields, route: effectiveRoute }, targetPaneId, { adjacent: options?.adjacent });
 	}
 
 	/** Move a specific tab to a history index, re-deriving its identity fields. */
@@ -839,25 +923,63 @@ class WindowShellStore {
 
 	openOrFocusChat(chatId: string, label?: string): void {
 		const entityId = chatId.startsWith('chat_') ? chatId : `chat_${chatId}`;
-		const route = `/chat/${entityId}`;
-		const existing = this.findTab((t) => t.route === route);
-		if (existing) {
-			this.setActiveTab(existing.tab.id);
-		} else {
-			this.openTab({
-				type: 'chat',
-				label: label || 'Chat',
-				route,
-				icon: 'ri:chat-1-line'
-			});
-		}
+		this.openTabFromRoute(`/chat/${entityId}`, { label: label || 'Chat', focusExisting: true });
 	}
 
-	closeTab(tabId: string): void {
+	/** How many closed tabs ⌘⇧T can bring back. */
+	private static readonly CLOSED_TABS_CAP = 20;
+
+	/** Remember a tab being closed. An empty new chat has nothing to come back to. */
+	private rememberClosed(tab: Tab, paneId: string, index: number): void {
+		if (this.isNewChatRoute(tab.route)) return;
+		this.closedTabs.push({ tab, paneId, index });
+		if (this.closedTabs.length > WindowShellStore.CLOSED_TABS_CAP) this.closedTabs.shift();
+	}
+
+	/**
+	 * Bring back the tab closed last (⌘⇧T), where it was and with its history.
+	 * One already open again is switched to rather than doubled.
+	 */
+	reopenClosedTab(): string | null {
+		const entry = this.closedTabs.pop();
+		if (!entry) return null;
+		const open = this.findTab(t => t.route === entry.tab.route);
+		if (open) {
+			this.setActiveTab(open.tab.id);
+			return open.tab.id;
+		}
+		const paneId = this.panes.some(p => p.id === entry.paneId) ? entry.paneId : this.activePaneId;
+		const tab: Tab = { ...entry.tab, id: crypto.randomUUID() };
+		this.updatePane(paneId, pane => {
+			const tabs = [...pane.tabs];
+			tabs.splice(Math.min(entry.index, tabs.length), 0, tab);
+			return { ...pane, tabs, activeTabId: tab.id };
+		});
+		this.activePaneId = paneId;
+		this.persistTabState();
+		this.syncActiveToUrl(true);
+		return tab.id;
+	}
+
+	/**
+	 * Whether closing a tab changes anything. The window always holds a tab,
+	 * and closing its last one opens a new chat, so the last tab, when it is
+	 * already an empty new chat, has nothing to close to. It shows no ✕, and
+	 * ⌘W leaves it be, instead of closing it and opening the same thing.
+	 */
+	canClose(tabId: string): boolean {
 		const pane = this.findPaneForTab(tabId);
-		if (!pane) return;
+		if (!pane || this.isSplit || pane.tabs.length !== 1) return true;
+		return !this.isNewChatRoute(pane.tabs[0].route);
+	}
+
+	/** Close a tab. `forget` leaves it out of ⌘⇧T, for a thing that was deleted. */
+	closeTab(tabId: string, options?: { forget?: boolean }): void {
+		const pane = this.findPaneForTab(tabId);
+		if (!pane || !this.canClose(tabId)) return;
 
 		const tabIndex = pane.tabs.findIndex(t => t.id === tabId);
+		if (!options?.forget && tabIndex !== -1) this.rememberClosed(pane.tabs[tabIndex], pane.id, tabIndex);
 		const newTabs = pane.tabs.filter(t => t.id !== tabId);
 
 		// If this was the last tab in a split pane, collapse split
@@ -911,6 +1033,7 @@ class WindowShellStore {
 		const pane = this.panes.find(p => p.id === targetPaneId);
 		const tabToKeep = pane?.tabs.find(t => t.id === tabId);
 		if (!tabToKeep) return;
+		pane!.tabs.forEach((t, i) => t.id !== tabId && this.rememberClosed(t, targetPaneId, i));
 
 		this.updatePane(targetPaneId, () => ({
 			id: targetPaneId,
@@ -934,9 +1057,36 @@ class WindowShellStore {
 		if (index === -1) return;
 
 		const newTabs = pane.tabs.slice(0, index + 1);
+		pane.tabs.slice(index + 1).forEach((t, i) => this.rememberClosed(t, targetPaneId, index + 1 + i));
 		const newActiveId = newTabs.some(t => t.id === pane.activeTabId)
 			? pane.activeTabId
 			: newTabs[newTabs.length - 1]?.id || null;
+
+		this.updatePane(targetPaneId, () => ({
+			...pane,
+			tabs: newTabs,
+			activeTabId: newActiveId
+		}));
+
+		this.persistTabState();
+		this.syncActiveToUrl(false);
+	}
+
+	closeTabsToLeft(tabId: string, paneId?: string): void {
+		const targetPaneId = paneId ?? this.findPaneForTab(tabId)?.id;
+		if (!targetPaneId) return;
+
+		const pane = this.panes.find(p => p.id === targetPaneId);
+		if (!pane) return;
+
+		const index = pane.tabs.findIndex(t => t.id === tabId);
+		if (index <= 0) return;
+
+		const newTabs = pane.tabs.slice(index);
+		pane.tabs.slice(0, index).forEach((t, i) => this.rememberClosed(t, targetPaneId, i));
+		const newActiveId = newTabs.some(t => t.id === pane.activeTabId)
+			? pane.activeTabId
+			: newTabs[0]?.id || null;
 
 		this.updatePane(targetPaneId, () => ({
 			...pane,
@@ -962,20 +1112,23 @@ class WindowShellStore {
 		for (const pane of this.panes) {
 			const tabsToClose = pane.tabs.filter(t => t.route === route);
 			for (const tab of tabsToClose) {
-				this.closeTab(tab.id);
+				this.closeTab(tab.id, { forget: true });
 			}
 		}
 	}
 
+	/**
+	 * Show a tab. Only the pane's `activeTabId` changes, in place: replacing
+	 * the panes array made everything that reads it recompute on every switch
+	 * (the slots, the tab strip, each toolbar), though only which tab shows
+	 * had changed.
+	 */
 	setActiveTab(tabId: string): void {
 		const pane = this.findPaneForTab(tabId);
 		if (!pane) return;
+		if (pane.activeTabId === tabId && this.activePaneId === pane.id) return;
 
-		this.updatePane(pane.id, p => ({
-			...p,
-			activeTabId: tabId
-		}));
-
+		pane.activeTabId = tabId;
 		this.activePaneId = pane.id;
 		this.persistTabState();
 		this.syncActiveToUrl(false);
@@ -985,8 +1138,9 @@ class WindowShellStore {
 	setActiveTabInPane(tabId: string, paneId: 'left' | 'right'): void {
 		const pane = this.panes.find(p => p.id === paneId);
 		if (!pane?.tabs.some(t => t.id === tabId)) return;
+		if (pane.activeTabId === tabId && this.activePaneId === paneId) return;
 
-		this.updatePane(paneId, p => ({ ...p, activeTabId: tabId }));
+		pane.activeTabId = tabId;
 		this.activePaneId = paneId;
 		this.persistTabState();
 		this.syncActiveToUrl(false);
@@ -995,6 +1149,11 @@ class WindowShellStore {
 	updateTab(tabId: string, updates: Partial<Omit<Tab, 'id' | 'createdAt'>>): void {
 		const pane = this.findPaneForTab(tabId);
 		if (!pane) return;
+		// Views report their label and icon on every change (a page's title as
+		// you type it); one that matches what the tab has already changes
+		// nothing, and must not rebuild the panes.
+		const current = pane.tabs.find(t => t.id === tabId);
+		if (current && Object.entries(updates).every(([k, v]) => current[k as keyof Tab] === v)) return;
 
 		// Check if route is changing (need to sync URL if so)
 		const routeChanged = updates.route !== undefined;
@@ -1025,7 +1184,23 @@ class WindowShellStore {
 		}
 	}
 
-	togglePin(tabId: string): void {
+	/**
+	 * Point one tab at another route in place, re-resolving what kind of tab
+	 * it is: the redirect for a route that moved to a different view (an old
+	 * Settings route that is now Sources). It replaces the tab's current
+	 * history slot, so Back skips the old route, and it acts on that tab
+	 * whichever pane has focus.
+	 */
+	retarget(tabId: string, route: string, label?: string): void {
+		const { effectiveRoute, fields } = this.identityFromRoute(route, label);
+		this.updateTab(tabId, { ...fields, route: effectiveRoute });
+	}
+
+	/**
+	 * Compact a tab to its icon, or expand it back. A compact tab (stored as
+	 * `pinned`) sorts to the front of its pane.
+	 */
+	toggleCompact(tabId: string): void {
 		const pane = this.findPaneForTab(tabId);
 		if (!pane) return;
 
@@ -1036,7 +1211,7 @@ class WindowShellStore {
 			const updatedTabs = p.tabs.map(t =>
 				t.id === tabId ? { ...t, pinned: !t.pinned } : t
 			);
-			// Sort pinned tabs first
+			// Compact tabs first
 			const sortedTabs = [...updatedTabs].sort((a, b) => {
 				if (a.pinned && !b.pinned) return -1;
 				if (!a.pinned && b.pinned) return 1;
@@ -1145,7 +1320,7 @@ class WindowShellStore {
 	disableSplit(): void {
 		if (!this.isSplit) return;
 
-		// Merge all tabs to single pane
+		// Merge all tabs to single pane.
 		const allTabs = this.panes.flatMap(p => p.tabs);
 		const activeId = this.activePane?.activeTabId ?? allTabs[0]?.id ?? null;
 
@@ -1188,6 +1363,21 @@ class WindowShellStore {
 	}
 
 	/**
+	 * ⌘-click (Ctrl elsewhere) and "Open in new tab": a new tab next to the
+	 * current one, or the tab already showing it, so nothing opens twice.
+	 */
+	openInNewTab(route: string, label?: string): string {
+		if (this.singleWindow) return this.openTabFromRoute(route, { label });
+		const { effectiveRoute } = this.identityFromRoute(route);
+		const open = this.findTab((t) => t.route === effectiveRoute);
+		if (open) {
+			this.setActiveTab(open.tab.id);
+			return open.tab.id;
+		}
+		return this.createTabFromRoute(route, { label, adjacent: true });
+	}
+
+	/**
 	 * Open a route in the pane BESIDE the active one, splitting if needed.
 	 * This is the "open" gesture for references (⌘-click / embed click): it keeps
 	 * the pane you were working in visible instead of burying it behind a tab.
@@ -1198,7 +1388,15 @@ class WindowShellStore {
 
 		const other: 'left' | 'right' = this.activePaneId === 'right' ? 'left' : 'right';
 		if (!this.isSplit) this.enableSplit();
-		return this.openTabFromRoute(route, { paneId: other, forceNew: true, label });
+		// A new tab on the other side, unless it is already open there: asking
+		// for it beside must not replace what that side was showing.
+		const { effectiveRoute } = this.identityFromRoute(route);
+		const there = this.panes.find(p => p.id === other)?.tabs.find(t => t.route === effectiveRoute);
+		if (there) {
+			this.setActiveTab(there.id);
+			return there.id;
+		}
+		return this.createTabFromRoute(route, { label, paneId: other, adjacent: true });
 	}
 
 	/**
@@ -1207,8 +1405,9 @@ class WindowShellStore {
 	 * button on a result card. This is NOT the explicit "open beside" gesture
 	 * (right-click → Open beside, ⌘-click a Ref), so it must NEVER create a
 	 * split. When the user is already in split view it opens beside (keeping the
-	 * pane they were in visible); otherwise it opens a NEW tab in the active pane,
-	 * leaving the current tab (e.g. the chat) where it is.
+	 * pane they were in visible); otherwise it opens in a new tab next to the
+	 * active one, which stays as it was, since the app is acting on the work
+	 * in it.
 	 */
 	openRouteInSplitOrActive(route: string, label?: string): string {
 		// Not a visit: the app opened this, the owner did not walk to it.
@@ -1217,7 +1416,7 @@ class WindowShellStore {
 			if (this.isSplit) {
 				return this.openRouteBeside(route, label);
 			}
-			return this.openTabFromRoute(route, { forceNew: true, label });
+			return this.createTabFromRoute(route, { label, adjacent: true });
 		} finally {
 			this.programmaticOpen = false;
 		}
@@ -1258,8 +1457,9 @@ class WindowShellStore {
 		const targetPane = this.panes.find(p => p.id === targetPaneId);
 		if (!sourcePane || !targetPane) return;
 
-		const tab = sourcePane.tabs.find(t => t.id === tabId);
-		if (!tab) return;
+		const found = sourcePane.tabs.find(t => t.id === tabId);
+		if (!found) return;
+		const tab: Tab = found;
 
 		// Remove from source
 		const newSourceTabs = sourcePane.tabs.filter(t => t.id !== tabId);
@@ -1307,8 +1507,7 @@ class WindowShellStore {
 	/**
 	 * Open a tab in the opposite pane — auto-enables split, dedupes by route.
 	 *
-	 * Generic helper used by `openChatContext` and anywhere else that needs
-	 * the "click something, see its detail beside the list" pattern.
+	 * For the "click something, see its detail beside the list" pattern.
 	 * Returns the tab id (new or existing).
 	 */
 	openAside(input: TabInput): string {
@@ -1332,31 +1531,7 @@ class WindowShellStore {
 			this.enableSplit();
 		}
 
-		return this.openTab(input, targetPaneId);
-	}
-
-	openChatContext(chatId: string, _currentPaneId: 'left' | 'right' | null): string {
-		const entityId = chatId.startsWith('chat_') ? chatId : `chat_${chatId}`;
-		return this.openAside({
-			type: 'chat',
-			label: 'Context',
-			route: `/chat/${entityId}?view=context`,
-			icon: 'ri:information-line'
-		});
-	}
-
-	// ============================================================================
-	// Debug
-	// ============================================================================
-
-	debug(): void {
-		console.log('[WindowShellStore Debug]', {
-			activeShellId: this.activeShellId,
-			panes: this.panes,
-			activePaneId: this.activePaneId,
-			isSplit: this.isSplit,
-			activeTab: this.activeTab
-		});
+		return this.openTab(input, targetPaneId, { adjacent: true });
 	}
 }
 

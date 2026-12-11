@@ -10,17 +10,75 @@ export type ShowKind = "chart" | "numbers" | "table" | "map" | "timeline" | "cho
 
 export type Row = Record<string, unknown>;
 
+/** Marks drawn by a chart-kit module (ShowMark.svelte): every chart mark but
+ * bar, and every timeline mark. A plain timeline carries no mark; Show.svelte
+ * draws it as "timeline". The plain map is drawn by ShowMap.svelte. */
+export const KIT_MARKS = [
+	"line",
+	"timeline",
+	"baseline",
+	"cumulative",
+	"interrupted",
+	"states",
+	"multiples",
+	"dumbbell",
+	"list",
+	"stack",
+	"share",
+	"waterfall",
+	"ridgeline",
+	"diurnal",
+	"actogram",
+	"dotplot",
+	"scatter",
+	"area",
+	"aligned",
+	"swimlanes",
+	"lollipop",
+	"itinerary",
+	"dayline",
+	"route",
+	"density",
+] as const;
+export type KitMark = (typeof KIT_MARKS)[number];
+
+export function isKitMark(mark: unknown): mark is KitMark {
+	return typeof mark === "string" && (KIT_MARKS as readonly string[]).includes(mark);
+}
+
 export interface ShowOutput {
 	kind: ShowKind;
 	title?: string | null;
-	/** chart only */
-	mark?: "bar" | "line";
+	/** The marks are virtues_registry::chart_marks::MARKS. A plain map or timeline carries none. */
+	mark?: "bar" | "line" | "spark" | KitMark;
+	/** The purpose the call gave, when it gave one. */
+	purpose?: string;
+	/** cumulative only */
+	step_kind?: "day" | "weekday" | "hour";
+	unit?: string;
+	/** interrupted only */
+	split_at?: string;
+	split_label?: string;
+	/** scatter only: one sentence on what lines up */
+	finding?: string;
+	/** aligned only: the event at zero */
+	event_label?: string;
+	/** swimlanes and lollipop: the owner's date when the query ran, where the window starts or ends */
+	as_of?: string;
+	/** lollipop only: the window in days */
+	days?: number;
+	/** dayline only: a day still going, as a time written like its rows'. Hours after it are not counted as unrecorded. */
+	until?: string;
+	/** density only: the stretch the minutes cover */
+	period?: string;
+	/** numbers only: the rows behind each figure that has them, by the figure's column. */
+	series?: Record<string, { columns: string[]; rows: Row[]; row_count: number; ref?: string }>;
 	columns?: string[];
 	rows?: Row[];
 	row_count?: number;
 	/** table only: the query had more rows than the table shows. */
 	more?: boolean;
-	/** choices only */
+	/** choices only: the next steps' labels, the main one first */
 	options?: string[];
 	/** The query's own ref, `/chat/{chat}/tool/{call}`, in a saved chat. */
 	ref?: string;
@@ -33,6 +91,23 @@ export function isShowOutput(o: unknown): o is ShowOutput {
 		typeof kind === "string" &&
 		["chart", "numbers", "table", "map", "timeline", "choices"].includes(kind)
 	);
+}
+
+/**
+ * The show result a page keeps with a chart figure, read from its JSON text,
+ * or null when the text is missing or is not a result with rows. The text
+ * comes from a page, which anyone editing it can write, so its shape is
+ * checked before a chart reads it.
+ */
+export function keptShowOutput(json: string | undefined): ShowOutput | null {
+	if (!json) return null;
+	try {
+		const parsed: unknown = JSON.parse(json);
+		if (!isShowOutput(parsed)) return null;
+		return Array.isArray(parsed.rows) && Array.isArray(parsed.columns) ? parsed : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Up to `count` round tick values covering [min, max]. */

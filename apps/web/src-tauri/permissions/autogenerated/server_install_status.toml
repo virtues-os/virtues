@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-server-install-status"
+description = "Enables the server_install_status command without any pre-configured scope."
+commands.allow = ["server_install_status"]
+
+[[permission]]
+identifier = "deny-server-install-status"
+description = "Denies the server_install_status command without any pre-configured scope."
+commands.deny = ["server_install_status"]

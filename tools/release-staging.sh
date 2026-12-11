@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cut the next server prerelease: tag the tip of origin/staging as
-# vX.Y.Z-staging.N and push the tag, which starts release-linux.yml.
+# vX.Y.Z-staging.N and push the tag, which starts release-server.yml.
 #
 #   make release-staging              # tag and push
 #   make release-staging DRY_RUN=1    # say which tag and commit, push nothing
@@ -11,7 +11,7 @@
 #
 # - The prefix is the NEXT stable, never the current one. A prerelease sorts
 #   below its own release, so once vA.B.C is stable every vA.B.C-staging.N is a
-#   downgrade that `virtues upgrade --pre` refuses, and prerelease servers sit
+#   downgrade that `virtues update --pre` refuses, and prerelease servers sit
 #   with nothing newer. After vA.B.C ships the series is vA.B.(C+1)-staging.N,
 #   unless a higher series has already been started.
 # - N counts up across prefixes, so of two tags the higher N is the later build.
@@ -102,6 +102,18 @@ if [ "${DRY_RUN:-}" = 1 ]; then
 fi
 
 git push "$remote" "$commit:refs/tags/$tag"
-echo "pushed $tag. release-linux.yml builds it:"
-echo "  gh run list --workflow release-linux.yml --limit 1"
-echo "then bring the merge back into wave:  git fetch $remote && git merge $remote/staging"
+echo "pushed $tag. release-server.yml builds it:"
+echo "  gh run list --workflow release-server.yml --limit 1"
+
+# Staging needs bringing back into wave only when it holds a change wave
+# lacks, such as a hotfix committed to staging. A PR's merge commit alone
+# changes nothing: merging it leaves wave's files as they are, so the line is
+# printed only when a merge would change them.
+wave=refs/heads/wave
+git rev-parse --verify --quiet "$wave" >/dev/null || wave=refs/remotes/$remote/wave
+if git rev-parse --verify --quiet "$wave" >/dev/null; then
+    merged=$(git merge-tree --write-tree "$wave" "$commit" 2>/dev/null | head -1)
+    if [ "$merged" != "$(git rev-parse "$wave^{tree}")" ]; then
+        echo "staging has changes wave lacks; bring them back:  git fetch $remote && git merge $remote/staging"
+    fi
+fi

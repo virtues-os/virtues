@@ -2,6 +2,7 @@
 
 pub mod lake;
 pub mod message_media;
+pub mod raw_copies;
 pub mod volumes;
 pub mod models;
 
@@ -162,20 +163,6 @@ impl Storage {
         self.backend
             .list_with_pagination(prefix, max_keys, continuation_token)
             .await
-    }
-
-    /// Upload JSON object
-    pub async fn upload_json<T: Serialize>(&self, key: &str, data: &T) -> Result<()> {
-        let json_bytes = serde_json::to_vec(data)
-            .map_err(|e| Error::Other(format!("Failed to serialize JSON: {}", e)))?;
-        self.upload(key, json_bytes).await
-    }
-
-    /// Download and deserialize JSON object
-    pub async fn download_json<T: for<'de> Deserialize<'de>>(&self, key: &str) -> Result<T> {
-        let bytes = self.download(key).await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| Error::Other(format!("Failed to deserialize JSON: {}", e)))
     }
 
     /// Upload JSONL (newline-delimited JSON) from a vector of objects
@@ -370,7 +357,7 @@ impl StorageBackend for FileStorage {
         // Actually WRITE. This said "exists and is writable" in a comment and
         // then only asked `is_dir()`, which is true of a directory owned by
         // root that this process cannot write a byte into — precisely the state
-        // a box seeded from a card boots in. The lie was free until an applet
+        // a box seeded from a card boots in. The lie was free until a skill
         // hit EACCES every five minutes for days with nothing else reporting a
         // problem.
         //

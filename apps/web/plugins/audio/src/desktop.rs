@@ -35,6 +35,9 @@ impl<R: Runtime> Audio<R> {
   pub fn set_notify(&self, _enabled: bool) -> crate::Result<AudioStatus> {
     Ok(unavailable())
   }
+  pub fn set_wake_phrase(&self, _enabled: bool) -> crate::Result<AudioStatus> {
+    Ok(unavailable())
+  }
   pub fn set_quiet_hours(&self, _start: i32, _end: i32) -> crate::Result<AudioStatus> {
     Ok(unavailable())
   }
@@ -46,5 +49,39 @@ impl<R: Runtime> Audio<R> {
   }
   pub fn set_override(&self, _mode: Option<String>, _minutes: Option<u32>) -> crate::Result<AudioStatus> {
     Ok(unavailable())
+  }
+  pub fn start_dictation(&self, _on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    Err(crate::Error::Unavailable("Dictation through this plugin exists only on the phone."))
+  }
+  pub fn stop_dictation(&self) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn set_wake_talk_back(&self, _enabled: bool) -> crate::Result<AudioStatus> {
+    Ok(unavailable())
+  }
+  pub fn wake_listen(&self, _on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn wake_claim(&self, _id: u64) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn set_greetings(&self, _version: String, _clips: Vec<String>) -> crate::Result<AudioStatus> {
+    Ok(unavailable())
+  }
+  pub fn voice_open(
+    &self,
+    _session: serde_json::Value,
+    _on_event: tauri::ipc::Channel<serde_json::Value>,
+  ) -> crate::Result<()> {
+    Err(crate::Error::Unavailable("Talking through this plugin exists only on the phone."))
+  }
+  pub fn voice_tool_result(&self, _call_id: String, _name: String, _output: String) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn voice_tell(&self, _text: String) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn voice_close(&self) -> crate::Result<()> {
+    Ok(())
   }
 }

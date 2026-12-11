@@ -2,18 +2,15 @@
 members = [
     "virtues-core",
     "crates/virtues-helpers",
-    "crates/virtues-improv",
     "crates/virtues-iroh",
+    "crates/virtues-pqkx",
     "crates/virtues-door",
     "crates/virtues-iroh-ffi",
     "crates/virtues-reach-client",
     "crates/virtues-registry",
     "crates/virtues-document",
     "crates/virtues-document-wasm",
-    "crates/virtues-qnnd",
-    "crates/virtues-qairt",
-    "applets",
-    "apps/desktop",
+    "skills",
     "services/virtues-api",
     "services/virtues-atlas",
     "tools/virtues-installer",
@@ -30,6 +27,7 @@ exclude = [
     "apps/web/plugins/health",
     "apps/web/plugins/eventkit",
     "apps/web/plugins/contacts",
+    "apps/web/plugins/photos",
     "apps/web/plugins/finance",
     "apps/web/plugins/audio",
     # Build-dep of every plugin above (the COMMANDS lockstep enforcer).
@@ -53,7 +51,7 @@ resolver = "2"
 # `v0.1.0-staging.N` tags sort BELOW `v0.1.0` exactly as semver intends, where
 # against 0.3.0 they read as ancient.
 #
-# Internal crates (reach-client, registry, improv, the Tauri plugins) keep their
+# Internal crates (reach-client, registry, the Tauri plugins) keep their
 # own 0.1.0 and are not part of this — they are unpublished libraries whose
 # numbers nobody reads. The Mac app is deliberately separate too: it is on its
 # own 1.0.x line under `mac-v*` tags, and an app version must never move
@@ -71,11 +69,20 @@ repository = "https://github.com/virtues-os/virtues"
 opt-level = 3
 lto = "thin"
 
+# Build scripts and proc-macros unstripped, for the same macOS 27 dyld check
+# as `profile.dev.package."*"` below: with debug off, release strips debug
+# info from them by default, and rustc then reports a stripped proc-macro as
+# "can't find crate". It broke every local release build on the Mac, the Mac
+# app and the iroh framework included. The profiles that inherit `release`
+# get it too.
+[profile.release.build-override]
+strip = "none"
+
 # Faster-compiling profile for staging/test builds: drops LTO and eases the
 # optimizer so CI turns around quicker. Runtime is marginally slower than
 # `release` (negligible for this I/O- and network-bound workload), so it's only
 # used for `*-staging.*` tags — production `v*` tags still build `release`.
-# release-linux.yml selects this via `--profile staging` (CARGO_PROFILE env).
+# tools/build-release.sh selects this via `--profile staging` (`profile_for`).
 [profile.staging]
 inherits = "release"
 opt-level = 2
@@ -94,8 +101,23 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Debug info is half or more of every dev artifact (60% of iroh's rlib, a third
+# of plaid's), and the shared target keeps one copy per feature set, so full
+# debug info is most of its size. Line tables keep file:line in panics and
+# backtraces for our crates; dependencies keep only symbol names. `test`
+# inherits both.
 [profile.dev]
 opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+# Not stripped. With debug off, Cargo strips each dependency, proc-macro
+# dylibs included, and that strip can leave a dylib's string table 4-byte
+# aligned, which macOS 27's dyld refuses to load ("mis-aligned LINKEDIT
+# string pool"; rust-lang/rust#157750). It broke every Mac build of
+# virtues-api through sqlx_macros. There is no debug info to strip here.
+strip = "none"
 
 [profile.test]
 opt-level = 0

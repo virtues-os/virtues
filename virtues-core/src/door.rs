@@ -6,23 +6,26 @@
 //! first link goes live and stops it when the last one is revoked or expires.
 //! [`wake`] nudges it after a change instead of waiting for the next check.
 //!
-//! On a box the door is a transient `systemd-run` unit, created through
-//! `sudo` as `api::code` creates its sandbox: a throwaway uid
-//! (`DynamicUser`), its key in a systemd-managed state directory, the bundle
-//! directory bound read-only at `/pub`, and the box's data, the database
-//! socket and loopback all out of reach. It reaches the internet, because it
-//! homes on the relay, and nothing on the box but its own files.
+//! On a server the door runs in the sandbox (`crate::sandbox`), as
+//! `api::code` runs model code: the bundle directory read-only, and the
+//! server's data, the database socket and loopback all out of reach. It
+//! reaches the internet, because it homes on the relay, and nothing on the
+//! server but its own files. On Linux that is a transient `systemd-run` unit
+//! with a throwaway uid (`DynamicUser`), its key handed to it by systemd as a
+//! credential. On a Mac it is a Seatbelt profile around the service account,
+//! which may read the key file and nothing else of the door's directory.
 //!
-//! A release build without `systemd-run` does not start the door at all,
-//! rather than run it unsandboxed. A debug build (a dev machine, macOS) runs
-//! it as a plain child with an empty environment.
+//! A release build without the sandbox's program does not start the door at
+//! all, rather than run it unsandboxed. A debug build without it (a dev
+//! machine) runs it as a plain child with an empty environment.
 //!
-//! The door's key belongs to the core: it lives in `box_secrets`, so it
-//! travels with database backups (`api::publications::door_key`). Before
-//! each start the supervisor writes it to a file only the server's user can
-//! read, which systemd hands to the door as a credential, and rebuilds the
-//! bundle directory from the database (`api::publications::materialize`). A
-//! restore therefore brings every live link back as it was.
+//! The door's key belongs to the core: it is a box secret
+//! (`crate::secrets`), so it travels with database backups
+//! (`api::publications::door_key`). Before each start the supervisor writes
+//! it to a file only the server's user can read, which systemd hands to the
+//! door as a credential, and rebuilds the bundle directory from the database
+//! (`api::publications::materialize`). A restore therefore brings every live
+//! link back as it was.
 //!
 //! The core listens on a Unix socket for the door's two requests (a live
 //! page's approved query, and "a page was opened"), answered by
@@ -36,10 +39,11 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::Notify;
 
 use crate::api::publications;
+use crate::sandbox::{Backend, Bind, Running, Unit};
 
 /// The transient unit's name on a box.
 const UNIT: &str = "virtues-door";
@@ -65,6 +69,14 @@ pub fn wake() {
 
 /// Where the door finds the core inside its sandbox.
 const SOCKET_IN_SANDBOX: &str = "/run/virtues-core.sock";
+
+/// Where the door finds its bundles inside its sandbox.
+const BUNDLES_IN_SANDBOX: &str = "/pub";
+
+/// Where the door finds its key under Seatbelt, which has no credentials.
+const KEY_IN_SANDBOX: &str = "/run/door.key";
+
+const DOOR_LOG: &str = "virtues_door=info,iroh=warn";
 
 /// Start the supervisor and the core's socket. Call once, from the server's
 /// startup.
@@ -153,7 +165,7 @@ async fn supervise(pool: PgPool) {
             let _ = tokio::time::timeout(RECHECK, notify().notified()).await;
             continue;
         }
-        let Some(mut child) = start(&pool).await else {
+        let Some(mut door) = start(&pool).await else {
             tokio::time::sleep(MAX_BACKOFF).await;
             continue;
         };
@@ -163,7 +175,7 @@ async fn supervise(pool: PgPool) {
         // Run until the door exits, or nothing is shared any more.
         let exited = loop {
             tokio::select! {
-                status = child.wait() => break Some(status),
+                status = door.child.wait() => break Some(status),
                 _ = tokio::time::timeout(RECHECK, notify().notified()) => {
                     if !anything_shared(&pool).await {
                         break None;
@@ -173,13 +185,14 @@ async fn supervise(pool: PgPool) {
         };
         match exited {
             None => {
-                stop(&mut child).await;
+                stop(&mut door).await;
                 tracing::info!("door: stopped, nothing is shared");
                 backoff = MIN_BACKOFF;
             }
             Some(status) => {
                 tracing::warn!(?status, "door: exited; restarting");
-                stop_unit().await;
+                door.kill().await;
+                crate::sandbox::stop_unit(UNIT).await;
                 if started.elapsed() > MAX_BACKOFF {
                     backoff = MIN_BACKOFF;
                 }
@@ -195,25 +208,43 @@ fn key_file() -> std::path::PathBuf {
     publications::door_dir().join("door.key")
 }
 
-/// Write the door key where only this user can read it.
-fn write_key_file(seed: &[u8; 32]) -> std::io::Result<()> {
-    let path = key_file();
+/// Write the door key to `path` where only this user can read it. The copy is
+/// created 0600, so no other user can open it even for a moment, and is
+/// renamed into place. A copy a crash left behind is removed first, because
+/// the mode applies only to a file this call creates.
+fn write_key_file(path: &Path, seed: &[u8; 32]) -> std::io::Result<()> {
+    use std::io::Write;
+
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("key.tmp");
-    std::fs::write(&tmp, seed)?;
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    std::fs::rename(&tmp, &path)
+    let written = (|| {
+        let mut file = options.open(&tmp)?;
+        file.write_all(seed)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Launch the door, with its key in place and the bundle directory matching
 /// the database.
-async fn start(pool: &PgPool) -> Option<Child> {
+async fn start(pool: &PgPool) -> Option<Running> {
     let Some(relay) = crate::relay::relay_for_door(pool).await else {
         tracing::info!("door: the relay is off, so shared links cannot be served");
         return None;
@@ -230,7 +261,7 @@ async fn start(pool: &PgPool) -> Option<Child> {
             return None;
         }
     };
-    if let Err(e) = write_key_file(&seed) {
+    if let Err(e) = write_key_file(&key_file(), &seed) {
         tracing::error!(error = %e, "door: could not write its key file");
         return None;
     }
@@ -238,23 +269,38 @@ async fn start(pool: &PgPool) -> Option<Child> {
         tracing::error!(error = %e, "door: could not rebuild the shared pages");
         return None;
     }
-    let program = crate::applet_runner::resolve_program("virtues-door");
-    let mut cmd = match crate::applet_runner::which_systemd_run() {
-        Some(_) => {
-            // A unit left by a previous run of the server would make the new
-            // one fail to start under the same name.
-            stop_unit().await;
-            sandboxed(&program, &bundles, relay.as_str())
+    let program = crate::skill_runner::resolve_program("virtues-door");
+    let backend = Backend::for_this_server();
+    let spawned = match door_unit(&bundles, backend).sandbox() {
+        Some(sb) => {
+            if sb.backend() == Backend::Systemd {
+                // A unit left by a previous run of the server would make the
+                // new one fail to start under the same name.
+                crate::sandbox::stop_unit(UNIT).await;
+            }
+            let argv = sandboxed_argv(&program, relay.as_str(), &|inside| sb.seen(inside), backend);
+            let Some(mut cmd) = sb.command(&argv, &[("RUST_LOG", DOOR_LOG)]) else {
+                tracing::error!("door: could not build its sandboxed command");
+                return None;
+            };
+            cmd.kill_on_drop(true);
+            sb.spawn(cmd)
         }
-        None if cfg!(debug_assertions) => direct(&program, &bundles, relay.as_str()),
+        None if cfg!(debug_assertions) => {
+            let mut cmd = direct(&program, &bundles, relay.as_str());
+            cmd.kill_on_drop(true);
+            Running::direct(cmd)
+        }
         None => {
-            tracing::error!("door: systemd-run is unavailable; refusing to serve links unsandboxed");
+            tracing::error!(
+                program = backend.program(),
+                "door: the sandbox is unavailable; refusing to serve links unsandboxed"
+            );
             return None;
         }
     };
-    cmd.kill_on_drop(true);
-    match cmd.spawn() {
-        Ok(c) => Some(c),
+    match spawned {
+        Ok(door) => Some(door),
         Err(e) => {
             tracing::error!(error = %e, program = %program.display(), "door: could not start");
             None
@@ -262,98 +308,68 @@ async fn start(pool: &PgPool) -> Option<Child> {
     }
 }
 
-async fn stop(child: &mut Child) {
-    stop_unit().await;
-    let _ = child.kill().await;
+async fn stop(door: &mut Running) {
+    crate::sandbox::stop_unit(UNIT).await;
+    door.kill().await;
 }
 
-/// Stop the transient unit, if this is a box and one exists.
-async fn stop_unit() {
-    if crate::applet_runner::which_systemd_run().is_some() {
-        let _ = Command::new("sudo")
-            .args(["-n", "systemctl", "stop", &format!("{UNIT}.service")])
-            .output()
-            .await;
-    }
-}
 
-/// The unit properties, separate so a test can hold the boundary in place.
-fn sandbox_properties(bundles: &Path) -> Vec<String> {
-    let mut props: Vec<String> = [
-        // A throwaway uid: the unit is created through sudo, and a system
-        // unit with no user runs as root.
-        "DynamicUser=yes",
-        // The key is the core's (box_secrets). systemd reads the file the
+/// The door's sandbox, separate so a test can hold the boundary in place:
+/// the bundles read-only, the core's socket, its key, the internet without
+/// loopback, and no time limit.
+fn door_unit(bundles: &Path, backend: Backend) -> Unit {
+    let mut binds = vec![
+        Bind { host: bundles.to_path_buf(), inside: BUNDLES_IN_SANDBOX.into(), writable: false },
+        Bind { host: core_socket_path(), inside: SOCKET_IN_SANDBOX.into(), writable: true },
+    ];
+    let mut extra = vec!["Restart=no".to_string()];
+    match backend {
+        // The key is the core's (a box secret). systemd reads the file the
         // core writes and hands it to this unit alone, under
         // $CREDENTIALS_DIRECTORY, so the throwaway uid never needs access to
         // the server's files.
-        "ProtectSystem=strict",
-        "ProtectHome=yes",
-        "PrivateTmp=yes",
-        "PrivateDevices=yes",
-        "ProtectProc=invisible",
-        "ProcSubset=pid",
-        "NoNewPrivileges=yes",
-        "RestrictNamespaces=yes",
-        "RestrictRealtime=yes",
-        "LockPersonality=yes",
-        "SystemCallArchitectures=native",
-        "SystemCallFilter=@system-service",
-        "SystemCallErrorNumber=EPERM",
-        // The internet, for the relay. Netlink lets iroh see interface changes.
-        "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX",
-        // Nothing on loopback: not the core's API, not Postgres over TCP.
-        "IPAddressDeny=localhost",
-        "MemoryMax=256M",
-        "TasksMax=64",
-        "CPUQuota=100%",
-        "Restart=no",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    for path in [
-        "/var/lib/virtues",
-        "/etc/virtues",
-        "/var/lib/postgresql",
-        "/run/postgresql",
-        "/run/dbus",
-        "/run/user",
-    ] {
-        props.push(format!("InaccessiblePaths=-{path}"));
+        Backend::Systemd => extra.push(format!("LoadCredential=door.key:{}", key_file().display())),
+        // Under Seatbelt the door runs as the server's own account, which
+        // owns the file; the profile lets it read that file and nothing
+        // beside it.
+        Backend::Seatbelt => binds.push(Bind { host: key_file(), inside: KEY_IN_SANDBOX.into(), writable: false }),
     }
-    for path in [
-        crate::applet_templates::state_root(),
-        crate::storage::lake::lake_root(),
-        crate::api::code_env::code_root(),
-    ] {
-        props.push(format!("InaccessiblePaths=-{}", path.display()));
+    Unit {
+        timeout_secs: 0,
+        memory_max: "256M",
+        working_directory: "/",
+        binds,
+        internet: true,
+        name: Some(UNIT),
+        cpu_percent: 100,
+        extra,
+        ..Unit::default()
     }
-    props.push(format!("LoadCredential=door.key:{}", key_file().display()));
-    // Mounted from the host side, so the hidden paths above do not hide them.
-    props.push(format!("BindReadOnlyPaths={}:/pub", bundles.display()));
-    props.push(format!("BindPaths={}:{SOCKET_IN_SANDBOX}", core_socket_path().display()));
-    props
 }
 
-fn sandboxed(program: &Path, bundles: &Path, relay: &str) -> Command {
-    let mut cmd = Command::new("sudo");
-    cmd.args(["-n", "systemd-run", "--unit", UNIT, "--pipe", "--wait", "--collect", "--quiet"]);
-    for p in sandbox_properties(bundles) {
-        cmd.args(["-p", &p]);
+/// The door's command line inside its sandbox. `seen` turns a path inside
+/// the sandbox into the one the door sees (`Sandbox::seen`).
+fn sandboxed_argv(program: &Path, relay: &str, seen: &dyn Fn(&str) -> String, backend: Backend) -> Vec<String> {
+    let mut argv = vec![
+        program.display().to_string(),
+        "--root".to_string(),
+        seen(BUNDLES_IN_SANDBOX),
+        "--relay".to_string(),
+        relay.to_string(),
+        "--core-socket".to_string(),
+        seen(SOCKET_IN_SANDBOX),
+    ];
+    if backend == Backend::Seatbelt {
+        argv.extend(["--key-file".to_string(), seen(KEY_IN_SANDBOX)]);
     }
-    cmd.args(["-E", "RUST_LOG=virtues_door=info,iroh=warn", "--"]);
-    cmd.arg(program);
-    cmd.args(["--root", "/pub", "--relay", relay]);
-    cmd.args(["--core-socket", SOCKET_IN_SANDBOX]);
-    cmd
+    argv
 }
 
 fn direct(program: &Path, bundles: &Path, relay: &str) -> Command {
     let mut cmd = Command::new(program);
     // Nothing of the server's environment: no database URL, no secrets.
     cmd.env_clear()
-        .env("RUST_LOG", "virtues_door=info,iroh=warn")
+        .env("RUST_LOG", DOOR_LOG)
         .arg("--root")
         .arg(bundles)
         .arg("--key-file")
@@ -370,7 +386,7 @@ mod tests {
 
     #[test]
     fn sandbox_properties_pin_the_boundary() {
-        let props = sandbox_properties(Path::new("/b"));
+        let props = door_unit(Path::new("/b"), Backend::Systemd).properties();
         for must in [
             "DynamicUser=yes",
             "NoNewPrivileges=yes",
@@ -385,12 +401,63 @@ mod tests {
         assert!(!props.iter().any(|p| p.starts_with("User=")), "a named user replaces the throwaway uid");
         assert!(
             props.iter().any(|p| p.starts_with("LoadCredential=door.key:")),
-            "the key arrives as a credential from the core's box_secrets copy"
+            "the key arrives as a credential from the core's stored copy"
         );
         assert!(!props.iter().any(|p| p.starts_with("StateDirectory=")), "the door keeps no key of its own");
         let writable: Vec<_> = props.iter().filter(|p| p.starts_with("BindPaths=")).collect();
         assert_eq!(writable.len(), 1, "only the core's socket: {writable:?}");
         assert!(writable[0].ends_with(":/run/virtues-core.sock"));
+        assert!(!props.iter().any(|p| p.starts_with("RuntimeMaxSec=")), "the door runs until it is stopped");
+        assert!(!props.iter().any(|p| p == "PrivateNetwork=yes"), "the door homes on the relay");
+        assert!(!props.iter().any(|p| p.starts_with("TemporaryFileSystem=/run")), "the resolver's files stay");
+    }
+
+    /// Under Seatbelt the door reads its key file and nothing else of its
+    /// directory, has the internet without loopback, and is told the real
+    /// paths of what it was given.
+    #[test]
+    fn the_seatbelt_door_reads_only_its_key_and_bundles() {
+        let unit = door_unit(Path::new("/b"), Backend::Seatbelt);
+        assert!(unit.internet && unit.timeout_secs == 0 && !unit.postgres);
+        let places = crate::sandbox::seatbelt::Places {
+            scratch: "/s/run-1".into(),
+            postgres_socket_dir: "/pg/run".into(),
+            hidden: vec!["/state".into()],
+            never: vec!["/state/virtues.env".into()],
+        };
+        let profile = crate::sandbox::seatbelt::profile_for(&unit, &places, Some(Path::new("/usr/local/libexec/virtues/virtues-door")));
+        let key = key_file();
+        assert!(profile.contains(&format!("(allow file-read* process-exec (subpath \"{}\"))", key.display())), "{profile}");
+        assert!(profile.contains("(allow file-read* process-exec (subpath \"/b\"))"));
+        assert!(profile.contains("(deny network-outbound (remote ip \"localhost:*\"))"));
+        assert!(!profile.contains("/pg/run\")))"), "no database");
+        assert!(profile.contains("/usr/local/libexec/virtues/virtues-door"), "the door may start");
+        let argv = sandboxed_argv(Path::new("/bin/virtues-door"), "https://relay.example", &|p| format!("/host{p}"), Backend::Seatbelt);
+        assert_eq!(argv[2], "/host/pub");
+        assert_eq!(argv[argv.len() - 2..], ["--key-file".to_string(), "/host/run/door.key".to_string()]);
+        let systemd = sandboxed_argv(Path::new("/bin/virtues-door"), "https://relay.example", &|p| p.to_string(), Backend::Systemd);
+        assert!(!systemd.iter().any(|a| a == "--key-file"), "systemd hands the key over as a credential");
+    }
+
+    /// The key file is 0600 from creation, and a world-readable copy a crash
+    /// left behind is replaced rather than reused with its old mode.
+    #[cfg(unix)]
+    #[test]
+    fn the_key_file_is_never_readable_by_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("door").join("door.key");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let stale = path.with_extension("key.tmp");
+        std::fs::write(&stale, b"stale").unwrap();
+        std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        write_key_file(&path, &[7u8; 32]).unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), [7u8; 32]);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "mode {mode:o}");
+        assert!(!stale.exists());
     }
 
     #[test]

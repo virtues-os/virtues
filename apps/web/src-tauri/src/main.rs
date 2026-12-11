@@ -7,10 +7,33 @@
 // than #[cfg]-gating ~20 definitions. Revisit when desktop collectors land.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
+mod app_location;
 mod browser;
+mod bundle_location;
 #[cfg(target_os = "macos")]
 mod browser_host;
-use browser::{browser_login, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
+mod chatgpt_plan;
+mod local_agents;
+mod opening;
+mod server_install;
+#[cfg(target_os = "macos")]
+mod messages_send;
+#[cfg(target_os = "macos")]
+mod permission_tile;
+#[cfg(target_os = "macos")]
+mod traffic_lights;
+#[cfg(target_os = "macos")]
+mod swipe_nav;
+#[cfg(target_os = "macos")]
+mod frame_rate;
+#[cfg(target_os = "macos")]
+mod summon_keys;
+use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
+use chatgpt_plan::chatgpt_sign_in;
+use local_agents::{local_agent_snapshot, local_agent_stores};
+use app_location::move_to_applications;
+use opening::finish_opening;
+use server_install::{server_install_start, server_install_status};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -149,10 +172,12 @@ fn probe_box_session_blocking(attempts: u8) -> Option<bool> {
             let _ = s.set_read_timeout(Some(PROBE_READ_TIMEOUT));
             let req = "GET /auth/session HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
             if s.write_all(req.as_bytes()).is_ok() {
-                let mut buf = String::new();
-                let _ = s.read_to_string(&mut buf);
-                if let Some(verdict) = classify_session_response(&buf) {
-                    return Some(verdict);
+                let mut buf = Vec::new();
+                let _ = s.read_to_end(&mut buf);
+                match virtues_reach_client::session::classify(&buf) {
+                    virtues_reach_client::SessionState::Authed => return Some(true),
+                    virtues_reach_client::SessionState::Rejected => return Some(false),
+                    virtues_reach_client::SessionState::Unknown => {}
                 }
             }
         }
@@ -171,33 +196,6 @@ async fn probe_box_session(attempts: u8) -> Option<bool> {
     tauri::async_runtime::spawn_blocking(move || probe_box_session_blocking(attempts))
         .await
         .unwrap_or(None)
-}
-
-/// Classify a raw `/auth/session` HTTP response into rejected (`Some(false)`),
-/// authenticated (`Some(true)`), or indeterminate (`None`, retry).
-///
-/// Parses deliberately: a 401 status line is a definitive rejection, and the
-/// `user` check runs ONLY against the body (after the header terminator) so
-/// header text can never false-match. `/auth/session` returns a small known
-/// shape — `{"user":null}` unauth, `{"user":{…}}` authed — so a body substring
-/// test is sufficient without dragging in an HTTP/JSON dep.
-fn classify_session_response(raw: &str) -> Option<bool> {
-    // Status line first: an explicit 401 means the box rejected this device.
-    if let Some(status_line) = raw.lines().next() {
-        if status_line.contains(" 401") {
-            return Some(false);
-        }
-    }
-    // Body only — split on the header terminator so we never inspect headers.
-    let body = raw.split("\r\n\r\n").nth(1)?;
-    let body = body.split_whitespace().collect::<String>(); // drop chunk framing/whitespace
-    if body.contains("\"user\":null") {
-        return Some(false);
-    }
-    if body.contains("\"user\":{") {
-        return Some(true);
-    }
-    None
 }
 
 /// Coarse internet check: can this Mac open a TCP connection to a public
@@ -259,7 +257,7 @@ fn is_own_page(url: &url::Url, loopback_port: u16) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         // The app's own copy of the UI (`serve_ui`, the phone's scheme), since
-        // 2026-09-29: agents/plan/local-ui-plan.md.
+        // 2026-09-29: agents/record/local-ui.md.
         "virtues" => url.host_str() == Some("localhost"),
         "about" => matches!(url.as_str(), "about:blank" | "about:srcdoc"),
         "http" | "https" => match url.host_str() {
@@ -305,45 +303,6 @@ mod own_page_tests {
         assert!(!own("tauri://evil.example/"));
         assert!(!own("virtues://evil.example/"));
         assert!(!own("data:text/html,hi"));
-    }
-}
-
-#[cfg(test)]
-mod session_probe_tests {
-    use super::classify_session_response;
-
-    fn resp(status: &str, body: &str) -> String {
-        format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}")
-    }
-
-    #[test]
-    fn unauth_user_null_is_rejected() {
-        assert_eq!(classify_session_response(&resp("200 OK", "{\"user\":null}")), Some(false));
-    }
-
-    #[test]
-    fn authed_user_object_is_ok() {
-        assert_eq!(
-            classify_session_response(&resp("200 OK", "{\"user\":{\"device_id\":\"d1\"}}")),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn status_401_is_rejected() {
-        assert_eq!(classify_session_response(&resp("401 Unauthorized", "{}")), Some(false));
-    }
-
-    #[test]
-    fn header_text_never_false_matches() {
-        // A header value containing the sentinel must not be read as the body.
-        let raw = "HTTP/1.1 200 OK\r\nX-Note: \"user\":null\r\n\r\n{\"user\":{\"device_id\":\"d\"}}";
-        assert_eq!(classify_session_response(raw), Some(true));
-    }
-
-    #[test]
-    fn indeterminate_when_no_body() {
-        assert_eq!(classify_session_response("HTTP/1.1 200 OK\r\n\r\n"), None);
     }
 }
 
@@ -430,8 +389,9 @@ async fn discover_servers() -> Result<Vec<FoundServer>, String> {
 /// iroh reach ticket, and starts serving `:7117` in-process — no sidecar.
 #[tauri::command]
 async fn pair_with_code(app: AppHandle, server: String, code: String) -> Result<(), String> {
+    // A typed code: no server id to pin.
     app.reach()
-        .pair(&server, &code)
+        .pair(&server, &code, None)
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -486,33 +446,86 @@ fn restart_app(app: AppHandle) {
     app.restart();
 }
 
+/// Where `install_collector` puts the collector binary, and where its
+/// LaunchAgent runs it from. macOS keys the collector's privacy grants to this
+/// path.
+fn collector_path() -> std::path::PathBuf {
+    dirs::home_dir()
+        .unwrap_or_default()
+        .join(".virtues")
+        .join("bin")
+        .join("virtues-collector")
+}
+
+/// How long `virtues-collector status` may run before it is stopped. It
+/// answers in well under a second; one that hangs (a held lock, a stuck
+/// socket) used to hold its caller and its process forever, and the tray asks
+/// every 10 seconds.
+const COLLECTOR_STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Run `status --json` on a collector command: its exit code, stdout and
+/// stderr, or an error once it has been killed for running past
+/// `COLLECTOR_STATUS_TIMEOUT`. Dropping a timed-out `.output()` would leave
+/// the process running, so this spawns it and keeps the child to kill.
+async fn run_collector_status(
+    cmd: tauri_plugin_shell::process::Command,
+) -> Result<(Option<i32>, Vec<u8>, Vec<u8>), String> {
+    use tauri_plugin_shell::process::CommandEvent;
+    let (mut rx, child) = cmd
+        .args(["status", "--json"])
+        .set_raw_out(true)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let collect = async {
+        let (mut out, mut err, mut code) = (Vec::new(), Vec::new(), None);
+        // Until the channel closes, not just until the exit event: the last
+        // chunk of stdout can arrive after it.
+        while let Some(event) = rx.recv().await {
+            match event {
+                CommandEvent::Stdout(b) => out.extend(b),
+                CommandEvent::Stderr(b) => err.extend(b),
+                CommandEvent::Terminated(t) => code = t.code,
+                CommandEvent::Error(e) => return Err(e),
+                _ => {}
+            }
+        }
+        Ok((code, out, err))
+    };
+    match tokio::time::timeout(COLLECTOR_STATUS_TIMEOUT, collect).await {
+        Ok(Ok(result)) => Ok(result),
+        // A read that failed may leave the process running; stop it too.
+        Ok(Err(e)) => {
+            let _ = child.kill();
+            Err(e)
+        }
+        Err(_) => {
+            let _ = child.kill();
+            Err(format!(
+                "collector status took longer than {}s and was stopped",
+                COLLECTOR_STATUS_TIMEOUT.as_secs()
+            ))
+        }
+    }
+}
+
 /// Get collector daemon status by invoking CLI
 #[tauri::command]
 async fn get_collector_status(app: AppHandle) -> Result<CollectorStatus, String> {
     let shell = app.shell();
 
-    let installed_path = dirs::home_dir()
-        .unwrap_or_default()
-        .join(".virtues")
-        .join("bin")
-        .join("virtues-collector");
+    let installed_path = collector_path();
 
-    let output = if installed_path.exists() {
-        shell
-            .command(installed_path.to_string_lossy().to_string())
-            .args(["status", "--json"])
-            .output()
-            .await
-            .map_err(|e| e.to_string())?
+    let (code, stdout, stderr) = if installed_path.exists() {
+        run_collector_status(shell.command(installed_path.to_string_lossy().to_string())).await?
     } else {
         match shell.sidecar("virtues-collector") {
-            Ok(cmd) => cmd.args(["status", "--json"]).output().await.map_err(|e| e.to_string())?,
+            Ok(cmd) => run_collector_status(cmd).await?,
             Err(_) => return Ok(CollectorStatus::default()),
         }
     };
 
-    if output.status.success() {
-        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
+    if code == Some(0) {
+        serde_json::from_slice(&stdout).map_err(|e| e.to_string())
     } else {
         // The installed binary (or sidecar) ran but exited non-zero — a real
         // read failure, NOT proof the collector is off. Surface it as an error
@@ -520,9 +533,8 @@ async fn get_collector_status(app: AppHandle) -> Result<CollectorStatus, String>
         // (The genuine "never installed, no sidecar" case already returned a
         // default above.)
         Err(format!(
-            "collector status failed (exit {:?}): {}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr).trim()
+            "collector status failed (exit {code:?}): {}",
+            String::from_utf8_lossy(&stderr).trim()
         ))
     }
 }
@@ -602,6 +614,58 @@ fn deny_collector_in_profile() -> Result<(), String> {
     }
 }
 
+/// How an agent's MCP settings launch the bridge for one connected agent.
+#[derive(serde::Serialize)]
+struct AgentConnection {
+    name: String,
+    command: String,
+    args: Vec<String>,
+    /// Set only for a dev profile, whose pairing lives in its own directory.
+    env: std::collections::BTreeMap<String, String>,
+}
+
+/// Pair a new agent with a token minted for kind `agent`, and say how to
+/// launch it. The bridge is this binary run as `mcp --name <name>` (see
+/// [`mcp_main`]); it is its own device on the box, with its own key, and can
+/// reach only the MCP endpoint. agents/plan/mcp-plan.md, tier 1.
+#[tauri::command]
+async fn connect_agent(token: String, name: String) -> Result<AgentConnection, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Give the agent a name, such as Claude Code.".into());
+    }
+    let origin = format!("http://localhost:{}", tauri_plugin_reach::loopback_port());
+    virtues_reach_client::mcp::pair(&tauri_plugin_reach::virtues_dir(), &origin, &token, &name)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    let command = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+    let mut env = std::collections::BTreeMap::new();
+    if let Some(profile) = tauri_plugin_reach::profile() {
+        env.insert("VIRTUES_PROFILE".to_string(), profile.to_string());
+    }
+    Ok(AgentConnection { args: vec!["mcp".into(), "--name".into(), name.clone()], name, command, env })
+}
+
+/// `virtues mcp [--name <name>]`: the MCP bridge an agent launches as a
+/// stdio server. It runs before any part of the app starts, so it opens no
+/// window and binds no port, and it writes nothing but JSON-RPC to stdout.
+fn mcp_main(args: &[String]) -> ! {
+    let name = args
+        .windows(2)
+        .find(|pair| pair[0] == "--name")
+        .map(|pair| pair[1].clone())
+        .unwrap_or_else(|| "agent".to_string());
+    virtues_reach_client::install_crypto_provider();
+    let store = virtues_reach_client::mcp::AgentStore::new(&tauri_plugin_reach::virtues_dir(), &name);
+    match tauri::async_runtime::block_on(virtues_reach_client::mcp::serve_stdio(&store)) {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("virtues mcp: {e:#}");
+            std::process::exit(1)
+        }
+    }
+}
+
 /// Install the collector as a LaunchAgent
 #[tauri::command]
 async fn install_collector(app: AppHandle, token: String) -> Result<(), String> {
@@ -639,11 +703,7 @@ async fn install_collector(app: AppHandle, token: String) -> Result<(), String> 
 #[tauri::command]
 async fn uninstall_collector(app: AppHandle) -> Result<(), String> {
     deny_collector_in_profile()?;
-    let installed_path = dirs::home_dir()
-        .unwrap_or_default()
-        .join(".virtues")
-        .join("bin")
-        .join("virtues-collector");
+    let installed_path = collector_path();
 
     if !installed_path.exists() {
         return Ok(());
@@ -668,11 +728,7 @@ async fn uninstall_collector(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn pause_collector(app: AppHandle) -> Result<(), String> {
     deny_collector_in_profile()?;
-    let installed_path = dirs::home_dir()
-        .unwrap_or_default()
-        .join(".virtues")
-        .join("bin")
-        .join("virtues-collector");
+    let installed_path = collector_path();
 
     if !installed_path.exists() {
         return Err("Collector not installed".to_string());
@@ -697,11 +753,7 @@ async fn pause_collector(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn resume_collector(app: AppHandle) -> Result<(), String> {
     deny_collector_in_profile()?;
-    let installed_path = dirs::home_dir()
-        .unwrap_or_default()
-        .join(".virtues")
-        .join("bin")
-        .join("virtues-collector");
+    let installed_path = collector_path();
 
     if !installed_path.exists() {
         return Err("Collector not installed".to_string());
@@ -726,11 +778,7 @@ async fn resume_collector(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn stop_collector(app: AppHandle) -> Result<(), String> {
     deny_collector_in_profile()?;
-    let installed_path = dirs::home_dir()
-        .unwrap_or_default()
-        .join(".virtues")
-        .join("bin")
-        .join("virtues-collector");
+    let installed_path = collector_path();
 
     if !installed_path.exists() {
         return Err("Collector not installed".to_string());
@@ -751,26 +799,57 @@ async fn stop_collector(app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// Open System Preferences to Full Disk Access pane
+/// Open System Settings on Full Disk Access, with the drag tile for the
+/// collector on top of it (permission_tile.rs). Returns whether the tile was
+/// shown, so the page knows which instructions to give.
 #[tauri::command]
-async fn open_full_disk_access(app: AppHandle) -> Result<(), String> {
-    app.shell()
-        .command("open")
-        .args(["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"])
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+async fn open_full_disk_access(app: AppHandle) -> Result<bool, String> {
+    open_privacy_pane(&app, "Privacy_AllFiles")
 }
 
-/// Open System Preferences to Accessibility pane
+/// Open System Settings on Accessibility, with the drag tile for the
+/// collector on top of it (permission_tile.rs). Returns whether the tile was
+/// shown.
 #[tauri::command]
-async fn open_accessibility_settings(app: AppHandle) -> Result<(), String> {
+async fn open_accessibility_settings(app: AppHandle) -> Result<bool, String> {
+    open_privacy_pane(&app, "Privacy_Accessibility")
+}
+
+fn open_privacy_pane(app: &AppHandle, anchor: &str) -> Result<bool, String> {
     app.shell()
         .command("open")
-        .args(["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+        .args([format!("x-apple.systempreferences:com.apple.preference.security?{anchor}")])
         .spawn()
         .map_err(|e| e.to_string())?;
-    Ok(())
+    // A dev profile never touches the machine's real collector, so it offers
+    // nothing to drag. Neither does a Mac with no collector yet.
+    let collector = collector_path();
+    if cfg!(target_os = "macos") && deny_collector_in_profile().is_ok() && collector.exists() {
+        #[cfg(target_os = "macos")]
+        permission_tile::show(app, &collector);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Close the drag tile on System Settings, if one is up. The page calls this
+/// once the collector reports the grant, with `return_to_app` so Virtues comes
+/// back to the front.
+#[tauri::command]
+fn close_permission_tile(app: AppHandle, return_to_app: bool) {
+    #[cfg(target_os = "macos")]
+    permission_tile::close(&app, return_to_app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, return_to_app);
+}
+
+/// Open Web Inspector on the window that asks (⌥⇧⌘I in the web app). Release
+/// builds carry Tauri's `devtools` feature for this, so a slow page can be
+/// recorded in Timelines in the app itself rather than in a browser beside
+/// it. Only someone at this Mac can press it, and the page is theirs.
+#[tauri::command]
+fn open_inspector(window: tauri::WebviewWindow) {
+    window.open_devtools();
 }
 
 /// Start the Mac's own dictation in whatever has focus — the composer, when
@@ -798,6 +877,29 @@ fn start_dictation(app: AppHandle) -> Result<(), String> {
     }
 }
 
+/// Stop the Mac's dictation, when ⌘D is pressed again or the message it was
+/// writing is sent. NSApplication answers `stopDictation:` beside
+/// `startDictation:`; with no dictation running it does nothing.
+#[tauri::command]
+fn stop_dictation(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        app.run_on_main_thread(|| unsafe {
+            use objc2::runtime::{AnyObject, Bool};
+            use objc2::{class, msg_send, sel};
+            let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: Bool = msg_send![ns_app, sendAction: sel!(stopDictation:), to: none, from: none];
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("dictation is the Mac's".into())
+    }
+}
+
 // ============================================================================
 // Global summon shortcut
 // ============================================================================
@@ -813,19 +915,9 @@ fn start_dictation(app: AppHandle) -> Result<(), String> {
 /// ⌘⇧Space is free on a stock macOS and reads as adjacent to ⌘Space, which is
 /// already what "summon a thing" means to most people.
 ///
-/// ## Why not double-⌘
-///
-/// It cannot be a registered hotkey at all. `RegisterEventHotKey` (which this
-/// plugin sits on) takes a non-modifier key plus a modifier mask; modifiers
-/// alone are not expressible. Detecting either double-tap-⌘ or
-/// left-⌘-plus-right-⌘ means watching `flagsChanged` globally — an event tap or
-/// an `NSEvent` global monitor — and both need Accessibility permission, whose
-/// prompt says the app will be able to control your computer. That is a bad
-/// first-launch trade on an appliance holding someone's entire life, so if it
-/// ships it ships as an opt-in the user goes looking for, never as the default.
-/// (Left and right ⌘ *are* distinguishable once you're there —
-/// `NX_DEVICELCMDKEYMASK` / `NX_DEVICERCMDKEYMASK` — so the idea is sound; it is
-/// the permission, not the detection, that is the obstacle.)
+/// On macOS, pressing both ⌘ keys also summons the app (summon_keys.rs). This
+/// chord stays as the one that works on every desktop OS and that a person can
+/// rebind.
 const DEFAULT_SUMMON_CHORD: &str = "CmdOrCtrl+Shift+Space";
 
 /// Event the webview listens for. Carries no payload — the frontend decides
@@ -914,6 +1006,9 @@ enum CheckOutcome {
     UpToDate,
     Staged { version: String },
     Failed { error: String },
+    /// This copy can't replace itself (`bundle_location`), so the updater
+    /// neither checks nor downloads until that changes.
+    CannotInstall { reason: bundle_location::CannotReplace },
 }
 
 struct ReadyUpdate {
@@ -921,77 +1016,140 @@ struct ReadyUpdate {
 }
 
 // ============================================================================
-// Attention: the box's "needs you" list, as notifications
+// Notices: what is worth a notification, from the box
 // ============================================================================
 
-/// How often the tray asks the box what needs the owner. The list changes on
-/// the scale of hours (a stream stalls after a day, a backup is late after
-/// two), so five minutes is prompt without being chatty.
-const ATTENTION_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How often the tray asks the box for notices. A message that asks you
+/// something is the quickest of them, and a minute is prompt for that; the
+/// loopback reuses the warm connection the app already keeps.
+const NOTICES_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(serde::Deserialize)]
-struct AttentionItem {
+struct Notice {
     key: String,
+    /// `attention` | `message` | `invite` | `reminder`.
+    #[serde(default)]
+    kind: String,
     title: String,
     body: String,
 }
 
-/// Turns `GET /api/attention` into native notifications, once per problem.
-///
-/// The box knew when a stream stopped, a sign-in expired, the backup drive
-/// went missing or an update rolled back, and said so only on pages the
-/// owner had to think to open. This app is the one thing that is always
-/// running, so it is the one that speaks.
-///
-/// A key is notified when it first appears and again only if it goes away
-/// and comes back. The first poll after launch notifies what is already
-/// open; the app runs for days, so that is a reminder, not a stream.
-#[derive(Default)]
-struct AttentionNotifier {
-    last_poll: Option<std::time::Instant>,
-    /// Keys the last successful poll returned.
-    known: std::collections::HashSet<String>,
+/// An item of `GET /api/attention`, for a box older than `/api/inbox/notices`.
+#[derive(serde::Deserialize)]
+struct AttentionItem {
+    key: String,
+    #[serde(default)]
+    kind: String,
+    title: String,
+    body: String,
 }
 
-impl AttentionNotifier {
+/// Turns `GET /api/inbox/notices` into native notifications, once per notice.
+///
+/// The box works out the list (`api/notices.rs`): your server needing a look,
+/// a message that asks you something, an invite for today or tomorrow, a
+/// reminder come due. This app is the one thing that is always running on the
+/// Mac, so it is the one that speaks. The phone shows the same list.
+///
+/// A key is notified when it first appears, and again only after it has
+/// been gone for `NOTICE_AGAIN_AFTER`. Your server's problems skip a check
+/// that fails, so one bad poll can drop a key that is still true; it must not
+/// buzz again a minute later. The first poll after launch notifies your
+/// server's problems already open (the app runs for days, so that is a
+/// reminder) and only notes the rest: a message from yesterday should not
+/// buzz because the app restarted.
+#[derive(Default)]
+struct NoticeNotifier {
+    last_poll: Option<std::time::Instant>,
+    /// When each key was last in a successful poll.
+    last_seen: std::collections::HashMap<String, std::time::Instant>,
+    polled: bool,
+}
+
+/// How long a key must be gone before it may notify again.
+const NOTICE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+impl NoticeNotifier {
     fn tick(&mut self, app: &AppHandle) {
-        if self.last_poll.is_some_and(|t| t.elapsed() < ATTENTION_EVERY) || !is_paired() {
+        if self.last_poll.is_some_and(|t| t.elapsed() < NOTICES_EVERY) || !is_paired() {
             return;
         }
         self.last_poll = Some(std::time::Instant::now());
         // A failed poll changes nothing: unreachable is the tray's own line.
-        let Some(items) = fetch_attention_blocking() else { return };
-        let fresh: Vec<&AttentionItem> =
-            items.iter().filter(|i| !self.known.contains(&i.key)).collect();
-        notify_attention(app, &fresh);
-        self.known = items.into_iter().map(|i| i.key).collect();
+        let Some(notices) = fetch_notices_blocking() else { return };
+        let now = std::time::Instant::now();
+        show_notices(app, &fresh_notices(&self.last_seen, now, self.polled, &notices));
+        for n in notices {
+            self.last_seen.insert(n.key, now);
+        }
+        self.last_seen.retain(|_, at| now.duration_since(*at) < 24 * NOTICE_AGAIN_AFTER);
+        self.polled = true;
     }
 }
 
-fn notify_attention(app: &AppHandle, fresh: &[&AttentionItem]) {
+/// The notices to show: the ones not seen within `NOTICE_AGAIN_AFTER`. On the
+/// first poll after launch, only your server's problems.
+fn fresh_notices<'a>(
+    last_seen: &std::collections::HashMap<String, std::time::Instant>,
+    now: std::time::Instant,
+    polled: bool,
+    notices: &'a [Notice],
+) -> Vec<&'a Notice> {
+    notices
+        .iter()
+        .filter(|n| last_seen.get(&n.key).is_none_or(|at| now.duration_since(*at) >= NOTICE_AGAIN_AFTER))
+        .filter(|n| polled || n.kind == "attention")
+        .collect()
+}
+
+fn show_notices(app: &AppHandle, fresh: &[&Notice]) {
     use tauri_plugin_notification::NotificationExt;
     match fresh {
         [] => {}
-        // A handful each get their own; more than that is one summary, so a
-        // bad morning is one notification rather than a stack of them.
+        // A handful each get their own; more than that is one notification,
+        // so a busy morning does not stack up. It never says how many.
         items if items.len() <= 3 => {
-            for i in items {
-                let _ = app.notification().builder().title(&i.title).body(&i.body).show();
+            for n in items {
+                let _ = app.notification().builder().title(&n.title).body(&n.body).show();
             }
         }
         items => {
             let _ = app
                 .notification()
                 .builder()
-                .title(format!("{} things on your server need you", items.len()))
+                .title("A few things need you")
                 .body(format!("{}, and more. Open Virtues to see them.", items[0].title))
                 .show();
         }
     }
 }
 
-/// `GET /api/attention` through the loopback. BLOCKING; the tray thread only.
-fn fetch_attention_blocking() -> Option<Vec<AttentionItem>> {
+/// The box's notices. A box from before `/api/inbox/notices` answers 404,
+/// and then its attention list stands in, as it did before notices existed.
+/// BLOCKING; the tray thread only.
+fn fetch_notices_blocking() -> Option<Vec<Notice>> {
+    match get_blocking("/api/inbox/notices")? {
+        (200, body) => serde_json::from_str(&body).ok(),
+        (404, _) => {
+            let (status, body) = get_blocking("/api/attention")?;
+            if status != 200 {
+                return None;
+            }
+            let items: Vec<AttentionItem> = serde_json::from_str(&body).ok()?;
+            Some(
+                items
+                    .into_iter()
+                    .filter(|i| i.kind != "search")
+                    .map(|i| Notice { key: format!("attention:{}", i.key), kind: "attention".into(), title: i.title, body: i.body })
+                    .collect(),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// `GET path` through the loopback: the status code and the body. BLOCKING.
+fn get_blocking(path: &str) -> Option<(u16, String)> {
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
@@ -1001,53 +1159,66 @@ fn fetch_attention_blocking() -> Option<Vec<AttentionItem>> {
     let mut s = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).ok()?;
     // The loopback dials the box over iroh; a relay path can take a while.
     let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-    s.write_all(b"GET /api/attention HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
         .ok()?;
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
-    let raw = String::from_utf8_lossy(&raw);
-    let (head, body) = raw.split_once("\r\n\r\n")?;
-    if !head.lines().next()?.contains(" 200") {
-        return None;
-    }
-    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
-        dechunk(body)?
-    } else {
-        body.to_string()
-    };
-    serde_json::from_str(&body).ok()
-}
-
-/// Undo HTTP/1.1 chunked framing. `None` on anything malformed.
-fn dechunk(mut rest: &str) -> Option<String> {
-    let mut out = String::new();
-    loop {
-        let (size, after) = rest.split_once("\r\n")?;
-        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
-        if size == 0 {
-            return Some(out);
-        }
-        out.push_str(after.get(..size)?);
-        rest = after.get(size..)?.strip_prefix("\r\n")?;
-    }
+    virtues_reach_client::http::split_response(&raw).ok()
 }
 
 /// Record a failed check or stage: bump the shared counter, remember the
-/// verdict, and speak exactly once at two consecutive failures.
+/// verdict, and speak exactly once at two consecutive failures. The error
+/// goes to the log and to `last_check`, never into the notification: an OS
+/// or HTTP error tells the person nothing they can act on.
 fn record_update_failure(app: &AppHandle, err: String) {
     use tauri_plugin_notification::NotificationExt;
+    eprintln!("[updater] {err}");
     let state = app.state::<std::sync::Mutex<UpdateState>>();
     let mut g = state.lock().unwrap();
     g.failures = g.failures.saturating_add(1);
-    g.last_check = Some(CheckOutcome::Failed { error: err.clone() });
+    g.last_check = Some(CheckOutcome::Failed { error: err });
     if g.failures == 2 {
         drop(g);
         let _ = app
             .notification()
             .builder()
-            .title("Virtues could not update itself")
-            .body(format!("{err}\n\nIt will keep trying."))
+            .title("Virtues couldn't download its update")
+            .body("It tries again every few hours. You can also get the latest version at virtues.com/downloads.")
             .show();
+    }
+}
+
+/// This copy can't replace itself: say why and what to do, once for each
+/// place the app runs from, and stop checking. A marker in the app's own
+/// folder remembers the notice across launches, so the 6-hour loop and every
+/// relaunch from the same disk image stay quiet.
+fn record_cannot_install(app: &AppHandle, bundle: &std::path::Path, why: bundle_location::CannotReplace) {
+    use tauri_plugin_notification::NotificationExt;
+    {
+        let state = app.state::<std::sync::Mutex<UpdateState>>();
+        let mut g = state.lock().unwrap();
+        g.failures = 0;
+        g.last_check = Some(CheckOutcome::CannotInstall { reason: why });
+    }
+    let marker = tauri_plugin_reach::virtues_dir().join("update-cannot-install");
+    // A translocated copy runs from a new random folder on every launch, so
+    // its place is the fact of being translocated, not the path.
+    let place = if bundle_location::is_translocated(bundle) {
+        "translocated".to_string()
+    } else {
+        bundle.display().to_string()
+    };
+    let seen = format!("{} {place}", why.key());
+    if std::fs::read_to_string(&marker).is_ok_and(|s| s == seen) {
+        return;
+    }
+    let (title, body) = why.notice();
+    let _ = app.notification().builder().title(title).body(body).show();
+    if let Some(dir) = marker.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&marker, seen) {
+        eprintln!("[updater] could not remember the notice: {e}");
     }
 }
 
@@ -1064,10 +1235,30 @@ fn record_update_failure(app: &AppHandle, err: String) {
 /// current.
 ///
 /// Best-effort, but never silent about failure: every outcome — up to date,
-/// staged, couldn't check, couldn't download — lands in `last_check`, and two
-/// consecutive failures of either kind earn the one notification.
+/// staged, couldn't check, couldn't download, can't install from here —
+/// lands in `last_check`. Two consecutive failures earn one notification; a
+/// copy that can't install earns one notice per place it runs from.
 async fn check_for_update(app: &AppHandle) {
     use tauri_plugin_updater::UpdaterExt;
+
+    // A debug build runs as a bare binary in cargo's target dir, not from an
+    // .app. The updater takes the binary's grandparent for the bundle and
+    // installs the release over it, which replaces the whole shared
+    // `debug/` directory with a copy of Virtues.app.
+    if cfg!(debug_assertions) {
+        return;
+    }
+
+    // A copy that can't replace itself never contacts the manifest. From a
+    // disk image or a translocated copy every install fails; from another
+    // user's copy the updater would ask for an administrator's password in
+    // the background.
+    if let Some(bundle) = bundle_location::running_bundle() {
+        if let Err(why) = bundle_location::replaceable(&bundle) {
+            record_cannot_install(app, &bundle, why);
+            return;
+        }
+    }
 
     // ONE channel: the configured `mac-latest` manifest. This used to route by
     // the box's channel toward `mac-edge` — an endpoint that stopped
@@ -1224,9 +1415,7 @@ fn check_app_update_cmd(app: AppHandle) {
 /// (all-false) struct both when stopped AND when never installed, so the tray
 /// needs this to tell "off because not set up" from "installed but paused".
 fn collector_installed() -> bool {
-    dirs::home_dir()
-        .map(|h| h.join(".virtues").join("bin").join("virtues-collector").exists())
-        .unwrap_or(false)
+    collector_path().exists()
 }
 
 /// Status-dot color, drawn as a colored `IconMenuItem` icon (not a template, so
@@ -1316,18 +1505,69 @@ struct TrayItems {
     status: tauri::menu::IconMenuItem<tauri::Wry>,
 }
 
+/// How long the tray reuses a collector status before asking the CLI again,
+/// when the daemon's health record hasn't changed. The tray polls every 10s,
+/// and each ask starts the tens-of-megabytes collector binary as a process.
+const TRAY_STATUS_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The last status the tray read: when, the health record's mtime then, and
+/// the status. The daemon rewrites `~/.virtues/health.json` whenever its state
+/// changes, so a new mtime means ask now; an unchanged one is trusted for up to
+/// `TRAY_STATUS_MAX_AGE`, which still catches a daemon that died and stopped
+/// writing.
+static TRAY_STATUS: std::sync::Mutex<
+    Option<(std::time::Instant, Option<std::time::SystemTime>, CollectorStatus)>,
+> = std::sync::Mutex::new(None);
+
+/// The collector status for the tray, from `TRAY_STATUS` when it is still good.
+fn tray_collector_status(app: &AppHandle) -> CollectorStatus {
+    let health_mtime = dirs::home_dir()
+        .map(|h| h.join(".virtues").join("health.json"))
+        .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    if let Ok(cache) = TRAY_STATUS.lock() {
+        if let Some((at, mtime, status)) = cache.as_ref() {
+            if *mtime == health_mtime && at.elapsed() < TRAY_STATUS_MAX_AGE {
+                return status.clone();
+            }
+        }
+    }
+    match tauri::async_runtime::block_on(get_collector_status(app.clone())) {
+        Ok(status) => {
+            if let Ok(mut cache) = TRAY_STATUS.lock() {
+                *cache = Some((std::time::Instant::now(), health_mtime, status.clone()));
+            }
+            status
+        }
+        // A failed read is not kept, so the next tick asks again.
+        Err(_) => CollectorStatus::default(),
+    }
+}
+
 /// Recompute the status line and apply it. Spawns its OWN thread because
-/// computing the state BLOCKS (probing the box over TCP, and shelling out to
-/// the collector CLI when installed), then hops to the main thread for the
-/// actual menu mutation — AppKit requires UI changes on the main thread.
+/// computing the state BLOCKS (shelling out to the collector CLI when its
+/// status is stale), then hops to the main thread for the actual menu
+/// mutation — AppKit requires UI changes on the main thread.
 fn refresh_tray(app: &AppHandle, items: TrayItems) {
+    // One refresh at a time. Each tick started a new thread, so a refresh
+    // that hung stacked one more thread every 10 seconds until quit.
+    static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if REFRESHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _done = Done;
         let installed = collector_installed();
         // Skip the CLI call entirely when nothing's installed: its sidecar
         // fallback would fork a process on every poll just to hand back defaults.
         let status = if installed {
-            tauri::async_runtime::block_on(get_collector_status(app.clone())).unwrap_or_default()
+            tray_collector_status(&app)
         } else {
             CollectorStatus::default()
         };
@@ -1380,10 +1620,14 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
         .expect("decode bundled tray icon");
 
-    TrayIconBuilder::with_id("main-tray")
+    // No tooltip. tray-icon opens the menu from its own mouse handler, so a
+    // click can leave AppKit's tooltip timer running with no exit event to
+    // cancel it. The tooltip then shows wherever the cursor is when the timer
+    // fires and stays on screen until the app quits. The button gets an
+    // accessibility label below so VoiceOver still names it.
+    let tray = TrayIconBuilder::with_id("main-tray")
         .icon(icon)
         .icon_as_template(true)
-        .tooltip("Virtues")
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             // The status line doubles as the door — it often names a problem
@@ -1398,6 +1642,25 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
+    // objc2 and `ns_status_item` exist only on macOS; this fn still compiles
+    // for the Windows and Linux windows.
+    #[cfg(not(target_os = "macos"))]
+    let _ = tray;
+    #[cfg(target_os = "macos")]
+    let _ = tray.with_inner_tray_icon(|inner| {
+        use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::NSString;
+        let Some(item) = inner.ns_status_item() else { return };
+        // SAFETY: `button` and `setAccessibilityLabel:` are NSStatusItem and
+        // NSAccessibility methods, and setup runs on the main thread.
+        unsafe {
+            let button: Option<Retained<AnyObject>> = msg_send![&*item, button];
+            if let Some(button) = button {
+                let label = NSString::from_str("Virtues");
+                let _: () = msg_send![&*button, setAccessibilityLabel: &*label];
+            }
+        }
+    });
 
     // Keep the labels honest. A poll (not an event subscription) because the
     // collector is a separate daemon with no push channel back to this app.
@@ -1416,10 +1679,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || {
         let mut last_visible = std::time::Instant::now();
         const HIDDEN_APPLY_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 3600);
-        let mut attention = AttentionNotifier::default();
+        let mut notices = NoticeNotifier::default();
         loop {
             refresh_tray(&app, items.clone());
-            attention.tick(&app);
+            notices.tick(&app);
             let any_visible = app
                 .webview_windows()
                 .values()
@@ -1457,19 +1720,16 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 /// Only touches a collector that's ALREADY installed — first-run install stays
 /// with the "Turn on this Mac" opt-in flow. A no-op once in sync, so it's safe
 /// to run on every launch. Returns true if the collector was redeployed.
-fn reconcile_helpers() -> bool {
-    let mut changed = false;
+fn reconcile_helpers() {
     for (name, agent) in [("virtues-collector", "com.virtues.collector")] {
         match reconcile_one(name, agent) {
             Ok(true) => {
-                changed = true;
                 eprintln!("[reconcile] {name}: redeployed to match app bundle + restarted {agent}");
             }
             Ok(false) => {}
             Err(e) => eprintln!("[reconcile] {name}: {e}"),
         }
     }
-    changed
 }
 
 /// Reconcile one helper. `Ok(true)` = it was stale and got redeployed.
@@ -1572,12 +1832,27 @@ fn is_adhoc_signed(path: &std::path::Path) -> bool {
 
 /// Byte-equal? Cheap size check first, content compare only if sizes match (the
 /// up-to-date case). Any IO error → treat as "differ" so we err toward refresh.
+/// Compares in chunks and stops at the first difference: the collector is tens
+/// of megabytes, and reading both copies whole held two of it in memory.
 fn files_differ(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::io::Read;
     match (a.metadata(), b.metadata()) {
         (Ok(ma), Ok(mb)) if ma.len() == mb.len() => {
-            match (std::fs::read(a), std::fs::read(b)) {
-                (Ok(x), Ok(y)) => x != y,
-                _ => true,
+            let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+                return true;
+            };
+            let (mut ba, mut bb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+            loop {
+                let n = match fa.read(&mut ba) {
+                    Ok(n) => n,
+                    Err(_) => return true,
+                };
+                if n == 0 {
+                    return false;
+                }
+                if fb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+                    return true;
+                }
             }
         }
         _ => true,
@@ -1649,25 +1924,32 @@ const ZOOM_HOTKEYS_JS: &str = r#"
 
   // Swallow the pinch rather than leave it to the webview: a ctrl+wheel that
   // reaches WebKit unclaimed is its own zoom trigger, so ignoring it here is
-  // not the same as stopping it.
+  // not the same as stopping it. One listener: WebKit sends the legacy
+  // `mousewheel` only when nothing listens for `wheel`. It has to be
+  // non-passive to cancel, which makes every scroll's first wheel event wait
+  // on the page's JavaScript, so it does nothing but this check.
   function swallowPinch(event) {
     if (event.ctrlKey) event.preventDefault()
   }
   window.addEventListener('wheel', swallowPinch, { passive: false })
-  window.addEventListener('mousewheel', swallowPinch, { passive: false })
 })()
 "#;
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("mcp") {
+        mcp_main(&args);
+    }
+
     let builder = tauri::Builder::default();
 
     // The app's own copy of the UI, on the phone's scheme and through the
     // phone's handler (`virtues_lib::serve_ui`): baked build, OTA overlay from
     // the box, each page load pinned to one bundle. macOS only: Windows and
-    // Linux bake no UI yet. See agents/plan/local-ui-plan.md.
+    // Linux bake no UI yet. See agents/record/local-ui.md.
     #[cfg(target_os = "macos")]
-    let builder = builder.register_uri_scheme_protocol("virtues", |ctx, request| {
-        virtues_lib::serve_ui(ctx.app_handle(), &request)
+    let builder = builder.register_asynchronous_uri_scheme_protocol("virtues", |ctx, request, responder| {
+        virtues_lib::serve_ui_async(ctx.app_handle().clone(), request, responder)
     });
 
     // Single-instance guard — Windows/Linux only. macOS is single-instance
@@ -1726,19 +2008,31 @@ fn main() {
             get_collector_status,
             install_collector,
             uninstall_collector,
+            connect_agent,
             pause_collector,
             resume_collector,
             stop_collector,
             recheck_collector,
             open_full_disk_access,
             open_accessibility_settings,
+            close_permission_tile,
             start_dictation,
+            stop_dictation,
+            open_inspector,
             set_summon_shortcut,
             browser_login,
+            browser_login_user_agent,
             browser_pane_open,
             browser_pane_bounds,
             browser_pane_go,
             browser_pane_agent,
+            local_agent_stores,
+            local_agent_snapshot,
+            chatgpt_sign_in,
+            server_install_start,
+            server_install_status,
+            finish_opening,
+            move_to_applications,
         ])
         .setup(|app| {
             // The owner's browser, as the assistant's hands: a connection to
@@ -1762,6 +2056,13 @@ fn main() {
                     );
                 }
             }
+            // Both ⌘ keys at once summon the app too. It needs no permission
+            // (summon_keys.rs).
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                summon_keys::install(move || bring_to_front(&handle));
+            }
 
             // Keep the installed collector matching what this app bundle ships
             // (a stale collector after an app update is the only reconcile case
@@ -1779,12 +2080,12 @@ fn main() {
             // ... and never from a dev profile: reconcile kickstarts the
             // machine's real collector, which is exactly the cross-profile
             // side effect profiles exist to prevent.
+            //
+            // On its own thread: nothing the window needs waits on it, and the
+            // byte compare reads two copies of a tens-of-megabytes binary.
             #[cfg(target_os = "macos")]
-            if tauri_plugin_reach::profile().is_none()
-                && app.reach().is_paired()
-                && reconcile_helpers()
-            {
-                std::thread::sleep(std::time::Duration::from_millis(300));
+            if tauri_plugin_reach::profile().is_none() && app.reach().is_paired() {
+                std::thread::spawn(reconcile_helpers);
             }
 
             // Bring reach up IN-PROCESS before the launch probe: when paired,
@@ -1793,9 +2094,34 @@ fn main() {
             // old durable virtues-client proxy sidecar — the app now serves its
             // own box reach for its session (the collector reaches the box over
             // its own embedded iroh, independent of this).
+            //
+            // On the Mac only the bind happens here. Building the client
+            // resolves the box's LAN name and dials, which off the home
+            // network can take seconds, so it runs on a task and the window
+            // opens now: the Mac opens its own copy of the UI with no probe,
+            // and the bound port already listens, so the webview's first
+            // requests wait in its backlog until the client is up. Windows
+            // and Linux probe the box before choosing the window's page
+            // (below), and that probe needs the client, so they wait for it.
+            #[cfg(not(target_os = "macos"))]
             if app.reach().is_paired() {
                 if let Err(e) = tauri::async_runtime::block_on(app.reach().ensure_serving()) {
                     eprintln!("[reach] ensure_serving failed: {e}");
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if app.reach().is_paired() {
+                match app.reach().bind_loopback() {
+                    Ok(Some(bound)) => {
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = handle.reach().serve_bound(bound).await {
+                                eprintln!("[reach] ensure_serving failed: {e}");
+                            }
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(e) => eprintln!("[reach] ensure_serving failed: {e}"),
                 }
             }
 
@@ -1805,18 +2131,18 @@ fn main() {
             app.manage(std::sync::Mutex::new(UpdateState::default()));
 
             // The Mac's own copy of the UI (`virtues://`), kept current like
-            // the phone's: drop an overlay a newer app build has overtaken
-            // (pointers only, before any page exists), then look for a newer
-            // bundle on the box off the launch path. A staged bundle applies at
-            // the next page load. See agents/plan/local-ui-plan.md.
+            // the phone's: on a dev build, stop serving any overlay (pointers
+            // only, before any page exists), then fetch the box's bundle off
+            // the launch path. A staged bundle applies at the next page load.
+            // See agents/record/local-ui.md.
             #[cfg(target_os = "macos")]
             {
                 if let Some(dir) = virtues_lib::ui_data_dir(app.handle()) {
                     let baked = virtues_lib::baked_bundle_version(app.handle());
                     if let Some(dropped) =
-                        virtues_lib::web_bundle::drop_stale_overlay(&dir, baked.as_deref())
+                        virtues_lib::web_bundle::drop_overlay_for_dev_build(&dir, baked.as_deref())
                     {
-                        eprintln!("[ota] overlay {dropped} is older than this app's own UI; back to the build it shipped with");
+                        eprintln!("[ota] dev build: stopped serving overlay {dropped}");
                     }
                 }
                 if app.reach().is_paired() {
@@ -1843,7 +2169,7 @@ fn main() {
             // none of the documents that were the entire point. Offline needs
             // ONE origin across all four states (box up, box down, baked
             // bundle, OTA bundle) — see "The origin problem" in
-            // agents/record/spa-delivery.md and agents/plan/local-ui-plan.md.
+            // agents/record/spa-delivery.md and agents/record/local-ui.md.
             // Do not re-add the fallback alone; it looks like it works and
             // does not.
             // A SINGLE fast probe (not the multi-retry loop): reachable boxes
@@ -1865,7 +2191,7 @@ fn main() {
                 // the existing box, exactly as it does on the phone.
                 WebviewUrl::App("connect.html#setup".into())
             } else if cfg!(target_os = "macos") {
-                // THE MAC IS ITS OWN COPY (2026-09-29, agents/plan/local-ui-plan.md).
+                // THE MAC IS ITS OWN COPY (2026-09-29, agents/record/local-ui.md).
                 // It shows the app it carries (`virtues://`, served by
                 // `serve_ui` from the baked build or an OTA overlay) and uses
                 // the box for data only, exactly as the phone does. Unpaired, it
@@ -1877,7 +2203,7 @@ fn main() {
                 if is_paired() {
                     own_copy("")
                 } else {
-                    own_copy("setup")
+                    own_copy("onboarding")
                 }
             } else if !is_paired() {
                 // Windows and Linux bake no UI yet: the connect page, then the
@@ -1906,18 +2232,30 @@ fn main() {
             //
             // Windows and Linux keep `__VIRTUES_BOX_URL__` for the connect page,
             // whose fallback is the default :7117 (this matters for profiles).
-            let box_url_js = if cfg!(target_os = "macos") {
-                format!(
+            #[cfg(target_os = "macos")]
+            let box_url_js = {
+                let mtm = objc2::MainThreadMarker::new().expect("setup runs on the main thread");
+                let mut js = format!(
                     "window.__VIRTUES_BACKEND_ORIGIN__ = 'http://127.0.0.1:{}'; window.__VIRTUES_PAIRED__ = {};",
                     tauri_plugin_reach::loopback_port(),
                     is_paired()
-                )
-            } else {
-                format!(
-                    "window.__VIRTUES_BOX_URL__ = 'http://localhost:{}';",
-                    tauri_plugin_reach::loopback_port()
-                )
+                );
+                // Where the traffic lights end, so the header's controls
+                // follow them (WindowHeader).
+                if let Some(end) = traffic_lights::end(mtm) {
+                    js.push_str(&format!(" window.__VIRTUES_TRAFFIC_LIGHTS_END__ = {end};"));
+                }
+                js
             };
+            #[cfg(not(target_os = "macos"))]
+            let box_url_js = format!(
+                "window.__VIRTUES_BOX_URL__ = 'http://localhost:{}';",
+                tauri_plugin_reach::loopback_port()
+            );
+
+            // The first launch of an unpaired Mac plays the opening over the
+            // desktop first, and the window waits hidden for it (opening.rs).
+            let play_opening = opening::wanted(is_paired());
 
             let mut builder = WebviewWindowBuilder::new(app, "main", url);
             // A dev profile gets its own web storage. The app's own copy is
@@ -1928,13 +2266,22 @@ fn main() {
             if let Some(p) = tauri_plugin_reach::profile() {
                 builder = builder.data_store_identifier(profile_store_id(p));
             }
+            // The app draws its own title bar: the page runs to the window's
+            // top edge and the traffic lights sit inside its header row, with
+            // the window's controls right after them (WindowHeader).
+            // traffic_lights.rs places them, here and after every resize
+            // (`on_window_event`). The header marks itself as the drag region.
+            #[cfg(target_os = "macos")]
+            {
+                builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            }
             let window = builder
                 .title("Virtues")
                 .initialization_script(&box_url_js)
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(800.0, 600.0)
                 .center()
-                .visible(true)
+                .visible(!play_opening)
                 // WKWebView binds no zoom hotkeys of its own (unlike WebView2),
                 // and the app ships only a tray menu — no menu bar to hang a
                 // View → Zoom accelerator on. So ⌘+/⌘-/⌘0 land nowhere here
@@ -1979,9 +2326,31 @@ fn main() {
                 })
                 .build()?;
 
+            #[cfg(target_os = "macos")]
+            if let Ok(ns_window) = window.ns_window() {
+                traffic_lights::place(ns_window);
+            }
+            // Two-finger swipes go Back and Forward (swipe_nav.rs).
+            #[cfg(target_os = "macos")]
+            swipe_nav::install(&window);
+            // Draw at 120Hz on a ProMotion display, not WebKit's 60 (frame_rate.rs).
+            #[cfg(target_os = "macos")]
+            frame_rate::uncap(&window);
+
+            if play_opening {
+                if let Err(e) = opening::open(app.handle(), &window, own_copy("opening.html")) {
+                    eprintln!("[opening] could not play the opening: {e}");
+                    window.show()?;
+                }
+            }
+
             // Only used in debug; silence the release-build unused warning.
+            // Opening the inspector shows its window, so a debug build that
+            // plays the opening skips it rather than show the app too soon.
             #[cfg(debug_assertions)]
-            window.open_devtools();
+            if !play_opening {
+                window.open_devtools();
+            }
             #[cfg(not(debug_assertions))]
             let _ = window;
 
@@ -2018,6 +2387,16 @@ fn main() {
                 let _ = window.hide();
                 api.prevent_close();
             }
+            // AppKit puts the traffic lights back at its own spot on every
+            // resize, a zoom and leaving full screen included.
+            #[cfg(target_os = "macos")]
+            if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
+                if window.label() == "main" {
+                    if let Ok(ns_window) = window.ns_window() {
+                        traffic_lights::place(ns_window);
+                    }
+                }
+            }
             #[cfg(not(target_os = "macos"))]
             let _ = (window, event);
         })
@@ -2042,12 +2421,30 @@ fn main() {
 
 
 #[cfg(test)]
-mod attention_tests {
-    use super::dechunk;
+mod notice_tests {
+    use super::{fresh_notices, Notice};
+
+    fn n(key: &str, kind: &str) -> Notice {
+        Notice { key: key.into(), kind: kind.into(), title: String::new(), body: String::new() }
+    }
 
     #[test]
-    fn dechunk_joins_chunks_and_rejects_garbage() {
-        assert_eq!(dechunk("4\r\n[{\"k\r\n3\r\n\":1\r\n2\r\n}]\r\n0\r\n\r\n").as_deref(), Some("[{\"k\":1}]"));
-        assert_eq!(dechunk("zz\r\nnope\r\n"), None);
+    fn the_first_poll_shows_only_server_problems_and_later_polls_show_what_is_new() {
+        let list = vec![n("attention:backup", "attention"), n("message:c:m1", "message")];
+        let now = std::time::Instant::now();
+        let keys = |v: Vec<&Notice>| v.into_iter().map(|n| n.key.clone()).collect::<Vec<_>>();
+        let none = std::collections::HashMap::new();
+        assert_eq!(keys(fresh_notices(&none, now, false, &list)), vec!["attention:backup"]);
+        let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:backup".to_string(), now)].into();
+        assert_eq!(keys(fresh_notices(&seen, now, true, &list)), vec!["message:c:m1"]);
+    }
+
+    #[test]
+    fn a_key_gone_for_one_poll_does_not_notify_again_but_one_gone_an_hour_does() {
+        let list = vec![n("attention:source:google", "attention")];
+        let start = std::time::Instant::now();
+        let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:source:google".to_string(), start)].into();
+        assert!(fresh_notices(&seen, start + std::time::Duration::from_secs(120), true, &list).is_empty());
+        assert_eq!(fresh_notices(&seen, start + super::NOTICE_AGAIN_AFTER, true, &list).len(), 1);
     }
 }

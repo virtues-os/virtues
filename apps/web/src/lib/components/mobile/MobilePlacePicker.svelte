@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import { listPlaces, getUnnamedPlaces, type UnnamedPlace, type WikiPlaceListItem } from "$lib/wiki/api";
 	import {
 		createMutedPlace,
@@ -152,13 +153,13 @@
 
 <div class="picker" role="dialog" aria-label="Never record at">
 	<div class="head">
-		<button class="head-btn" type="button" onclick={onClose}>Cancel</button>
+		<Button variant="ghost" class="head-btn" onclick={onClose}>Cancel</Button>
 		<div class="head-title">Never record at</div>
 		<span class="head-spacer"></span>
 	</div>
 
 	<div class="search">
-		<Icon icon="ri:search-line" width={16} />
+		<Icon icon="mynaui:search" width={16} />
 		<input
 			bind:this={input}
 			class="search-input"
@@ -183,7 +184,7 @@
 						<div class="r-title">
 							{naming.kind === "here" ? "Where you are now" : `Somewhere you've been ${naming.place.ref_count} times`}
 						</div>
-						<div class="r-sub">Give it a name. The name is what the record will call it.</div>
+						<div class="r-sub">Give it a name. Virtues uses this name for the place everywhere.</div>
 					</div>
 				</div>
 				<div class="row static name-row">
@@ -196,9 +197,9 @@
 						autocapitalize="words"
 						onkeydown={(e) => e.key === "Enter" && saveNamed()}
 					/>
-					<button class="act" type="button" onclick={saveNamed} disabled={busy || !newName.trim()}>
+					<Button variant="secondary" class="act" onclick={saveNamed} disabled={busy || !newName.trim()}>
 						{busy ? "…" : "Mute"}
-					</button>
+					</Button>
 				</div>
 			</div>
 		{/if}
@@ -206,12 +207,12 @@
 		{#if q.length === 0}
 			<div class="card">
 				<button class="row" type="button" onclick={() => startNaming({ kind: "here" })} disabled={busy || !fix}>
-					<div class="r-icon"><Icon icon="ri:focus-3-line" width={17} /></div>
+					<div class="r-icon"><Icon icon="mynaui:center-focus" width={17} /></div>
 					<div class="r-body">
 						<div class="r-title">Use my current location</div>
 						<div class="r-sub">{fix ? "Name this spot and mute it" : "Waiting for a location fix"}</div>
 					</div>
-					<Icon icon="ri:arrow-right-s-line" width={18} class="chev" />
+					<Icon icon="mynaui:chevron-right" width={18} class="chev" />
 				</button>
 			</div>
 		{/if}
@@ -221,7 +222,7 @@
 			<div class="card">
 				{#each namedHits as p (p.id)}
 					<button class="row" type="button" onclick={() => muteNamed(p)} disabled={busy}>
-						<div class="r-icon"><Icon icon="ri:map-pin-line" width={17} /></div>
+						<div class="r-icon"><Icon icon="mynaui:map-pin" width={17} /></div>
 						<div class="r-body">
 							<div class="r-title">{p.name}</div>
 							{#if p.address}<div class="r-sub">{p.address}</div>{/if}
@@ -236,14 +237,14 @@
 			<div class="card">
 				{#each unnamedHits as p (p.id)}
 					<button class="row" type="button" onclick={() => startNaming({ kind: "unnamed", place: p })} disabled={busy}>
-						<div class="r-icon"><Icon icon="ri:map-pin-2-line" width={17} /></div>
+						<div class="r-icon"><Icon icon="mynaui:map-pin" width={17} /></div>
 						<div class="r-body">
 							<div class="r-title">Somewhere you've been {p.ref_count} times</div>
 							<div class="r-sub">
 								{(p.latitude as number).toFixed(3)}, {(p.longitude as number).toFixed(3)}
 							</div>
 						</div>
-						<Icon icon="ri:arrow-right-s-line" width={18} class="chev" />
+						<Icon icon="mynaui:chevron-right" width={18} class="chev" />
 					</button>
 				{/each}
 			</div>
@@ -254,7 +255,7 @@
 			<div class="card">
 				{#each suggestions as s (s.place_id)}
 					<button class="row" type="button" onclick={() => muteSuggestion(s)} disabled={busy}>
-						<div class="r-icon"><Icon icon="ri:global-line" width={17} /></div>
+						<div class="r-icon"><Icon icon="mynaui:globe" width={17} /></div>
 						<div class="r-body">
 							<div class="r-title">{s.main_text || s.description}</div>
 							{#if s.secondary_text}<div class="r-sub">{s.secondary_text}</div>{/if}
@@ -279,7 +280,7 @@
 	.picker {
 		position: fixed;
 		inset: 0;
-		z-index: 80;
+		z-index: calc(var(--z-page) + 1);
 		display: flex;
 		flex-direction: column;
 		background: var(--color-surface);
@@ -292,30 +293,22 @@
 			opacity: 0;
 		}
 	}
+	/* Cancel, the title, and an empty column as wide as Cancel's, so the
+	   title sits in the middle. */
 	.head {
-		display: flex;
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
 		padding: max(10px, env(safe-area-inset-top)) 12px 6px;
 		flex: none;
 	}
-	.head-btn {
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font-size: 15px;
-		padding: 6px 4px;
-		cursor: pointer;
-		min-width: 60px;
-		text-align: left;
+	.head :global(.head-btn) {
+		justify-self: start;
 	}
 	.head-title {
-		flex: 1;
 		text-align: center;
 		font-size: 15px;
 		font-weight: 550;
-	}
-	.head-spacer {
-		min-width: 60px;
 	}
 	.search {
 		display: flex;
@@ -324,7 +317,7 @@
 		margin: 4px 16px 6px;
 		padding: 8px 12px;
 		border: 1px solid var(--color-border);
-		border-radius: 10px;
+		border-radius: var(--radius-xl);
 		color: var(--color-foreground-muted);
 		flex: none;
 	}
@@ -351,7 +344,7 @@
 	}
 	.card {
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		overflow: hidden;
 		margin-top: 10px;
 	}
@@ -385,7 +378,7 @@
 		width: 28px;
 		height: 28px;
 		flex: none;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 		color: var(--color-foreground-muted);
 	}
@@ -419,22 +412,11 @@
 		color: var(--color-foreground);
 		background: transparent;
 		border: 1px solid var(--color-border);
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		padding: 7px 10px;
 	}
-	.act {
+	.name-row :global(.act) {
 		flex: none;
-		border: 1px solid var(--color-primary);
-		color: var(--color-primary);
-		background: transparent;
-		border-radius: 8px;
-		padding: 7px 14px;
-		font-size: 13px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.act:disabled {
-		opacity: 0.5;
 	}
 	.note {
 		font-size: 13px;

@@ -10,6 +10,9 @@
 //! Every item's `key` stays the same for as long as its condition holds, so a
 //! client notifies once per problem, not once per poll.
 //!
+//! One kind informs rather than asks: `search`, while search moves to another
+//! model. It comes last, and the Mac app doesn't notify for it.
+//!
 //! Each source is read independently, and one that fails to read is left out
 //! rather than failing the list: a broken backup query must not hide an
 //! expired sign-in.
@@ -28,17 +31,19 @@ const LOW_DISK_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 pub struct AttentionItem {
     /// Stable while the condition holds; a new key is a new problem.
     pub key: String,
-    /// `update` | `disk` | `backup` | `source` | `stream`, most urgent first.
+    /// `key` | `update` | `disk` | `backup` | `source` | `connection` |
+    /// `stream` | `skill` | `skill_new` | `search`, most urgent first.
     pub kind: &'static str,
     pub title: String,
     pub body: String,
     /// The in-app page that shows or fixes it.
-    pub route: &'static str,
+    pub route: String,
 }
 
 pub async fn attention(db: &Database) -> Result<Vec<AttentionItem>> {
     let mut items = Vec::new();
 
+    key_items(&mut items, crate::secrets::key_at_start());
     update_items(&mut items);
     disk_items(&mut items, crate::storage::lake::free_bytes());
 
@@ -52,18 +57,242 @@ pub async fn attention(db: &Database) -> Result<Vec<AttentionItem>> {
         Err(e) => tracing::warn!("attention: credentials unreadable: {e}"),
     }
 
-    match crate::api::stream_health::stream_health(db).await {
-        Ok(streams) => {
-            stream_items(&mut items, &streams);
-            match crate::api::stream_health::stream_days(db, RHYTHM_WINDOW_DAYS).await {
-                Ok(days) => quiet_stream_items(&mut items, &streams, &days),
-                Err(e) => tracing::warn!("attention: stream arrivals unreadable: {e}"),
-            }
-        }
-        Err(e) => tracing::warn!("attention: stream health unreadable: {e}"),
+    match signed_out_connections(db).await {
+        Ok(rows) => connection_items(&mut items, rows),
+        Err(e) => tracing::warn!("attention: connections unreadable: {e}"),
+    }
+
+    match expiring_sources(db).await {
+        Ok(rows) => expiring_items(&mut items, rows, chrono::Utc::now()),
+        Err(e) => tracing::warn!("attention: credential expiry unreadable: {e}"),
+    }
+
+    match failed_skills(db).await {
+        Ok(rows) => failed_skill_items(&mut items, rows),
+        Err(e) => tracing::warn!("attention: skill runs unreadable: {e}"),
+    }
+
+    items.extend(stream_attention(db).await);
+
+    match new_from_skills(db).await {
+        Ok(rows) => new_skill_items(&mut items, rows),
+        Err(e) => tracing::warn!("attention: skill results unreadable: {e}"),
+    }
+
+    match crate::search::next_index::status(db.pool()).await {
+        Ok(change) => search_rebuild_items(&mut items, change.map(|c| c.model)),
+        Err(e) => tracing::warn!("attention: search model change unreadable: {e}"),
     }
 
     Ok(items)
+}
+
+/// How long the stream items are reused. Reading them scans every `data_*`
+/// table (counts and a 75-day histogram), and clients poll this list every
+/// minute. A stream counts as stopped after a day or more, so items a few
+/// minutes old say the same thing.
+const STREAM_ITEMS_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The last stream items and when they were read. Process-local, as
+/// `subscription`'s cache is: a restart reads again, which costs one scan.
+static STREAM_ITEMS: std::sync::Mutex<Option<(std::time::Instant, Vec<AttentionItem>)>> =
+    std::sync::Mutex::new(None);
+
+/// Items for stopped and unusually quiet streams, from a read at most
+/// `STREAM_ITEMS_TTL` old. A read that fails is not kept, so the next poll
+/// tries again.
+async fn stream_attention(db: &Database) -> Vec<AttentionItem> {
+    if let Ok(cache) = STREAM_ITEMS.lock() {
+        if let Some((at, items)) = cache.as_ref() {
+            if at.elapsed() < STREAM_ITEMS_TTL {
+                return items.clone();
+            }
+        }
+    }
+    let mut items = Vec::new();
+    let streams = match crate::api::stream_health::stream_health(db).await {
+        Ok(streams) => streams,
+        Err(e) => {
+            tracing::warn!("attention: stream health unreadable: {e}");
+            return items;
+        }
+    };
+    stream_items(&mut items, &streams);
+    match crate::api::stream_health::stream_days(db, RHYTHM_WINDOW_DAYS).await {
+        Ok(days) => quiet_stream_items(&mut items, &streams, &days),
+        Err(e) => {
+            // Return what there is, but don't keep it: the quiet items are missing.
+            tracing::warn!("attention: stream arrivals unreadable: {e}");
+            return items;
+        }
+    }
+    if let Ok(mut cache) = STREAM_ITEMS.lock() {
+        *cache = Some((std::time::Instant::now(), items.clone()));
+    }
+    items
+}
+
+/// While search moves to another model, a line saying so. It informs rather
+/// than warns, and makes no promise about search meanwhile: on most boxes the
+/// old model keeps serving, but a box whose old model never answered had no
+/// search by meaning to keep. A new index takes days on a small server. No count or
+/// percentage here; Settings → Search has the numbers for anyone who wants
+/// them.
+fn search_rebuild_items(items: &mut Vec<AttentionItem>, model: Option<String>) {
+    let Some(model) = model else { return };
+    items.push(AttentionItem {
+        key: format!("search_rebuild:{model}"),
+        kind: "search",
+        title: "Your server is updating search".into(),
+        body: "It finishes on its own. On a small server this can take a few days.".into(),
+        route: "/virtues/search".into(),
+    });
+}
+
+/// `(skill id, name, error)` for each skill that is on and whose latest
+/// finished run failed. It stays until a run succeeds, or the owner turns the
+/// skill off.
+///
+/// A sync whose sign-in needs the owner is left out. The runner refuses to
+/// load such a sign-in, so every run fails, and [`broken_sources`] already
+/// asks the owner to sign in again: one cause is one item.
+///
+/// The latest run is the newest by `created_at`, which the runs index
+/// `(skill_id, created_at DESC)` answers without sorting a skill's whole
+/// history. A run is inserted when it starts, so the two times agree.
+async fn failed_skills(db: &Database) -> Result<Vec<(String, String, Option<String>)>> {
+    Ok(sqlx::query_as(
+        "SELECT a.id, a.name, r.error FROM app_skills a \
+         JOIN LATERAL (SELECT id, status, error FROM app_skill_runs \
+                        WHERE skill_id = a.id AND status IN ('success', 'error', 'budget_exceeded') \
+                        ORDER BY created_at DESC LIMIT 1) r ON true \
+         WHERE a.enabled AND a.archived_at IS NULL AND r.status = 'error' \
+           AND NOT EXISTS (SELECT 1 FROM credentials c \
+                            WHERE c.id = a.credential_id AND c.kind = 'source' \
+                              AND c.status IN ('reauth_required', 'error')) \
+         ORDER BY a.name",
+    )
+    .fetch_all(db.pool())
+    .await?)
+}
+
+/// A failure the owner can act on, in plain words, for the errors that
+/// recur across skills. Anything else is quoted as the run reported it.
+fn plain_failure(error: &str) -> Option<&'static str> {
+    let e = error.to_ascii_lowercase();
+    if e.contains("no virtues_api key") {
+        Some("AI isn't connected. Connect it in Settings")
+    } else if e.contains("embedding endpoint unreachable") {
+        Some("Your server's embedding service isn't answering")
+    } else if e.contains("failed to spawn") {
+        Some("Its program is missing from your server")
+    } else if e.contains("timed out") || e.contains("timeout") {
+        Some("It ran out of time")
+    } else if e.contains("invalid_grant") || e.contains("unauthorized") || e.contains(" 401") {
+        Some("Its sign-in has expired. Connect the source again")
+    } else if e.contains("connection refused") || e.contains("dns error") || e.contains("error sending request") {
+        Some("It couldn't reach the service it needs")
+    } else {
+        None
+    }
+}
+
+fn failed_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, Option<String>)>) {
+    for (id, name, error) in rows {
+        let why = error
+            .as_deref()
+            .map(|e| match plain_failure(e) {
+                Some(plain) => plain.to_string(),
+                None => {
+                    let line = e.lines().next().unwrap_or(e);
+                    line.split(". ").next().unwrap_or(line).trim_end_matches('.').trim().chars().take(160).collect::<String>()
+                }
+            })
+            .filter(|e| !e.is_empty());
+        // Keyed by the skill, not the run: a scheduled skill that keeps
+        // failing makes a new run every few minutes, and the Mac app notifies
+        // each new key. One failure episode is one notification.
+        items.push(AttentionItem {
+            key: format!("skill:{id}"),
+            kind: "skill",
+            title: format!("{name} didn't finish its last run"),
+            body: match why {
+                Some(why) => format!("{why}. Open it to see what happened."),
+                None => "Open it to see what happened.".into(),
+            },
+            route: format!("/site/{id}"),
+        });
+    }
+}
+
+/// `(skill id, name, run id, page title, what the run said)` for each skill
+/// with an unattended run since the owner last opened it that has something
+/// to read: a page it wrote, or what a prompt skill said. A sync's or a
+/// shipped skill's own report is left out, so a run that only keeps things
+/// current never lights the Inbox. One row per skill, its latest such run.
+async fn new_from_skills(db: &Database) -> Result<Vec<(String, String, String, Option<String>, Option<String>)>> {
+    Ok(sqlx::query_as(
+        "SELECT DISTINCT ON (a.id) a.id, a.name, r.id, p.title, r.result_summary \
+           FROM app_skills a \
+           JOIN app_skill_runs r ON r.skill_id = a.id \
+           LEFT JOIN app_skill_run_outputs o ON o.run_id = r.id AND o.kind = 'page' \
+           LEFT JOIN app_pages p ON p.id = o.ref_id AND p.deleted_at IS NULL \
+          WHERE a.enabled AND a.archived_at IS NULL \
+            AND r.status = 'success' AND r.trigger IN ('cron', 'webhook', 'data') \
+            AND r.started_at > coalesce(a.seen_at, '-infinity'::timestamptz) \
+            AND (p.id IS NOT NULL \
+                 OR (a.owner <> 'system' AND a.agent IS NOT NULL AND btrim(coalesce(r.result_summary, '')) <> '')) \
+          ORDER BY a.id, r.started_at DESC",
+    )
+    .fetch_all(db.pool())
+    .await?)
+}
+
+fn new_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, String, Option<String>, Option<String>)>) {
+    for (id, name, run_id, page, said) in rows {
+        let (title, body) = match page {
+            Some(page) => (format!("{name} wrote {page}"), "Open it to read the page.".to_string()),
+            None => {
+                let said = said.unwrap_or_default();
+                let line = said.lines().next().unwrap_or_default().trim();
+                let body = if line.chars().count() > 160 {
+                    format!("{}…", line.chars().take(159).collect::<String>())
+                } else {
+                    line.to_string()
+                };
+                (format!("{name} has something for you"), body)
+            }
+        };
+        items.push(AttentionItem {
+            key: format!("skill_new:{run_id}"),
+            kind: "skill_new",
+            title,
+            body,
+            route: format!("/site/{id}"),
+        });
+    }
+}
+
+/// The server's key opens none of its saved secrets (`secrets::check_key_at_start`).
+/// First in the list, because every sign-in, password and key is unreadable
+/// until it is fixed, and anything saved meanwhile is sealed with the wrong
+/// key. The check runs once per start, so the item stays until a restart
+/// with the right key. Putting the key back also changes what the restricted
+/// database logins have to be, and only root can reset those, so the fix runs
+/// `sudo virtues migrate` before the restart.
+fn key_items(items: &mut Vec<AttentionItem>, check: Option<crate::secrets::KeyCheck>) {
+    if !check.is_some_and(|c| c.opens_nothing()) {
+        return;
+    }
+    items.push(AttentionItem {
+        key: "key:wrong".into(),
+        kind: "key",
+        title: "Your server can't open its saved sign-ins and keys".into(),
+        body: "The encryption key it started with isn't the one they were saved with. \
+               Put back the virtues.env from your backup, run sudo virtues migrate, then restart your server."
+            .into(),
+        route: "/virtues/system".into(),
+    });
 }
 
 fn update_items(items: &mut Vec<AttentionItem>) {
@@ -77,7 +306,7 @@ fn update_items(items: &mut Vec<AttentionItem>) {
             title: "An update didn't install".into(),
             body: "Your server went back to the version it had, so nothing changed. Open Software to see what happened."
                 .into(),
-            route: "/virtues/devices/server",
+            route: "/virtues/devices/server".into(),
         });
     }
 }
@@ -95,29 +324,30 @@ fn disk_items(items: &mut Vec<AttentionItem>, free: Option<u64>) {
         body: format!(
             "{gb:.1} GB left. When it runs out, new data stops arriving. Open System to see what's using it."
         ),
-        route: "/virtues/system",
+        route: "/virtues/system".into(),
     });
 }
 
-fn backup_items(items: &mut Vec<AttentionItem>, state: &str, age_seconds: Option<i64>) {
+fn backup_items(items: &mut Vec<AttentionItem>, state: &str, _age_seconds: Option<i64>) {
     let (title, body) = match state {
         "none" => (
             "Your server has no backup".to_string(),
-            "Everything is on one disk. Open System to add a backup drive.".to_string(),
+            "Everything is on one disk. Open Backup to set up a drive.".to_string(),
         ),
         "never" => (
             "Your server hasn't backed up to the drive yet".to_string(),
-            "Your server hasn't finished a backup to it. Open System to check the drive.".to_string(),
+            "Your server hasn't finished a backup to it. Open Backup to check the drive.".to_string(),
         ),
         "failing" => (
             "Backups are failing".to_string(),
-            "Your server couldn't finish its last backup. Open System to see why.".to_string(),
+            "Your server couldn't finish its last backup. Open Backup to see why.".to_string(),
         ),
         "stale" => {
-            let days = age_seconds.unwrap_or(0) / 86_400;
+            // No day count: a number that grows each day is an overdue alarm,
+            // and the Backup page has the date for anyone who wants it.
             (
-                format!("Your last backup is {days} days old"),
-                "Plug in your backup drive, then open System to see the last backup."
+                "Your last backup is out of date".to_string(),
+                "Plug in your backup drive. Open Backup to see when it last ran."
                     .to_string(),
             )
         }
@@ -128,17 +358,22 @@ fn backup_items(items: &mut Vec<AttentionItem>, state: &str, age_seconds: Option
         kind: "backup",
         title,
         body,
-        route: "/virtues/system",
+        route: "/virtues/backup".into(),
     });
 }
 
 /// `(credential id, name, status)` for every connection that needs the owner.
+/// A ChatGPT plan whose sign-in ended is left out: it says so in the reply
+/// that needed it, and "Open Sources to reconnect" would send the owner to
+/// the wrong page.
 async fn broken_sources(db: &Database) -> Result<Vec<(String, String, String)>> {
     Ok(sqlx::query_as(
         "SELECT id, name, status FROM credentials \
-         WHERE status IN ('reauth_required', 'error') \
+         WHERE kind = 'source' AND status IN ('reauth_required', 'error') \
+           AND key <> $1 \
          ORDER BY name",
     )
+    .bind(crate::api::chatgpt_plan::SOURCE_KEY)
     .fetch_all(db.pool())
     .await?)
 }
@@ -161,7 +396,75 @@ fn source_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, Strin
             kind: "source",
             title,
             body,
-            route: "/sources",
+            route: "/sources".into(),
+        });
+    }
+}
+
+/// `(short name, name)` for every connected service that stopped accepting
+/// the owner's sign-in (`tools/connection.rs`).
+async fn signed_out_connections(db: &Database) -> Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT key, name FROM credentials \
+         WHERE kind = 'connection' AND status = 'reauth_required' \
+         ORDER BY name",
+    )
+    .fetch_all(db.pool())
+    .await?)
+}
+
+fn connection_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String)>) {
+    for (key, name) in rows {
+        items.push(AttentionItem {
+            key: format!("connection:{key}:reauth_required"),
+            kind: "connection",
+            title: format!("{name} needs you to sign in again"),
+            body: "The assistant can't use it until you do. Open Sources to sign in.".to_string(),
+            route: "/sources".into(),
+        });
+    }
+}
+
+/// How far ahead the owner hears that a sign-in is ending. Long enough to
+/// see it on a weekday, and the session still works until then.
+const EXPIRY_WARNING_DAYS: i64 = 3;
+
+/// `(credential id, name, expires_at)` for working sign-ins that end soon.
+/// Only sessions: an OAuth credential has `next_refresh_at` and renews itself.
+async fn expiring_sources(db: &Database) -> Result<Vec<(String, String, chrono::DateTime<chrono::Utc>)>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, expires_at FROM credentials \
+         WHERE kind = 'source' AND status = 'active' AND next_refresh_at IS NULL \
+           AND expires_at IS NOT NULL \
+           AND expires_at < now() + make_interval(days => $1) \
+         ORDER BY expires_at",
+    )
+    .bind(EXPIRY_WARNING_DAYS as i32)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+fn expiring_items(
+    items: &mut Vec<AttentionItem>,
+    rows: Vec<(String, String, chrono::DateTime<chrono::Utc>)>,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    for (id, name, expires_at) in rows {
+        let left = expires_at - now;
+        let when = match left.num_hours() {
+            h if h <= 0 => "has ended".to_string(),
+            h if h < 24 => "ends within a day".to_string(),
+            h if h < 48 => "ends tomorrow".to_string(),
+            h => format!("ends in {} days", (h + 23) / 24),
+        };
+        items.push(AttentionItem {
+            key: format!("source:{id}:expiring:{}", expires_at.timestamp()),
+            kind: "source",
+            title: format!("{name} needs you to sign in again soon"),
+            body: format!(
+                "Your server's sign-in to it {when}. Open Sources and reconnect to keep it syncing."
+            ),
+            route: "/sources".into(),
         });
     }
 }
@@ -178,7 +481,7 @@ fn stream_items(items: &mut Vec<AttentionItem>, streams: &[crate::api::stream_he
             kind: "stream",
             title: format!("{} can't sync", s.display_name),
             body: "Your server's sync for it keeps failing. Open Sources to see why.".into(),
-            route: "/sources",
+            route: "/sources".into(),
         });
     }
 
@@ -219,7 +522,7 @@ fn stream_items(items: &mut Vec<AttentionItem>, streams: &[crate::api::stream_he
             body: format!(
                 "Your server hasn't received anything from it for {days} days. Open Sources to see why."
             ),
-            route: "/sources",
+            route: "/sources".into(),
         });
     }
 }
@@ -295,7 +598,7 @@ fn quiet_stream_items(
                  If you set aside the device that records it, there's nothing to fix. \
                  Otherwise, open Sources to check."
             ),
-            route: "/sources",
+            route: "/sources".into(),
         });
     }
 }
@@ -303,6 +606,23 @@ fn quiet_stream_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wrong_key_is_one_item_and_a_right_or_unchecked_one_says_nothing() {
+        use crate::secrets::KeyCheck;
+        let mut items = vec![];
+        key_items(&mut items, None);
+        key_items(&mut items, Some(KeyCheck { tried: 0, opened: 0 }));
+        key_items(&mut items, Some(KeyCheck { tried: 5, opened: 4 }));
+        assert!(items.is_empty(), "{items:?}");
+
+        key_items(&mut items, Some(KeyCheck { tried: 5, opened: 0 }));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, "key:wrong");
+        assert_eq!(items[0].kind, "key");
+        // A restart alone leaves the database logins on the old key.
+        assert!(items[0].body.contains("sudo virtues migrate"), "{}", items[0].body);
+    }
 
     #[test]
     fn plenty_of_disk_says_nothing() {
@@ -330,7 +650,7 @@ mod tests {
         }
         let keys: Vec<_> = items.iter().map(|i| i.key.as_str()).collect();
         assert_eq!(keys, ["backup:none", "backup:never", "backup:failing", "backup:stale"]);
-        assert_eq!(items[3].title, "Your last backup is 4 days old");
+        assert_eq!(items[3].title, "Your last backup is out of date");
     }
 
     #[test]
@@ -344,10 +664,19 @@ mod tests {
         assert_eq!(items[0].key, "source:cred_1:reauth_required");
     }
 
+    #[test]
+    fn a_connection_needing_sign_in_is_named() {
+        let mut items = vec![];
+        connection_items(&mut items, vec![("linear".into(), "Linear".into())]);
+        assert_eq!(items[0].title, "Linear needs you to sign in again");
+        assert_eq!((items[0].key.as_str(), items[0].route.as_str()), ("connection:linear:reauth_required", "/sources"));
+    }
+
     fn stream(name: &str, source: &str, status: &str, days_ago: i64) -> crate::api::stream_health::StreamHealth {
         crate::api::stream_health::StreamHealth {
             name: name.into(),
             display_name: name.into(),
+            domain: String::new(),
             status: status.into(),
             total: 10,
             count_24h: 0,
@@ -452,5 +781,159 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Mac stopped sending data");
         assert!(items[0].body.contains("for 3 days"), "{}", items[0].body);
+    }
+
+    #[test]
+    fn an_ending_sign_in_is_named_with_the_time_left() {
+        let now = chrono::Utc::now();
+        let mut items = Vec::new();
+        expiring_items(
+            &mut items,
+            vec![
+                ("cred_a".into(), "Grok".into(), now + chrono::Duration::hours(60)),
+                ("cred_b".into(), "X".into(), now + chrono::Duration::hours(30)),
+                ("cred_c".into(), "Instagram".into(), now + chrono::Duration::hours(5)),
+                ("cred_d".into(), "Claude".into(), now - chrono::Duration::hours(1)),
+            ],
+            now,
+        );
+        let bodies: Vec<&str> = items.iter().map(|i| i.body.as_str()).collect();
+        assert!(bodies[0].contains("ends in 3 days"), "{}", bodies[0]);
+        assert!(bodies[1].contains("ends tomorrow"), "{}", bodies[1]);
+        assert!(bodies[2].contains("ends within a day"), "{}", bodies[2]);
+        assert!(bodies[3].contains("has ended"), "{}", bodies[3]);
+        assert_eq!(items[0].title, "Grok needs you to sign in again soon");
+        assert!(items[0].key.starts_with("source:cred_a:expiring:"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn only_sessions_ending_soon_are_listed(pool: sqlx::PgPool) {
+        sqlx::query(
+            "INSERT INTO credentials (id, key, name, status, secrets_ciphertext, expires_at, next_refresh_at) VALUES \
+             ('cred_soon', 'grok', 'Grok', 'active', 'x', now() + interval '2 days', NULL), \
+             ('cred_later', 'x', 'X', 'active', 'x', now() + interval '20 days', NULL), \
+             ('cred_oauth', 'google', 'Google', 'active', 'x', now() + interval '1 hour', now()), \
+             ('cred_broken', 'instagram', 'Instagram', 'reauth_required', 'x', now() + interval '1 day', NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let db = Database::from_pool(pool);
+        let ids: Vec<String> = expiring_sources(&db).await.unwrap().into_iter().map(|r| r.0).collect();
+        assert_eq!(ids, ["cred_soon"]);
+    }
+
+    #[test]
+    fn a_search_model_change_is_one_quiet_line_until_it_finishes() {
+        let mut items = vec![];
+        search_rebuild_items(&mut items, None);
+        assert!(items.is_empty());
+        search_rebuild_items(&mut items, Some("embeddinggemma-2".into()));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, "search_rebuild:embeddinggemma-2");
+        assert_eq!(items[0].route, "/virtues/search");
+        assert!(!items[0].body.chars().any(|c| c.is_ascii_digit()), "no counts: {}", items[0].body);
+    }
+
+    #[test]
+    fn an_skill_item_opens_its_skill_and_says_what_happened() {
+        let mut items = vec![];
+        failed_skill_items(&mut items, vec![("tides".into(), "Tides".into(), Some("its SQL failed: relation does not exist\nmore".into()))]);
+        new_skill_items(&mut items, vec![
+            ("evening-notes".into(), "Evening notes".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
+            ("garden".into(), "Garden".into(), "run_3".into(), None, Some("The tomatoes are ready.\nAnd more.".into())),
+        ]);
+        assert_eq!(items[0].route, "/site/tides");
+        assert_eq!(items[0].body, "its SQL failed: relation does not exist. Open it to see what happened.");
+        assert_eq!(items[1].title, "Evening notes wrote Tuesday, 3 March");
+        assert_eq!((items[2].title.as_str(), items[2].body.as_str()), ("Garden has something for you", "The tomatoes are ready."));
+        assert_ne!(items[1].key, items[2].key);
+
+        // A failure that recurs across skills is said in plain words.
+        let mut items = vec![];
+        failed_skill_items(&mut items, vec![("a".into(), "Weather sync".into(), Some("failed to spawn action command: No such file or directory (os error 2)".into()))]);
+        assert_eq!(items[0].body, "Its program is missing from your server. Open it to see what happened.");
+        assert_eq!(items[0].key, "skill:a", "one key per skill, so a run that fails again is not a new notice");
+
+        // The embedder's startup error names a Linux command; the notice says what is wrong.
+        let mut items = vec![];
+        failed_skill_items(&mut items, vec![("e".into(), "Embedding index".into(), Some("Error: embedding endpoint unreachable at http://127.0.0.1:18181 — nothing accepted a connection; check: systemctl status virtues-embed".into()))]);
+        assert_eq!(items[0].body, "Your server's embedding service isn't answering. Open it to see what happened.");
+
+        // A run started by hand before AI is connected says how to fix it.
+        let mut items = vec![];
+        failed_skill_items(&mut items, vec![("m".into(), "Evening notes".into(), Some("Connection failed: no virtues_api key — link a subscription first".into()))]);
+        assert_eq!(items[0].body, "AI isn't connected. Connect it in Settings. Open it to see what happened.");
+    }
+
+    /// A scheduled run with something to read is in the Inbox until the
+    /// owner opens the skill; a failed sync is there until a run succeeds;
+    /// and the rows a run wrote add up on the run.
+    #[sqlx::test]
+    async fn skill_results_and_failures_reach_the_inbox(pool: sqlx::PgPool) {
+        let db = Database::from_pool(pool.clone());
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent, enabled) VALUES \
+             ('review', 'Week in review', 'ai', 'Write the review.', TRUE), \
+             ('sync', 'Calendar sync', 'system', NULL, TRUE), \
+             ('quiet', 'Quiet', 'system', 'Think.', TRUE)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let run = |id: &'static str, skill: &'static str, status: &'static str, trigger: &'static str, said: Option<&'static str>, secs: f64| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO app_skill_runs (id, skill_id, status, trigger, result_summary, error, started_at) \
+                     VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'error' THEN 'token expired. sign in again' END, now() - make_interval(secs => $6))",
+                )
+                .bind(id).bind(skill).bind(status).bind(trigger).bind(said).bind(secs)
+                .execute(&pool).await.unwrap();
+            }
+        };
+        run("run_r1", "review", "success", "cron", Some("Your week was mostly meetings."), 60.0).await;
+        run("run_r2", "review", "success", "manual", Some("Started by hand."), 30.0).await;
+        run("run_q1", "quiet", "success", "cron", Some("A shipped skill's own report."), 30.0).await;
+        run("run_s1", "sync", "error", "cron", None, 30.0).await;
+
+        let new = new_from_skills(&db).await.unwrap();
+        assert_eq!(new.len(), 1, "one item, for the unattended run: {new:?}");
+        assert_eq!(new[0].2, "run_r1");
+        let failed = failed_skills(&db).await.unwrap();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, "sync");
+
+        crate::scheduler::skills::mark_seen(&pool, "review").await.unwrap();
+        assert!(new_from_skills(&db).await.unwrap().is_empty(), "opening the skill clears it");
+        run("run_s2", "sync", "success", "cron", Some("Synced 4."), 10.0).await;
+        assert!(failed_skills(&db).await.unwrap().is_empty(), "a later success clears it");
+
+        // A sync that fails because its sign-in ended is the sign-in's item.
+        sqlx::query(
+            "INSERT INTO credentials (id, key, name, status, secrets_ciphertext) VALUES \
+             ('cred_gone', 'instagram', 'Instagram', 'active', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE app_skills SET credential_id = 'cred_gone' WHERE id = 'sync'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        run("run_s3", "sync", "error", "cron", None, 5.0).await;
+        assert_eq!(failed_skills(&db).await.unwrap().len(), 1, "a failure with a working sign-in is the skill's");
+        sqlx::query("UPDATE credentials SET status = 'reauth_required' WHERE id = 'cred_gone'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(failed_skills(&db).await.unwrap().is_empty(), "the sign-in's own item covers it");
+        assert_eq!(broken_sources(&db).await.unwrap().len(), 1);
+
+        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "water.drinks", 2).await.unwrap();
+        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "water.drinks", 3).await.unwrap();
+        let made = crate::scheduler::skills::made_by_runs(&pool, &["run_r1".to_string()]).await.unwrap();
+        assert_eq!(made["run_r1"][0].count, 5);
+        assert!(crate::scheduler::skills::run_made_rows(&pool, "run_r1").await.unwrap());
     }
 }

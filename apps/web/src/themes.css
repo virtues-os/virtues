@@ -5,36 +5,16 @@
    These colors are available as Tailwind utilities (e.g., bg-primary, text-foreground)
    and as CSS variables (e.g., var(--color-primary))
 
-   Themes (literary places) — sixteen, seven light and nine dark:
-   Light:
-   - Pemberley - Austen elegance, pristine. Occupies :root (see below).
-   - Caladan - Atreides ocean world
-   - Rivendell - Elven refuge, warm light
-   - Oxford (default) - Heritage ivory, navy & claret
-   - Netherfield - Flat white, blue accent
-   - Hogwarts - Warm parchment, candlelit
-   - Tatooine - Twin suns, desert warmth
+   Two themes (agents/build/design.md, "Themes"):
+   - Oxford: Light, the default (virtues-registry DEFAULT_THEME).
+   - Asgard: Dark.
+   Match system picks one of them from prefers-color-scheme
+   (lib/utils/theme.ts).
 
-   Dark:
-   - Lothlorien - Golden wood twilight
-   - Baker Street - Victorian gaslight
-   - Narnia - Magical lamppost glow
-   - Canterbury - Pilgrim earth tones
-   - Borghese - Dramatic light and shadow (deliberately monochrome: its
-     --primary/--success/--error are all #FFFFFF, --warning/--info #CCCCCC.
-     Not a bug — it is the one theme with no hue at all.)
-   - The Lyceum - Aristotle's school, cool blues
-   - Asgard - Norse realm, cold majesty
-   - Agora - Greek marketplace purple
-   - The Shire - Cozy hobbit pastels
-
-   NOTE ON :root — Pemberley is the base layer, but Oxford is the default
-   theme (virtues-registry DEFAULT_THEME). Those are two different jobs and
-   they do not name the same theme: every other theme, Oxford included, is
-   an override on top of Pemberley's values. The practical consequence is
-   that app.html's pre-paint fallback must track *Oxford's* --background
-   (#FDFCF9), not :root's, or a new box flashes Pemberley white before
-   settling on ivory.
+   The BASE block below holds what both themes share and the defaults Dark
+   overrides (the wash, the glass). Every color a theme sets is in its own
+   block. Oxford's block applies to :root as well, so a page with no
+   data-theme, or with a name that no longer exists, paints Oxford.
 
    IMPORTANT: @theme must be top-level, not nested.
    We define theme variables once, then override CSS variables per theme.
@@ -51,18 +31,9 @@
 	   `--surface` stays for what lifts off it: cards, popovers, menus. */
 	--color-page: var(--page);
 
-	/* Interaction surfaces. These two were referenced across the app (datagrid,
-	   filter chips, pinned sidebar rows) but never bridged, so they resolved to
-	   nothing: toolbar buttons rendered unfilled with no hover response, and the
-	   two call sites carrying a hardcoded grey fallback painted a near-white
-	   hover in every dark theme. Every theme defines --surface-elevated. */
+	/* An interaction surface the datagrid, its filter chips and a few front
+	   pages name. It maps to --surface-elevated, which every theme defines. */
 	--color-background-hover: var(--surface-elevated);
-	--color-background-secondary: var(--surface-elevated);
-
-	/* Background Treatment (gradient/texture support) */
-	--color-background-image: var(--background-image);
-	--color-surface-elevated-image: var(--surface-elevated-image);
-	--color-surface-elevated-size: var(--surface-elevated-size);
 
 	/* Content Colors */
 	--color-foreground: var(--foreground);
@@ -76,9 +47,6 @@
 	--color-primary-active: var(--primary-active);
 	--color-primary-subtle: var(--primary-subtle);
 
-	--color-secondary: var(--secondary);
-	--color-secondary-hover: var(--secondary-hover);
-	--color-secondary-active: var(--secondary-active);
 
 	/* Status Colors */
 	--color-success: var(--success);
@@ -94,24 +62,19 @@
 	--color-border: var(--border);
 	--color-border-subtle: var(--border-subtle);
 	--color-border-strong: var(--border-strong);
+	--color-border-field: var(--border-field);
 	--color-border-focus: var(--border-focus);
 
 	/* Selection/Highlight Colors */
 	--color-highlight: var(--highlight);
 	--color-highlight-foreground: var(--highlight-foreground);
 
-	/* Diff Colors */
-	--color-diff-add: var(--diff-add);
-	--color-diff-add-bg: var(--diff-add-bg);
-	--color-diff-remove: var(--diff-remove);
-	--color-diff-remove-bg: var(--diff-remove-bg);
-
-	/* Background Inverse - For intentionally dark backgrounds */
-	--color-background-inverse: var(--background-inverse);
-
 	/* Font Families */
 	--font-mono: 'IBM Plex Mono', monospace;
 	--font-sans: 'Avenir', sans-serif;
+	/* Every Avenir label you click in the chrome: sidebar rows, menu items,
+	   the slash menu, picker rows and search fields, the project chip. */
+	--chrome-label-font-size: var(--text-label);
 	/* EB Garamond is regular 400 here: no bold, no italic. That is a technical
 	   constraint on any serif hierarchy, not only house taste; the @font-face
 	   note in app.css says what follows from it. The tail is a system stack,
@@ -143,48 +106,184 @@
 	--ease-in-out-quad: cubic-bezier(0.45, 0, 0.55, 1);
 	--ease-premium: cubic-bezier(0.2, 0, 0, 1);
 
-	/* Radius — sm/md/lg/xl (4/6/8/12px) already match Tailwind v4 defaults,
-	   so `rounded-*` utilities are unchanged. `--radius-full` is the one gap:
-	   Tailwind's `rounded-full` is a static calc(infinity*1px) with no var,
-	   so this exposes a pill radius to hand-written `<style>` blocks. */
+	/* The shell's motion scale (agents/build/design.md, "Motion"). Every
+	   timing in the chrome is one of these, on --ease-premium, and an exit on
+	   --ease-exit.
+	   Hover comes on fast and goes off slow, so running the pointer along a
+	   row leaves a short trail rather than a strobe. */
+	--motion-hover-in: 80ms;
+	--motion-hover-out: 200ms;
+	--motion-press: 60ms;
+	--motion-release: 180ms;
+	--motion-state: 150ms;
+	--motion-enter: 180ms;
+	/* Leaving is quicker than arriving and speeds up as it goes, so what you
+	   dismissed is out of the way before you look for what is under it. */
+	--motion-exit: 120ms;
+	--ease-exit: cubic-bezier(0.4, 0, 1, 1);
+	--motion-layout: 300ms;
+	/* Opening and closing the sidebar. The sidebar, its glass, the
+	   header's tab strips and the pane beside it all move on it, so they
+	   move as one. Opening leaves fast and lands soft. At 440ms with a
+	   spring on the glass, the panel was open at 200ms but still moving
+	   at 450ms, and that tail read as slow. sidebarState sets
+	   `data-sidebar-motion` on the root before each change, which picks
+	   the pair. */
+	--motion-sidebar: 240ms;
+	--ease-sidebar: cubic-bezier(0.2, 1, 0.3, 1);
+	/* Glass springs: a pressed glass control comes back up a little past
+	   where it rests and settles, the one place the shell overshoots. Only
+	   for scale, never for a size that moves its neighbours. */
+	--ease-glass: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+	/* Liquid glass, for what floats over the painting: the ∴, the rail and
+	   the opened sidebar, the selected tab, the corner buttons and the home
+	   cards (`.lq` in app.css). A thin layer of the surface that lets the
+	   picture through, frosted, with a lit rim that is strongest along the
+	   top edge, a sheen across the top, and a soft lift. All of it is one
+	   material, at one density and one lift: the sidebar, the selected tab,
+	   the corner buttons and the ∴ are the same glass. Pages sit on paper,
+	   never on glass.
+
+	   Glass can be turned off (Settings · Appearance · Glass). When it is
+	   on, each fill thins the surface by its share times `--lq-see`, 2.1
+	   (app.css). max() keeps a fill from going below clear. Off replaces
+	   the fills with the plain surface (app.css).
+
+	   Every picture stands along the bottom of the window, so most of the
+	   glass sits over the plain desk and has to read as glass there. It
+	   keeps the desk's tone, a shade lighter, and shows its edge: a bright
+	   line along the top, a faint ring, a sheen brightest at the top left,
+	   and a hairline. White glass with a shadow looks like a card, so the
+	   filter never pushes the desk to pure white (see --lq-filter). */
+	--lq-see: 1;
+	/* Dense enough that a label stays readable where the picture is behind
+	   it: about 60% white. One flat layer: a fade down a surface as tall as the sidebar
+	   draws as visible bands, because the browser does not dither
+	   gradients. The sheen lights the top instead. Over the plain desk the
+	   fill hardly shows. */
+	--lq-fill: linear-gradient(
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 19% * var(--lq-see)), transparent),
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 19% * var(--lq-see)), transparent));
+	/* What shows through is blurred past reading, its color muted so the
+	   glass does not turn blue over a sky or brown over trees, and its
+	   contrast cut so dark shapes behind a label stay faint. The small
+	   brightness lift after the contrast cut brings the desk back to just
+	   under its own tone (245 lands near 237), never to white. */
+	--lq-filter: blur(40px) saturate(0.75) contrast(0.75) brightness(1.1);
+	--lq-sheen: linear-gradient(160deg, rgb(255 255 255 / 0.36), rgb(255 255 255 / 0.08) 36%, rgb(255 255 255 / 0) 60%, rgb(255 255 255 / 0.1));
+	/* Inside the edge: a bright line along the top and a faint light ring,
+	   which together give the glass a thickness. Light draws no separate
+	   lit ring on the edge (--lq-specular): the rim carries it, so the
+	   sidebar, the tab and the buttons read as one material. */
+	--lq-rim:
+		inset 0 1px 0 rgb(255 255 255 / 0.6),
+		inset 0 0 0 1px rgb(255 255 255 / 0.22);
+	--lq-specular: none;
+	/* A hairline and a contact shadow, so the glass sits flat on the desk.
+	   A longer drop makes it look like a card lifted off the window. */
+	--lq-lift: 0 0 0 1px rgb(16 24 40 / 0.05), 0 1px 2px rgb(16 24 40 / 0.04);
+	/* A menu or a popover is the same glass at half the thinning, about
+	   81% white, because it holds a
+	   list of words and can open over a page of text (`.menu-glass` in
+	   app.css). */
+	--lq-fill-menu: linear-gradient(
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 9% * var(--lq-see)), transparent),
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 9% * var(--lq-see)), transparent));
+	/* Glass you can press brightens under the pointer: a wash across the
+	   whole pane, and a glint of light where the pointer is (app.css). */
+	--lq-hover-wash: inset 0 0 0 100vmax rgb(255 255 255 / 0.16);
+	--lq-glint: rgb(255 255 255 / 0.55);
+	/* Where you are inside glass: a flat tint, never a second pane of
+	   glass with its own rim and shadow. */
+	--lq-row-selected: color-mix(in srgb, var(--color-foreground) 6%, transparent);
+	/* The sidebar's ink (UnifiedSidebar, HomePanel): one grey for every
+	   glyph and word at rest and a stronger one under the pointer and where
+	   you are. In Light it is a neutral grey rather than the page's navy,
+	   so the rail carries no color. The short rules between the rail's
+	   groups are the same ink, faint. */
+	--sidebar-ink: #474747;
+	--sidebar-ink-strong: #1B1B1B;
+	--sidebar-rule: rgb(27 27 27 / 0.12);
+	/* The picture behind the window. The mask is for the ones that stand
+	   along the bottom and fade up into the desk (Background.svelte). */
+	--window-scene-filter: none;
+	/* The fade is the top third of the strip and the rest is the picture
+	   in full, so most of a painting shows. */
+	--window-scene-mask: linear-gradient(180deg, transparent 0%, rgb(0 0 0 / 0.4) 10%, rgb(0 0 0 / 0.8) 22%, #000 34%);
+
+	/* Drag and drop (agents/build/design.md, "Drag and drop"). One look
+	   everywhere: a line where a dragged thing will land between others, a
+	   tint on a thing or a zone that will take it, and the source dimmed
+	   where it came from. */
+	--drop-line: var(--color-primary);
+	--drop-line-width: 2px;
+	--drop-tint: color-mix(in srgb, var(--color-primary) 15%, transparent);
+	--drag-source-opacity: 0.4;
+
+	/* Radius. Every corner in the app is one of these steps, in `rounded-*`
+	   utilities and hand-written `<style>` blocks alike. md and lg sit 2px
+	   above Tailwind's defaults (6/8px) so cards, tabs, rows and menus round
+	   like the macOS window around them. xs and sm stay small because 2px
+	   more on a checkbox or inline code would soften it visibly. A step
+	   inside a padded container should be at least one step below it.
+	   `--radius-full` is here because Tailwind's `rounded-full` is a static
+	   calc(infinity*1px) with no var. */
+	--radius-xs: 2px;
+	--radius-sm: 4px;
+	--radius-md: 8px;
+	--radius-lg: 10px;
+	--radius-xl: 12px;
 	--radius-full: 9999px;
+
+	/* The type scale (design.md, "Type"): seven steps, and every font size
+	   in the app is one of them. A chart's SVG may set its own tick and lane
+	   labels below 12px; nothing else may. */
+	--text-title: 32px;
+	--text-heading: 22px;
+	--text-lead: 18px;
+	--text-body: 16px;
+	--text-label: 14px;
+	--text-small: 13px;
+	--text-caption: 12px;
+
+	/* Control heights (design.md, "Controls"): every box you click is 34px,
+	   a control inside another control is 20px, and a control made for a
+	   thumb is 44px. */
+	--control-h: 34px;
+	--control-nested-h: 20px;
+	--control-touch-h: 44px;
 
 	/* Named breakpoint for the app's dominant hand-written media query (900px),
 	   giving a `nav:` responsive variant. Deliberately NOT redefining --breakpoint-lg
 	   (that would silently move every existing `lg:` utility from 1024px). */
 	--breakpoint-nav: 900px;
 
-	/* Markdown typography — THE definition, cited by both render engines.
-	   `.markdown` (app.css) styles the read path (chat, wiki, asset panes);
-	   `.doc-prose` (lib/document/document.css) styles the page editor. They
-	   had drifted into three competing value sets (editor h1 1.75rem vs read
-	   1.875rem, 600-weight serif table headers vs 400, a blue 4px quote bar vs
-	   a gray 3px one). These tokens hold the VALUES only — spacing stays
-	   engine-side.
-	   Change a size here and page and editor move together; that is the whole
-	   WYSIWYG guarantee. Values are the editor's tuned scale. */
-	--md-h1-size: 1.75rem;   --md-h1-lh: 1.3;  --md-h1-weight: 400;
-	--md-h2-size: 1.375rem;  --md-h2-lh: 1.35; --md-h2-weight: 400;
-	--md-h3-size: 1.125rem;  --md-h3-lh: 1.4;  --md-h3-weight: 500;
+	/* Rendered text's typography. lib/styles/prose.css (`.prose`) applies
+	   these wherever text is rendered: chat replies, articles, a page's
+	   editor and its version preview, the composer. These tokens hold the
+	   values only; spacing is the --prose-* tokens in prose.css. Change a size
+	   here and every one of those moves with it. The serif ships weights up
+	   to 400, so the serif headings (h1-h3) ask for 400; more draws the same.
+	   (agents/record/prose-stylesheet.md) */
+	--md-h1-size: 1.625rem;  --md-h1-lh: 1.3;  --md-h1-weight: 400;
+	--md-h2-size: var(--text-heading);  --md-h2-lh: 1.35; --md-h2-weight: 400;
+	--md-h3-size: 1.125rem;  --md-h3-lh: 1.4;  --md-h3-weight: 400;
 	--md-h4-size: 1rem;      --md-h4-lh: 1.5;  --md-h4-weight: 500;
 	--md-h5-size: 0.9375rem; --md-h5-lh: 1.5;  --md-h5-weight: 600;
 	--md-h6-size: 0.875rem;  --md-h6-lh: 1.5;  --md-h6-weight: 600;
 	/* h1–h3 serif, h4–h6 inherit the surrounding sans — the editor's split. */
 	--md-heading-major-family: var(--font-serif);
 
-	/* THE BODY REGISTER. Headings have been shared since the editor started
-	   citing these tokens; the body was set locally on every surface and was
-	   therefore different on every surface — five sizes, four leadings, and a
-	   serif/sans split that had the DAY article, the most-read page in the
-	   product, as the one wiki article set in the interface's sans.
-
-	   There are two registers and the split is real: the interface reads in
-	   sans, the record reads in serif. `.markdown` is the first; a wiki article
-	   asks for `.markdown--article`, which redefines these three on itself and
-	   lets them inherit. */
+	/* The body text. There are two kinds: the interface reads in sans, and
+	   what you keep (wiki and day articles, a page in Serif mode) reads in
+	   serif. `.prose` uses these three; an article adds `.prose--article`
+	   (prose.css), which sets them to the --md-article-* values on itself so
+	   everything inside inherits them. */
 	--md-body-family: var(--font-sans);
 	--md-body-size: 1rem;
-	--md-body-lh: 1.5;
+	/* 16 on 28, the site's body line (Adam, 2026-12-07): 24 read dense. */
+	--md-body-lh: 1.75;
 
 	/* Serif at the same nominal size reads smaller than sans, so the article is
 	   set a step up rather than at parity. 1.0625rem and 1.65 are the values the
@@ -204,100 +303,35 @@
 	--md-table-border-color: var(--color-border-subtle);
 	--md-cell-pad: 0.375rem 0.75rem;
 	--md-th-size: 0.8125rem;
-	--md-th-weight: 600;
+}
+
+/* Closing the sidebar: shorter than opening, easing in and out, so it
+   leaves without a long landing (--motion-sidebar above is the opening). */
+:root[data-sidebar-motion="closing"] {
+	--motion-sidebar: 200ms;
+	--ease-sidebar: cubic-bezier(0.45, 0, 0.2, 1);
 }
 
 /* ===================================
-   PEMBERLEY (DEFAULT)
-   White on white — paper, hairlines, one blue
-   Applied to :root so it's the default
+   BASE
+   What both themes share, and the defaults Asgard overrides. No theme
+   colors: those are in each theme's own block
    =================================== */
 :root {
-	/* Code Syntax Highlighting */
-	--shiki-theme: github-light;
-
-	/* Editor selection blend — see the dark-theme block below. */
-	--selection-blend: multiply;
-
-	/* Surface Colors - One paper, top to bottom.
-	   Every surface is the same pure white, including --surface-elevated, which
-	   is what the sidebar sits on. Previous themes gave the rail a 4% step so it
-	   read as a separate region; here the seam is carried by a single hairline
-	   border and the pane card's shadow instead. With no tint anywhere, spacing
-	   and type do the organising — which is the whole point of the register, and
-	   the hardest one to fake. */
-	--background: #FFFFFF;
-	--surface: #FFFFFF;
-	--surface-elevated: #FFFFFF;
-	--surface-overlay: #FFFFFF;
-	/* The page is the surface unless a theme says otherwise. It resolves here,
-	   on <html>, which is also where `data-theme` lands, so every theme's own
-	   --surface is the one it reads. */
-	--page: var(--surface);
-
-	/* Background Treatment - Nothing. No texture, no wash. */
-	--background-image: none;
-	--surface-elevated-image: none;
-	--surface-elevated-size: auto;
-
-	/* Content Colors - Four steps of graphite, never pure black.
-	   #000 on #FFF is a harsher contrast than print ever uses; the ink here is
-	   a near-black with a trace of blue so it sits with the accent. */
-	--foreground: #17171A;
-	--foreground-muted: #3F3F46;
-	--foreground-subtle: #71717A;
-	--foreground-disabled: #A1A1AA;
-
-	/* Interactive Colors - One blue, spent sparingly (links, focus, selection) */
-	--primary: #0A84FF;
-	--primary-hover: #3395FF;
-	--primary-active: #0060DF;
-	--primary-subtle: #EAF3FF;
-
-	/* Secondary - Ink. Filled controls are graphite, not colour. */
-	--secondary: #17171A;
-	--secondary-hover: #2A2A2F;
-	--secondary-active: #000000;
-
-	/* Status Colors - Semantic only, and muted enough to sit on paper */
-	--success: #1A7F45;
-	--success-subtle: #E6F4EC;
-	--warning: #A56800;
-	--warning-subtle: #FBF0DC;
-	--error: #C4322B;
-	--error-subtle: #FBE9E7;
-	--info: #0A84FF;
-	--info-subtle: #EAF3FF;
-
-	/* Border Colors - Hairlines. On white these are the only structure there
-	   is, so they are neutral and thin rather than tinted: a coloured rule
-	   reads far louder than a coloured fill of the same saturation. */
-	--border: #E7E7E9;
-	--border-subtle: #F1F1F3;
-	--border-strong: #D4D4D8;
-	--border-focus: #0A84FF;
-
-	/* Selection/Highlight - A soft wash of the one accent */
-	--highlight: rgba(10, 132, 255, 0.15);
-	--highlight-foreground: #17171A;
-
-	/* Diff Colors */
-	--diff-add: #1A7F45;
-	--diff-add-bg: #E6F4EC;
-	--diff-remove: #C4322B;
-	--diff-remove-bg: #FBE9E7;
-
-	/* Background Inverse - Graphite, never pure black */
-	--background-inverse: #17171A;
+	/* The hairline: 9% of the theme's ink over its page, so every theme gets
+	   one in its own hue without a value of its own. Mixed over the page, it
+	   lands darker than a light card and lighter than a dark one. It resolves
+	   on <html>, where `data-theme` lands, so it reads that theme's colors. */
+	--card-edge: color-mix(in srgb, var(--foreground) 9%, var(--page));
 
 	/* Sidebar Component Tokens */
 	--sidebar-interactive-padding: 6px 10px;
-	--sidebar-interactive-radius: 6px;
-	--sidebar-interactive-gap: 8px;
-	--sidebar-interactive-font-size: 13px;
-	--sidebar-interactive-icon-size: 16px;
+	--sidebar-interactive-radius: var(--radius-md);
+	--sidebar-interactive-gap: 10px;
+	--sidebar-interactive-icon-size: 16px; /* SHELL_GLYPH_PX in AtlasIcon.svelte */
 	--sidebar-interactive-icon-size-small: 14px;
-	--sidebar-interactive-height: 28px;
+	/* 32px rows, 2px apart: a row every 34px. */
+	--sidebar-interactive-height: 32px;
 	/* Four registers instead of one. Every row used to be 28px / 13px / one
 	   weight / one colour, so pins read like destinations read like utilities —
 	   ten items all shouting at the same volume, which gives the eye nothing to
@@ -310,7 +344,7 @@
 	   never needed the size anyway. It is carried by four other things:
 	   indentation, no icon, regular weight against 500, and muted colour. */
 	--sidebar-child-height: var(--sidebar-interactive-height);
-	--sidebar-child-font-size: var(--sidebar-interactive-font-size);
+	--sidebar-child-font-size: var(--chrome-label-font-size);
 	/* The specific thing that made this look like every SaaS menu: eight
 	   identical 16px icons at full contrast in a column. The words should carry
 	   a contents page; icon and label at equal weight turn it into a toolbar
@@ -320,54 +354,59 @@
 	--sidebar-interactive-color: var(--color-foreground);
 	--sidebar-padding-left-base: 12px;
 	--sidebar-indent-width: 12px;
-	--sidebar-transition-duration: 150ms;
-	--sidebar-transition-easing: var(--ease-premium);
 	/* Interaction ramp. One definition for every hover/press in the app.
 	   Components used to reach for whichever surface token looked close —
 	   usually --color-surface-elevated — which is #F5F5F5 on a #FFFFFF parent
 	   in the default theme: a shift small enough to read as nothing happening.
-	   A translucent wash stays legible in all sixteen themes because it is a
+	   A translucent wash stays legible in both themes because it is a
 	   step off whatever ground it lands on, not a match against another
 	   surface.
 
-	   The wash is mixed from --wash-ink, a NEUTRAL pigment — black on paper,
-	   white on a dark ground (set in the dark-theme block below) — and not
-	   from the text colour. It used to be the text colour, and on any theme
-	   whose ink carries a hue that shows: Oxford's navy at 7% over cream came
-	   out a cool gray, sitting beside the warm stone of --surface-elevated as
-	   if it belonged to a different kit (the thinking card's header and body,
-	   for one). A neutral pigment darkens the paper without turning it; the
-	   strength is what makes a hover read, never the ink's hue. Components
-	   that need a wash of their own strength mix it from --wash-ink too. */
-	--wash-ink: #000000;
-	--hover-bg: color-mix(in srgb, var(--wash-ink) 7%, transparent);
-	--active-bg: color-mix(in srgb, var(--wash-ink) 12%, transparent);
-	--press-bg: color-mix(in srgb, var(--wash-ink) 16%, transparent);
+	   Every wash is mixed from --wash-ink, the theme's one gray pigment. On
+	   Light it is a neutral near-black, as dark as the text's ink and with
+	   no hue, so a wash comes out as a plain gray like every ground and line
+	   in Light. A pigment with a hue tints everything it touches: a warm one
+	   comes out beige on the white sheet. On Dark it is white (set in the
+	   dark-theme block below). Components that need a wash of their own
+	   strength mix it from --wash-ink too.
+
+	   --fill-bg is the resting fill, for a tinted block that is not a state:
+	   a sent message, an open card, a chip, a key cap. It is a wash, so it
+	   shows on any ground, where --surface-elevated would vanish on a ground
+	   of its own gray (a chip inside a sent message, a chip on the sidebar).
+	   --surface-elevated is for a pane's own ground. On the sheet the two
+	   come out within a step of each other.
+
+	   Hover, selected and press are states. They are kept light, so a chosen
+	   row stays quiet beside its text: they darken the sheet by about 3%, 6%
+	   and 9%. Hover is lighter than the fill, so a block that rests on
+	   --fill-bg must not change to --hover-bg under the pointer: it would
+	   get lighter.
+
+	   TODO(2026-11-18): migrate the tinted blocks that still use
+	   --color-surface-elevated as a resting fill to --fill-bg. They nearly
+	   match on the sheet and differ on any other ground. */
+	--wash-ink: #202020;
+	--fill-bg: color-mix(in srgb, var(--wash-ink) 6%, transparent);
+	--hover-bg: color-mix(in srgb, var(--wash-ink) 4%, transparent);
+	--active-bg: color-mix(in srgb, var(--wash-ink) 7%, transparent);
+	--press-bg: color-mix(in srgb, var(--wash-ink) 10%, transparent);
 
 	/* The scrollbar's thumb, on the same ramp and for the same reason: a
-	   translucent step off the ground, so it reads in all sixteen themes
-	   instead of landing on whichever surface token looked close. 22% is a shade above
-	   --active-bg (12%) — a scrollbar has to be findable against content, not
+	   translucent step off the ground, so it reads in both themes
+	   instead of landing on whichever surface token looked close. 28% is well above
+	   --active-bg (7%) — a scrollbar has to be findable against content, not
 	   just against a ground. The track is always transparent; a painted track
 	   is a chrome object standing on the page permanently, and design.md's
 	   rule is that nothing on the desk may out-shout the page. */
-	--scrollbar-thumb: color-mix(in srgb, var(--wash-ink) 22%, transparent);
+	--scrollbar-thumb: color-mix(in srgb, var(--wash-ink) 28%, transparent);
 
-	--sidebar-hover-bg: color-mix(in srgb, var(--wash-ink) 7%, transparent);
-	--sidebar-active-bg: color-mix(in srgb, var(--wash-ink) 9%, transparent);
-	--sidebar-item-gap: 4px;
-
-	/* The active tab, on the same ramp and for the same reason.
-	   It used to be --surface for the focused pane and --surface-elevated for an
-	   unfocused one. In Caladan --surface IS #FFFFFF, the tab bar is #FFFFFF and
-	   the pane is #FFFFFF — so the active tab in the pane you were working in
-	   was white on white on white, while the tab in the pane you were ignoring
-	   (elevated, #F5F5F5) was the visible one. Exactly inverted, and invisible
-	   in every theme whose surface and background agree.
-	   Stepped above --hover-bg (7%) so hovering an inactive tab can't be
-	   mistaken for selecting it. */
-	--tab-active-bg: color-mix(in srgb, var(--wash-ink) 9%, transparent);
-	--tab-active-bg-focused: color-mix(in srgb, var(--wash-ink) 14%, transparent);
+	/* The interaction ramp has four steps and no others: rest, hover
+	   (--hover-bg), selected (--active-bg) and press (--press-bg). --fill-bg
+	   is not a step on it: it marks a block, never a state. The active tab in
+	   the focused pane is not on the ramp either: it takes the page's own
+	   color (--color-page), so it reads as the top of the sheet below it, the
+	   way a browser joins a tab to its page. */
 
 	/* One height for both chrome rows — the sidebar masthead and the pane
 	   toolbar. They were 30px and 40px, under a comment in WorkspaceHeader
@@ -380,1088 +419,243 @@
 	/* One radius for every card in the shell — the pane, the split panes and the
 	   sidebar panel. They used to disagree (8px mono, 4px split, 6px fallback),
 	   which read as the sidebar being rounded differently from the pages. */
-	--card-radius: 6px;
-	--chrome-row-h: 40px;
-	--chrome-tab-h: 32px;
+	--card-radius: var(--radius-md);
+	/* The one shadow (design.md, "Elevation"): every layer that
+	   floats over a page or the shell carries this and no other, at
+	   --card-radius. The chrome and the pane never carry one. */
+	--shadow-float: 0 4px 16px rgba(0, 0, 0, 0.15);
+	/* The window header: 34px glass controls with 10px of air above and
+	   below, so the panes start 54px down. The ∴ is as tall as a
+	   control; the sidebar's rows are 2px shorter (--sidebar-interactive-height),
+	   so a row lands every 34px. The rail is 40px (RAIL_GLASS_PX in
+	   sidebarState): 32px rows 4px in from its edges. */
+	--chrome-row-h: 54px;
+	--chrome-tab-h: var(--control-h);
+	--rail-w: 40px;
+	/* Where the header's controls start: the air above a control. */
+	--chrome-control-top: calc((var(--chrome-row-h) - var(--chrome-tab-h)) / 2);
+	/* Air between the window's edge and what floats on it. Mirrored in
+	   sidebarState (DESK_GAP_PX). The gap between two floating things (the
+	   sidebar and a pane, two panes) is set in script: PANE_GAP_PX in
+	   sidebarState and SPLIT_GUTTER_PX in window-shell. */
+	--window-air: 12px;
+}
 
-	/* How far the pane card is inset from the window: `m-3` (12px) plus its
-	   1px border. The sidebar is full-bleed, so without matching this its
-	   masthead sat 13px higher than the toolbar — equal heights, unequal
-	   centrelines, which is what you actually see across the seam. Equalising
-	   the heights alone did not fix the complaint. */
-	--pane-inset: 12px;
+/* A block nested in data-theme="oxford" under Dark (Welcome is light-only)
+   needs Light's ramp. Each value is redeclared here because a custom
+   property's var() resolves where it is declared, so resetting --wash-ink
+   alone would not change the ramp inherited from <html>. */
+[data-theme="oxford"] {
+	--wash-ink: #202020;
+	--fill-bg: color-mix(in srgb, var(--wash-ink) 6%, transparent);
+	--hover-bg: color-mix(in srgb, var(--wash-ink) 4%, transparent);
+	--active-bg: color-mix(in srgb, var(--wash-ink) 7%, transparent);
+	--press-bg: color-mix(in srgb, var(--wash-ink) 10%, transparent);
+	--scrollbar-thumb: color-mix(in srgb, var(--wash-ink) 28%, transparent);
 }
 
 /* ===================================
-   CALADAN
-   Atreides ocean world, subtle texture
+   ACCENT
+   The swatches a person picks from (Settings, Appearance, Accent), each
+   tuned once for Light and once for Dark so links and the filled button's
+   label clear AA (4.5:1) on the page in both: at least 4.7:1 in Light and
+   7.4:1 in Dark. Navy, the deep Oxford blue the app was designed around,
+   is the default; the rest are clear, saturated hues people recognize by
+   name. No red, green or amber, which mean danger, success and warning;
+   pink leans toward magenta so it stays apart from Dark's rose error.
+   Each is also a plain [data-accent] rule, so a swatch in the picker can
+   show its own color.
    =================================== */
-[data-theme="caladan"] {
-	/* Code Syntax Highlighting */
-	--shiki-theme: github-light;
-
-	/* Surface Colors - Pure whites */
-	--background: #FFFFFF;
-	--surface: #FFFFFF;
-	--surface-elevated: #F5F5F5;
-	--surface-overlay: #FFFFFF;
-
-	/* Background Treatment - Film grain + subtle navy gradient */
-	--background-image: none;
-	--surface-elevated-image:
-		url('/textures/noise.svg'),
-		linear-gradient(180deg,
-			#FFFFFF 0%,
-			#FCFCFC 55%,
-			#EFF3F8 80%,
-			#E6ECF4 100%);
-
-	/* Content Colors - Neutral grays */
-	--foreground: #171717;
-	--foreground-muted: #404040;
-	--foreground-subtle: #737373;
-	--foreground-disabled: #a3a3a3;
-
-	/* Interactive Colors - Blue accent */
-	/* --primary is a text ink here (links, ErrorState's retry, a primary Badge),
-	   so it owes 4.5:1 on the page and not only a pleasing fill. Darkened for
-	   that; hover and active moved by the same lightness step, or the pressed
-	   state would have landed LIGHTER than rest. --border-focus tracks --primary
-	   in this file — keep the two equal. Re-measure at /components. */
-	--primary: #2077cd;
-	--primary-hover: #348ee2;
-	--primary-active: #1a5ea2;
-	--primary-subtle: #EFF6FF;
-
-	--secondary: #171717;
-	--secondary-hover: #262626;
-	--secondary-active: #0a0a0a;
-
-	/* Status Colors — darkened from the Tailwind defaults these arrived as.
-	   Those are tuned against white and nothing else, and every one of them
-	   failed the pair a reader actually meets: #16a34a reads 3.30 on --surface
-	   and 3.00 on its own #dcfce7 fill, so a success Badge shipped below AA in
-	   the four themes that share this palette (Caladan, Rivendell, Netherfield,
-	   Hogwarts — identical ratios to two decimals). Each ink now clears 4.5:1
-	   against BOTH --surface and its -subtle fill. Hue and saturation held;
-	   only lightness moved. --diff-add / --diff-remove are these same two inks
-	   by construction — move them together or the diff and the Badge disagree.
-	   Re-measure at /components after any change here. */
-	--success: #11803a;
-	--success-subtle: #dcfce7;
-	--warning: #ba460a;
-	--warning-subtle: #ffedd5;
-	--error: #ca2121;
-	--error-subtle: #fee2e2;
-	--info: #0271ab;
-	--info-subtle: #e0f2fe;
-
-	/* Border Colors - Neutral grays */
-	--border: #e5e5e5;
-	--border-subtle: #f5f5f5;
-	--border-strong: #d4d4d4;
-	--border-focus: #2077cd;
-
-	/* Selection/Highlight - Soft light yellow */
-	--highlight: rgba(253, 237, 178, 0.45);
-	--highlight-foreground: #171717;
-
-	/* Diff Colors */
-	--diff-add: #11803a;
-	--diff-add-bg: #dcfce7;
-	--diff-remove: #ca2121;
-	--diff-remove-bg: #fee2e2;
-
-	/* Background Inverse */
-	--background-inverse: #0a0a0a;
+:root,
+[data-accent="navy"] {
+	--accent-light: #1D4572;
+	--accent-dark: #88C0D0;
 }
+[data-accent="blue"] {
+	--accent-light: #1F63D6;
+	--accent-dark: #6CA6FF;
+}
+[data-accent="indigo"] {
+	--accent-light: #4F46E5;
+	--accent-dark: #9EA2FF;
+}
+[data-accent="purple"] {
+	--accent-light: #8B3FD9;
+	--accent-dark: #C59BFF;
+}
+[data-accent="pink"] {
+	--accent-light: #C4227A;
+	--accent-dark: #F590CC;
+}
+[data-accent="teal"] {
+	--accent-light: #0B7F7A;
+	--accent-dark: #4FD1C5;
+}
+[data-accent="graphite"] {
+	--accent-light: #52525B;
+	--accent-dark: #C8C9CE;
+}
+/* A color the person chooses: no rule here. lib/utils/theme.ts fits it to
+   both themes (tuneAccent) and sets --accent-light and --accent-dark on
+   <html> with data-accent="custom". */
 
-/* ===================================
-   RIVENDELL
-   Elven refuge, warm ethereal light
-   =================================== */
-[data-theme="rivendell"] {
-	/* Code Syntax Highlighting */
-	--shiki-theme: github-light;
-
-	/* Surface Colors - Pure whites */
-	--background: #FFFFFF;
-	--surface: #FFFFFF;
-	--surface-elevated: #F5F5F5;
-	--surface-overlay: #FFFFFF;
-
-	/* Background Treatment - Blue to peach gradient */
-	--background-image: none;
-	--surface-elevated-image:
-		url('/textures/noise.svg'),
-		linear-gradient(180deg,
-			#E8F4F8 0%,
-			#F5F5F5 35%,
-			#FAF5F3 65%,
-			#F5E6E0 100%);
-
-	/* Content Colors - Neutral grays */
-	--foreground: #171717;
-	--foreground-muted: #404040;
-	--foreground-subtle: #737373;
-	--foreground-disabled: #a3a3a3;
-
-	/* Interactive Colors - Warm accent */
-	/* --primary is a text ink here (links, ErrorState's retry, a primary Badge),
-	   so it owes 4.5:1 on the page and not only a pleasing fill. Darkened for
-	   that; hover and active moved by the same lightness step, or the pressed
-	   state would have landed LIGHTER than rest. --border-focus tracks --primary
-	   in this file — keep the two equal. Re-measure at /components. */
-	--primary: #C4512C;
-	--primary-hover: #D5603B;
-	--primary-active: #984B30;
-	--primary-subtle: #FEF3F0;
-
-	--secondary: #171717;
-	--secondary-hover: #262626;
-	--secondary-active: #0a0a0a;
-
-	/* Status Colors — darkened to clear 4.5:1 on both --surface and the -subtle
-	   fill a Badge draws behind them. Shared with Caladan, whose block carries
-	   the account of why the Tailwind defaults failed. */
-	--success: #11803a;
-	--success-subtle: #dcfce7;
-	--warning: #ba460a;
-	--warning-subtle: #ffedd5;
-	--error: #ca2121;
-	--error-subtle: #fee2e2;
-	--info: #0271ab;
-	--info-subtle: #e0f2fe;
-
-	/* Border Colors - Neutral grays */
-	--border: #e5e5e5;
-	--border-subtle: #f5f5f5;
-	--border-strong: #d4d4d4;
-	--border-focus: #C4512C;
-
-	/* Selection/Highlight - Soft peach */
-	--highlight: rgba(249, 215, 200, 0.45);
-	--highlight-foreground: #171717;
-
-	/* Diff Colors */
-	--diff-add: #11803a;
-	--diff-add-bg: #dcfce7;
-	--diff-remove: #ca2121;
-	--diff-remove-bg: #fee2e2;
-
-	/* Background Inverse */
-	--background-inverse: #0a0a0a;
+/* The picker's "choose your own" swatch before a color is chosen: the
+   whole wheel, so it reads as any color. Decoration, never an accent. */
+:root {
+	--accent-spectrum: conic-gradient(#e5484d, #f5a524, #e8d43a, #30a46c, #12a594, #0090ff, #6e56cf, #d6409f, #e5484d);
 }
 
 /* ===================================
    OXFORD
-   Heritage — ivory, navy & claret
-   (Formerly the Pemberley palette, moved here intact when Pemberley became
-   the white-on-white default. The old Oxford — neutral greys on a paper
-   texture — is gone: it was a near-duplicate of Caladan wearing a background
-   image, and the texture fought every hairline drawn over it.)
+   Light, and the default.
    =================================== */
+:root,
 [data-theme="oxford"] {
+	/* Native controls, scrollbars and form fills draw light. */
+	color-scheme: light;
+
 	/* Code Syntax Highlighting */
 	--shiki-theme: github-light;
 
-	/* Surface Colors - Warm paper, a whisper of cream (de-yellowed).
-	   --surface-elevated is what the sidebar sits on, so it is the largest
-	   field of colour in the window. At #F5F4EF it was 23% saturation on a
-	   50° (yellow) hue — fine on a card, too much across a full-height panel,
-	   where it read as a wash rather than as paper. Held at the same lightness
-	   and taken down to ~12%. */
-	--background: #FDFCF9;
+	/* Surface colors: neutral grays with no hue of their own, so every
+	   ground, line and wash in Light is one family of gray and the only
+	   color on a page is its ink and its accent. --surface-elevated is what
+	   the sidebar sits on, so it is the largest field of color in the
+	   window, where any tint reads as a wash over the whole panel. */
+	--background: #FCFCFC;
 	--surface: #FFFFFF;
-	--surface-elevated: #F4F3F0;
+	--surface-elevated: #F3F3F3;
+	/* White sheets on a near-white gray desk. The step is only about 4%,
+	   too little to draw an edge on its own, so a light hairline does. */
+	--desk: #F4F4F4;
+	/* The washes (lib/backgrounds/builtin.ts): a tint that rises from the
+	   bottom of the window. Pale in Light, deep in Dark, and never strong
+	   enough to color the words over it. They are set here and not in the
+	   `@theme` block, which emits only the variables it finds used by
+	   name; these are named at runtime (`--wash-<tint>`). */
+	--wash-dawn: #F2D7C3;
+	--wash-sage: #D3E0D0;
+	--wash-slate: #D0D9E6;
+	--wash-dusk: #DDD2E8;
 	--surface-overlay: #FFFFFF;
 	/* The page is the same white as the sidebar's card, so the two panes read
-	   as one paper on the warm ground; a card on it lifts by its border. */
+	   as one paper on the gray ground; a card on it lifts by its border. */
 	--page: var(--surface);
 
-	/* Background Treatment - Flat warm ivory */
-	--background-image: none;
-	--surface-elevated-image: none;
-	--surface-elevated-size: auto;
-
-	/* Content Colors - Navy-black ink on ivory */
+	/* Content colors: navy-black ink on white. The inks keep their navy;
+	   only what sits under and around them is neutral. */
 	--foreground: #1A2030;
 	--foreground-muted: #3E4459;
-	--foreground-subtle: #6C7185;
-	--foreground-disabled: #A8A395;
+	/* 5:1 on the desk: the 12px group labels need AA at their size. */
+	--foreground-subtle: #626779;
+	--foreground-disabled: #A3A3A3;
 
-	/* Interactive Colors - Deep heritage navy */
-	--primary: #1D4572;
-	--primary-hover: #255893;
-	--primary-active: #153356;
-	--primary-subtle: #E8EEF5;
+	/* The accent (design.md, "Accent"): the one color a page carries, for
+	   what is pressable and what is now, and the fill of the page's one
+	   filled button. It is the person's pick from the swatches above, in
+	   this theme's tuning. Hover and press move toward the ink, so the
+	   filled button's label gains contrast as you press it in both themes
+	   (darker under white in Light, lighter under the dark label in Dark),
+	   and the tint is a wash of it on the page. Every swatch gets all four
+	   from one value. */
+	--primary: var(--accent-light);
+	--primary-hover: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+	--primary-active: color-mix(in srgb, var(--primary) 78%, var(--foreground));
+	--primary-subtle: color-mix(in srgb, var(--primary) 10%, var(--page));
 
-	/* Secondary - Claret heritage red (the signature accent) */
-	--secondary: #9A2B2E;
-	--secondary-hover: #B23639;
-	--secondary-active: #7E2225;
-
-	/* Status Colors - Hunter green + goldenrod + claret */
+	/* Status Colors */
 	--success: #2E6B43;
 	--success-subtle: #E3EDE5;
-	--warning: #B07514;
+	/* 5.6:1 on white and 4.7:1 on --warning-subtle, so warning text and the
+	   warning Badge both clear AA. */
+	--warning: #8F5E0C;
 	--warning-subtle: #F6ECD6;
-	--error: #9A2B2E;
+	/* A clear red, apart from every accent swatch: an error must not look
+	   like the page's filled action. 6.6:1 on white. */
+	--error: #B42318;
 	--error-subtle: #F6E3E2;
 	--info: #1E4E8C;
 	--info-subtle: #E5EBF5;
 
-	/* Border Colors - Greige, genuinely de-yellowed: they were ~42° hue at
-	   19–28% saturation, which is gold, not greige — and a rule is a thin line,
-	   so saturation reads far more strongly on it than across a fill. */
-	--border: #E3E1DD;
-	--border-subtle: #EFEEEB;
-	--border-strong: #D4D1CC;
-	--border-focus: #1D4572;
+	/* Border colors: neutral grays. A rule is a thin line, so any saturation
+	   reads far more strongly on it than across a fill. */
+	--border: #E1E1E1;
+	--border-subtle: #EEEEEE;
+	--border-strong: #D1D1D1;
+	--border-field: #8A8A8A; /* 3.4:1 on the page */
+	--border-focus: var(--primary);
 
 	/* Selection/Highlight - A yellow highlighter, warmed toward gold. Not the
-	   claret: a marked passage in the signature accent reads as an error state
-	   rather than as something someone marked. Yellow is what a pen does to
+	   accent: a marked passage in the accent would read as a link rather
+	   than as something someone marked. Yellow is what a pen does to
 	   paper, and the hue is nobody else's here. Warm (HSL 46°, 85%, 71%) so it
-	   reads as a mark on the ivory page and not as a tint of it: over the page
-	   it lands at #F9ECC3, over a white card at #FAEEC6. */
+	   reads as a mark on the page and not as a tint of it: over the white
+	   page it lands at #FAEEC6. */
 	--highlight: rgba(244, 215, 120, 0.42);
 	--highlight-foreground: #1A2030;
 
-	/* Diff Colors */
-	--diff-add: #2E6B43;
-	--diff-add-bg: #E3EDE5;
-	--diff-remove: #9A2B2E;
-	--diff-remove-bg: #F6E3E2;
-
-	/* Background Inverse - Deep navy, never black */
-	--background-inverse: #14203A;
 }
 
-/* ===================================
-   NETHERFIELD
-   Austen elegance, pristine white
-   =================================== */
-[data-theme="netherfield"] {
-	/* Code Syntax Highlighting */
-	--shiki-theme: github-light;
-
-	/* Surface Colors - Pure whites */
-	--background: #FFFFFF;
-	--surface: #FFFFFF;
-	--surface-elevated: #F5F5F5;
-	--surface-overlay: #FFFFFF;
-
-	/* Background Treatment - Flat for this theme */
-	--background-image: none;
-	--surface-elevated-image: none;
-	--surface-elevated-size: auto;
-
-	/* Content Colors - Neutral grays */
-	--foreground: #171717;
-	--foreground-muted: #404040;
-	--foreground-subtle: #737373;
-	--foreground-disabled: #a3a3a3;
-
-	/* Interactive Colors - Blue accent */
-	/* --primary is a text ink here (links, ErrorState's retry, a primary Badge),
-	   so it owes 4.5:1 on the page and not only a pleasing fill. Darkened for
-	   that; hover and active moved by the same lightness step, or the pressed
-	   state would have landed LIGHTER than rest. --border-focus tracks --primary
-	   in this file — keep the two equal. Re-measure at /components. */
-	--primary: #2077cd;
-	--primary-hover: #348ee2;
-	--primary-active: #1a5ea2;
-	--primary-subtle: #EFF6FF;
-
-	--secondary: #171717;
-	--secondary-hover: #262626;
-	--secondary-active: #0a0a0a;
-
-	/* Status Colors — darkened to clear 4.5:1 on both --surface and the -subtle
-	   fill a Badge draws behind them. Shared with Caladan, whose block carries
-	   the account of why the Tailwind defaults failed. */
-	--success: #11803a;
-	--success-subtle: #dcfce7;
-	--warning: #ba460a;
-	--warning-subtle: #ffedd5;
-	--error: #ca2121;
-	--error-subtle: #fee2e2;
-	--info: #0271ab;
-	--info-subtle: #e0f2fe;
-
-	/* Border Colors - Neutral grays */
-	--border: #e5e5e5;
-	--border-subtle: #f5f5f5;
-	--border-strong: #d4d4d4;
-	--border-focus: #2077cd;
-
-	/* Selection/Highlight - Soft light yellow */
-	--highlight: rgba(253, 237, 178, 0.45);
-	--highlight-foreground: #171717;
-
-	/* Diff Colors */
-	--diff-add: #11803a;
-	--diff-add-bg: #dcfce7;
-	--diff-remove: #ca2121;
-	--diff-remove-bg: #fee2e2;
-
-	/* Background Inverse */
-	--background-inverse: #0a0a0a;
-}
-
-/* ===================================
-   LOTHLORIEN
-   Golden wood twilight, ethereal glow
-   =================================== */
-[data-theme="lothlorien"] {
-	/* Code Syntax Highlighting - Dark mode (Catppuccin Mocha) */
-	--shiki-theme: catppuccin-mocha;
-
-	/* Surface Colors - Deep blue-purple */
-	--background: #1a1a2e;
-	--surface: #1f1f35;
-	--surface-elevated: #25253d;
-	--surface-overlay: #2a2a45;
-
-	/* Background Treatment - Dark blue to warm gradient */
-	--background-image: none;
-	--surface-elevated-image:
-		url('/textures/noise-dark.svg'),
-		linear-gradient(180deg,
-			#1E2A4A 0%,
-			#25253d 35%,
-			#352D3D 65%,
-			#3D2D35 100%);
-
-	/* Content Colors - Light for dark bg */
-	--foreground: #e8e8f0;
-	--foreground-muted: #a0a0b8;
-	--foreground-subtle: #707088;
-	--foreground-disabled: #505068;
-
-	/* Interactive Colors - Warm peach accent */
-	--primary: #E8A87C;
-	--primary-hover: #F0BC96;
-	--primary-active: #D89668;
-	--primary-subtle: rgba(232, 168, 124, 0.15);
-
-	--secondary: #e8e8f0;
-	--secondary-hover: #f0f0f8;
-	--secondary-active: #d0d0e0;
-
-	/* Status Colors - Adjusted for dark */
-	--success: #4ade80;
-	--success-subtle: rgba(74, 222, 128, 0.15);
-	--warning: #fb923c;
-	--warning-subtle: rgba(251, 146, 60, 0.15);
-	--error: #f87171;
-	--error-subtle: rgba(248, 113, 113, 0.15);
-	--info: #60a5fa;
-	--info-subtle: rgba(96, 165, 250, 0.15);
-
-	/* Border Colors - Subtle for dark */
-	--border: #3a3a52;
-	--border-subtle: #2d2d42;
-	--border-strong: #4a4a65;
-	--border-focus: #E8A87C;
-
-	/* Selection/Highlight - Warm glow */
-	--highlight: rgba(232, 168, 124, 0.25);
-	--highlight-foreground: #e8e8f0;
-
-	/* Diff Colors */
-	--diff-add: #4ade80;
-	--diff-add-bg: rgba(74, 222, 128, 0.15);
-	--diff-remove: #f87171;
-	--diff-remove-bg: rgba(248, 113, 113, 0.15);
-
-	/* Background Inverse */
-	--background-inverse: #f0f0f8;
-}
-
-/* ===================================
-   HOGWARTS
-   Warm parchment, candlelit magic
-   =================================== */
-[data-theme="hogwarts"] {
-	/* Code Syntax Highlighting */
-	--shiki-theme: github-light;
-
-	/* Surface Colors - Paper/cream tones */
-	--background: #F7F7F4;
-	--surface: #FFFFFF;
-	--surface-elevated: #F0EFE9;
-	--surface-overlay: #FFFFFF;
-
-	/* Background Treatment - Flat for this theme */
-	--background-image: none;
-	--surface-elevated-image: none;
-
-	/* Content Colors - Warm brown text */
-	--foreground: #26251E;
-	--foreground-muted: #3D3B33;
-	--foreground-subtle: #78716c;
-	--foreground-disabled: #a8a29e;
-
-	/* Interactive Colors - Orange accent */
-	/* --primary is a text ink here (links, ErrorState's retry, a primary Badge),
-	   so it owes 4.5:1 on the page and not only a pleasing fill. Darkened for
-	   that; hover and active moved by the same lightness step, or the pressed
-	   state would have landed LIGHTER than rest. --border-focus tracks --primary
-	   in this file — keep the two equal. Re-measure at /components. */
-	--primary: #C34801;
-	--primary-hover: #F15500;
-	--primary-active: #A93C00;
-	--primary-subtle: #FFF0E6;
-
-	--secondary: #26251E;
-	--secondary-hover: #3D3B33;
-	--secondary-active: #1A1914;
-
-	/* Status Colors — darkened to clear 4.5:1 on both --surface and the -subtle
-	   fill a Badge draws behind them. Shared with Caladan, whose block carries
-	   the account of why the Tailwind defaults failed. */
-	--success: #11803a;
-	--success-subtle: #dcfce7;
-	--warning: #ba460a;
-	--warning-subtle: #ffedd5;
-	--error: #ca2121;
-	--error-subtle: #fee2e2;
-	--info: #0271ab;
-	--info-subtle: #e0f2fe;
-
-	/* Diff Colors */
-	--diff-add: #11803a;
-	--diff-add-bg: #dcfce7;
-	--diff-remove: #ca2121;
-	--diff-remove-bg: #fee2e2;
-
-	/* Border Colors - Fixed: border-subtle should be lighter than border */
-	--border: #e7e5e4;
-	--border-subtle: #f0eeeb;
-	--border-strong: #a8a29e;
-	--border-focus: #C34801;
-
-	/* Selection/Highlight - Warm peach/orange tint */
-	--highlight: #FEE4CC;
-	--highlight-foreground: #26251E;
-
-	/* Background Inverse */
-	--background-inverse: #0a0a0a;
-}
-
-/* ===================================
-   BAKER STREET
-   Victorian gaslight, detective noir
-   =================================== */
-[data-theme="baker-street"] {
-	/* Code Syntax Highlighting (GitHub Dark) */
-	--shiki-theme: github-dark;
-
-	/* Surface Colors */
-	--background: #0a0a0a;
-	--surface: #171717;
-	--surface-elevated: #262626;
-	--surface-overlay: #2a2a2a;
-
-	/* Background Treatment - Subtle dark gradient with hint of warmth */
-	--background-image: none;
-	--surface-elevated-image: linear-gradient(160deg,
-			#262626 0%,
-			#1f1f1f 40%,
-			#262626 100%);
-
-	/* Content Colors */
-	--foreground: #fafafa;
-	--foreground-muted: #e5e5e5;
-	--foreground-subtle: #a3a3a3;
-	--foreground-disabled: #737373;
-
-	/* Interactive Colors */
-	--primary: #60a5fa;
-	--primary-hover: #93c5fd;
-	--primary-active: #3b82f6;
-	--primary-subtle: #1e3a5f;
-
-	--secondary: #e5e5e5;
-	--secondary-hover: #fafafa;
-	--secondary-active: #d4d4d4;
-
-	/* Status Colors */
-	--success: #4ade80;
-	--success-subtle: #14532d;
-	--warning: #fbbf24;
-	--warning-subtle: #422006;
-	--error: #f87171;
-	--error-subtle: #450a0a;
-	--info: #38bdf8;
-	--info-subtle: #082f49;
-
-	/* Diff Colors */
-	--diff-add: #4ade80;
-	--diff-add-bg: #14532d;
-	--diff-remove: #f87171;
-	--diff-remove-bg: #450a0a;
-
-	/* Border Colors */
-	--border: #404040;
-	--border-subtle: #2a2a2a;
-	--border-strong: #525252;
-	--border-focus: #60a5fa;
-
-	/* Selection/Highlight - Muted blue */
-	--highlight: #1e3a5f;
-	--highlight-foreground: #fafafa;
-
-	/* Background Inverse */
-	--background-inverse: #0a0a0a;
-}
-
-/* ===================================
-   NARNIA
-   Magical lamppost glow, warm enchantment
-   =================================== */
-[data-theme="narnia"] {
-	/* Blueprint. Narnia's most-remembered image is a snowy wood at night with a
-	   single cold lamp in it — which is process blue, white, and one cyan, i.e.
-	   a drafting sheet. Slate rather than saturated navy: at text density the
-	   chroma is itself noise, so it is pulled roughly half-way to neutral and
-	   the register is carried by the ruled ground instead. */
-
-	/* Code Syntax Highlighting (Tokyo Night — already a navy-ground theme) */
-	--shiki-theme: tokyo-night;
-
-	/* Surface Colors */
-	--background: #0F1821;
-	--surface: #131E28;
-	--surface-elevated: #18242F;
-	--surface-overlay: #1D2A36;
-
-	/* Background Treatment — the grid rules the DESK, not the page.
-	   `--surface-elevated-image` paints `.app-shell`: the sidebar plus the
-	   gutter the pane floats in. `<main>` is opaque `bg-surface` on top, so the
-	   ruling can never land behind prose or a table. That is the argument for
-	   putting it here — the rail is the one surface with almost no content to
-	   compete with, and its empty lower half has wanted a texture since the
-	   recessed-rail experiment was abandoned for making the void a visible
-	   object.
-
-	   TWO WEIGHTS, like real drafting paper: a fine field every 32px and a
-	   heavier rule every 128px. A single-weight mesh reads as a decorative
-	   pattern; the heavier fourth line is what makes it read as engineering
-	   paper.
-
-	   The pitch does NOT try to align to the rows, because it cannot: the nav
-	   runs on a 30px rhythm (28px row + 2px) and the footer group on 32px, so
-	   the sidebar has two rhythms and no grid can sit on both. Measured, not
-	   assumed. A near-miss pitch would read as failed alignment, so the grid
-	   is left as independent ground and kept faint enough that the question
-	   does not arise.
-
-	   Lines are LIGHT, which needs the blend mode overridden — see the
-	   `.app-shell` rule further down. */
-	--background-image: none;
-	--surface-elevated-image:
-		linear-gradient(rgba(233, 243, 250, 0.075) 1px, transparent 1px),
-		linear-gradient(90deg, rgba(233, 243, 250, 0.075) 1px, transparent 1px),
-		linear-gradient(rgba(233, 243, 250, 0.035) 1px, transparent 1px),
-		linear-gradient(90deg, rgba(233, 243, 250, 0.035) 1px, transparent 1px);
-	--surface-elevated-size: 128px 128px, 128px 128px, 32px 32px, 32px 32px;
-
-	/* Content Colors — drawing white, cooled a trace toward the ground */
-	--foreground: #EDF1F4;
-	--foreground-muted: #C3CBD3;
-	--foreground-subtle: #9BA7B2;
-	--foreground-disabled: #7C8A97;
-
-	/* Interactive Colors — the one cold lamp */
-	--primary: #7CC3DE;
-	--primary-hover: #98D2E8;
-	--primary-active: #62B2D0;
-	--primary-subtle: #14303D;
-
-	--secondary: #EDF1F4;
-	--secondary-hover: #FFFFFF;
-	--secondary-active: #D6DEE5;
-
-	/* Status Colors — desaturated to sit on slate without shouting.
-	   `--info` is deliberately NOT the accent. The first draft set it to the
-	   same cyan as `--primary`, which made "act on this" and "note this" the
-	   same colour — the failure `design.md` means by "colour means something or
-	   it isn't used". Interactive keeps the cold lamp; informational moves to a
-	   periwinkle ~27° off it. Chosen DARKER than the accent rather than lighter:
-	   the lighter candidates separated from `--foreground-subtle` but converged
-	   with `--primary` in luminance (1.03–1.24), so they were distinguishable
-	   only by hue. This one is 1.53 against the accent, which means the split
-	   survives greyscale and colour-blindness, not just colour. 5.98:1 on the
-	   ground, comfortably above AA. */
-	--success: #5FBF8F;
-	--success-subtle: #10281F;
-	--warning: #D9A54C;
-	--warning-subtle: #2A2113;
-	--error: #E0736B;
-	--error-subtle: #2C1917;
-	--info: #7A94D4;
-	--info-subtle: #171D2E;
-
-	/* Diff Colors */
-	--diff-add: #5FBF8F;
-	--diff-add-bg: #10281F;
-	--diff-remove: #E0736B;
-	--diff-remove-bg: #2C1917;
-
-	/* Border Colors — hairlines, the only structure on a drawing */
-	--border: #2A3A49;
-	--border-subtle: #1D2934;
-	--border-strong: #3A4E60;
-	--border-focus: #7CC3DE;
-
-	/* Selection/Highlight — a wash of the one accent */
-	--highlight: rgba(124, 195, 222, 0.18);
-	--highlight-foreground: #EDF1F4;
-
-	/* Background Inverse */
-	--background-inverse: #0F1821;
-}
-
-/* ===================================
-   CANTERBURY
-   Pilgrim earth tones, warm wisdom
-   =================================== */
-[data-theme="canterbury"] {
-	/* Code Syntax Highlighting (Vitesse Dark) */
-	--shiki-theme: vitesse-dark;
-
-	/* Surface Colors */
-	--background: #14120B;
-	--surface: #1B1913;
-	--surface-elevated: #221E15;
-	--surface-overlay: #261F14;
-
-	/* Content Colors */
-	--foreground: #EDECEC;
-	--foreground-muted: #D0CCC7;
-	--foreground-subtle: #A9A39A;
-	--foreground-disabled: #6E695F;
-
-	/* Interactive Colors */
-	--primary: #E4B873;
-	--primary-hover: #F2C98D;
-	--primary-active: #C99B55;
-	--primary-subtle: #2B2115;
-
-	--secondary: #EDECEC;
-	--secondary-hover: #F7F5F2;
-	--secondary-active: #DCD8D2;
-
-	/* Status Colors */
-	--success: #4ade80;
-	--success-subtle: #1A2A1B;
-	--warning: #f59e0b;
-	--warning-subtle: #2B220F;
-	--error: #ef4444;
-	--error-subtle: #2C1818;
-	--info: #38bdf8;
-	--info-subtle: #0B1F2A;
-
-	/* Diff Colors */
-	--diff-add: #4ade80;
-	--diff-add-bg: #1A2A1B;
-	--diff-remove: #ef4444;
-	--diff-remove-bg: #2C1818;
-
-	/* Border Colors */
-	--border: #2A2418;
-	--border-subtle: #1D180F;
-	--border-strong: #3A3123;
-	--border-focus: #E4B873;
-
-	/* Selection/Highlight - Warm gold tint */
-	--highlight: #3d3220;
-	--highlight-foreground: #EDECEC;
-
-	/* Background Inverse */
-	--background-inverse: #14120B;
-}
-
-/* ===================================
-   BORGHESE
-   Dramatic gallery, stark light and shadow
-   =================================== */
-[data-theme="borghese"] {
-	/* Code Syntax Highlighting (GitHub Dark High Contrast) */
-	--shiki-theme: github-dark-high-contrast;
-
-	/* Surface Colors - Pure black */
-	--background: #000000;
-	--surface: #000000;
-	--surface-elevated: #1a1a1a;
-	--surface-overlay: #1a1a1a;
-
-	/* Content Colors - Pure white */
-	--foreground: #FFFFFF;
-	--foreground-muted: #CCCCCC;
-	--foreground-subtle: #999999;
-	--foreground-disabled: #666666;
-
-	/* Interactive Colors - White */
-	--primary: #FFFFFF;
-	--primary-hover: #CCCCCC;
-	--primary-active: #E5E5E5;
-	--primary-subtle: #1a1a1a;
-
-	--secondary: #FFFFFF;
-	--secondary-hover: #CCCCCC;
-	--secondary-active: #E5E5E5;
-
-	/* Status Colors - Grayscale */
-	--success: #FFFFFF;
-	--success-subtle: #1a1a1a;
-	--warning: #CCCCCC;
-	--warning-subtle: #1a1a1a;
-	--error: #FFFFFF;
-	--error-subtle: #1a1a1a;
-	--info: #CCCCCC;
-	--info-subtle: #1a1a1a;
-
-	/* Diff Colors - Grayscale */
-	--diff-add: #FFFFFF;
-	--diff-add-bg: #1a1a1a;
-	--diff-remove: #CCCCCC;
-	--diff-remove-bg: #1a1a1a;
-
-	/* Border Colors - White on black */
-	--border: #333333;
-	--border-subtle: #1a1a1a;
-	--border-strong: #FFFFFF;
-	--border-focus: #FFFFFF;
-
-	/* Selection/Highlight */
-	--highlight: #333333;
-	--highlight-foreground: #FFFFFF;
-
-	/* Background Inverse */
-	--background-inverse: #000000;
-}
-
-
-/* ===================================
-   THE LYCEUM
-   Aristotle's school, contemplative blues
-   =================================== */
-[data-theme="lyceum"] {
-	/* Code Syntax Highlighting (One Dark) */
-	--shiki-theme: one-dark-pro;
-
-	/* Surface Colors - Distinctive gray-blue */
-	--background: #292d34;
-	--surface: #2f333d;
-	--surface-elevated: #383e4a;
-	--surface-overlay: #3e4451;
-
-	/* Content Colors - Slightly lighter for readability */
-	--foreground: #c8cdd6;
-	--foreground-muted: #abb2bf;
-	--foreground-subtle: #7c8490;
-	--foreground-disabled: #5c6370;
-
-	/* Interactive Colors - Atom blue */
-	--primary: #61afef;
-	--primary-hover: #7ec0f2;
-	--primary-active: #4fa3e8;
-	--primary-subtle: #1e2d3d;
-
-	--secondary: #abb2bf;
-	--secondary-hover: #c8cdd5;
-	--secondary-active: #9199a6;
-
-	/* Status Colors - Atom palette */
-	--success: #90b061;
-	--success-subtle: #242d1a;
-	--warning: #be8a59;
-	--warning-subtle: #302419;
-	/* --error fills Button variant="danger" and the label on it is --surface —
-	   dark text on the red, as in Agora, so the fix is lighter rather than
-	   darker. This was the worst pair in the whole set: #c16266 against #2f333d
-	   read 3.13:1, and that is a destructive control's own label. #D0898C
-	   clears 4.5, and carries error-on-surface text with it. Hue and saturation
-	   held. Same ink as --diff-remove here, so the two move together. */
-	--error: #D0898C;
-	--error-subtle: #30191a;
-	--info: #56b6c2;
-	--info-subtle: #172d30;
-
-	/* Diff Colors - Atom green/red */
-	--diff-add: #90b061;
-	--diff-add-bg: #242d1a;
-	--diff-remove: #D0898C;
-	--diff-remove-bg: #30191a;
-
-	/* Border Colors */
-	--border: #3e4451;
-	--border-subtle: #343842;
-	--border-strong: #4d5566;
-	--border-focus: #61afef;
-
-	/* Selection/Highlight - Blue tinted */
-	--highlight: #3e4451;
-	--highlight-foreground: #abb2bf;
-
-	/* Background Inverse */
-	--background-inverse: #292d34;
-}
 
 /* ===================================
    ASGARD
-   Norse realm, cold nordic majesty
+   Dark
    =================================== */
 [data-theme="asgard"] {
+	/* Native controls, scrollbars and form fills draw dark. */
+	color-scheme: dark;
+
 	/* Code Syntax Highlighting (Vitesse Dark) */
 	--shiki-theme: vitesse-dark;
 
-	/* Surface Colors */
-	--background: #0c0c0c;
-	--surface: #101010;
-	--surface-elevated: #191919;
-	--surface-overlay: #1f1f1f;
+	/* Surface Colors - near-black and near neutral (owner, 2026-11-17:
+	   darker, toward Linear's dark mode, but not all the way). The desk is
+	   the ground; a card is a few steps lighter, so it reads as a sheet
+	   lying on it. A larger step made the pane look like a lighter slab. */
+	--background: #0E0E0F;
+	--desk: #0E0E0F;
+	--page: #141416;
+	--surface: #151517;
+	--surface-elevated: #1B1C1F;
+	--surface-overlay: #202125;
 
-	/* Content Colors */
-	--foreground: #D4D4D4;
-	--foreground-muted: #898989;
-	--foreground-subtle: #6b6b6b;
-	--foreground-disabled: #525252;
+	/* Content Colors - bright main text, which reads crisp on near-black,
+	   and two cool grays below it, far enough apart to tell apart. */
+	--foreground: #EDEDEF; /* 15.7:1 on the page */
+	--foreground-muted: #A1A2A8; /* 7.2:1 */
+	--foreground-subtle: #86878D; /* 5.1:1 */
+	--foreground-disabled: #55565C;
 
-	/* Interactive Colors - Nordic blue */
-	--primary: #88C0D0;
-	--primary-hover: #9dd0de;
-	--primary-active: #6fa8b8;
-	--primary-subtle: #1a2a2d;
+	/* The accent in Dark's tuning; hover, press and tint follow it through
+	   the mixes in the Light block. */
+	--primary: var(--accent-dark);
 
-	--secondary: #D4D4D4;
-	--secondary-hover: #e5e5e5;
-	--secondary-active: #c4c4c4;
-
-	/* Status Colors */
-	--success: #3FA266;
+	/* Status Colors. All three clear AA on the page and on their own tint,
+	   and error is at least as loud as warning: success 7.4:1, warning
+	   7.9:1, error 7.2:1 on the page; 6.4, 6.5 and 6.4 on their tints. */
+	--success: #4CB878;
 	--success-subtle: #1a251e;
-	--warning: #F1B367;
+	--warning: #D99E55;
 	--warning-subtle: #2d2415;
-	--error: #E34671;
+	--error: #F47C95;
 	--error-subtle: #2d1a1f;
 	--info: #88C0D0;
 	--info-subtle: #1a2a2d;
 
-	/* Diff-specific colors (available as CSS vars) */
-	--diff-add: #306A47;
-	--diff-add-bg: #1a251e;
-	--diff-remove: #A14958;
-	--diff-remove-bg: #2d1a1f;
-
 	/* Border Colors */
-	--border: #2a2a2a;
-	--border-subtle: #1e1e1e;
-	--border-strong: #3a3a3a;
-	--border-focus: #88C0D0;
+	/* Quiet hairlines: on near-black a brighter line is the loudest thing
+	   on the page. */
+	--border: #26272B;
+	--border-subtle: #1E1F22;
+	--border-strong: #34363B;
+	--border-field: #66686e; /* 3.3:1 on the page */
 
-	/* Selection/Highlight - the Nordic blue as a tint, strong enough to read
-	 * against the near-black ground. */
-	--highlight: rgba(136, 192, 208, 0.28);
-	--highlight-foreground: #D4D4D4;
-
-	/* Background Inverse */
-	--background-inverse: #0f0f0f;
-}
-
-/* ===================================
-   TATOOINE
-   Twin suns, desert warmth
-   =================================== */
-[data-theme="tatooine"] {
-	/* Code Syntax Highlighting (Solarized Light) */
-	--shiki-theme: solarized-light;
-
-	/* Surface Colors - Warm parchment */
-	--background: #fdf6e3;
-	--surface: #fdf6e3;
-	--surface-elevated: #eee8d5;
-	--surface-overlay: #ffffff;
-
-	/* Content Colors - Warm text hierarchy */
-	--foreground: #2d3632;
-	--foreground-muted: #5d665e;
-	--foreground-subtle: #8f918a;
-	--foreground-disabled: #b5b6ae;
-
-	/* Interactive Colors - Solarized blue */
-	--primary: #268bd2;
-	--primary-hover: #4a9fd9;
-	--primary-active: #1e7abb;
-	--primary-subtle: #f2d9be;
-
-	--secondary: #2d3632;
-	--secondary-hover: #3d4a42;
-	--secondary-active: #1e2622;
-
-	/* Status Colors */
-	--success: #859900;
-	--success-subtle: #f0f4e0;
-	--warning: #cb4b16;
-	--warning-subtle: #fbeee6;
-	/* --error fills Button variant="danger" and the label on it is --surface, so
-	   this one token sets the contrast of its own text. At #dc322f that pair
-	   read 4.29:1 — cream on red, below AA on the one control in the app that
-	   cannot afford to be misread. Darkened to #CD2522 (4.5+ against both the
-	   label and the -subtle Badge fill); hue and saturation held. Same ink as
-	   --diff-remove here, so the two move together. */
-	--error: #CD2522;
-	--error-subtle: #fce8e8;
-	--info: #268bd2;
-	--info-subtle: #f2d9be;
-
-	/* Diff Colors */
-	--diff-add: #859900;
-	--diff-add-bg: #f0f4e0;
-	--diff-remove: #CD2522;
-	--diff-remove-bg: #fce8e8;
-
-	/* Border Colors */
-	--border: #e6dfcc;
-	--border-subtle: #f0eadb;
-	--border-strong: #8f918a;
-	--border-focus: #268bd2;
-
-	/* Selection/Highlight */
-	--highlight: #e8e4d0;
-	--highlight-foreground: #2d3632;
-
-	/* Background Inverse */
-	--background-inverse: #002b36;
-}
-
-/* ===================================
-   AGORA
-   Greek marketplace, purple mystery
-   =================================== */
-[data-theme="agora"] {
-	/* Code Syntax Highlighting (Dracula) */
-	--shiki-theme: dracula;
-
-	/* Surface Colors - Deep purple-black */
-	--background: #282a36;
-	--surface: #2d303e;
-	--surface-elevated: #343746;
-	--surface-overlay: #3c3f52;
-
-	/* Content Colors */
-	--foreground: #f8f8f2;
-	--foreground-muted: #d0d0d0;
-	--foreground-subtle: #6272a4;
-	--foreground-disabled: #4d5470;
-
-	/* Interactive Colors - Dracula pink */
-	--primary: #ff79c6;
-	--primary-hover: #ff92d0;
-	--primary-active: #e066ad;
-	--primary-subtle: #3d2a38;
-
-	--secondary: #f8f8f2;
-	--secondary-hover: #ffffff;
-	--secondary-active: #e8e8e2;
-
-	/* Status Colors - Dracula palette */
-	--success: #50fa7b;
-	--success-subtle: #1e3d28;
-	--warning: #f1fa8c;
-	--warning-subtle: #3d3d20;
-	/* --error fills Button variant="danger" and the label on it is --surface —
-	   which in a dark theme is DARK text on the red. So this token raises its
-	   own label's contrast by getting lighter, not darker: #ff5555 read 4.17:1
-	   against #2d303e, and #FF6767 clears 4.5. Hue and saturation held. Same
-	   ink as --diff-remove here, so the two move together. */
-	--error: #FF6767;
-	--error-subtle: #3d1e1e;
-	--info: #8be9fd;
-	--info-subtle: #1e3d3d;
-
-	/* Diff Colors */
-	--diff-add: #50fa7b;
-	--diff-add-bg: #1e3d28;
-	--diff-remove: #FF6767;
-	--diff-remove-bg: #3d1e1e;
-
-	/* Border Colors */
-	--border: #44475a;
-	--border-subtle: #343746;
-	--border-strong: #6272a4;
-	--border-focus: #ff79c6;
-
-	/* Selection/Highlight - Purple tinted */
-	--highlight: #44475a;
-	--highlight-foreground: #f8f8f2;
-
-	/* Background Inverse */
-	--background-inverse: #282a36;
-}
-
-/* ===================================
-   THE SHIRE
-   Tolkien's cozy home, soft warm pastels
-   =================================== */
-[data-theme="shire"] {
-	/* Code Syntax Highlighting (Rose Pine Moon) */
-	--shiki-theme: rose-pine-moon;
-
-	/* Surface Colors - Soft purple-gray */
-	--background: #232136;
-	--surface: #2a273f;
-	--surface-elevated: #312e47;
-	--surface-overlay: #393552;
-
-	/* Content Colors */
-	--foreground: #e0def4;
-	--foreground-muted: #c5c3d6;
-	--foreground-subtle: #908caa;
-	--foreground-disabled: #6e6a86;
-
-	/* Interactive Colors - Rose */
-	--primary: #ea9a97;
-	--primary-hover: #edb0ad;
-	--primary-active: #d88885;
-	--primary-subtle: #3d2d2d;
-
-	--secondary: #e0def4;
-	--secondary-hover: #f0eef8;
-	--secondary-active: #d0cee4;
-
-	/* Status Colors - Rose Pine palette */
-	--success: #9ccfd8;
-	--success-subtle: #1e2d2f;
-	--warning: #f6c177;
-	--warning-subtle: #3d2d1e;
-	--error: #eb6f92;
-	--error-subtle: #3d1e28;
-	--info: #c4a7e7;
-	--info-subtle: #2d1e3d;
-
-	/* Diff Colors */
-	--diff-add: #9ccfd8;
-	--diff-add-bg: #1e2d2f;
-	--diff-remove: #eb6f92;
-	--diff-remove-bg: #3d1e28;
-
-	/* Border Colors */
-	--border: #393552;
-	--border-subtle: #312e47;
-	--border-strong: #524d6a;
-	--border-focus: #ea9a97;
-
-	/* Selection/Highlight - Rose tinted */
-	--highlight: #3d3252;
-	--highlight-foreground: #e0def4;
-
-	/* Background Inverse */
-	--background-inverse: #232136;
+	/* Selection/Highlight - the same yellow highlighter as Light, thinner,
+	   so it reads as a mark on the near-black page and the text on it keeps
+	   full ink (9:1). Never the accent: a marked passage must not look like
+	   a link. */
+	--highlight: rgba(244, 215, 120, 0.22);
+	--highlight-foreground: #EDEDEF;
 }
 
 /* ===================================
@@ -1500,31 +694,51 @@
  * Light themes leave it as the default `none`. Dark themes set `invert(1)`
  * here so the same asset reads as white-line on dark surface.
  * ────────────────────────────────────────────────────────────────────────── */
-[data-theme="lothlorien"],
-[data-theme="baker-street"],
-[data-theme="narnia"],
-[data-theme="canterbury"],
-[data-theme="borghese"],
-[data-theme="lyceum"],
-[data-theme="asgard"],
-[data-theme="agora"],
-[data-theme="shire"] {
+[data-theme="asgard"] {
 	--illustration-filter: invert(1);
-	/* The interaction ramp's pigment (see :root): light on a dark ground. */
+	/* The interaction ramp's pigment (see :root): light on a dark ground.
+	   The steps are kept low, because white at more than about 12% on
+	   near-black reads as a lit slab: a hover is 5%, selected 9% and press
+	   12%. The
+	   resting fill is 3%, which over --surface (#151517) is #1C1C1E, one
+	   step of 255 from --surface-elevated. */
 	--wash-ink: #ffffff;
-	/* The editor composites its selection layer over the text with this blend
-	 * (the composer's, codemirror/theme.ts): multiply keeps dark ink dark on light paper,
-	 * screen keeps light ink light on dark paper. */
-	--selection-blend: screen;
-}
+	--fill-bg: color-mix(in srgb, var(--wash-ink) 3%, transparent);
+	--hover-bg: color-mix(in srgb, var(--wash-ink) 5%, transparent);
+	--active-bg: color-mix(in srgb, var(--wash-ink) 9%, transparent);
+	--press-bg: color-mix(in srgb, var(--wash-ink) 12%, transparent);
+	--scrollbar-thumb: color-mix(in srgb, var(--wash-ink) 22%, transparent);
 
-/* Narnia draws its ruling in LIGHT lines, which the shared blend mode forbids.
- * `.app-shell` composites `--surface-elevated-image` with `multiply`, and
- * multiply can only darken — a light grid would vanish there. Overridden for
- * this theme alone rather than changed globally, because the other fifteen
- * use that blend for noise and gradient washes that depend on it. */
-[data-theme="narnia"] .app-shell {
-	background-blend-mode: normal;
+	/* Glass on a dark ground is nearly flat: the elevated surface, barely
+	   thinned, with one hairline and no sheen or edge light. Behind most
+	   glass in Dark is the near-black desk, where a blur shows nothing and
+	   a lit edge only reads as decoration. */
+	--lq-fill: linear-gradient(
+		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 8% * var(--lq-see)), transparent),
+		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 8% * var(--lq-see)), transparent));
+	--lq-fill-menu: linear-gradient(
+		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 4% * var(--lq-see)), transparent),
+		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 4% * var(--lq-see)), transparent));
+	--lq-filter: blur(20px) brightness(0.9);
+	--lq-sheen: linear-gradient(transparent, transparent);
+	--lq-rim: inset 0 0 0 1px var(--color-border);
+	--lq-specular: none;
+	--lq-lift: 0 1px 2px rgb(0 0 0 / 0.3);
+	--lq-row-selected: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+	--lq-hover-wash: inset 0 0 0 100vmax rgb(255 255 255 / 0.04);
+	--lq-glint: rgb(255 255 255 / 0.1);
+	/* Dark keeps the app's glass on the sidebar; only its ink moves. */
+	--sidebar-ink: color-mix(in srgb, var(--color-foreground) 84%, transparent);
+	--sidebar-ink-strong: var(--color-foreground);
+	--sidebar-rule: rgb(255 255 255 / 0.12);
+	--window-scene-filter: brightness(0.55) saturate(0.8);
+	--wash-dawn: #3B2A22;
+	--wash-sage: #1E2B23;
+	--wash-slate: #1B2433;
+	--wash-dusk: #2A2236;
+	/* The one floating shadow, deep enough to show on near-black. At
+	   Light's 15% a menu had no edge but its fill. */
+	--shadow-float: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -1535,8 +749,11 @@
  * Theme-adaptive by design: the light values below are the default; the dark
  * override lifts each hue so categories stay legible on dark surfaces.
  *
- * Both sets sit at a UNIFORM lightness in OKLab — 0.58 light, 0.78 dark — with
- * hue preserved and chroma held near 0.13. They were raw Tailwind 500s, whose
+ * Both sets sit at a UNIFORM lightness in OKLab — 0.58 light, 0.78 dark — and
+ * a muted chroma, 0.10 light and 0.09 dark, so a pin reads as a label and
+ * not as a light. No hue sits at an error red or a warning amber: rose is at
+ * 12°, clay (key `orange`) at 48° and ochre (key `yellow`) at 95°, and the
+ * nine are spread so no two neighbors are under 25° apart. They were raw Tailwind 500s, whose
  * lightness ranged 0.59 to 0.80: yellow was the palest thing in the set and
  * washed out on paper while indigo sat heavy, so a row of them read as
  * unevenly weighted rather than as one family. Equal lightness is what makes
@@ -1553,41 +770,27 @@
  * lightness, or the unevenness comes straight back.
  * ────────────────────────────────────────────────────────────────────────── */
 :root {
-	--cat-purple: #8b64b9;
-	--cat-purple-light: #a97fd6;
-	--cat-indigo: #457ac7;
-	--cat-violet: #7e69c1;
-	--cat-pink: #b4557f;
-	--cat-rose: #bb555f;
-	--cat-orange: #b75e2b;
-	--cat-yellow: #9d7300;
-	--cat-cyan: #008cab;
-	--cat-cyan-light: #22a6c6;
-	--cat-emerald: #009262;
-	--cat-emerald-light: #1cad7c;
+	--cat-purple: #8e68a5;
+	--cat-indigo: #547bb5;
+	--cat-violet: #7471b3;
+	--cat-pink: #a1628d;
+	--cat-rose: #ad606a;
+	--cat-orange: #aa6743;
+	--cat-yellow: #8d792a;
+	--cat-cyan: #1b87a4;
+	--cat-emerald: #3a8c67;
 }
 
-[data-theme="lothlorien"],
-[data-theme="baker-street"],
-[data-theme="narnia"],
-[data-theme="canterbury"],
-[data-theme="borghese"],
-[data-theme="lyceum"],
-[data-theme="asgard"],
-[data-theme="agora"],
-[data-theme="shire"] {
-	--cat-purple: #c9a3f9;
-	--cat-purple-light: #dbbdff;
-	--cat-indigo: #84b9ff;
-	--cat-violet: #baa8ff;
-	--cat-pink: #f694bc;
-	--cat-rose: #fd959b;
-	--cat-orange: #f99d6e;
-	--cat-yellow: #dbb14e;
-	--cat-cyan: #37cbea;
-	--cat-cyan-light: #6fe0fb;
-	--cat-emerald: #60d09f;
-	--cat-emerald-light: #8ae5bb;
+[data-theme="asgard"] {
+	--cat-purple: #cba7e1;
+	--cat-indigo: #94b9f1;
+	--cat-violet: #b1b0ef;
+	--cat-pink: #dfa1ca;
+	--cat-rose: #eba0a8;
+	--cat-orange: #e7a685;
+	--cat-yellow: #c9b773;
+	--cat-cyan: #71c5e0;
+	--cat-emerald: #82caa5;
 
 	/* Dark-mode flag for the JS that adapts a user's CUSTOM hex (pin-colors.ts).
 	   Set here, beside the palette it belongs to, so adding a theme stays one
@@ -1598,20 +801,83 @@
 
 /* ──────────────────────────────────────────────────────────────────────────
  * Z-INDEX LADDER
- * One named stacking order for the whole app — consume as `z-index: var(--z-…)`.
- * Theme-invariant (plain :root, not @theme). Replaces ad-hoc magic numbers and
- * the 9999/10000/10001 "stacking war". Ordered low → high.
+ * The stacking order for everything that floats over a page or over the
+ * app, low to high. Write `z-index: var(--z-…)`. A neighbor of a step is a
+ * calc() from it: a scrim under its popover is `calc(var(--z-popover) - 1)`.
+ * The steps are the same in every theme, so they are on plain :root.
+ *
+ * Order inside one component (a placeholder over its field, a marker over
+ * its line, a table's own pinned header) is a small plain number and never
+ * a step from here. A table header at --z-sticky would tie with the page's
+ * sticky bar and could draw over it.
+ *
+ * The setup flow numbers its own fixed layers below --z-overlay. The ladder
+ * has no step for them.
  * ────────────────────────────────────────────────────────────────────────── */
 :root {
-	--z-raised: 10;          /* local raised content inside a component      */
-	--z-sticky: 20;          /* sticky headers / breadcrumbs / outlines      */
-	--z-dropdown: 50;        /* dropdowns, menus                             */
-	--z-popover: 60;         /* ref preview, selection popover               */
-	--z-overlay: 100;        /* split panes, side panels, tab bar            */
+	--z-sticky: 20;          /* a page's sticky bar, breadcrumbs, outline    */
+	--z-dropdown: 50;        /* dropdowns, menus, a field's list of matches  */
+	--z-popover: 60;         /* ref preview, selection popover, a hover note */
+	--z-page: 70;            /* a full-screen page on the phone; a page
+	                            opened from it is one above                  */
+	--z-overlay: 100;        /* split panes, side panels, tab bar, and the
+	                            floating layer (--z-floating counts up from
+	                            here)                                        */
 	--z-modal: 1000;         /* modal dialogs, search, provisioning overlay  */
 	--z-lightbox: 1100;      /* fullscreen media lightbox                    */
-	--z-toast: 1200;         /* toasts / sonner                              */
 	--z-context-menu: 1300;  /* right-click context menu                     */
 	--z-context-submenu: 1301; /* its submenu, one above the menu            */
-	--z-tooltip: 1400;       /* tooltips — always on top                     */
+	--z-tooltip: 1400;       /* tooltips and the label that follows a drag   */
+}
+
+/* The shade a veil lays over the window to dim it a little, on every theme. */
+:root {
+	--veil-shade: rgb(0 0 0 / 0.05);
+}
+
+/* The reading column, shared by a chat's messages and a page's text: the
+   measure is the text's width (about 85 characters of 16px body), and the
+   gutter is the room either side of it inside the pane. */
+:root {
+	--reading-measure: 42rem;
+	--reading-gutter: 1.5rem;
+}
+
+/* The three widths a page's content can have (stores/pageWidth.svelte.ts).
+   Reading is the reading column above, so a list lines up with the page it
+   opens. Medium fits a page with a side column, its main column near
+   reading width. Full is the whole pane inside the page's gutter. Each view
+   declares one, and you can change it from the page bar. */
+:root {
+	--page-reading: var(--reading-measure);
+	--page-medium: 60rem;
+	--page-full: 100%;
+	/* Every Settings page, its landing included: wide enough for a row's
+	   label, help and control side by side. A page that holds a table uses
+	   medium. */
+	--page-settings: 42.5rem;
+	/* A page that fits its content (rather than filling the pane) is its
+	   content's width plus this either side: the desktop page's own padding. */
+	--page-fit-gutter: 3rem;
+}
+
+/* Words straight on a picture that fills the window
+   (lib/backgrounds/onScene.svelte.ts): an ink for the part of the picture
+   behind them, over a soft shade of the other tone. The tab strip takes it
+   only while home shows the picture in full; over a page the picture is faint
+   and its labels take the theme's full ink. */
+.tab-bar[data-on-scene] {
+	--on-scene-muted: var(--color-foreground);
+}
+.page-container.home [data-on-scene="light"],
+.app-shell[data-home] .tab-bar[data-on-scene="light"] {
+	--on-scene: #ffffff;
+	--on-scene-muted: rgb(255 255 255 / 0.86);
+	--on-scene-shade: 0 0 2px rgb(0 0 0 / 0.35), 0 1px 14px rgb(0 0 0 / 0.5);
+}
+.page-container.home [data-on-scene="dark"],
+.app-shell[data-home] .tab-bar[data-on-scene="dark"] {
+	--on-scene: #1a2030;
+	--on-scene-muted: rgb(26 32 48 / 0.82);
+	--on-scene-shade: 0 0 14px rgb(255 255 255 / 0.5);
 }

@@ -6,13 +6,16 @@
 -->
 
 <script lang="ts">
+	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
 	import { subjectHref } from "$lib/wiki/links";
 	import type { WikiPlaceApi } from "$lib/wiki/api";
 	import MovementMap from "$lib/components/timeline/MovementMap.svelte";
 	import EntityArticleSection from "./EntityArticleSection.svelte";
+	import WikiCrumbs from "./WikiCrumbs.svelte";
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
 	import NotesRail from "./NotesRail.svelte";
 	import EntityRecordsSection from "./EntityRecordsSection.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import { updatePlace } from "$lib/wiki/api";
@@ -24,6 +27,8 @@
 	}
 
 	let { page }: Props = $props();
+
+	const width = usePageWidth(() => "reading");
 
 	// `seen_count`/`first_seen`/`last_seen` are WIRE fields, counted live from
 	// `wiki_refs` — the columns of those names were dropped in migration 0025
@@ -105,10 +110,11 @@
 
 <div class="page-layout">
 	<article class="wiki-article">
-		<div class="page-content">
+		<div style:max-width={width.css} class="page-content">
+			<WikiCrumbs bar path={[{ label: "Places", route: "/wiki/places" }, { label: page.name }]} />
 			<!-- Header -->
 			<header class="page-header">
-				<h1 class="page-title">{page.name}</h1>
+				<h1 class="page-title" data-page-heading>{page.name}</h1>
 				<!-- A subtitle and a city were read here and never set: two more
 				     optional fields on a page type nothing filled. The address
 				     below is what the record actually holds. -->
@@ -144,6 +150,9 @@
 					/>
 				</section>
 			{/if}
+
+			<!-- The conversations your server linked as being about this place -->
+			<SubjectConversations kind="place" subjectId={page.id} />
 
 			<!-- The record: every data point that references this place -->
 			<section class="section" id="the-record">
@@ -257,7 +266,7 @@
 		overflow-y: auto;
 		scrollbar-width: none;
 		-ms-overflow-style: none;
-		padding: 2rem;
+		padding: 0.5rem 2rem 2rem;
 	}
 
 	.wiki-article::-webkit-scrollbar {
@@ -265,9 +274,9 @@
 	}
 
 	.page-content {
-		max-width: 48rem;
 		margin: 0 auto;
-		padding-top: 2rem;
+		/* The crumb row above the header takes the top space. */
+		padding-top: 0.25rem;
 		padding-bottom: 4rem;
 	}
 
@@ -302,7 +311,7 @@
 
 	.place-badge {
 		color: var(--color-foreground-muted);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.meta-sep {

@@ -4,11 +4,13 @@
 //! revocation. A device's only credential is its allowlisted iroh key, so revoke
 //! is simply:
 //!
-//!   1. Mark `app_device.revoked_at = now()` — the reconciler drops the device's
-//!      iroh key from the allowlist, so its next dial is refused at the QUIC
-//!      handshake (existing connections aren't force-evicted; iroh has no
-//!      per-conn revoke — next dial is the boundary). The same reconcile GCs the
-//!      device's device-anchored ingest actions.
+//!   1. Mark `app_device.revoked_at = now()`. The auth extractor
+//!      (`middleware::auth`) refuses the device's key from its next request,
+//!      including one on a connection that is already open, and
+//!      `relay::reconcile` drops the key from the iroh allowlist, so its next
+//!      dial is refused at the QUIC handshake. The next
+//!      `skill_templates::reconcile_templates` pass deletes the device's
+//!      ingest skills.
 //!   2. Append an `app_auth_event` row tagged `revoked`.
 //!
 //! The allowlist refresh + event log are best-effort and logged on failure but
@@ -41,6 +43,11 @@ pub struct DeviceListItem {
     pub paired_at: DateTime<Utc>,
     pub last_seen_at: Option<DateTime<Utc>>,
     pub paired_from_ip: Option<String>,
+    /// The platform the pairing client reported (`device_info.os`): `ios`,
+    /// `macos`, `windows` or `linux`. Null for a phone added through the Mac's
+    /// handoff code and for the local console, which pair without one. iPhone
+    /// and iPad both report `ios`.
+    pub os: Option<String>,
     /// The client's reported build identity (from the `X-Virtues-Client`
     /// header, stored under `device_info.build`). Null until the device has
     /// made a request on a build that sends it.
@@ -84,6 +91,7 @@ pub struct DeviceListItem {
 pub async fn list_handler(State(pool): State<PgPool>, user: AuthUser) -> impl IntoResponse {
     let rows: Result<Vec<DeviceListItem>, _> = sqlx::query_as(
         "SELECT id, kind, source_id, label, paired_at, last_seen_at, paired_from_ip, \
+                device_info->>'os'               AS os, \
                 device_info->'build'->>'version' AS version, \
                 device_info->'build'->>'sha'     AS sha, \
                 device_info->'build'->>'channel' AS channel, \
@@ -137,12 +145,12 @@ pub async fn list_devices_cli(
 }
 
 /// Bare-pool device revoke for the `virtues device rm` CLI. Mirrors the HTTP
-/// revoke's core in one transaction — mark the device revoked, which is the
-/// whole of it, since a device's only credential is its allowlisted iroh key
-/// (this line used to claim it also revoked the device's credential rows; the
-/// body below says the opposite, and the body is right) — then kicks
-/// `after_pairing_change` so the de-allowlist + atlas re-report happen
-/// immediately. `Ok(false)` if no such active device.
+/// revoke's core in one transaction: mark the device revoked, which is the
+/// whole of it, since a device's only credential is its allowlisted iroh key.
+/// The server's auth extractor refuses the key from its next request. This
+/// runs in the CLI process, which cannot reach the server's live allowlist, so
+/// the server drops the key from it at its next periodic reconcile
+/// (`relay::RECONCILE_INTERVAL_SECS`). `Ok(false)` if no such active device.
 pub async fn revoke_device_cli(pool: &PgPool, device_id: &str) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let affected = sqlx::query(
@@ -157,15 +165,16 @@ pub async fn revoke_device_cli(pool: &PgPool, device_id: &str) -> Result<bool, s
         return Ok(false);
     }
     tx.commit().await?;
-    // De-allowlist the device's iroh key (+ GC its device-anchored ingest actions
-    // on the next reconcile). Devices hold no credential row to revoke.
-    crate::relay::after_pairing_change(pool.clone());
+    // This does not touch the server's allowlist: `relay::ALLOW` is set only
+    // in the server process, and the spawned reconcile is dropped when the
+    // command exits. Devices hold no credential row to revoke.
+    crate::relay::after_pairing_change(pool.clone()).await;
     Ok(true)
 }
 
 /// `DELETE /api/devices/:id` — revoke a paired device. Refuses if it's the
-/// last active device (would lock the user out). To delete the last device,
-/// use `virtues sudo` from the box CLI.
+/// last active device (would lock the user out). To start over with no
+/// devices, Devices has "Start over" (`/api/pair/reopen-onboarding`).
 pub async fn revoke_handler(
     State(pool): State<PgPool>,
     user: AuthUser,
@@ -181,10 +190,10 @@ pub async fn revoke_handler(
     //      the query itself for why `COUNT(*) … FOR UPDATE` made this handler
     //      return 500 on every call.
     //   3. If we'd be revoking the only active device → bail with 409.
-    //   4. Capture the WG pubkey from credentials before the credential row's
-    //      lookup_hash gets cleared.
-    //   5. Update device, revoke credentials, delete sessions.
-    //   6. Commit. Eviction + audit log happen after commit (best-effort).
+    //   4. Set `revoked_at` and clear the push address. A device's only
+    //      credential is its iroh key, so this is the whole revoke.
+    //   5. Commit. The allowlist refresh and the audit row happen after
+    //      commit (best-effort).
     let mut tx = match pool.begin().await {
         Ok(t) => t,
         Err(e) => {
@@ -261,7 +270,7 @@ pub async fn revoke_handler(
             StatusCode::CONFLICT,
             Json(json!({
                 "error": "last_device",
-                "message": "Refusing to revoke the only active device. Run `virtues sudo` to confirm."
+                "message": "This is your only paired device, so revoking it would lock you out. Pair another device first."
             })),
         )
             .into_response();
@@ -283,10 +292,11 @@ pub async fn revoke_handler(
             .into_response();
     }
 
-    // The device's iroh key is de-allowlisted by the `app_device.revoked_at`
-    // update above (the reconciler drops it from the allowlist), so the next dial
-    // is refused at the handshake. Devices hold no credential row to revoke, and
-    // their device-anchored ingest actions are GC'd by the next reconcile.
+    // The `revoked_at` update above is the whole revoke: devices hold no
+    // credential row. The auth extractor refuses the key from the next
+    // request, the reconcile after commit drops it from the iroh allowlist,
+    // and the next `skill_templates::reconcile_templates` pass deletes the
+    // device's ingest skills.
     if let Err(e) = tx.commit().await {
         tracing::warn!("devices revoke: tx commit failed: {e:#}");
         return (
@@ -297,18 +307,17 @@ pub async fn revoke_handler(
     }
 
     // Drop the revoked device's EndpointId from the iroh transport allowlist
-    // (and re-report the shrunk set to atlas) so it can no longer reach the box.
-    crate::relay::after_pairing_change(pool.clone());
+    // so it can no longer dial the box.
+    crate::relay::after_pairing_change(pool.clone()).await;
 
-    // Event log.
-    let _ = sqlx::query(
-        "INSERT INTO app_auth_event (user_id, device_id, event_type, detail) \
-         VALUES ($1, $2, 'revoked', $3)",
+    crate::api::audit::record(
+        &pool,
+        Some(&device_id),
+        "revoked",
+        json!({"revoked_by_device": &user.device_id}),
+        None,
+        None,
     )
-    .bind(&user.id)
-    .bind(&device_id)
-    .bind(json!({"revoked_by_device": &user.device_id}))
-    .execute(&pool)
     .await;
 
     (StatusCode::OK, Json(json!({"ok": true}))).into_response()
@@ -442,21 +451,22 @@ pub struct EnrollPeerRequest {
 }
 
 /// `POST /api/devices/enroll-peer` — peer-vouched enrollment. An **already-paired**
-/// device (authed by its own bearer) vouches for a NEW device by its EndpointId:
-/// the box mints the new device's credential + allowlists its EndpointId, so the
-/// new device can reach the box over the relay *once it's registered* (no relay
-/// grace-pass, no chicken-egg). The returned bearer is relayed back to the new
-/// device by the vouching device over a trusted out-of-band channel.
+/// device vouches for a NEW device by its EndpointId: the box allowlists that
+/// EndpointId, so the new device can reach the box over the relay *once it's
+/// registered* (no relay grace-pass, no chicken-egg). The vouching device hands
+/// the answer to the new one itself (the pairing handoff QR).
 ///
-/// This is the iroh-native replacement for the off-LAN "provision" QR: the new
-/// device generates its own key first, so its EndpointId is known at enrollment.
+/// The new device is a full owner device, so the request needs the app's owner
+/// proof (`api::owner_proof`): a process on a paired Mac that can only open the
+/// app's loopback port cannot enroll a device of its own.
 pub async fn enroll_peer(
     State(pool): State<PgPool>,
-    _user: AuthUser,
+    crate::api::owner_proof::OwnerProven(user): crate::api::owner_proof::OwnerProven,
     Json(body): Json<EnrollPeerRequest>,
 ) -> impl IntoResponse {
     match enroll_peer_core(
         &pool,
+        &user.device_id,
         &body.peer_node_id,
         &body.kind,
         body.label.as_deref(),
@@ -471,7 +481,7 @@ pub async fn enroll_peer(
                 StatusCode::OK,
                 Json(json!({
                     "device_id": p.device_id,
-                    "applet_ids": p.applet_ids,
+                    "skill_ids": p.skill_ids,
                     "box_node_id": box_node_id,
                     "relay_url": relay_url,
                     "box_direct_addrs": box_direct_addrs,
@@ -487,7 +497,7 @@ pub async fn enroll_peer(
 /// map. No bearer — the peer authenticates by its allowlisted iroh key.
 pub(crate) struct EnrolledPeer {
     pub device_id: String,
-    pub applet_ids: std::collections::HashMap<String, String>,
+    pub skill_ids: std::collections::HashMap<String, String>,
 }
 
 pub(crate) enum EnrollError {
@@ -516,12 +526,16 @@ impl EnrollError {
     }
 }
 
-/// Core peer enrollment shared by `enroll_peer` (HTTP) and the link-a-device
-/// approve step: insert `app_device{endpoint_id=peer, source_id}`, allowlist +
-/// register the EndpointId with atlas, then fan out the device's ingest actions.
+/// Peer enrollment for `enroll_peer`: insert `app_device{endpoint_id=peer,
+/// source_id}`, add the EndpointId to the iroh allowlist
+/// (`relay::after_pairing_change`), then fan out the device's ingest actions.
 /// No bearer changes hands — the peer's proven key is its credential.
+/// `vouched_by` is the device that asked, which the
+/// `peer_enrolled` audit row names, so the owner can see where a device came
+/// from.
 pub(crate) async fn enroll_peer_core(
     pool: &PgPool,
+    vouched_by: &str,
     peer_node_id: &str,
     kind: &str,
     label: Option<&str>,
@@ -577,24 +591,28 @@ pub(crate) async fn enroll_peer_core(
         EnrollError::Internal
     })?;
 
-    // Allowlist the EndpointId + register it with atlas so the relay admits it,
-    // THEN fan out the device's ingest actions (anchored on device_id).
-    crate::relay::after_pairing_change(pool.clone());
-    let applet_ids = crate::api::pair::assemble_applet_fanout(pool, &device_id)
+    crate::api::audit::record(
+        pool,
+        Some(&device_id),
+        "peer_enrolled",
+        json!({ "kind": kind, "label": &label, "vouched_by_device": vouched_by }),
+        None,
+        None,
+    )
+    .await;
+
+    // Add the EndpointId to the iroh allowlist so the box admits its dial,
+    // then fan out the device's ingest actions (anchored on device_id).
+    crate::relay::after_pairing_change(pool.clone()).await;
+    let skill_ids = crate::api::pair::assemble_skill_fanout(pool, &device_id)
         .await
         .unwrap_or_default();
 
     Ok(EnrolledPeer {
         device_id,
-        applet_ids,
+        skill_ids,
     })
 }
-
-// WG peer eviction is no longer done inline here. Kernel `wg0` state has a
-// single writer — the `virtues-wireguard` daemon — which reconciles from the
-// active peer set (see virtues_wg::reconcile + signal). Revoke marks the row
-// and fires `NOTIFY wg_reconcile`; the daemon drops the peer. This removes the
-// previous dual-writer (a direct `remove_peer` here racing the daemon's poll).
 
 #[cfg(test)]
 mod tests {

@@ -390,18 +390,11 @@ fn converts_on_startup(value: Option<&str>) -> bool {
 }
 
 /// Where each run's report is kept: `VIRTUES_PAGE_CONVERSION_DIR` when
-/// set, else `page-conversion` under the box's state root
-/// (`data_disk::data_dir`), else, in a dev checkout with no state root, a
-/// gitignored folder beside the code.
+/// set, else `page-conversion` under the box's state root, else, in a debug
+/// build with no state root, a gitignored folder beside the code
+/// (`paths::state_path`).
 pub fn report_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("VIRTUES_PAGE_CONVERSION_DIR").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    let root = crate::data_disk::data_dir();
-    if root.is_dir() {
-        return root.join("page-conversion");
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.page-conversion-state")
+    crate::paths::state_path("VIRTUES_PAGE_CONVERSION_DIR", "page-conversion")
 }
 
 /// The switches a run of each kind waits on: block pages for any, block
@@ -869,7 +862,7 @@ fn spaced(line: &str) -> String {
 
 /// A line with its escapes and character references read.
 fn unescaped(line: &str) -> String {
-    crate::api::wiki_editor::unescape(line)
+    crate::api::wiki_maintainer::unescape(line)
 }
 
 /// A line without the veil's brackets.
@@ -2135,7 +2128,7 @@ mod tests {
         let untouched = opened_article(&pool, "day", "day_2026-03-14", "Saturday, March 14", DAY).await;
         let edited_md = PERSON.replacen("in 2019.", "in 2019. I owe Nick for the R&B tickets.", 1);
         let edited = opened_article(&pool, "person", "p_1", "Nick", &edited_md).await;
-        let (theirs, _) = crate::api::wiki_editor::provenance(PERSON, &edited_md);
+        let (theirs, _) = crate::api::wiki_maintainer::provenance(PERSON, &edited_md);
         assert_eq!(theirs, ["I owe Nick for the R&B tickets."]);
         sqlx::query("UPDATE wiki_articles SET machine_text = $1, theirs = $2 WHERE id = $3")
             .bind(PERSON)

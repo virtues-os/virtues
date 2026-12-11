@@ -8,17 +8,19 @@
 //! The covenant this table exists to hold:
 //!
 //! **Point, don't decide.** A machine note says what it saw and links to where
-//! it saw it. *"Sarah may have moved to Denver — group thread, Jul 12, tone
+//! it saw it. *"Sarah may have moved to Denver — group conversation, Jul 12, tone
 //! ambiguous; the article doesn't mention it"* is useful even when wrong,
 //! because the citation makes it checkable in seconds. A bare claim with a
 //! confidence score is worthless when wrong, because there is nothing to check.
 //! `wiki_notes_machine_must_cite` puts that in the schema rather than in a
 //! prompt.
 //!
-//! **The writer never touches the graph.** Notes are the machine's only channel
-//! into the record. It may not write `wiki_refs`, not at any confidence,
-//! not flagged. Promotion is a human accepting, or an editor pass on an
-//! article whose `maintenance` allows one.
+//! **The writer never touches the graph.** Notes are this writer's only
+//! channel into the record. It may not write `wiki_refs`, not at any
+//! confidence, not flagged. Promotion is a human accepting, or an editor pass
+//! on an article whose `maintenance` allows one. The one model that writes
+//! refs is the per-conversation read, and only `about` links, each with its
+//! reason and removable from the subject's page (`sessionize::about`).
 //!
 //! **Notes never age out.** A note whose purpose is "for later" that deletes
 //! itself before later arrives has defeated itself, silently. Three exits, all
@@ -82,18 +84,6 @@ pub async fn list_notes(
     .map_err(|e| Error::Database(format!("Failed to list notes: {}", e)))
 }
 
-/// How many notes are open across the whole record — the Overview's
-/// what-changed module. Runtime query on purpose: one scalar is not worth
-/// an .sqlx entry.
-pub async fn count_open_total(pool: &PgPool) -> Result<i64> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM wiki_notes WHERE resolved_at IS NULL",
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| Error::Database(format!("Failed to count open notes: {}", e)))
-}
-
 /// How many open notes a subject has — the badge, and the Overview count.
 pub async fn count_open(pool: &PgPool, subject_type: &str, subject_id: &str) -> Result<i64> {
     sqlx::query_scalar!(
@@ -153,12 +143,47 @@ pub async fn create_note(
     .map_err(|e| Error::Database(format!("Failed to create note: {}", e)))
 }
 
+/// Keep a note the owner asked for out loud. It is theirs, in their words,
+/// so it is written as a human note; `source` is the record it was said in,
+/// when there is one, so the note can show where it came from.
+pub async fn create_note_from(
+    pool: &PgPool,
+    subject_type: &str,
+    subject_id: &str,
+    body: &str,
+    source: Option<&str>,
+) -> Result<Note> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(Error::InvalidInput("A note needs a body".into()));
+    }
+    let sources: Vec<&str> = source.into_iter().collect();
+    sqlx::query_as::<_, Note>(&format!(
+        "INSERT INTO wiki_notes (subject_type, subject_id, kind, body, author, source_refs)
+         VALUES ($1, $2, 'memo', $3, 'human', $4)
+         RETURNING {NOTE_COLUMNS}"
+    ))
+    .bind(subject_type)
+    .bind(subject_id)
+    .bind(body)
+    .bind(serde_json::json!(sources))
+    .fetch_one(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to create note: {}", e)))
+}
+
 /// Close a note.
 ///
 /// `accepted` and `dismissed` are human acts. `absorbed` is the machine
 /// reporting that a rewrite used this note — reported, never inferred, because
 /// an editor knows which notes it was given but not whether its output reflects
 /// any one of them.
+///
+/// Accepting a note asks for its subject's article again: the editor's next
+/// pass takes it instead of waiting out the article's rest. An earlier request
+/// keeps its place in the queue. A new ref asks for nothing; it only moves the
+/// article's evidence fingerprint, or a frequent contact's article would be
+/// rewritten every hour (agents/plan/resolution-pipeline-plan.md, step 5).
 pub async fn resolve_note(pool: &PgPool, id: i64, resolution: &str) -> Result<()> {
     let by = match resolution {
         "accepted" | "dismissed" => "human",
@@ -188,6 +213,17 @@ pub async fn resolve_note(pool: &PgPool, id: i64, resolution: &str) -> Result<()
     if n == 0 {
         return Err(Error::NotFound(format!("No open note {id}")));
     }
+    if resolution == "accepted" {
+        sqlx::query(
+            "UPDATE wiki_articles a SET update_requested_at = COALESCE(a.update_requested_at, now()) \
+             FROM wiki_notes n \
+             WHERE n.id = $1 AND a.subject_type = n.subject_type AND a.subject_id = n.subject_id",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to ask for the article again: {e}")))?;
+    }
     Ok(())
 }
 
@@ -215,7 +251,7 @@ pub struct ProposedNote {
 ///
 /// Nothing is stamped on the article. A note counts toward the article's
 /// revision once it is resolved, through the editor's evidence fingerprint
-/// (`wiki_editor::evidence_fingerprint`), which is measured when the editor
+/// (`wiki_maintainer::evidence_fingerprint`), which is measured when the editor
 /// runs rather than stamped on the way past.
 ///
 /// Returns how many were written. Anything past the cap is dropped and logged —
@@ -433,6 +469,45 @@ mod tests {
         .await
         .unwrap();
         assert!(notes > 0, "the note is filed against the subject");
+    }
+
+    /// Accepting a note asks for its subject's article again; dismissing one
+    /// does not, and an earlier request keeps its time. Every line is
+    /// invented.
+    #[sqlx::test]
+    async fn accepting_a_note_asks_for_the_article_again(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Nick')").execute(&pool).await.unwrap();
+        let a = crate::api::wiki_articles::create_article(&pool, "person", "p_1", "Nick", "Prose.").await.unwrap();
+        sqlx::query("UPDATE wiki_articles SET update_requested_at = NULL").execute(&pool).await.unwrap();
+        let requested = |pool: PgPool| {
+            let id = a.id.clone();
+            async move {
+                sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+                    "SELECT update_requested_at FROM wiki_articles WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+
+        let dismissed = create_note(&pool, "person", "p_1", "memo", "Nick moved to Austin.", None).await.unwrap();
+        resolve_note(&pool, dismissed.id, "dismissed").await.unwrap();
+        assert_eq!(requested(pool.clone()).await, None, "a dismissed note asks for nothing");
+
+        let accepted = create_note(&pool, "person", "p_1", "memo", "Nick started a new job.", None).await.unwrap();
+        resolve_note(&pool, accepted.id, "accepted").await.unwrap();
+        assert!(requested(pool.clone()).await.is_some(), "an accepted note asks for the article");
+
+        sqlx::query("UPDATE wiki_articles SET update_requested_at = '2026-01-02T00:00:00Z'").execute(&pool).await.unwrap();
+        let another = create_note(&pool, "person", "p_1", "memo", "Nick has a dog now.", None).await.unwrap();
+        resolve_note(&pool, another.id, "accepted").await.unwrap();
+        assert_eq!(
+            requested(pool.clone()).await.map(|t| t.to_rfc3339()),
+            Some("2026-01-02T00:00:00+00:00".to_string()),
+            "an earlier request keeps its place"
+        );
     }
 
     /// `resolved_at` and `resolution` cannot disagree.

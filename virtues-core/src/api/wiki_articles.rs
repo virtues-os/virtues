@@ -7,11 +7,11 @@
 //! reconciliation and no pre-edit snapshot. So the wiki owns a join row and the
 //! prose stays where the machinery already is.
 //!
-//! **This module is pool-only, and deliberately.** Applets link virtues-core as
+//! **This module is pool-only, and deliberately.** Skills link virtues-core as
 //! a library and run as separate binaries holding nothing but a `PgPool` — no
 //! `AppState`, no axum, no `YjsState`. Putting `create_article` in the server
 //! layer would break the "exactly one creation path" invariant on day one, for
-//! every applet. So nothing here takes anything richer than a pool.
+//! every skill. So nothing here takes anything richer than a pool.
 //!
 //! Creating a page with `content` and no `yjs_state` is the correct first
 //! write: the Yjs layer seeds `Y.Text` from the `content` column the first time
@@ -19,7 +19,7 @@
 //! nothing constructing one server-side. EDITING an existing article is a
 //! different matter and cannot happen here — once `yjs_state` is non-null it is
 //! authoritative, and a pool-only write to `content` is silently discarded on
-//! the next save. That work belongs in an applet's agent phase, which holds a
+//! the next save. That work belongs in a skill's agent phase, which holds a
 //! real `YjsState`.
 
 use sqlx::PgPool;
@@ -47,8 +47,8 @@ pub struct Article {
 /// Look up a subject's article. `None` is an ordinary answer, not an error:
 /// days, years, chapters and the narrative identity get articles from their
 /// own pipelines, but a person, place or org gets one only when someone asks
-/// (`entity_article_gen::write_entity_article_now`), so most entities never
-/// have one.
+/// (`wiki_maintainer::request_first_article`), so most entities never have
+/// one.
 pub async fn get_article<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     subject_type: &str,
@@ -105,7 +105,7 @@ pub async fn get_article_prose(
         SELECT p.content, p.updated_at, (a.maintenance <> 'never') AS "maintained!"
         FROM wiki_articles a
         JOIN app_pages p ON p.id = a.page_id
-        WHERE a.subject_type = $1 AND a.subject_id = $2
+        WHERE a.subject_type = $1 AND a.subject_id = $2 AND p.deleted_at IS NULL
         "#,
         subject_type,
         subject_id
@@ -129,10 +129,10 @@ pub async fn get_article_prose(
 /// a `wiki_articles` row" encode the same fact twice and could drift, and the
 /// only thing preventing drift is that exactly one function writes both.
 ///
-/// `date` is left NULL on purpose even for day articles. The page ontology's
+/// `date` is left NULL on purpose even for day articles. The page record type's
 /// day source filters on `t.date`, so setting it would make a day's article
 /// appear inside that day as "you wrote a page today" — the exact provenance
-/// failure the ontology split exists to prevent, arriving through a different
+/// failure the record type split exists to prevent, arriving through a different
 /// door. The day linkage lives on `subject_id`.
 pub async fn create_article(
     pool: &PgPool,
@@ -226,17 +226,17 @@ pub async fn create_article_in(
 /// Delete a subject's article, index rows included.
 ///
 /// The `wiki_articles` row cascades from the page, but `search_embeddings` does
-/// not: it has no FK, is keyed `(ontology, record_id)`, and nothing in the
+/// not: it has no FK, is keyed `(record type, record_id)`, and nothing in the
 /// search layer ever reaps records that vanished. Without this a deleted
 /// person's prose stays searchable and citable forever. `annotations.rs` already
-/// does exactly this for its own ontology; this is the same duty for ours.
+/// does exactly this for its own record type; this is the same duty for ours.
 pub async fn delete_article(pool: &PgPool, subject_type: &str, subject_id: &str) -> Result<()> {
     let Some(article) = get_article(pool, subject_type, subject_id).await? else {
         return Ok(());
     };
 
     sqlx::query!(
-        "DELETE FROM search_embeddings WHERE ontology = 'wiki_article' AND record_id = $1",
+        "DELETE FROM search_embeddings WHERE record_type = 'wiki_article' AND record_id = $1",
         &article.page_id
     )
     .execute(pool)
@@ -246,7 +246,20 @@ pub async fn delete_article(pool: &PgPool, subject_type: &str, subject_id: &str)
     // The hard delete, not the trash: an article page belongs to its
     // `wiki_articles` row, and a trashed one would sit in Recently deleted
     // with the row still answering `get_article`. Cascades the row.
-    crate::api::trash::purge(pool, crate::api::trash::TrashKind::Page, &article.page_id).await
+    crate::api::trash::purge(pool, crate::api::trash::TrashKind::Page, &article.page_id).await?;
+
+    // Your choice wins: the wiki maintainer's night never nominates this
+    // subject again (`wiki_maintainer::night`). Pressing Write asks again.
+    sqlx::query(
+        "INSERT INTO app_subject_looks (subject_type, subject_id, removed_at) VALUES ($1, $2, now()) \
+         ON CONFLICT (subject_type, subject_id) DO UPDATE SET removed_at = now()",
+    )
+    .bind(subject_type)
+    .bind(subject_id)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to remember the removal: {e}")))?;
+    Ok(())
 }
 
 /// One page that mentions a subject.
@@ -264,8 +277,8 @@ pub struct SubjectBacklink {
 ///
 /// This used to accept a third value, `always`, described here as "for an
 /// article someone wants revisited whenever anything moves". It never did
-/// that. The only reader of the column is `wiki_editor::due_articles`, which
-/// tests `maintenance <> 'never'` — so `always` and `auto` selected the same
+/// that. Its readers (`wiki_maintainer::due_articles`, the night's
+/// candidates) test `maintenance <> 'never'` — so `always` and `auto` selected the same
 /// articles on the same interval behind the same drift gate, and nothing in
 /// the app could produce the third value anyway. Migration 0034 took it out of
 /// the constraint; this is the same removal one layer up.
@@ -667,8 +680,9 @@ pub async fn get_history_feed(pool: &PgPool, limit: i64) -> Result<Vec<HistoryEn
             ) v
             JOIN wiki_articles a ON a.page_id = v.page_id
             JOIN app_pages p ON p.id = v.page_id
-            WHERE $1::timestamptz IS NULL
-               OR (v.created_at, v.version_number, v.page_id) < ($1, $2, $3)
+            WHERE p.deleted_at IS NULL
+              AND ($1::timestamptz IS NULL
+               OR (v.created_at, v.version_number, v.page_id) < ($1, $2, $3))
             ORDER BY v.created_at DESC, v.version_number DESC, v.page_id DESC
             LIMIT $4
             "#,
@@ -853,7 +867,8 @@ pub async fn subject_name(pool: &PgPool, subject_type: &str, subject_id: &str) -
         "person" => "SELECT name FROM wiki_people WHERE id = $1",
         "place" => "SELECT name FROM wiki_places WHERE id = $1",
         "organization" => "SELECT name FROM wiki_orgs WHERE id = $1",
-        "story" => "SELECT title FROM wiki_stories WHERE id = $1",
+        "object" => "SELECT title FROM wiki_objects WHERE id = $1",
+        "year" => "SELECT coalesce(NULLIF(btrim(title), ''), year::text) FROM wiki_years WHERE id = $1",
         _ => return Ok(None),
     };
     sqlx::query_scalar::<_, String>(sql)
@@ -864,7 +879,7 @@ pub async fn subject_name(pool: &PgPool, subject_type: &str, subject_id: &str) -
 }
 
 /// Re-title a subject's article page from the subject. The page is created
-/// with a copy of the name; every rename of a person, place, org or story
+/// with a copy of the name; every rename of a person, place, org or thing
 /// calls this, so the copy follows instead of keeping the old name forever.
 /// A no-op when the subject has no article or the title already matches.
 pub async fn retitle_article(pool: &PgPool, subject_type: &str, subject_id: &str) -> Result<()> {
@@ -1454,7 +1469,7 @@ mod tests {
             .unwrap();
 
         sqlx::query(
-            "INSERT INTO search_embeddings (id, ontology, record_id, model, \
+            "INSERT INTO search_embeddings (id, record_type, record_id, model, \
              chunk_index, content, doc_hash) \
              VALUES ('se_1', 'wiki_article', $1, 'test-model', 0, 'Prose.', 'h')",
         )

@@ -2,360 +2,297 @@
 
 A block page's text is a Yjs XML tree under one contract,
 [`crates/virtues-document/contract.json`](../../crates/virtues-document/contract.json).
-The Rust crate reads it to check every write and render HTML and markdown;
-the browser builds its Tiptap schema from the same file
+The Rust crate reads it to check every write and to render HTML and
+markdown. The browser builds its Tiptap schema from the same file
 ([`apps/web/src/lib/document/schema.ts`](../../apps/web/src/lib/document/schema.ts)).
-The decision is [record/editor-kernel-2026-10-07.md](../record/editor-kernel-2026-10-07.md);
-what was built, and what is left, is [record/document-contract.md](../record/document-contract.md).
+The decisions, what was built and what is left are in
+[record/document-contract.md](../record/document-contract.md#decisions-by-date).
+
+Paths below are under `apps/web/src/` (`lib/`, `components/`) or
+`virtues-core/src/` unless they name a crate.
 
 ## One editor, two formats on the server
 
-`app_pages.format` says how the server holds a page.
+`app_pages.format` says how the server stores a page.
 
 | Format | Document | In the app |
 |---|---|---|
-| `tree` | XML tree in the `doc` fragment, stamped `meta.contract` | Tiptap (`components/pages/DocumentEditor.svelte`), bound by `createTreeDocument` (`lib/yjs/document.ts`), contract 2, IndexedDB `tree-<id>.<lineage>` |
-| `markdown` | markdown in a Y.Text (`content`), until the server moves the page | read only: the server's markdown of it in `MarkdownView`, with "Your server couldn't move this page from markdown to blocks" (`MARKDOWN_READ_ONLY` in `components/views/pageDocument.ts`); no socket, no copy on the device, no Restore in History |
+| `tree` | XML tree in the `doc` fragment, stamped `meta.contract` | Tiptap (`components/pages/DocumentEditor.svelte`), bound by `createTreeDocument` (`lib/yjs/document.ts`) at the version in `contract.json`; IndexedDB `tree-<id>.<lineage>` |
+| `markdown` | markdown in a Y.Text (`content`), until the server moves the page | read only: the server's markdown in `MarkdownView`, with "Your server couldn't move this page from markdown to blocks" (`MARKDOWN_READ_ONLY` in `components/views/pageDocument.ts`). No socket, no copy on the device, no Restore in History |
 
-**Block pages are the default.** Two switches, each on unless set to `0`
-(`pages::on_unless_zero`), are kill switches: `VIRTUES_TREE_PAGES` (a new
-user page is created as blocks; anything moves to blocks at all) and
-`VIRTUES_CONVERT_PAGES` (user pages move at startup and as they are
-opened). A user page in markdown moves as the app opens it: `GET
-/api/pages/:id` runs the run's own move on it first
-(`page_convert::convert_on_open`, `apply_page`), so the answer says
-`format: "tree"`. A page that cannot move (it would lose text, or holds a
-suggestion its blocks cannot) stays markdown, logged with why, is tried
-again at its next open, and opens read only.
+- **Block pages are the default.** Two kill switches are on unless set to
+  `0` (`pages::on_unless_zero`): `VIRTUES_TREE_PAGES` (new user pages are
+  blocks, and anything moves to blocks at all) and `VIRTUES_CONVERT_PAGES`
+  (user pages move at startup and as they are opened).
+- **A markdown user page moves as the app opens it.** `GET /api/pages/:id`
+  runs the move first (`page_convert::convert_on_open`). A page that cannot
+  move stays markdown, is logged with the reason, is tried again at its next
+  open, and opens read only.
+- **The app has no markdown editor.** The server still stores markdown
+  pages, edits them for the model, the CLI and the writers, and binds the
+  Y.Text for an older app that sends `contract=0`.
+- **The app's floor** is `MIN_BOX_API` in `lib/boxApi.ts`. Below it the app
+  shows "Your server needs an update".
 
-The app has no markdown editor. The server still holds markdown pages, edits
-them for the model, the CLI and the writers, and binds the Y.Text of one for
-an older app that sends `contract=0`, which is how such an app edits it.
-The app's floor (`MIN_BOX_API` in `lib/boxApi.ts`, 4) is the box that holds
-pages in blocks under contract 2; below it the app shows "Your server needs
-an update".
+The binding sits on `lib/yjs/socket.ts`. The server's sync is authoritative,
+and this device's copy stands in only when the binding may read it.
 
-The binding sits on `lib/yjs/socket.ts`: the contract on the socket, the
-server's 4426 and 4422 close codes, and the rule that the server's sync is
-authoritative while this device's copy stands in only when the binding may
-read it. A page's stamp only rises: a server's write raises it to the
-server's contract, and a client's change to a block page stamped below the
-client's contract raises it to the client's before the change goes out
-(`PageDoc::raise_for_writer`), since what that client wrote may hold what an
-older client's schema cannot read and its binding would delete. Every
-socket bound below the new stamp is closed with 4426 before anything is
-relayed to it. The other way round, a client above its server's contract
-opens every block page read only, whatever the page holds, and says the
-server needs an update (`TREE_CONTRACT > box_contract` in
-`lib/yjs/document.ts`; the server binds its socket read only too). A
-phone or a Mac updates itself ahead of its box, so a release that raises
-the contract reaches boxes before the apps that carry it.
+- **A page's stamp only rises.** A server write raises it to the server's
+  contract. A client's change to a page stamped below the client's contract
+  raises it to the client's first (`PageDoc::raise_for_writer`), because an
+  older client's binding deletes what its schema cannot read. Every socket
+  bound below the new stamp is closed with 4426 before anything is relayed
+  to it.
+- **A client above its server's contract opens every block page read only**
+  and says the server needs an update (`TREE_CONTRACT > boxContract` in
+  `lib/yjs/document.ts`; the server binds that socket read only too).
+- **A release that raises the contract reaches servers before the apps that
+  carry it**, since a phone or a Mac updates itself ahead of its server.
 
 ## Rules the editor keeps
 
-- **Opening a page writes nothing.** No extension rewrites what it is given:
-  no `TrailingNode` (it appends a paragraph after a final table, image or
-  applet, once per client), no `appendTransaction` that normalizes. A click
-  below a final table, image or applet adds a paragraph as the person's own
-  edit.
-  `editor.test.ts` counts updates on mount, resize, blur and reconnect.
+- **Opening a page writes nothing.** No extension rewrites what it is
+  given: no `TrailingNode`, no `appendTransaction` that normalizes. A click
+  below a final table, image or skill adds a paragraph as the person's own
+  edit. `editor.test.ts` counts updates on mount, resize, blur and
+  reconnect.
 - **Never bind an empty fragment.** Tiptap writes its empty paragraph into
-  an empty shared document. `createTreeDocument` never reports synced on
-  an empty tree; the server always writes at least one block.
+  an empty shared document. `createTreeDocument` never reports synced on an
+  empty tree, and the server always writes at least one block.
 - **Ids arrive with remote changes.** UniqueID skips transactions from the
   shared document (`isChangeOrigin`), or every client rewrites ids.
-- **Decorations, not nodes, for anything transient**: find matches,
-  focus dimming, Shiki colours (`code.ts`), the assistant's caret, trail
-  and flash (`presence.ts`). None reaches the shared document or another
-  device.
+- **Anything transient is a decoration, never a node:** find matches, focus
+  dimming, Shiki colors (`code.ts`), the assistant's caret, trail and flash
+  (`presence.ts`). None reaches the shared document.
 - **Nothing waits between the person's action and the page.** A paste, a
-  drop and files given (pasted, dropped or picked) change the page once, in
-  the edit the person makes, an undo step of its own (`ownUndoStep` in
-  `history.ts`); no result of a wait is ever written at a place held for
-  it. Markdown converts in the page (`converter.ts`), and a file's block
-  goes in at its final address with the bytes following outside the page
-  (`media.ts`, `uploads.ts`). Undo is plain y-undo, and other devices'
-  edits are the CRDT's to merge.
-- **A place held while a person chooses is an anchor** (`anchor.ts`),
-  never a number: the link panel and menu, the applet list, the mention
-  picker, the file dialog, the inline writer. Another device's edit reaches
-  the editor as one step over the whole document, which collapses a mapped
-  position, and an open `/` or `@` is placed again from the caret, which
-  the binding keeps as one (`triggers.ts`). What acts on a link or a
-  selection checks it still reads as it did, and leaves it alone if not.
-- **What the binding drops, the editor keeps** (`KeptThroughOthersEdits` in
-  `anchor.ts`). The binding places the selection again as text or a node
-  only, and its one step clears the marks waiting to be typed: selected
-  table cells and a gap cursor are placed again from anchors taken before
-  the edit, and a mark turned on at the caret stays on.
-- **A numbered item keeps its number.** An item whose number is not one
-  past the item before it (the list's `start`, for the first) carries its
-  own: `value` on `listItem`, HTML's `<li value>`, and the items after it
-  count on from it. Read from HTML, a list starts at its first item's
-  number and an item keeps its own only where it departs from the count, a
-  bullet list's none (`count_items` in `ingest.rs`, `itemNumber` and
-  `listStart` in `schema.ts`, which agree on every corpus case); a page's
-  own tree keeps what it holds, an item the editor left holding the
-  number the count gives it included. Enter starts an item that counts on
-  from the one before (the number is not kept on a split); a paste that
-  splits a list starts the second at its first item's number
-  (`placeConverted`); a typed `N. ` under a list joins it only when `N` is
-  its next number (`CountingOrderedList`). The markdown export writes every
-  item's number, and the converter reads each back as written
-  (`item_number` in `migrate.rs`), but for a list numbered lazily: every
-  item written with the first one's number (`1.` `1.` `1.`) counts on from
-  it, as CommonMark and the chat read it, in a writer's markdown and a paste
-  (`lazily_numbered`). A page moved from the markdown editor keeps such a
-  list as typed, and its export reads back counted. Two lists of one kind
-  side by side are one list to markdown, so the export writes the second
-  with its kind's other marker (`*` for `-`, `)` for `.`:
-  `continues_list` in `render.rs`, `continuesList` in `markdown.ts`), and
-  each reads back as its own.
-- **What a link to a file draws** (an image, audio, video or a file card) is
-  `kindOfLink` (`media-kind.ts`) in the editor, the ref card, the file
-  view and a file ref's icon, and the server's converter reads the same
-  cases (`media-kinds.json`).
+  drop and files given change the page once, in the person's edit, as an
+  undo step of its own (`ownUndoStep` in `history.ts`). No result of a wait
+  is written at a place reserved for it. Undo is plain y-undo.
+- **A place reserved while a person chooses is an anchor** (`anchor.ts`),
+  never a number: the link panel and menu, the skill list, the mention
+  picker, the file dialog, the inline writer. Another device's edit arrives
+  as one step over the whole document, which collapses a mapped position.
+  An open `/` or `@` is placed again from the caret (`triggers.ts`). What
+  acts on a link or a selection checks it still reads as it did, and leaves
+  it alone if not.
+- **The editor keeps what the binding drops** (`KeptThroughOthersEdits`):
+  selected table cells and a gap cursor are placed again from anchors taken
+  before the edit, and a mark turned on at the caret stays on.
+- **A moved block is the same block.** ⌥↑, ⌥↓ (`moveBlock`) and a drop from
+  the grip (`drag-handle.ts`, `moveUnitTo`) take it out and put it back as
+  one undo step. It keeps its id, and an edit another device makes meanwhile
+  is lost with the move so that it cannot land in a neighbor. Lists a move
+  leaves side by side are joined. The grip shows only with a pointer that
+  hovers.
+- **What a link to a file draws** (image, audio, video or file card) is
+  `kindOfLink` (`media-kind.ts`) everywhere in the app, and the server's
+  converter reads the same cases (`media-kinds.json`).
+- **Markdown copied out is written in TypeScript** (`markdown.ts`), rule for
+  rule with the crate's `render::markdown` and checked for the same bytes by
+  the conformance corpus. A chat message differs only in its text, which is
+  written as typed.
+
+### Numbered lists
+
+- An item whose number is not one past the item before it (the list's
+  `start`, for the first) carries its own `value` on `listItem`, and the
+  items after it count on from it. A bullet list numbers nothing.
+- Read from HTML, a list starts at its first item's number, and an item
+  keeps a value only where it departs from the count (`count_items` in
+  `ingest.rs`; `itemNumber` and `listStart` in `schema.ts`). A page's own
+  tree keeps what it has.
+- Enter starts an item that counts on. A paste that splits a list starts the
+  second part at its first item's number. A typed `N. ` under a list joins
+  it only when `N` is its next number (`CountingOrderedList`).
+- The markdown export writes every item's number and the converter reads
+  each back (`item_number` in `migrate.rs`). A lazily numbered list (`1.`
+  `1.` `1.`) counts on from the first, as CommonMark reads it
+  (`lazily_numbered`); a page moved from the markdown editor keeps such a
+  list as typed.
+- Two lists of one kind side by side are one list to markdown, so the export
+  writes the second with the other marker (`*` for `-`, `)` for `.`;
+  `continues_list` in `render.rs`, `continuesList` in `markdown.ts`).
+
+### Paste and drop
+
 - **Markdown goes through the crate's converter, in the page**
   (`converter.ts`): `convert_for_editor`, compiled to WebAssembly from the
-  workspace's own source and `Cargo.lock` (`crates/virtues-document-wasm`,
-  built by `scripts/build-converter.mjs`, never committed), and called
-  synchronously inside a paste, a drop and the inline writer's end. There
-  is no second markdown parser in TypeScript, and `converter.test.ts` holds
-  the module to the native build byte for byte over the corpus's markdown
-  and every case's export. The editor mounts once the module has loaded,
-  failed or taken three seconds (`converterSettled`); without one,
-  markdown pastes as its text and the person is told once. A writer's
-  markdown takes suggestions in as accepted (`parse_written_markdown`): a
-  suggestion is made in the page, never brought into it. A paste is read
-  as one (`parse_pasted_markdown`): a raw tag that is no HTML (`<Login/>`,
-  `Vec<String>`), HTML whose words the page would lose (a comment,
-  `<script>`, `<details>`: `ingest::keeps_its_words`) and CriticMarkup stay
-  text, each line stays a line, and a line under a list item or a quote
-  that is not indented into it is a line of its own; a link reference
-  definition is the line it was, a link naming its label still going where
-  it says, a table is as wide as its widest row (`tables_widened`), as
-  GFM drops a row's cells past its header's, and a paste opening with
-  `---`, a line and `---` is a rule and the text under it, not front
-  matter left out. More than 256 KiB
-  (`EDITOR_MAX_BYTES`), or more nodes than a page holds, pastes as text; a
-  paste or a drop that would take the page past `MAX_NODES`, or nest it
-  past `MAX_DEPTH` levels, however it would land, files given included
-  (`addFiles`), is refused and said (`pastPageLimit` in `paste.ts`). A
-  paste with Shift held (Paste and Match Style) is the text as written, a
-  paragraph a line, never converted nor formatted. Only a
-  block's sign at the start of a line (a heading, a list, a quote, a fence,
-  a table row) makes pasted plain text markdown, and only when no line
-  reads as code (`readsAsCode` in `code-text.ts`): a Python, shell, YAML or
-  Dockerfile comment's `# ` is a heading's sign, a diff's `-` and `+` lines
-  are bullets of one kind, a terminal's `> npm start` a quote, and code's
-  `__init__` is no bold to the converter or the paste rules (a name in two
-  underscores after a `.`, called, compared or quoted, a Python block's
-  line, a YAML key opening a block with a key under it, a command, a
-  Dockerfile's instruction, SQL's statements and C's directives, read as
-  code). Code in a fence, at any indent (one
-  nested in a list item is indented four spaces or more), or indented
-  inside a list item is the markdown's own, and a line opening with a
-  command's word or an assignment that ends as a sentence does is prose
-  (`git keeps every version.`). The words of a line are
-  formatted by the editor's own paste rules, which read emphasis as
-  CommonMark does (`a == b` and `2 * 3 * 4` stay text) and run on plain
-  text only, never in inline code. A code editor's HTML (VS
-  Code's syntax colours) is pasted as its text; with VS Code's own data a
-  markdown file's text is converted, a line of prose included, and another
-  language's is a code block, as is a markdown file's text that reads as
-  code (VS Code names the file's language, not the fence's). Word's lists, paragraphs
-  marked `mso-list` with their bullet as text, are made lists
-  (`wordLists`). A drop is read as the same data pasted: markdown text
-  dropped is converted, and the plain-text rules never run on dropped
-  HTML, nor any rule on a block dragged from another page.
-- **Markdown is written in TypeScript** (`markdown.ts`), only for text
-  copied out of a page (`clipboardTextSerializer`): the crate's
-  `render::markdown` rule for rule, held to the same bytes by the
-  conformance corpus.
-- **A paste lands as whole blocks** (`placeConverted` in `paste.ts`): one
-  paragraph joins the text at the caret; anything else splits the
-  paragraph there and steps out of the lists around it, so a pasted heading
-  never merges into the line it was pasted on.
-- **A file's block holds its final address from the start**
-  (`addFiles` in `media.ts`): `/drive/<id>` with a Drive id made in the
-  browser (`mintFileId`: `file_` and 16 hex digits, the shape every Drive id
-  takes), so the page's markdown, copies, versions and publishing carry
-  the address the file will have. The upload (`uploads.ts`) belongs to the
-  app, not the editor: it outlives the page, retries a failure it can
-  recover from, and writes nothing to any page. The server stores the file
-  under that id (`POST /api/media/upload` with `id` first,
-  `api::media::store_page_file`), refuses an id another file has, and says
-  how each file stands (`GET /api/media/uploads?ids=`): stored, arriving,
-  stopped with why, whether it refused the file and how long ago, or
-  missing. An upload nothing has reached for two minutes (`STALLED_AFTER`:
-  a laptop asleep, a phone out of range, with the connection never closed)
-  is stopped, not waited on, and one whose request is dropped (a reset
-  connection) is stopped at once. What a request says of the file counts
-  only while it is the latest to begin for its id (`PageFileUpload`): a
-  file sent again while the server still holds the request that carried it
-  before (a phone moved from Wi-Fi to cellular) reads as arriving whatever
-  the older request says after. A stop is missing an hour after it
-  (`FAILED_KEPT`), on the next look: no device holding the file is still
-  trying, and a publish no longer waits on it. A box out of space stops an upload short of a refusal (507):
-  emptying the Drive trash makes room, and the same file sent again is
-  stored. Room is judged once, after the file already at its address is
-  looked for (`drive::store_system_file`): a retry of a file stored before
-  its answer was lost is answered stored however full the box is, and an
-  upload that loses the last room to another is a 507, never a refusal.
-  `MediaNode` draws it: the picture itself while it uploads here,
-  "uploading on another device" elsewhere, a failure here with Try again
-  short of a refusal (a refused file is never sent again: every other
-  device has stopped asking about it). Elsewhere a stop short of a refusal
-  says the sending device may send it again, with no Remove, for as long as
-  that device goes on trying (`SENDER_TRIES_FOR_MS`, from when the upload
-  stopped, as the server says), then "didn't finish
-  uploading"; only a stored file or a refused one ends the asking, so a
-  file sent again later still arrives. A block new to a page asks at once,
-  whatever pace an older block's asking has slowed to. A file's card loads
-  nothing and so asks from the start; a file that does not load asks once
-  it fails, and once stored is drawn again from the server, once: it may
-  have arrived between the load and the asking. One that still does not
-  load is one the browser cannot draw (a TIFF in Chrome) and stays a card.
-  A file whose bytes have not reached the server is at stake until stored
-  or refused (`uploadsAtStake`): sending, waiting on a retry, or out of
-  retries and waiting on Try again. The app asks before it closes while
-  one is; every reload goes through `lib/reload.ts`, since the Mac and iOS
-  apps' web views ask nothing before one: a reload the person asks for
-  ("Reload for the latest", Relaunch) waits and says why, and the app
-  reloads itself (a new UI, a new build, a stale chunk) only while none is
-  (`tauri/quietReload.ts`). Quitting the desktop app is not held, by
-  decision: holding it took a runtime patch to the windowing library's app
-  delegate, installed for every Mac user, for an edge a person can recover
-  from. A file stopped by a quit shows Try again on its block, here or on
-  another device. A reload the person asks for offers to go anyway. A
-  failure short of a refusal is tried again after 2, 8, 30 and 60 seconds,
-  then every few minutes for as long as the app is open, and at once when
-  the device is back online or a page's socket reaches the server again
-  (`serverBack`), since the file is only in the page's memory and its
-  block is already on every device. At most three files are sent at once,
-  fewer than the connections a browser opens to a server, and each is said
-  to be coming before its bytes can be (`POST /api/media/uploads`,
-  `media::page_file_announced`): the browser holds requests past its
-  connections where the server cannot see them, and every other device,
-  and a share of the page, would take such a file for one never sent. The
-  Share sheet on the device sending an image does not share its page until
-  it arrives (`imagesOnTheirWay`). A block that leaves every page open
-  here (undo, Remove on its card or from its menu, a cut, another device's
-  delete, its page closed) may be in a page this device does not show, so
-  its file goes on, at stake, until the server says no page names it
-  (`GET /api/media/uploads/named`, `media::page_files_named`, which reads
-  the docs the server holds before the rows); then it is let go, not at
-  stake and not sent, until the block is back in a page here (redo, a
-  paste), which sends it again, with Try again on its card if that fails
-  (`followFileBlocks` in `media.ts`, `uploadBlocksLeft` and
-  `uploadBlocksBack` in `uploads.ts`). A block still in another open page
-  is not gone, and nor is one turned into a link to its address
-  (`filesNamedIn`): the page still points where the file goes.
-  `sendPageFile` takes a 2xx only for the file stored at the id it sent: a
-  box below API version 4 stores the bytes under an id of its own. A file
-  with no extension is named one from its type, since the markdown reads a
-  Drive file's kind from its name.
+  workspace's own source (`crates/virtues-document-wasm`, built by
+  `scripts/build-converter.mjs`, never committed) and called synchronously.
+  There is no second markdown parser in TypeScript. `converter.test.ts`
+  checks the module against the native build byte for byte.
+- The editor mounts once the module has loaded, failed or taken three
+  seconds (`converterSettled`). Without it, markdown pastes as its text and
+  the person is told once.
+- **A writer's markdown takes suggestions in as accepted**
+  (`parse_written_markdown`). A suggestion is made in the page, never
+  brought into it.
+- **A paste keeps every word** (`parse_pasted_markdown`). A raw tag that is
+  no HTML (`<Login/>`, `Vec<String>`), HTML whose words the page would lose
+  (a comment, `<script>`, `<details>`; `ingest::keeps_its_words`) and
+  CriticMarkup stay text. Each line stays a line. A link reference
+  definition stays its line and its links still resolve. A table is as wide
+  as its widest row (`tables_widened`). An opening `---`, a line and `---`
+  is a rule and text, never front matter.
+- **Limits.** Past `EDITOR_MAX_BYTES` (256 KiB), or more nodes than a page
+  may have, a paste goes in as text. A paste or drop that would take the
+  page past `MAX_NODES` or `MAX_DEPTH`, files given included, is refused and
+  the person is told (`pastPageLimit` in `paste.ts`).
+- **Shift-paste** is the text as written, a paragraph a line.
+- **Plain text becomes markdown only on a block's sign at the start of a
+  line** (heading, list, quote, fence, table row), and only when no line
+  reads as code (`readsAsCode` in `code-text.ts`). This stops a shell
+  comment's `# ` becoming a heading, a diff's `-` lines becoming bullets and
+  `__init__` becoming bold. Code inside a fence or indented in a list item
+  is the markdown's own, and a line that opens like a command but ends as a
+  sentence is prose.
+- **Inline marks** are read by the editor's paste rules as CommonMark reads
+  emphasis (`a == b` and `2 * 3 * 4` stay text), on plain text only and
+  never in inline code.
+- **A code editor's HTML** pastes as its text. With VS Code's own data, a
+  markdown file's text is converted and another language's is a code block.
+  Word's `mso-list` paragraphs become lists (`wordLists`).
+- **A drop is read as the same data pasted.** The plain-text rules never run
+  on dropped HTML, and no rule runs on a block dragged from another page.
+- **A paste lands as whole blocks** (`placeConverted`). One paragraph joins
+  the text at the caret. Anything else splits the paragraph and steps out of
+  the lists around it, so a pasted heading never merges into its line.
+
+### Files given to a page
+
+The editor writes the block (`addFiles` in `media.ts`). The upload belongs
+to the app (`uploads.ts`): it outlives the page, retries, and writes nothing
+to any page.
+
+- **A file's block has its final address from the start:** `/drive/<id>`
+  with an id made in the browser (`mintFileId`), so markdown, copies,
+  versions and publishing carry the address the file will have. A file with
+  no extension is named one from its type, since markdown reads a Drive
+  file's kind from its name.
+- **The server stores the file under that id** (`POST /api/media/upload`,
+  `media::store_page_file`), refuses an id another file has, and reports how
+  each file stands (`GET /api/media/uploads?ids=`): stored, arriving,
+  stopped with the reason and whether it was a refusal, or missing.
+- **Each file is announced before its bytes** (`POST /api/media/uploads`,
+  `media::page_file_announced`), and at most three are sent at once. A
+  browser queues requests beyond its connections where the server cannot see
+  them, and other devices would take such a file for one never sent.
+- **What a request says of a file counts only while it is the latest to
+  begin for its id** (`PageFileUpload`), so a file sent again during a
+  network change reads as arriving.
+- **A stalled upload is stopped.** Nothing received for `STALLED_AFTER` (two
+  minutes) stops it, and a dropped request stops it at once. A stop reads as
+  missing after `FAILED_KEPT`.
+- **A full disk is a 507, never a refusal.** Room is checked once, after the
+  file already at the address is looked for (`drive::store_system_file`), so
+  a retry of a file stored before its answer was lost is answered stored.
+- **Retries.** A failure short of a refusal is tried again after 2, 8, 30
+  and 60 seconds, then every few minutes while the app is open, and at once
+  when the device is back online or a page's socket reconnects
+  (`serverBack`). A refused file is never sent again.
+- **`MediaNode` draws the state:** the picture while it uploads here,
+  "uploading on another device" elsewhere, and Try again here after a
+  failure. Elsewhere a stop short of a refusal says the sending device may
+  send it again, with no Remove, for `SENDER_TRIES_FOR_MS`, then "didn't
+  finish uploading". Only a stored or refused file ends the asking.
+- **A file that does not load** asks the server once it fails, and is drawn
+  again once when stored. One that still does not load is one the browser
+  cannot draw, and stays a card.
+- **A file whose bytes have not reached the server is at stake**
+  (`uploadsAtStake`). The app asks before it closes. Every reload goes
+  through `lib/reload.ts`: a reload the person asks for waits, says why and
+  offers to go anyway, and the app reloads itself only while nothing is at
+  stake (`tauri/quietReload.ts`).
+- **Quitting the desktop app is not delayed.** Delaying it needs a runtime
+  patch to the windowing library's app delegate for every Mac user, for a
+  case the person can recover from with Try again.
+- **The Share sheet does not share a page whose image is still on its way**
+  from this device (`imagesOnTheirWay`).
+- **A block that leaves every page open here** may still be in a page this
+  device does not show. Its file stays at stake until the server says no
+  page names it (`GET /api/media/uploads/named`,
+  `media::page_files_named`). Then it is let go until the block is back
+  (redo, a paste), which sends it again (`followFileBlocks`,
+  `uploadBlocksLeft`, `uploadBlocksBack`). A block turned into a link to its
+  address still counts as naming the file (`filesNamedIn`).
+- **`sendPageFile` takes a 2xx only for the file stored at the id it sent.**
+  A server below API version 4 stores the bytes under its own id.
 
 ## The model's edits
 
-- **A table's rows carry ids** (`tableRow` in the contract): a row is added,
-  replaced or deleted by its id, and a table too long for one read opens by
-  its rows as a list opens by its items. HTML for a row (`<tr>`) is read in
-  table context (`ingest.rs`), and a table part written where a block goes
-  is refused, as HTML's parser would drop its tags. A row edit that leaves
-  the table no grid is refused.
-- **A batch takes only what reads showed.** A read's text and what its
-  base learns are read off one value (`virtues_document::Shown`, built by
-  `read_by_id`, `children_window` and `page_reads::markdown_window`), and
-  the base holds each block on its own as last shown (`Seen`): its own
-  attributes and text, a stub where each block inside it goes, which of
-  those blocks no read showed inside it (an opened read counts the blocks
-  past its window without showing them, and one shown elsewhere is no block
-  shown there, nor one a later read shows standing anywhere else, inside
-  another block or at the page's top level), and
-  whether it was shown as HTML or only as markdown. A
-  read on among the blocks inside one shows them there (`Shown::inside`). A batch with a base is judged by
-  what it does to the page, the page before it against the page it would
-  leave (`check_ops`, and again inside `apply_ops`): a block it takes off was
-  shown as it stands, and, taken with a block around it, shown inside that
-  block or deleted by name (one moved there since, an item indented, is not
-  taken on a read that showed it elsewhere, nor on one that counted it
-  there without showing it, nor by a replace naming it, which means it to
-  stay, nor lends its id to a block the replace writes without one); one it
-  writes over was shown as it stands as HTML, or is a
-  text block merged with a change made since and holding the merge at the
-  batch's end (an attribute both changed, a heading's level or a code
-  block's language, is refused; a later op writing over the merge is
-  judged as any write over); a block listed
-  as too long for any read goes only by an op deleting it, while it hashes as
-  listed, never with a block around it, even when a markdown read showed
-  it; a block shown only as markdown is not taken off the page while the
-  batch writes back what its markdown would read as, as a block of
-  another kind (a mention as a link, audio, a video or a file as an image
-  at its address, a callout as a quote opening `[!TONE]`:
-  `FromMarkdown` in `ops.rs`); a block written back by the id of one
-  deleted since the read is refused. What a block taken out leaves its parent unable to hold is judged
-  at the batch's end, so its only paragraph deleted before the item around
-  it lands. So a list read in part is replaced
-  or deleted once reads have shown all of it, whatever else the batch
-  writes, in that edit or the next. A refusal shows the blocks it is about
-  when they fit and says where to read on when they do not (`refusal_of`):
-  a block added to one the model read is shown inside that block, cut down
-  to the way to it, or read on inside it, or named by an op when it was
-  shown elsewhere; a block listed as too long for any read that changed
-  since is read again when a read now shows it; blocks no read has shown
-  in the cells of a row too long for any read are named in one `ids` read.
-  A block whose op was refused for anything but the block itself (its
-  HTML, wherever the problem is charged, or the batch's shape) is neither
-  shown nor learned (`to_rewrite`): the retry fixed from the model's copy
-  merges with a person's change, as the first try would have. An op that
-  was not refused, on a block changed since that a refused op's problem is
-  about, is refused with it: the reply shows that block and its base
-  learns it, so the op is written again from what is shown, never sent as
-  written over the change its first try merged with. A refusal
-  that waits only on reads of blocks no read has shown says so
-  (`read_first`), and the turn's guard does not count it toward closing
-  `edit_page` (`agent/guard.rs`); sent again unchanged it is refused as
-  ever. An edit's base holds what
-  it wrote as written, in a block someone else changed since too
-  (`Seen::advance`). `page_editor_unseen_tests.rs` holds all of this to
-  random pages, reads, a person's edits and moves and the model's, with a
-  refusal showing more than a read holds and less, as a box's does, and
-  fails on any refusal a model doing what it says cannot get past. An
-  `ids` read shows a block with the way to it, several inside one block on
-  the way to as many as fit, the rest named for the next read, or alone
-  when the way to even one does not fit, never leaving a block that fits a
-  read unread; one a read showed elsewhere comes with
-  the block it is in now, so the read shows it there.
-- **A base serves the turn that made it.** A chat turn's tool results come
-  back to later turns cut to 32 KiB, then 2 KiB (`api/compaction.rs`), while
-  a base would still let an edit write over all a read showed. So a base
-  made in a turn carries the turn's tag (`<hash>.<tag>`,
-  `page_reads::serves_turn`), and a later turn's replace or delete with it
-  is refused until it reads again or takes the open page's base, which each
-  turn makes afresh. The CLI and other callers outside a turn take any base.
-- **A page holds at most `MAX_NODES` nodes**, every text run counted: every
-  check of a keystroke reads the whole page. Ingest, an edit, an append and
-  an editor's update are each refused past it, and the socket's check runs
+- **A table's rows carry ids** (`tableRow`). A row is added, replaced or
+  deleted by id, and a long table opens by its rows. A `<tr>` is read in
+  table context, a table part written where a block goes is refused, and a
+  row edit that leaves the table no grid is refused.
+- **A page has at most `MAX_NODES` nodes**, every text run counted, because
+  each keystroke's check reads the whole page. Ingest, an edit, an append
+  and an editor's update are each refused past it. The socket's check runs
   off the async workers.
-- **The server's own tree keeps its text as typed.** A version put back,
-  or a page put back inside the contract, goes through HTML read as the
-  page's own tree (`parse_own_blocks`, `parse_own_slice` in `ingest.rs`),
-  which keeps spaces, tabs and line ends that HTML's whitespace rules
-  would collapse. So does a model's replace written from a read: wherever
-  its text is the read's as HTML reads it back, the spaces typed stay
-  (`keep_typed_space` in `ops.rs`), and only what it changed is its own.
-- **A refusal of what a block cannot hold names what does not fit**
-  (`misfit` in `ops.rs`), never every block beside it: a page of thousands
-  of blocks would carry the refusal past what a tool's result holds.
+- **A base serves the turn that made it.** Later turns see a tool result cut
+  down (`compaction::REPLAYED_TOOL_BYTES`) while a base would still let an
+  edit write over all a read showed. A base carries its turn's tag
+  (`<hash>.<tag>`, `page_reads::serves_turn`), and a later turn's replace or
+  delete with it is refused until that turn reads again or takes the open
+  page's base. Callers outside a turn, such as the CLI, take any base.
+- **The server's own tree keeps its text as typed.** A version put back goes
+  through HTML read as the page's own tree (`parse_own_blocks`,
+  `parse_own_slice`), which keeps spaces, tabs and line ends. A model's
+  replace keeps the typed spaces wherever its text matches the read
+  (`keep_typed_space` in `ops.rs`).
+- **A refusal names only what does not fit** (`misfit` in `ops.rs`), so it
+  fits in a tool result on a page of thousands of blocks.
 - **An update that waits on items the page lacks is refused**
-  (`check_update`): what waits is outside the check's sight. The page's
-  socket asks its client to sync once per state of the page (`Asking` in
-  `server/yjs.rs`): a client holding edits that follow ones nobody has
-  answers every request with them, and is asked again once the page
-  changes. A saved tree
-  holding what the contract refuses is put back inside it when the page is
-  opened (`put_back_in_contract`).
+  (`check_update`). The socket asks its client to sync once per state of the
+  page (`Asking` in `server/yjs.rs`). A saved tree with content the contract
+  refuses is put back inside it when the page is opened
+  (`put_back_in_contract`).
+
+### A batch takes only what reads showed
+
+A read's text and what its base learns come from one value
+(`virtues_document::Shown`). The base stores each block as last shown
+(`Seen`): its attributes and text, a stub for each block inside it, which of
+those no read showed, and whether it was shown as HTML or only as markdown.
+A batch with a base is checked by what it does to the page, before against
+after (`check_ops`, and again inside `apply_ops`):
+
+- **A block it takes off was shown as it stands.** Taken with a block around
+  it, it was shown inside that block or deleted by name. A block moved there
+  since is not taken on a read that showed it elsewhere or only counted it.
+- **A block it writes over was shown as it stands, as HTML,** or is a text
+  block merged with a change made since. An attribute both sides changed is
+  refused.
+- **A block listed as too long for any read** goes only by an op deleting
+  it, while it hashes as listed, never with a block around it.
+- **A block shown only as markdown** may be written back as what its
+  markdown reads as (a mention as a link, media as an image, a callout as a
+  quote; `FromMarkdown` in `ops.rs`).
+- **A block written back by the id of one deleted since the read is
+  refused.**
+- **What a removal leaves its parent unable to hold is checked at the
+  batch's end,** so ops may arrive in any order.
+
+So a list read in part can be replaced or deleted only once reads have shown
+all of it.
+
+Refusals (`refusal_of`):
+
+- A refusal shows the blocks it is about when they fit, and says where to
+  read on when they do not.
+- A block whose op was refused for something other than the block (its HTML,
+  the batch's shape) is neither shown nor learned (`to_rewrite`), so the
+  retry merges with a person's change as the first try would have.
+- An op that passed, on a changed block that a refused op's problem is
+  about, is refused with it and written again from what is shown.
+- A refusal that waits only on reads says so (`read_first`), and the turn's
+  guard does not count it toward closing `edit_page` (`agent/guard.rs`).
+- An `ids` read shows a block with the way to it and never leaves a block
+  that fits a read unread.
+- An edit's base stores what it wrote, as written (`Seen::advance`).
+
+`tools/page_editor_unseen_tests.rs` runs random pages, reads and edits
+against these rules and fails on any refusal that a model doing what the
+refusal says cannot get past.
 
 ## Adding a widget
 
@@ -364,308 +301,310 @@ all five, in one change:
 
 1. **A contract entry** in `contract.json`: group, `atom`, `id`, attributes
    with their types and HTML names, the tag. Custom elements are never
-   self-closed (`<virtues-x></virtues-x>`); ingest refuses `<virtues-x/>`.
-   Raise the contract version if documents written under the current one
-   have shipped.
+   self-closed; ingest refuses `<virtues-x/>`. Raise the contract version if
+   documents written under the current one have shipped.
 2. **A node view**: a Svelte component in `components/pages/nodes/`, wired
    in `lib/document/views.ts` through `svelteNodeView` (an atom) or
-   `svelteContentNodeView` (a block with editable content and chrome). The
-   component writes the document only through `view.setAttrs`, in answer
-   to the person, never on mount. A widget that costs a frame or a request
-   mounts lazily (`{ lazy: true }`, as the applet does). Its menu opens on
-   right-click and on a long press (`onContextGesture`), since iOS fires no
-   `contextmenu`.
+   `svelteContentNodeView` (a block with editable content). It writes the
+   document only through `view.setAttrs`, in answer to the person, never on
+   mount. A widget that costs a frame or a request mounts lazily
+   (`{ lazy: true }`). Its menu opens on right-click and on a long press
+   (`onContextGesture`), since iOS fires no `contextmenu`.
 3. **A markdown export arm** in the crate's `render.rs`: what the `content`
    column, search and embeddings read for it.
 4. **Conformance cases** in `crates/virtues-document/tests/corpus/cases.json`,
    so `conformance.test.ts` proves Rust and Tiptap read and write it alike.
-5. **A print rule** in the component's `@media print`: what it prints as
-   when a frame or a player cannot (an applet prints as a box naming it;
-   audio, video and a file print as their card).
+5. **A print rule** in the component's `@media print`.
 
 ## Page checkboxes
 
-Task lists are page content: `taskList` and `taskItem` in the contract,
-Tiptap's `TaskItem` view, and the To-do command in the insert menu, which
-`/task` (and `todo`, `checkbox`, `check`) finds; typed `- [ ] ` makes one
-too. Checking a box writes the item's
-`checked`, and leaves the focus where it was (`QuietTaskItem` in
-`schema.ts`): the stock box focused the editor, which raises a phone's
-keyboard. Keys pressed on a focused box are the box's, never edits where
-the caret is, and ⌘Enter ticks the to-do the caret is in (`TodoKeys` in
+Task lists are page content: `taskList` and `taskItem` in the contract, and
+the To-do command, which `/task`, `todo`, `checkbox` and `check` find; typed
+`- [ ] ` makes one too. Checking a box writes the item's `checked` and
+leaves the focus where it was (`QuietTaskItem` in `schema.ts`), because
+focusing the editor raises a phone's keyboard. Keys pressed on a focused box
+belong to the box, and ⌘Enter ticks the to-do the caret is in (`TodoKeys` in
 `commands.ts`).
 
 ## Moving pages to blocks
 
-`virtues pages convert --dry-run | --apply` (run as the `virtues` service
-user on a box, as every command that reads the database is:
-`cli::types::RUNS_AS_SERVICE_USER`), the server's startup unless
-`VIRTUES_CONVERT_PAGES=0`, and opening a page, move every markdown user
-page to blocks (`api/page_convert.rs`); with `--articles`, and at startup
-with `VIRTUES_CONVERT_ARTICLES=1` (off unless set to `1`), they move
-articles instead ([Articles](#articles)). All move pages only while block
-pages are on (unless `VIRTUES_TREE_PAGES=0`). `--dry-run` runs in the CLI's own process against
-`DATABASE_URL` and writes no page, so it runs on a copy of a box;
-`--apply` runs in the server through the console door
-(`POST /api/console/pages/convert`), since only the server holds the pages'
-live docs and their queued saves. The CLI finds that server by its port
-alone, so `--apply` opens the database `DATABASE_URL` points at and names
-it by its name and when its Postgres server started
-(`page_convert::DatabaseIdentity`): a server serving another, a copy
-restored under the same name into another Postgres included, refuses and
-moves nothing, as it does a request naming none (`page_convert::apply_on`).
+Three things move markdown user pages to blocks (`api/page_convert.rs`):
+`virtues pages convert --dry-run | --apply`, the server's startup unless
+`VIRTUES_CONVERT_PAGES=0`, and opening a page. With `--articles`, and at
+startup with `VIRTUES_CONVERT_ARTICLES=1`, the run moves articles instead
+([Articles](#articles)). Nothing moves while `VIRTUES_TREE_PAGES=0`.
 
-- **What moves:** `kind = 'page'` in markdown, by default. An article
-  (`kind = 'article'`, or any page a `wiki_articles` row owns) moves only in
-  a run over articles. A page in the trash is reported and left, since
-  History takes no version of it; it moves on the run after it is put back.
-- **Each page, in its write turn:** its queued save is written
-  (`YjsState::save_page_now`); the row is read, the Y.Text of its state or
-  `content` for a page nobody opened; it is converted and judged
-  (`block_move::convert`, the one conversion every move makes) as its
-  markdown editor showed it (`migrate::measure_as` with `Dialect::Page`:
-  raw HTML and comments are the text they read as, `<u>…</u>` on a line is
-  underline, each line of a paragraph stays a line, a link reference
-  definition is the line it was and a link naming its label still goes
-  there, a character reference or an escape is what was typed (`&amp;`,
-  `\*`, a table's `\|` its pipe), a single `~` strikes nothing, and a page
-  opening with `---`, a line and `---` opens with a rule and a heading, as
-  the editor read no front matter; an ordered list keeps the number each
-  item was written with (`2019.`, `2021.`); a run of spaces, a tab or a
-  line's indent, a table row's cells past its header's, a code block's info
-  past its language and a NUL (written as U+FFFD) are noted, and a backslash
-  typed at a line's end stays, before the line break it ends; judged
-  against the source too, every raw run of HTML, every backslash at a
-  line's end and every address kept or noted, an email autolink's as
-  `mailto:`);
-  the
-  page as it was is kept as "Before blocks" (`pages::keep_before_blocks`),
-  a version never pruned and always listed; then the flip
-  (`YjsState::move_to_tree`) and a version of the blocks, "Moved to
-  blocks".
-- **The flip** holds the write lock of the page's doc (loaded for it when
-  nothing holds it), refuses a doc with typing the database lacks and a row
-  written since the read (`updated_at`), and writes state, export, `format`
-  and a fresh `tree_lineage` in one transaction (`yjs::move_row`). The
-  table's `set_updated_at` trigger keeps `updated_at` on a change of format
-  (migration 0051), so the page keeps its place in every list; the statement
-  locks only its row, and waits at most 5 s (`lock_timeout`) for a write to
-  it already in flight. The markdown doc is retired, evicted and
-  its queued save dropped: its sockets close with 4409, a keystroke
-  waiting on the lock is refused, and an append that had the doc in hand
-  (`append_markdown`, which takes no write turn) is written to the page's
-  blocks instead.
+- **The CLI runs as the `virtues` service user**
+  (`cli::types::RUNS_AS_SERVICE_USER`).
+- **`--dry-run` runs in the CLI's process** against `DATABASE_URL` and
+  writes no page, so it can run on a copy.
+- **`--apply` runs in the server** through the console door (`POST
+  /api/console/pages/convert`), since only the server has the pages' live
+  docs and queued saves. The request names the database by its name and
+  when its Postgres started (`page_convert::DatabaseIdentity`). A server
+  serving another database, or a request naming none, moves nothing.
+- **What moves:** `kind = 'page'` in markdown. An article (`kind =
+  'article'`, or any page a `wiki_articles` row owns) moves only in a run
+  over articles. A page in the trash is reported and left, since History
+  takes no version of it.
+
+Each page, in its write turn:
+
+1. Its queued save is written (`YjsState::save_page_now`).
+2. The row is read, converted and checked (`block_move::convert`, the one
+   conversion every move makes) as its markdown editor showed it
+   (`migrate::measure_as` with `Dialect::Page`). Raw HTML and comments stay
+   text, each line of a paragraph stays a line, an escape is what was typed,
+   and an ordered list keeps each item's written number. What blocks cannot
+   carry (a run of spaces, a table row's extra cells, a NUL) is noted. The
+   result is checked against the source for every raw run of HTML and every
+   address.
+3. The page as it was is kept as "Before blocks"
+   (`pages::keep_before_blocks`), a version never pruned and always listed.
+4. The flip (`YjsState::move_to_tree`), then a version "Moved to blocks".
+
+- **The flip** takes the write lock of the page's doc, refuses a doc with
+  typing the database lacks and a row written since the read
+  (`updated_at`), and writes state, export, `format` and a fresh
+  `tree_lineage` in one transaction (`yjs::move_row`). The `set_updated_at`
+  trigger keeps `updated_at` on a change of format (migration 0051), so the
+  page keeps its place in every list. The statement waits at most 5 s
+  (`lock_timeout`). The markdown doc is retired: its sockets close with
+  4409, a waiting keystroke is refused, and an append that had the doc in
+  hand (`append_markdown`) is written to the blocks instead.
 - **A page that fails stays markdown**, reported with the reason: markdown
-  the converter refuses, a saved state that does not read, blocks that
-  would lose a character of the text, a pending suggestion the blocks
-  cannot hold, a page that changed between read and flip three times
-  running, with what converting it last found. Nothing of it is written
-  but the restore point of a flip that then failed, which the report names;
-  the restore point cut for a flip that found the page changed is dropped
-  (`pages::drop_before_blocks`), as the next attempt keeps the page as it
-  then is. A run is idempotent and resumable: only markdown pages are read,
-  and a restore point the latest version already holds is not cut again.
-- **Suggestions:** pending CriticMarkup proposals become suggestion marks
-  (`parse_markdown`, the owner's reading); comments and substitutions stay
-  text, noted. A proposal holding a mention, an image or a line break is
-  one no suggestion's marks can cover, which accept or reject would leave
-  half done: it is kept as its text, noted (`critic_markup` in
-  `migrate.rs`), and the page stays markdown, said, until its owner accepts
-  or rejects it.
-- **The report** is a JSON file per run and kind of page
-  (`<started>-<run>-<pages|articles>.json`), every page the run read with
-  its notes, text lost, export differences, suggestions carried, restore
-  point and version, under `page-conversion/` in the state root
-  (`data_disk::data_dir`, `/var/lib/virtues` on a box;
-  `VIRTUES_PAGE_CONVERSION_DIR` overrides it, and a dev checkout uses
-  `.page-conversion-state/`). The log has a line for each page with notes or
-  a failure, and the run's counts.
-- **After the move:** a markdown binding from an older app that knows block
-  pages (it sends `contract=0`) meeting a tree is closed with 4409,
-  "converted, open it again"; an app that sends no contract still gets
-  4426. This app binds no markdown page, so it meets neither. The tree
-  binding keeps this device's copy under `tree-<id>`, so a converted page
-  never binds its `v2-<id>` copy (`lib/yjs/document.ts`). That copy can
-  hold typing that never reached the server (the box out of reach, the app
-  closed before it reconnected): the first time a device opens the page as
-  blocks, it sends the copy (`lib/yjs/keptCopy.ts`, `POST
-  /api/pages/:id/device-copy`), the server merges it over "Before blocks"
-  and keeps what it adds as the owner's version, "Typed on a device before
-  the move to blocks" (`pages::keep_device_copy`), the person is told, and
-  the copy is deleted from the device. A version from
-  before the move, put back, is converted and judged on the server as the
-  move judges a page, its pending suggestions still suggestions, and
-  History shows its notes, text or an address its blocks lost among them
-  (`pages::restore_version`, `VersionHistoryPanel.svelte`). A version of an
-  article put back is its owner's edit, as typing is
-  (`wiki_articles.last_human_edit_at`), so its writers wait before
-  revising it.
+  the converter refuses, a saved state that does not read, blocks that would
+  lose a character, a pending suggestion the blocks cannot carry, or a page
+  that changed between read and flip three times running. Nothing is written
+  for it except the restore point of a flip that then failed. The restore
+  point cut for a flip that found the page changed is dropped
+  (`pages::drop_before_blocks`).
+- **A run is idempotent and resumable.** Only markdown pages are read, and a
+  restore point the latest version already has is not cut again.
+- **Suggestions.** Pending CriticMarkup proposals become suggestion marks;
+  comments and substitutions stay text, noted. A proposal around a mention,
+  an image or a line break cannot be covered by marks, so the page stays
+  markdown until its owner accepts or rejects it (`critic_markup` in
+  `migrate.rs`).
+- **The report** is a JSON file per run and kind
+  (`<started>-<run>-<pages|articles>.json`) under `page-conversion/` in the
+  state root (`paths::data_dir`; `VIRTUES_PAGE_CONVERSION_DIR` overrides it,
+  and a dev checkout uses `data/page-conversion/`). The log has a line for
+  each page with notes or a failure.
+
+After the move:
+
+- An older app's markdown binding (`contract=0`) that meets a tree is closed
+  with 4409, "converted, open it again". An app that sends no contract gets
+  4426.
+- **A device's unsent typing is kept.** The device's old `v2-<id>` copy is
+  never bound to the tree. The first time a device opens the page as blocks
+  it sends that copy (`lib/yjs/keptCopy.ts`, `POST
+  /api/pages/:id/device-copy`). The server merges it over "Before blocks"
+  and keeps what it adds as the version "Typed on a device before the move
+  to blocks" (`pages::keep_device_copy`). The person is told, and the copy
+  is deleted from the device.
+- **A version from before the move, put back,** is converted and checked as
+  the move checks a page, and History shows its notes
+  (`pages::restore_version`, `VersionHistoryPanel.svelte`).
+- **A version of an article put back is its owner's edit**
+  (`wiki_articles.last_human_edit_at`), so its writers wait before revising
+  it.
 
 ## Articles
 
-Articles are the pages machines write: day pages (`api/day_article.rs`),
-wiki articles, years, stories, chapters and the life page, each owned by a
-`wiki_articles` row (`kind = 'article'`). They become block pages behind
-`VIRTUES_TREE_ARTICLES=1`, with block pages on
+Articles are the pages your server writes: day pages
+(`api/day_article.rs`), wiki articles, years, objects, chapters and the life
+page, each owned by a `wiki_articles` row (`kind = 'article'`). They become
+block pages behind `VIRTUES_TREE_ARTICLES=1`, with block pages on
 (`block_move::tree_articles_enabled`). The switch gates the move only: an
-article that holds blocks opens, edits and saves with it off. Migration 0051
-dropped the constraint that kept articles markdown
-(`app_pages_tree_is_a_user_page`).
+article that is already blocks opens, edits and saves with it off.
 
-**Their syntax is the contract's (contract 2).** Read only for an article
-(`Dialect::Article`, `virtues_document::parse_article_markdown`): on a user
-page, a paste or a page moved in slice 5, `[^1]` and `⟦` stay what was typed.
+**Article syntax** is read only for an article (`Dialect::Article`,
+`virtues_document::parse_article_markdown`). On a user page or a paste,
+`[^1]` and `⟦` stay what was typed.
 
 | Markdown | Node | Export |
 |---|---|---|
-| `[^ev-1]` after a sentence, `[^ev-1]: Message · 7:40 PM · table:id` at the end | `footnote`, an inline atom carrying its `label` and its definition's first paragraph as `note` (`<virtues-footnote label note>`) | `[^label]` where it stands, never escaped; after the last block one line per label in the order first cited, `[^label]: note`, so definitions always come last. A label carrying a second note (a sentence pasted from another day) writes it under the next label of its kind, `ev-2` beside `ev-6` as `ev-7` (`footnotes_as_exported`, `footnotesApart` in `markdown.ts`), so every sentence's source is written |
-| a ```` ```figure ```` fence of `key: value` lines | `figure`, a block atom: `kind` (quote, thread, route, picture) and `text`, `who`, `ref`, `refs`, `src`, `caption`, `style`, `time` | the fence, one `key: value` a set attribute in contract order |
-| `⟦…⟧` in one run of text | the `veil` mark, innermost | `⟦…⟧` inside every other delimiter, so `[⟦Nick⟧](/person/p)` and `**⟦the clinic⟧**` read back as they were |
+| `[^ev-1]` after a sentence, with `[^ev-1]: …` at the end | `footnote`, an inline atom with its `label` and its definition's first paragraph as `note` | `[^label]` where it stands; after the last block, one `[^label]: note` line per label in the order first cited. A label carrying a second note is written under the next free label of its kind (`footnotes_as_exported`, `footnotesApart`), so every sentence's source is written |
+| a ```` ```figure ```` fence of `key: value` lines | `figure`, a block atom: `kind` (quote, thread, route, picture) and `text`, `who`, `ref`, `refs`, `src`, `caption`, `style`, `time` | the fence, one line per set attribute in contract order |
+| `⟦…⟧` in one run of text | the `veil` mark, innermost | `⟦…⟧` inside every other delimiter |
 
-A definition no sentence cites is left out, noted and counted, when its
-label is one the day page lifts as a note (`ev-` or `cx-` and digits); any
-other (`[^note]: …`), which the day page draws as a paragraph, stays that
-paragraph's text where it stood. A reference with no definition is a
-footnote with no note; a fence that is not a figure (an unknown key, a kind
-out of the enum, four backticks) stays a code block and exports the same
-fence; an unpaired bracket stays text. What the readers drew as text stays
-text: a raw tag that is no HTML element and no tag of the contract
-(`<unk>`, `Vec<String>`) and HTML whose words the page would lose, as a
-paste reads them, while HTML the export writes (`<u>`, `<br>`, an applet)
-is markup; and an opening `---`, a line and `---` is a rule and a heading,
-no front matter left out.
+- A definition no sentence cites is left out, noted and counted, when its
+  label is `ev-` or `cx-` and digits. Any other stays a paragraph where it
+  stood.
+- A reference with no definition is a footnote with no note.
+- A fence that is not a figure (an unknown key, a kind outside the enum)
+  stays a code block and exports the same fence. An unpaired bracket stays
+  text.
+- What the readers drew as text stays text, by the paste rules above.
 
 **Writers keep writing markdown.** `YjsState::draft` converts a writer's
-markdown for the page's document (as an article on an article), and
-`write_draft` writes it: a Y.Text diff on a markdown page, block edits on a
-block page (`virtues_document::revise_ops`: a block the markdown shows as
-it stands is left alone, whatever it holds that markdown cannot show; one a
-writer changed a little is written in place and keeps its id). Inside a
-list, table or quote the writer changed, the same holds child by child
-(`diff::revised`): a row or item it did not touch stays as it stands, a
-cell's span and alignment included, one it reworded keeps its id and its
-live text, and one it added is new, taking no id of the page's. Where
-the page's rows and its markdown do not line up (a cell two rows tall
-over the row the writer changed) the table is written as the markdown
-reads, and stays a grid. A block is
-compared as the page's export shows it, its footnotes' labels and notes as
-the export writes them, and, where that differs from every block the
-writer wrote, as that markdown reads back, so a run of spaces or a tab the
-export cannot carry is no change; a block the export shows as nothing (an
-empty paragraph) is left where it is, unless the write keeps no block of
-the page. A writer reads the export, so it
-carries the owner's pending suggestions back as CriticMarkup: a block that
-shows one as the page has it keeps it, and any other suggestion in the
-markdown is the writer's and comes in accepted
-(`virtues_document::parse_draft`). A write that would replace or delete a
-block holding the owner's pending suggestion is refused with nothing
-written (`suggestions_taken`): the suggestion is theirs to accept or
-reject, as the chat's page editor refuses (`proposal_problem`). What a
-writer records as its edition (`wiki_articles.machine_text`) is the page's
-export, and every "has the owner changed it?" compares both sides as this
-server writes them (`block_move::as_compared`, a pending suggestion read
-as one, never as decided), so a release that escapes differently does not
-make every article its owner's. The wiki editor's side is in
-[wiki-editor.md](wiki-editor.md).
+markdown for the page's document and `write_draft` writes it: a Y.Text diff
+on a markdown page, block edits on a block page
+(`virtues_document::revise_ops`).
 
-**An article moves when it is first opened.** Having a document still means
-someone opened it, so narration can write a day nobody has read. When the
-server first builds an unopened article's document (`DocCache::get_or_create`,
-for a socket, a `GET`, a chat or CLI read, or a machine write), it moves it
-(`block_move::first_open`): converts and judges it, keeps it as it was
-("Before blocks"), flips the row against the read with a fresh lineage and
-the article's rebased edition in one transaction, and versions the blocks
-("Moved to blocks"). Neither version is an edit in History's article feed
-(`pages::is_move_version`). An article held back opens as markdown, and is
-not converted again until it changes; one held back for the database or
-the converter failing that once (`block_move::Unrebased::ForNow`) is tried
-again at its next open.
+- **A block the markdown shows as it stands is left alone,** whatever it
+  carries that markdown cannot show. One a writer changed a little is
+  written in place and keeps its id. Inside a changed list, table or quote
+  the same applies child by child (`diff::revised`).
+- **Where a table's rows and its markdown do not line up,** the table is
+  written as the markdown reads, and stays a grid.
+- **A block is compared as the export shows it,** and where that differs, as
+  that markdown reads back, so whitespace the export cannot carry is no
+  change. An empty paragraph is left where it is.
+- **The owner's pending suggestions are theirs.** The export carries them to
+  the writer as CriticMarkup. A block that shows one unchanged keeps it; any
+  other suggestion in the markdown is the writer's and comes in accepted
+  (`parse_draft`). A write that would replace or delete a block with a
+  pending suggestion is refused with nothing written (`suggestions_taken`).
+- **A writer's edition (`wiki_articles.machine_text`) is the page's
+  export,** and every "has the owner changed it?" compares both sides as
+  this server writes them (`block_move::as_compared`), so a release that
+  escapes differently does not make every article its owner's.
+
+The wiki editor's side is in [wiki-maintainer.md](wiki-maintainer.md).
+
+**An article moves when it is first opened.** When the server first builds
+an unopened article's document (`DocCache::get_or_create`: a socket, a
+`GET`, a chat or CLI read, or a writer), it moves it
+(`block_move::first_open`): convert and check, keep "Before blocks", flip
+the row with a fresh lineage and the rebased edition in one transaction, and
+version "Moved to blocks". Neither version is an edit in History's article
+feed (`pages::is_move_version`). An article kept back opens as markdown and
+is not converted again until it changes, except one kept back by a database
+or converter failure (`block_move::Unrebased::ForNow`), which is tried at
+its next open.
 
 **What holds an article back,** at first open and in a run:
 
-- what holds a user page back: text or an address lost, a pending
-  suggestion its blocks cannot hold. Its pending suggestions are its
-  owner's and move as suggestion marks, counted in the report; one around
-  a source, a mention, a line break or an image, which a suggestion's
-  marks would cover only in part, holds it back
+- what holds a user page back: text or an address lost, or a pending
+  suggestion around a source, a mention, a line break or an image
   (`ArticleCounts::suggestions_over_nodes`);
-- its syntax read otherwise (`ArticleCounts::holds`): a reference that is
-  no footnote, a definition that is neither a note nor an orphan, a figure
-  that is neither a figure nor its fence, a definition running onto a
-  second line (the day page reads its first line only) or a label defined
-  twice;
+- its syntax read otherwise (`ArticleCounts::holds`): a reference that is no
+  footnote, a definition that is neither a note nor an orphan, a figure that
+  is neither a figure nor its fence, a definition running onto a second
+  line, or a label defined twice;
 - its edition: the writers' last edition does not convert, or a sentence of
-  the owner's (`theirs`) has no place in the export (`block_move::rebase`,
-  which otherwise moves the edition and the owner's sentences to the
-  export's spelling in the flip's own transaction);
-- a note beside one of its sentences (0046's anchor) that would lose its
-  place (`block_move::anchors_lost`): its quote a whole sentence of a
-  paragraph before and none after, split as the day page splits them
-  (`block_move::day_sentences`) and read as it reads them
-  (`block_move::plain_sentence`, held to `dayNotes.plainSentence` by
-  `lib/wiki/plain-sentences.json`): no case folded, a single `~` and `__`
-  as the page draws them, so a move that redraws the sentence holds the
-  article back. A ref the editor wrote either way (`[@Nick](/person/id)`,
-  `![@Nick](/person/id)`) is one mention, which the export writes as the
-  link: every reader draws both as the name, without the `@`.
+  the owner's has no place in the export (`block_move::rebase`);
+- a note beside one of its sentences (migration 0046's anchor) that would
+  lose its place (`block_move::anchors_lost`). Sentences are split and read
+  as the day page does (`block_move::day_sentences`,
+  `block_move::plain_sentence`, checked against `dayNotes.plainSentence` by
+  `lib/wiki/plain-sentences.json`).
 
-**The run over articles** is `virtues pages convert --articles`
-(`page_convert::Which::Articles`). It reads every markdown article, oldest
-first, and moves the opened ones; an unopened one is measured and reported
-"converts when opened". A dry run measures the trash too. Each article's
-report carries `article`: where its edition went (`kept`, `rebased`,
-`none`), whether it read as its writers left it before the move and after
-(they must agree), the owner's sentences kept, the notes landing before and
-after, its syntax counted, the first line the export changed, and what
-changed it by kind (escapes, list markers, table rules, orphan notes, veil
-placement, spaces, note order, line breaks, blank lines, the final newline,
-other).
+A ref written either way (`[@Nick](/person/id)`, `![@Nick](/person/id)`) is
+one mention, exported as the link. Every reader draws the name without the
+`@`.
 
-**The dry run on a copy of a box** (the only step that touches one): copy
-it from its template, run `virtues pages convert --dry-run --articles
---json --texts <dir>` against the copy, which also writes each day page's
-markdown, export and notes' anchors into `<dir>`, then run
-`DAY_ARTICLE_TEXTS=<dir> pnpm vitest run src/lib/wiki/dryrun.readers.test.ts`,
-which fails on any day page its readers read differently as its export,
-naming files and kinds of reading, never words. Drop the copy and the
-folder after; only counts leave them.
+**The run over articles** is `virtues pages convert --articles`. It reads
+every markdown article, oldest first, and moves the opened ones; an unopened
+one is measured and reported "converts when opened". A dry run measures the
+trash too. Each report entry carries `article`: where its edition went
+(`kept`, `rebased`, `none`), whether it read as its writers left it before
+and after (they must agree), the owner's sentences kept, the notes placed,
+and what the export changed by kind.
 
-**The readers read the export.** `content` is the export once an article
-moves, with definitions last, markers bare, fences exact and veils bare, as
-the writers wrote them, and with what would read as markup escaped
-(`R\&B`, `user\_name`, `\~20`) and a few characters as references
-(`&#32;`, `&#124;`, `&#10214;`).
+**The dry run on a copy of a server's database** is the only step that
+touches one. Run `virtues pages convert --dry-run --articles --json --texts
+<dir>` against the copy, then `DAY_ARTICLE_TEXTS=<dir> pnpm vitest run
+src/lib/wiki/dryrun.readers.test.ts`, which fails on any day page its
+readers read differently as its export and names files and kinds, never
+words. Drop the copy and the folder afterwards. Only counts leave them, and
+no count goes into a tracked file.
+
+**The readers read the export.** Once an article moves, `content` is the
+export: definitions last, markers bare, fences exact, veils bare, with what
+would read as markup escaped (`R\&B`, `user\_name`) and a few characters as
+references (`&#32;`, `&#124;`).
 
 | Reader | Reads |
 |---|---|
-| the day page (`lib/wiki/dayArticle.ts`, DayInline, DayFigure, DayEvidence) | sentences and their sources; `inlineMarkdown.tokenize` reads an escape as its character, a reference as the character it names and a backslash ending a line as the hard line break the export writes it for, and a sentence never ends on, or opens a link or a veil with, an escaped character; a ref's label without its `@`, in either form; a veiled phrase is looked for as the page draws it (`veilMarks`), its escapes read |
+| the day page (`lib/wiki/dayArticle.ts`, DayInline, DayFigure) | sentences and their sources. `inlineMarkdown.tokenize` reads an escape as its character, a reference as the character it names, and a backslash ending a line as a hard break. A sentence never ends on an escaped character. A veiled phrase is looked for as the page draws it (`veilMarks`) |
 | notes beside a sentence (`dayNotes.placeNotes`) | the sentence's plain words, by `tokenize`'s rules |
-| ledes (`lede.ts`'s `ledeSentence`), `recordWords` | escapes read |
-| prompts (`day_memory::plain`, `day_article::earlier_page`, `day_picture`'s sections, candidates and veiled places) | escapes and hard line breaks read (`wiki_editor::unescape`); definitions last and fences exact, as the writers wrote them |
-| wiki article views, tables, headings | Streamdown, which reads escapes; `Markdown.svelte` draws a ref's label without its `@`, in either form |
-| search, embeddings, backlinks | `content`: a moved article re-indexes once |
+| ledes (`ledeSentence` in `lede.ts`), `recordWords` | escapes read |
+| prompts (`day_memory::plain`, `day_article::earlier_page`, `day_picture`) | escapes and hard breaks read (`wiki_maintainer::unescape`) |
+| wiki article views | Streamdown, which reads escapes; `Markdown.svelte` draws a ref's label without its `@` |
+| search, embeddings, backlinks | `content`; a moved article re-indexes once |
 
-`apps/web/src/lib/wiki/articleExport.test.ts` holds the day page's readers
-to the crate's article corpus (`crates/virtues-document/tests/corpus/articles.json`):
+`lib/wiki/articleExport.test.ts` tests the day page's readers against the
+crate's article corpus (`crates/virtues-document/tests/corpus/articles.json`):
 every page reads the same as its export.
 
-**Sharing an article** (`api/publish_page.rs`) leaves its sources on the
-box, since their notes name records; a veiled phrase leaves as its words,
-and an article's stray `⟦ ⟧` go too. A quote leaves as a quotation with
-who said it and when, the speaker among the names the Share sheet lists
-unless it is you or unnamed; a picture as its image and caption; a thread
-or a route, which the box draws from its records, is left out and counted,
-as is a figure fence that never converted. A markdown article is converted
-in memory and shared by the same rules; one that will not convert is
-shared as its prose, sources and figures stripped.
+**Sharing an article** (`api/publish_page.rs`):
 
-**A device's copy** of a block page is kept under its lineage
+- Sources are left out, since their notes name records.
+- A veiled phrase leaves as its words, and stray `⟦ ⟧` are removed.
+- A quote leaves as a quotation with who said it and when. The speaker is
+  among the names the Share sheet lists unless it is you or unnamed.
+- A picture leaves as its image and caption.
+- A thread or a route figure, which is drawn from records, is left out and
+  counted, as is a figure fence that never converted.
+- A markdown article is converted in memory and shared by the same rules.
+  One that will not convert is shared as its prose, sources and figures
+  stripped.
+
+**A device's copy of a block page is kept under its lineage**
 (`app_pages.tree_lineage`, written at every tree's creation; IndexedDB
-`tree-<id>.<lineage>`, `lib/yjs/document.ts`), so a copy of an earlier
-document of the page (put back from a backup and moved again) is never
-merged in as a second copy: it is sent once (`keptCopy.ts`'s
-`keepEarlierTreeCopies`) and kept as a version only when it holds typing
-the page never had ("Typed on a device in an earlier copy of this page").
+`tree-<id>.<lineage>`). A copy of an earlier document of the page, such as
+one from before a backup was put back, is never merged in as a second copy.
+It is sent once (`keepEarlierTreeCopies` in `keptCopy.ts`) and kept as a
+version only when it has typing the page never had ("Typed on a device in an
+earlier copy of this page").
+
+## The chat composer
+
+The composer runs on the same kernel as a block page: Tiptap with the
+contract's own node and mark specs (`contractExtensions(extras, MESSAGE)`),
+with no Yjs and no ids. Undo is prosemirror-history. It carries part of the
+contract (`MESSAGE` in `message.ts`): paragraphs, line breaks, bullet and
+numbered lists, a quote, a code block, mentions, and bold, italic, strike,
+highlight, inline code and links. Headings, tables, media, skills and to-dos
+are left out, so `# ` and `- [ ] ` stay text.
+
+- **What is sent is markdown with the words as typed.** `messageMarkdown`
+  writes the page export's structure and never escapes text: `snake_case`
+  and `2 * 3 * 4` go as typed. A line break is a new line and paragraphs are
+  a blank line apart.
+- **On send** (`outgoingMessage`) the `@` comes off a mention
+  (`[Label](url)`), a trailing empty list item goes, and a fence left open
+  is closed.
+- **A draft is that markdown** (`virtues.draft.<id>` in `localStorage`,
+  `new` for an unsent chat, none for a ghost chat; `chat/state/drafts.ts`).
+  It is read back as a paste (`readMessage`), and the reading is used only
+  when it writes back as the same text. Otherwise the draft opens as its
+  text, line for line (`textBlocks`). Opening a draft or a prefill never
+  changes it.
+- **Keys.** Enter sends on a desktop and breaks the line on a phone.
+  Shift+Enter breaks the line: in a list it starts the next item, on an
+  empty item it ends the list, and on an empty last line of a quote it ends
+  the quote. Cmd+Enter or Ctrl+Enter sends from anywhere. In a code block
+  Enter keeps the line's indent and Tab indents two spaces; Enter on a line
+  of three backticks opens one. Tab nests a list item and otherwise moves
+  focus. Shift+Tab outdents and otherwise cycles the chat's mode. Escape
+  closes the ref picker, then leaves the field. There are no slash commands.
+- **Typing.** A list's or a quote's sign at the start of a line starts it
+  (`LineSigns`). Marks typed with delimiters follow CommonMark's flanking
+  rule (`flanking`). A typed address is not made a link (`autolink` off);
+  `[label](url)` typed is one.
+- **`@`** opens the ref picker (`triggers.ts`). A pick replaces the `@` and
+  what followed with a mention (a route) or a link, drawn by the page's
+  `MentionNode`, followed by a space unless it is alone on its line.
+- **Paste.** Files are attachments, and so is text past
+  `PASTE_AS_FILE_THRESHOLD` (1,500 characters). In a code block text goes in
+  as it is. Text that reads as markdown with no line of code is converted
+  and placed as a page's paste is, when the result fits a message. Anything
+  else, and a Shift-paste, goes in as text. Pasted HTML is read as its text.
+  A copy out of the composer is what it would send.
+- **The field.** `ChatInput.svelte` animates the box to the editor's height
+  up to 200 px and scrolls past that. On a phone the editable carries
+  `enterkeyhint=enter`, autocorrect and sentence capitalization on, and
+  spellcheck off.
+
+`composer.corpus.ts` lists typed messages and what is sent for each,
+measured against the CodeMirror composer this one replaced on 2026-10-20
+([record/document-contract.md](../record/document-contract.md#measurements)).
+`composer.test.ts` tests the composer against it.
 
 ## Where things are
 
@@ -677,14 +616,15 @@ the page never had ("Typed on a device in an earlier copy of this page").
 | `lib/document/find.ts`, `focus.ts`, `code.ts` | find, focus and typewriter, highlighting |
 | `lib/document/paste.ts`, `media.ts`, `media-kind.ts`, `place.ts`, `links.ts`, `tables.ts` | paste, files given, what a link draws, a block put into text, links, tables |
 | `lib/document/converter.ts`, `crates/virtues-document-wasm` | the markdown converter, in the page |
-| `lib/document/uploads.ts`, `history.ts` | files on their way to the server; a paste or files as an undo step of their own |
-| `lib/document/markdown.ts` | the markdown export, for text copied out |
-| `lib/document/toolbar.ts`, `gesture.ts`, `resize.ts`, `print.ts` | the selection toolbar's manners, menus from the keyboard, size handles, printing |
-| `lib/document/anchor.ts` | places that hold through every device's edits |
+| `lib/document/uploads.ts`, `history.ts` | files on their way to the server; a paste or files as one undo step |
+| `lib/document/markdown.ts` | the markdown export, for text copied out and a chat message |
+| `lib/document/composer.ts`, `message.ts` | the chat composer and a message's part of the contract |
+| `lib/document/toolbar.ts`, `gesture.ts`, `resize.ts`, `print.ts` | the selection toolbar, menus from the keyboard, size handles, printing |
+| `lib/document/anchor.ts` | places that survive every device's edits |
 | `lib/document/suggestions.ts`, `presence.ts` | proposals, carets and the assistant |
 | `lib/document/outline.ts`, `stats.ts`, `registry.ts` | outline, counts, open editors by page |
 | `lib/document/document.css` | typography from the `--md-*` tokens, the A4 page view, print |
 | `components/pages/DocumentEditor.svelte` | the surface and its menus |
 | `components/pages/DocumentPreview.svelte` | a version's HTML, read only |
-| `components/pages/MarkdownView.svelte` | a page's markdown, read only: a block page's View as markdown, and the whole of a page still in markdown |
+| `components/pages/MarkdownView.svelte` | a page's markdown, read only |
 | `components/views/pageDocument.ts` | how a page opens: a block page bound, a markdown page read only |

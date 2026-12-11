@@ -24,6 +24,19 @@
 		hidden?: boolean;
 		/** Order group keys explicitly; anything unlisted follows, alphabetically. */
 		groupOrder?: string[];
+		/** `appearance`: groups come in the order their first row appears, so a
+		 *  list sorted newest first puts the group with the newest row on top. */
+		groupSort?: 'appearance';
+		/** The groups a row belongs to, when it can be in several (a page in
+		 *  two projects). The row appears under each. Overrides the rendered value. */
+		groupValues?: (item: T) => string[];
+		/** The group for a row with no group value, listed last. Default '—'. */
+		groupFallback?: string;
+	}
+
+	export interface GroupInfo<T> {
+		key: string;
+		items: T[];
 	}
 
 	export interface RowMeta {
@@ -33,22 +46,32 @@
 	}
 
 	export type SortDir = 'asc' | 'desc' | null;
+
+	/** One order in the Sort menu: "Last edited", "Title". */
+	export interface SortChoice<T> {
+		id: string;
+		label: string;
+		compare: (a: T, b: T) => number;
+	}
 </script>
 
 <script lang="ts" generics="T extends { id: string }">
 	import type { Snippet } from 'svelte';
-	import { fly } from 'svelte/transition';
-	import { flip } from 'svelte/animate';
+	import { reducedMotion } from '$lib/stores/motion.svelte';
+	import { flip, fly } from '$lib/utils/transitions';
 	import { cubicOut } from 'svelte/easing';
 	import Icon from '$lib/components/Icon.svelte';
+	import Bone from '$lib/components/Bone.svelte';
+	import SearchField from '$lib/components/SearchField.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import { dataGridPrefs, type ViewMode, type Density } from '$lib/stores/dataGridPrefs.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import DataGridFilterRail from './DataGridFilterRail.svelte';
-	import { contextMenu } from '$lib/stores/contextMenu.svelte';
-	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { getKeepMenuItems } from '$lib/utils/contextMenuItems';
+	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
+	import { openMenuItems } from '$lib/utils/openMenuItems';
+	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
 	import type {
 		FilterDef,
@@ -59,6 +82,7 @@
 		GridServerSource,
 	} from './types';
 	import { applyFilter, isFilterActive } from './types';
+	import { usePageActions } from '$lib/stores/paneActions.svelte';
 
 	interface Props {
 		items: T[];
@@ -91,6 +115,9 @@
 		animateMount?: boolean;
 		/** Enable built-in column sort. Default true. Set false to opt out per-grid. */
 		sortable?: boolean;
+		/** Orders offered in a Sort menu beside the group menu. The first is the
+		 *  default; a column header sort, where there is one, overrides it. */
+		sortChoices?: SortChoice<T>[];
 		/** Declarative filters. Renders a chip rail in the toolbar; results are
 		 *  filtered client-side via def.predicate (or equality on def.field). */
 		filters?: FilterDef<T>[];
@@ -110,21 +137,36 @@
 		// Custom renderers — receive RowMeta for stagger / index-aware rendering.
 		tableRow?: Snippet<[T, RowMeta]>;
 		card?: Snippet<[T, RowMeta]>;
+		/** Row renderer for the List view. Supplying it is what makes List
+		 *  available: rows you read (a title, a line of text, one date) with no
+		 *  column headers. */
+		listRow?: Snippet<[T, RowMeta]>;
+		/** Replaces a group's header. The group still collapses from its chevron. */
+		groupHeader?: Snippet<[GroupInfo<T>]>;
+		/** The grouping when no stored preference exists: a groupable column key. */
+		defaultGroupBy?: string;
+		/** Show "38 items" in the toolbar and a count on each group. Default true. */
+		showCounts?: boolean;
 		/**
 		 * Tile renderer for the Wall. Supplying it is what makes the Wall mode
 		 * available at all — the grid can pack tiles, but only the consumer
 		 * knows which form a given item's content calls for.
 		 */
 		wallTile?: Snippet<[T, RowMeta]>;
-		/** Grid-level actions (add, import…) rendered beside the view controls,
-		 *  so a consumer doesn't need its own header row above the toolbar. */
+		/** Limit the views on offer. A list whose rows carry controls (buttons,
+		 *  a run-history strip) passes ['table'], which also hides the view
+		 *  toggle; a stored preference for another view falls back to the table. */
+		viewModes?: ViewMode[];
+		/** Grid-level actions (add, import…). On the desktop they sit in the
+		 *  tab's action toolbar; elsewhere beside the grid's view controls. */
 		toolbarActions?: Snippet;
 		/** Multi-select with checkboxes, shift-range, ⌘A and a bulk action bar. */
 		selectable?: boolean;
 		/** Rendered in the bulk bar while rows are selected. */
 		bulkActions?: Snippet<[T[], () => void]>;
 		/** Trailing per-row controls, revealed on hover/focus. Discoverable in a
-		 *  way a right-click-only menu never is. */
+		 *  way a right-click-only menu never is. In the List view they sit
+		 *  beside the row and always show. */
 		rowActions?: Snippet<[T]>;
 		/** Leading glyph for a row. It shares one column with the select box:
 		 *  the icon is what you see at rest, the checkbox is what you see on
@@ -143,6 +185,13 @@
 		 * is the default, not an override.
 		 */
 		rowHref?: (item: T) => string | null | undefined;
+		/** The search field's text, for a consumer that also searches
+		 *  somewhere else with what the reader typed. */
+		searchQuery?: string;
+		/** On the phone, Group and Sort become one Arrange button in the
+		 *  shell's top bar and the grid draws no toolbar of its own. For a
+		 *  list the menu's search already covers, so it needs no search field. */
+		arrangeInBar?: boolean;
 	}
 
 	let {
@@ -151,7 +200,7 @@
 		entityType,
 		loading = false,
 		error = null,
-		emptyIcon = 'ri:database-2-line',
+		emptyIcon = 'mynaui:database',
 		emptyMessage = 'No items yet',
 		loadingMessage = 'Loading...',
 		searchPlaceholder = 'Search...',
@@ -162,6 +211,7 @@
 		expandDetail,
 		animateMount = false,
 		sortable = true,
+		sortChoices,
 		filters,
 		server,
 		serverExtra,
@@ -171,18 +221,59 @@
 		onRetry,
 		tableRow,
 		card,
+		listRow,
+		groupHeader,
+		defaultGroupBy = '',
+		showCounts = true,
 		wallTile,
+		viewModes,
 		toolbarActions,
 		selectable = false,
 		bulkActions,
 		rowActions,
 		rowIcon,
-		rowHref
+		rowHref,
+		searchQuery = $bindable(''),
+		arrangeInBar = false
 	}: Props = $props();
 
+	const pageToolbar = usePageActions(() => toolbarActions);
+
+	const phoneArrange = $derived(arrangeInBar && mobileLayout.isMobile);
+	usePageActions(() => (phoneArrange ? arrangeButton : null), { phone: true });
+
+	/** Group and Sort in one menu, for the phone's top bar. */
+	function showArrange(e: MouseEvent) {
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const items: ContextMenuItem[] = [];
+		if (groupableCols.length > 0) {
+			items.push({ id: 'group-none', label: 'No grouping', role: 'menuitemradio', checked: !activeGroupCol, action: () => setGroupKey('') });
+			for (const col of groupableCols) {
+				const key = String(col.key);
+				items.push({ id: `group-${key}`, label: `Group by ${col.label.toLowerCase()}`, role: 'menuitemradio', checked: groupKey === key, action: () => setGroupKey(key) });
+			}
+		}
+		if (sortChoices && sortChoices.length > 1 && activeSortChoice) {
+			sortChoices.forEach((choice, i) =>
+				items.push({
+					id: `sort-${choice.id}`,
+					label: `Sort by ${choice.label.toLowerCase()}`,
+					role: 'menuitemradio',
+					checked: activeSortChoice?.id === choice.id,
+					dividerBefore: i === 0 && items.length > 0,
+					action: () => setSortChoice(choice.id),
+				}),
+			);
+		}
+		contextMenu.show({ x: rect.left, y: rect.bottom }, items, {
+			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+			placement: 'bottom-end',
+		});
+	}
+
 	/**
-	 * The row menu: the consumer's if it has one, otherwise the standard pair
-	 * built from `rowHref`, otherwise nothing (unchanged behaviour).
+	 * The row menu: the consumer's if it has one, otherwise open and file
+	 * items built from `rowHref`, otherwise nothing.
 	 */
 	const rowContextMenu = $derived(
 		onItemContextMenu ??
@@ -193,15 +284,8 @@
 						e.preventDefault();
 						const label = getRowLabel(item);
 						contextMenu.show({ x: e.clientX, y: e.clientY }, [
-							{
-								id: 'open-beside',
-								label: 'Open beside',
-								icon: 'ri:layout-column-line',
-								action: () => {
-									windowShellStore.openRouteBeside(url, label);
-								},
-							},
-							...getKeepMenuItems({ url, label, icon: rowIcon?.(item) }),
+							...openMenuItems(url, label),
+							...getProjectMenuItems(url),
 						]);
 					}
 				: undefined),
@@ -307,7 +391,6 @@
 	// ────────────────────────────────────────────────────────────────────────
 	// Search
 	// ────────────────────────────────────────────────────────────────────────
-	let searchQuery = $state('');
 	let searchInputEl = $state<HTMLInputElement | null>(null);
 
 	/** Put the caret in the search field — for a door that means "search". */
@@ -359,8 +442,24 @@
 		return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 	}
 
+	// The Sort menu's choice: stored per grid, the first choice until one is.
+	let sortChoiceId = $state<string | null>(null);
+	let sortOpen = $state(false);
+	const activeSortChoice = $derived.by(() => {
+		const id = sortChoiceId ?? dataGridPrefs.getSortBy(entityType);
+		return sortChoices?.find((c) => c.id === id) ?? sortChoices?.[0];
+	});
+
+	function setSortChoice(id: string) {
+		sortChoiceId = id;
+		dataGridPrefs.setSortBy(entityType, id);
+	}
+
 	const sortedItems = $derived.by(() => {
-		if (!sortable || !sortKey || !sortDir) return searchedItems;
+		if (!sortable || !sortKey || !sortDir) {
+			if (!activeSortChoice) return searchedItems;
+			return [...searchedItems].sort(activeSortChoice.compare);
+		}
 		const col = columns.find((c) => c.key === sortKey);
 		if (!col) return searchedItems;
 		const dir = sortDir === 'asc' ? 1 : -1;
@@ -548,14 +647,20 @@
 	 * now: set one in card view and the groups become the columns.
 	 */
 	const VIEW_META: Record<ViewMode, { icon: string; label: string }> = {
-		table: { icon: 'ri:list-check-2', label: 'Table' },
-		grid: { icon: 'ri:layout-grid-line', label: 'Cards' },
-		wall: { icon: 'ri:gallery-line', label: 'Wall' },
+		table: { icon: 'mynaui:list-check', label: 'Table' },
+		grid: { icon: 'mynaui:grid', label: 'Cards' },
+		wall: { icon: 'mynaui:image-rectangle', label: 'Wall' },
+		list: { icon: 'mynaui:list', label: 'List' },
 	};
 
 	/** Wall is offered only where a tile renderer was supplied. */
 	const availableModes = $derived<ViewMode[]>(
-		wallTile ? ['table', 'grid', 'wall'] : ['table', 'grid']
+		viewModes ?? [
+			...(listRow ? (['list'] as ViewMode[]) : []),
+			'table',
+			'grid',
+			...(wallTile ? (['wall'] as ViewMode[]) : []),
+		]
 	);
 
 	/**
@@ -571,7 +676,7 @@
 	 */
 	const pinnedMobileTable = $derived(mobileLayout.isMobile && mobileViewMode === 'table');
 	const effectiveViewMode = $derived<ViewMode>(
-		pinnedMobileTable ? 'table' : availableModes.includes(viewMode) ? viewMode : 'table'
+		pinnedMobileTable ? 'table' : availableModes.includes(viewMode) ? viewMode : (availableModes[0] ?? 'table')
 	);
 
 	function toggleViewMode() {
@@ -667,16 +772,13 @@
 		focusedIndex = clamped;
 		const item = visualOrder[clamped];
 		if (!item) return;
-		// The DOM order matches the flat order within each group, so target by id.
-		gridEl
-			?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(item.id)}"]`)
-			?.focus({ preventScroll: false });
+		// By position, not id: a row listed in two groups has two copies.
+		gridEl?.querySelector<HTMLElement>(`[data-row-index="${clamped}"]`)?.focus({ preventScroll: false });
 	}
 
 	let gridEl = $state<HTMLElement | null>(null);
 
-	function handleKeyDown(e: KeyboardEvent, item: T) {
-		const index = visualOrder.findIndex((i) => i.id === item.id);
+	function handleKeyDown(e: KeyboardEvent, item: T, index: number) {
 		switch (e.key) {
 			case 'Enter':
 				e.preventDefault();
@@ -784,7 +886,7 @@
 		groupInitialized = true;
 		const stored = dataGridPrefs.hasGroupBy(entityType)
 			? dataGridPrefs.getGroupBy(entityType)
-			: '';
+			: defaultGroupBy;
 		// A stored key whose column has since gone away must not strand the grid
 		// in a grouping the user can no longer see or clear.
 		groupKey = groupableCols.some((c) => String(c.key) === stored) ? stored : '';
@@ -808,16 +910,25 @@
 	const groupedItems = $derived.by<{ key: string; items: T[] }[]>(() => {
 		const col = activeGroupCol;
 		if (!col) return [{ key: '', items: displayedItems }];
+		const fallback = col.groupFallback ?? '—';
 		const buckets = new Map<string, T[]>();
 		for (const item of displayedItems) {
-			const key = getValue(item, col) || '—';
-			const bucket = buckets.get(key);
-			if (bucket) bucket.push(item);
-			else buckets.set(key, [item]);
+			const keys = col.groupValues ? col.groupValues(item) : [getValue(item, col)];
+			const present = keys.filter((k) => !!k);
+			for (const key of present.length ? present : [fallback]) {
+				const bucket = buckets.get(key);
+				if (bucket) bucket.push(item);
+				else buckets.set(key, [item]);
+			}
 		}
 		const order = col.groupOrder ?? [];
-		return [...buckets.entries()]
-			.map(([key, items]) => ({ key, items }))
+		const groups = [...buckets.entries()].map(([key, items]) => ({ key, items }));
+		if (col.groupSort === 'appearance') {
+			// Map keeps insertion order, which is first appearance. The
+			// fallback group goes last whatever its rows' order.
+			return [...groups.filter((g) => g.key !== fallback), ...groups.filter((g) => g.key === fallback)];
+		}
+		return groups
 			.sort((a, b) => {
 				const ai = order.indexOf(a.key);
 				const bi = order.indexOf(b.key);
@@ -837,10 +948,25 @@
 	const visualOrder = $derived(
 		groupedItems.filter((g) => !collapsedGroups.has(g.key)).flatMap((g) => g.items),
 	);
-	/** Row index in visual order, for RowMeta, the stagger, and range selection. */
-	const rowIndexById = $derived(new Map(visualOrder.map((item, i) => [item.id, i])));
+	/**
+	 * Where each open group starts in visual order. A row's index is its
+	 * group's start plus its place in the group, so a row listed in two
+	 * groups (a page in two projects) is two rows to the keyboard, each with
+	 * its own index. Used for RowMeta, the stagger and range selection.
+	 */
+	const groupStart = $derived.by(() => {
+		const starts = new Map<string, number>();
+		let at = 0;
+		for (const g of groupedItems) {
+			if (collapsedGroups.has(g.key)) continue;
+			starts.set(g.key, at);
+			at += g.items.length;
+		}
+		return starts;
+	});
 
 	const isTable = $derived(effectiveViewMode === 'table');
+	const isList = $derived(effectiveViewMode === 'list' && !!listRow);
 	const isWall = $derived(effectiveViewMode === 'wall');
 	/** Cards + a grouping = a board. That is the whole of what Board ever was. */
 	const asBoard = $derived(effectiveViewMode === 'grid' && isGrouped);
@@ -849,13 +975,17 @@
 	// transitions don't honour the media query on their own — the CSS-only
 	// `@media (prefers-reduced-motion)` block can't reach them.
 	const prefersReducedMotion =
-		typeof window !== 'undefined' &&
-		window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		reducedMotion();
 	const motionMs = prefersReducedMotion ? 0 : 180;
 </script>
 
+{#snippet arrangeButton()}
+	<IconButton icon="mynaui:sort" label="Arrange" haspopup="menu" onclick={showArrange} />
+{/snippet}
+
 <div class="datagrid-wrapper" data-density={density}>
 	<div class="datagrid-header">
+		{#if !phoneArrange || (selectable && selectedItems.length > 0)}
 		<div class="datagrid-toolbar">
 			{#if selectable && selectedItems.length > 0}
 				<!-- Selection takes over the toolbar rather than inserting a bar above
@@ -868,25 +998,14 @@
 				{#if bulkActions}
 					{@render bulkActions(selectedItems, clearSelection)}
 				{/if}
-				<Button variant="ghost" size="sm" onclick={clearSelection}>Clear</Button>
+				<Button variant="ghost" onclick={clearSelection}>Clear</Button>
 			{:else}
 			<div class="search-container">
-				<Icon icon="ri:search-line" width="16" />
-				<input
-					type="text"
-					bind:this={searchInputEl}
-					bind:value={searchQuery}
-					placeholder={searchPlaceholder}
-					class="search-input"
-				/>
-				{#if searchQuery}
-					<button class="search-clear" onclick={() => (searchQuery = '')}>
-						<Icon icon="ri:close-line" width="16" />
-					</button>
-				{/if}
+				<SearchField bind:value={searchQuery} bind:input={searchInputEl} placeholder={searchPlaceholder} />
 			</div>
 
 			<div class="toolbar-meta">
+				{#if showCounts}
 				<span class="item-count">
 					<!-- Any narrowing counts, not just search. With a filter chip set, the
 					     count went on reporting the unfiltered total, so the number
@@ -898,24 +1017,23 @@
 						{totalCount} {totalCount === 1 ? 'item' : 'items'}
 					{/if}
 				</span>
+				{/if}
 				{#if filters && filters.length > 0 && availableFilters.length > 0}
 					<div class="filter-add">
 						<Popover bind:open={addOpen} placement="bottom-end" offset={4}>
 							{#snippet trigger({ toggle: triggerToggle })}
-								<button
-									class="ctrl-btn"
-									class:has-active={activeFilterCount > 0}
+								<IconButton
+									icon="mynaui:filter"
+									label="Add filter"
+									variant="secondary"
+									class={activeFilterCount > 0 ? 'has-active' : ''}
+									haspopup="menu"
+									expanded={addOpen}
 									onclick={triggerToggle}
-									aria-haspopup="menu"
-									aria-expanded={addOpen}
-									aria-label="Add filter"
-									title="Add filter"
-								>
-									<Icon icon="ri:filter-3-line" width="16" />
-									{#if activeFilterCount > 0}
-										<span class="filter-badge" aria-hidden="true">{activeFilterCount}</span>
-									{/if}
-								</button>
+								/>
+								{#if activeFilterCount > 0}
+									<span class="filter-badge" aria-hidden="true">{activeFilterCount}</span>
+								{/if}
 							{/snippet}
 							{#snippet children()}
 								<div class="add-popover" role="menu">
@@ -934,19 +1052,11 @@
 					     stated a *value* was the one place that didn't look like the app. -->
 					<Popover bind:open={groupOpen} placement="bottom-end" offset={4}>
 						{#snippet trigger({ toggle: triggerToggle })}
-							<button
-								class="ctrl-btn group-btn"
-								class:has-active={!!activeGroupCol}
-								onclick={triggerToggle}
-								aria-haspopup="menu"
-								aria-expanded={groupOpen}
-								title="Group by"
-							>
-								<Icon icon="ri:stack-line" width="16" />
-								{#if activeGroupCol}
-									<span class="group-btn-value">{activeGroupCol.label}</span>
-								{/if}
-							</button>
+							<Button variant="secondary" class="menu-btn" onclick={triggerToggle} haspopup="menu" expanded={groupOpen}>
+								<span class="menu-btn-name">Group:</span>
+								<span class="menu-btn-value">{activeGroupCol?.label ?? 'None'}</span>
+								<Icon icon="mynaui:chevron-down" width="14" />
+							</Button>
 						{/snippet}
 						{#snippet children({ close }: { close: () => void })}
 							<div class="menu-popover" role="menu">
@@ -974,22 +1084,47 @@
 						{/snippet}
 					</Popover>
 				{/if}
-				{#if !pinnedMobileTable}
-					<button
-						class="ctrl-btn"
-						onclick={toggleViewMode}
-						aria-label={`Switch view — showing ${VIEW_META[effectiveViewMode].label}`}
-						title={VIEW_META[effectiveViewMode].label}
-					>
-						<Icon icon={VIEW_META[effectiveViewMode].icon} width="16" />
-					</button>
+				{#if sortChoices && sortChoices.length > 1 && activeSortChoice}
+					<Popover bind:open={sortOpen} placement="bottom-end" offset={4}>
+						{#snippet trigger({ toggle: triggerToggle })}
+							<Button variant="secondary" class="menu-btn" onclick={triggerToggle} haspopup="menu" expanded={sortOpen}>
+								<span class="menu-btn-name">Sort:</span>
+								<span class="menu-btn-value">{activeSortChoice.label}</span>
+								<Icon icon="mynaui:chevron-down" width="14" />
+							</Button>
+						{/snippet}
+						{#snippet children({ close }: { close: () => void })}
+							<div class="menu-popover" role="menu">
+								{#each sortChoices as choice (choice.id)}
+									<MenuItem
+										role="menuitemradio"
+										label={choice.label}
+										checked={activeSortChoice.id === choice.id}
+										onclick={() => {
+											setSortChoice(choice.id);
+											close();
+										}}
+									/>
+								{/each}
+							</div>
+						{/snippet}
+					</Popover>
 				{/if}
-				{#if toolbarActions}
+				{#if !pinnedMobileTable && availableModes.length > 1}
+					<IconButton
+						icon={VIEW_META[effectiveViewMode].icon}
+						label={`Switch view — showing ${VIEW_META[effectiveViewMode].label}`}
+						variant="secondary"
+						onclick={toggleViewMode}
+					/>
+				{/if}
+				{#if toolbarActions && !pageToolbar.inToolbar}
 					{@render toolbarActions()}
 				{/if}
 			</div>
 			{/if}
 		</div>
+		{/if}
 
 
 		{#if filters && filters.length > 0}
@@ -1010,22 +1145,22 @@
 		     lands, which is the difference between "loading" and "jumping". -->
 		<div class="skeleton" role="status" aria-live="polite" aria-label={loadingMessage}>
 			{#each Array(6) as _, i}
-				<div class="sk-row" style:--sk-delay="{i * 60}ms">
-					{#if hasLeadCol}<span class="sk-box"></span>{/if}
-					<span class="sk-bar" style:width="{58 - ((i * 7) % 22)}%"></span>
-					<span class="sk-bar sk-narrow"></span>
-					<span class="sk-bar sk-narrow"></span>
+				<div class="sk-row">
+					{#if hasLeadCol}<Bone width="14px" height="14px" delay={i * 60} />{/if}
+					<Bone width="{58 - ((i * 7) % 22)}%" delay={i * 60} />
+					<Bone width="68px" delay={i * 60} />
+					<Bone width="68px" delay={i * 60} />
 				</div>
 			{/each}
 		</div>
 	{:else if effectiveError}
 		<div class="error-state" role="alert">
-			<Icon icon="ri:error-warning-line" width="24" />
+			<Icon icon="mynaui:danger-circle" width="24" />
 			<span>{effectiveError}</span>
 			{#if serverMode}
-				<Button variant="secondary" size="sm" onclick={retryServer}>Retry</Button>
+				<Button variant="secondary" onclick={retryServer}>Retry</Button>
 			{:else if onRetry}
-				<Button variant="secondary" size="sm" onclick={onRetry}>Retry</Button>
+				<Button variant="secondary" onclick={onRetry}>Retry</Button>
 			{/if}
 		</div>
 	{:else if displayedItems.length === 0 && !isNarrowed}
@@ -1035,15 +1170,96 @@
 		</div>
 	{:else if displayedItems.length === 0}
 		<div class="empty-state">
-			<Icon icon="ri:search-line" width="32" />
+			<Icon icon="mynaui:search" width="32" />
 			{#if searchQuery.trim()}
 				<p>No results for "{searchQuery}"</p>
-				<Button variant="secondary" size="sm" onclick={() => (searchQuery = '')}>
+				<Button variant="secondary" onclick={() => (searchQuery = '')}>
 					Clear search
 				</Button>
 			{:else}
 				<p>No results match the active filters</p>
 			{/if}
+		</div>
+	{:else if isList && listRow}
+		{@const total = displayedItems.length}
+		<!-- The List: rows you read. No headers, because each row says what it
+		     is in its own words; a group's header is the only heading. -->
+		<div
+			class="list-view"
+			class:sel-on={selectedIds.size > 0}
+			bind:this={gridEl}
+			in:fly={{ y: 6, duration: motionMs, easing: cubicOut }}
+		>
+			{#each groupedItems as group (group.key)}
+				{@const closed = collapsedGroups.has(group.key)}
+				<!-- One group needs no heading: it would only repeat the page's title. -->
+				<section class="list-group" class:ungrouped={!isGrouped || groupedItems.length < 2}>
+					{#if isGrouped && groupedItems.length > 1}
+						<header class="list-group-head">
+							<span class="list-group-chev" class:closed>
+								<IconButton
+									icon="mynaui:chevron-down"
+									label={closed ? `Show ${group.key}` : `Hide ${group.key}`}
+									size="nested"
+									expanded={!closed}
+									onclick={() => toggleGroup(group.key)}
+								/>
+							</span>
+							{#if groupHeader}
+								{@render groupHeader(group)}
+							{:else}
+								<span class="list-group-name">{group.key}</span>
+							{/if}
+							{#if showCounts}<span class="group-count">{group.items.length}</span>{/if}
+						</header>
+					{/if}
+					{#if !closed}
+						<ul class="list-rows">
+							{#each group.items as item, j (item.id)}
+								{@const i = (groupStart.get(group.key) ?? 0) + j}
+								<li class="list-item" class:selectable class:selected={selectedIds.has(item.id)}>
+									{#if selectable}
+										<!-- Beside the row, over its glyph: the row is a button, and a
+										     button cannot hold a checkbox. The glyph shows at rest and
+										     the box on hover, as in the table. -->
+										<input
+											type="checkbox"
+											class="sel-box list-sel"
+											checked={selectedIds.has(item.id)}
+											onclick={(e) => toggleSelected(item, i, e.shiftKey)}
+											aria-label={`Select ${getItemLabel(item)}`}
+										/>
+									{/if}
+									<button
+										type="button"
+										class="list-row"
+										data-row-id={item.id}
+										data-row-index={i}
+										onclick={(e) => {
+											if (selectable && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+												e.preventDefault();
+												toggleSelected(item, i, e.shiftKey);
+											} else handleRowClick(item);
+										}}
+										oncontextmenu={rowContextMenu ? (e) => rowContextMenu(item, e) : undefined}
+										onkeydown={(e) => handleKeyDown(e, item, i)}
+										onfocus={() => (focusedIndex = i)}
+										tabindex={focusedIndex === i || (focusedIndex === -1 && i === 0) ? 0 : -1}
+										aria-label={`Open ${getItemLabel(item)}`}
+									>
+										{@render listRow(item, { rowIndex: i, colIndex: 0, total })}
+									</button>
+									{#if rowActions}
+										<!-- Beside the row, not in it: the row is a button, and a
+										     button cannot hold another. -->
+										<div class="list-row-actions">{@render rowActions(item)}</div>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+			{/each}
 		</div>
 	{:else if isTable}
 		{@const total = displayedItems.length}
@@ -1097,8 +1313,8 @@
 										{#if isActive}
 											<Icon
 												icon={sortDir === 'asc'
-													? 'ri:arrow-up-s-line'
-													: 'ri:arrow-down-s-line'}
+													? 'mynaui:chevron-up'
+													: 'mynaui:chevron-down'}
 												width="12"
 											/>
 										{/if}
@@ -1130,16 +1346,16 @@
 											onclick={() => toggleGroup(group.key)}
 											aria-expanded={!collapsedGroups.has(group.key)}
 										>
-											<Icon icon="ri:arrow-down-s-line" width="14" class="group-chev" />
+											<Icon icon="mynaui:chevron-down" width="14" class="group-chev" />
 											<span class="group-name">{group.key}</span>
-											<span class="group-count">{group.items.length}</span>
+											{#if showCounts}<span class="group-count">{group.items.length}</span>{/if}
 										</button>
 									</td>
 								</tr>
 							{/if}
 							{#if !collapsedGroups.has(group.key)}
-						{#each group.items as item (item.id)}
-							{@const i = rowIndexById.get(item.id) ?? 0}
+						{#each group.items as item, j (item.id)}
+							{@const i = (groupStart.get(group.key) ?? 0) + j}
 							{@const meta = { rowIndex: i, colIndex: 0, total } as RowMeta}
 							<tr
 								class="data-row"
@@ -1148,6 +1364,7 @@
 								class:animate-in={animateMount && !!tableRow}
 								style:--stagger="{staggerMs(i, 0)}ms"
 								data-row-id={item.id}
+										data-row-index={i}
 								onclick={(e) => {
 									// Shift-click extends a selection rather than opening; without
 									// this the only way to select a range is one row at a time.
@@ -1157,7 +1374,7 @@
 									} else handleRowClick(item);
 								}}
 								oncontextmenu={rowContextMenu ? (e) => rowContextMenu(item, e) : undefined}
-								onkeydown={(e) => handleKeyDown(e, item)}
+								onkeydown={(e) => handleKeyDown(e, item, i)}
 								onfocus={() => (focusedIndex = i)}
 								tabindex={focusedIndex === i || (focusedIndex === -1 && i === 0) ? 0 : -1}
 								role={selectable ? 'row' : 'button'}
@@ -1266,11 +1483,12 @@
 					{@const meta = { rowIndex: i, colIndex: 0, total } as RowMeta}
 					<button
 						class="wall-tile"
+						data-row-index={i}
 						class:animate-in={animateMount}
 						style:--stagger="{staggerMs(Math.floor(i / 3), i % 3)}ms"
 						onclick={() => handleRowClick(item)}
 						oncontextmenu={rowContextMenu ? (e) => rowContextMenu(item, e) : undefined}
-						onkeydown={(e) => handleKeyDown(e, item)}
+						onkeydown={(e) => handleKeyDown(e, item, i)}
 						aria-label={`Open ${getItemLabel(item)}`}
 					>
 						{@render wallTile(item, meta)}
@@ -1297,10 +1515,10 @@
 							aria-expanded={!collapsedGroups.has(group.key)}
 						>
 							{#if !asBoard}
-								<Icon icon="ri:arrow-down-s-line" width="14" class="group-chev" />
+								<Icon icon="mynaui:chevron-down" width="14" class="group-chev" />
 							{/if}
 							<span class="group-name">{group.key}</span>
-							<span class="group-count">{group.items.length}</span>
+							{#if showCounts}<span class="group-count">{group.items.length}</span>{/if}
 						</button>
 					{/if}
 					{#if !collapsedGroups.has(group.key)}
@@ -1309,40 +1527,56 @@
 						class:board-stack={asBoard}
 						style:--grid-min={gridMinWidth}
 					>
-				{#each group.items as item (item.id)}
-					{@const i = rowIndexById.get(item.id) ?? 0}
+				{#each group.items as item, j (item.id)}
+					{@const i = (groupStart.get(group.key) ?? 0) + j}
 					{@const meta = {
 						rowIndex: Math.floor(i / cardCols),
 						colIndex: i % cardCols,
 						total
 					} as RowMeta}
-					<button
-						class="card"
-						class:animate-in={animateMount}
+					{@const open = !!expandDetail && expandedId === item.id}
+					<!-- The cell holds the card and, when it is open, the same
+					     expandDetail the table draws. The detail cannot go inside
+					     the card: it carries buttons, and the card is a button. -->
+					<div
+						class="card-cell"
+						class:card-open={open}
 						animate:flip={{ duration: motionMs, easing: cubicOut }}
-						style:--stagger="{staggerMs(meta.rowIndex, meta.colIndex)}ms"
-						onclick={() => handleRowClick(item)}
-						oncontextmenu={rowContextMenu ? (e) => rowContextMenu(item, e) : undefined}
-						onkeydown={(e) => handleKeyDown(e, item)}
-						aria-label={`Open ${getItemLabel(item)}`}
 					>
-						{#if card}
-							{@render card(item, meta)}
-						{:else}
-							<div class="card-content">
-								{#each visibleColumns.slice(0, 2) as col, ci}
-									{@const value = getValue(item, col)}
-									{#if ci === 0}
-										<span class="card-title">{value || '—'}</span>
-									{:else if col.format === 'badge' && value}
-										<span class="badge {getBadgeClass(value, col)}">{value}</span>
-									{:else if value}
-										<span class="card-meta">{value}</span>
-									{/if}
-								{/each}
+						<button
+							class="card"
+							data-row-index={i}
+							class:animate-in={animateMount}
+							style:--stagger="{staggerMs(meta.rowIndex, meta.colIndex)}ms"
+							onclick={() => handleRowClick(item)}
+							oncontextmenu={rowContextMenu ? (e) => rowContextMenu(item, e) : undefined}
+							onkeydown={(e) => handleKeyDown(e, item, i)}
+							aria-label={`Open ${getItemLabel(item)}`}
+							aria-expanded={expandDetail ? open : undefined}
+						>
+							{#if card}
+								{@render card(item, meta)}
+							{:else}
+								<div class="card-content">
+									{#each visibleColumns.slice(0, 2) as col, ci}
+										{@const value = getValue(item, col)}
+										{#if ci === 0}
+											<span class="card-title">{value || '—'}</span>
+										{:else if col.format === 'badge' && value}
+											<span class="badge {getBadgeClass(value, col)}">{value}</span>
+										{:else if value}
+											<span class="card-meta">{value}</span>
+										{/if}
+									{/each}
+								</div>
+							{/if}
+						</button>
+						{#if open && expandDetail}
+							<div class="card-detail">
+								{@render expandDetail(item, meta)}
 							</div>
 						{/if}
-					</button>
+					</div>
 				{/each}
 					</div>
 					{/if}
@@ -1356,7 +1590,6 @@
 		<div class="pagination">
 			<Button
 				variant="secondary"
-				size="sm"
 				disabled={currentPage <= 1 || (serverMode && serverLoading)}
 				onclick={() => currentPage--}
 			>
@@ -1375,7 +1608,6 @@
 			{/if}
 			<Button
 				variant="secondary"
-				size="sm"
 				disabled={currentPage >= totalPages || (serverMode && serverLoading)}
 				onclick={() => currentPage++}
 			>
@@ -1413,75 +1645,13 @@
 		gap: 0.5rem;
 	}
 
-	/* Search — matches the project's standard Input.svelte styling */
+	/* Search: the shared SearchField, given the toolbar's width. */
 	.search-container {
 		position: relative;
 		display: flex;
 		align-items: center;
 		flex: 1;
 		max-width: 360px;
-	}
-
-	.search-container > :global(svg:first-child) {
-		position: absolute;
-		left: 10px;
-		color: var(--color-foreground-subtle);
-		pointer-events: none;
-		z-index: 2;
-	}
-
-	.search-input {
-		width: 100%;
-		/* Fixed so the toolbar's height is a known quantity: the row swaps between
-		   this and the selection controls, and it must not resize when it does. */
-		height: 34px;
-		padding: 0 30px;
-		font-family: var(--font-sans);
-		font-size: 0.875rem;
-		color: var(--color-foreground);
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
-		outline: none;
-		transition: border-color 0.25s ease, box-shadow 0.25s ease;
-	}
-
-	.search-input::placeholder {
-		color: var(--color-foreground-subtle);
-	}
-
-	.search-input:hover:not(:focus) {
-		border-color: var(--color-border-strong);
-	}
-
-	.search-input:focus {
-		border-color: var(--color-primary);
-		box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 25%, transparent);
-	}
-
-	.search-clear {
-		position: absolute;
-		right: 8px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 20px;
-		height: 20px;
-		background: transparent;
-		border: none;
-		border-radius: 4px;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-		z-index: 2;
-	}
-
-	.search-clear:hover {
-		color: var(--color-foreground);
-	}
-
-	.search-clear:hover {
-		color: var(--color-foreground);
-		background: var(--color-background-hover);
 	}
 
 	.item-count {
@@ -1492,57 +1662,36 @@
 
 	/* Recovery actions, not calls to action — an outline in the primary colour
 	   gave "Clear search" the same weight as a submit button. */
-	/* Toolbar control buttons (density, view, filter) — share visual weight */
-	.ctrl-btn {
-		position: relative;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 32px;
-		height: 32px;
-		background: var(--color-background-secondary);
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: all 0.15s ease;
-	}
-
-	.ctrl-btn:hover {
-		color: var(--color-foreground);
-		background: var(--color-background-hover);
-	}
-
-	.ctrl-btn:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
-	}
-
-	.ctrl-btn.has-active {
+	/* A filter is on: the badge counts them, and the funnel takes the accent. */
+	.filter-add :global(.has-active) {
 		color: var(--color-primary);
 	}
 
-	/* Group-by: an icon button that grows a label once a grouping is on, so the
-	   toolbar stays quiet when it has nothing to say and states the grouping
-	   plainly when it does. */
-	.group-btn { width: auto; min-width: 32px; gap: 6px; padding: 0 8px; }
-	.group-btn-value {
-		font-size: 0.75rem;
+	/* Group and Sort: a menu button that names what it sets and states its
+	   value, "Group: Project". An icon alone read as a link to the thing it
+	   pictured. */
+	/* A Group or Sort menu stays lit while it is open. */
+	:global(.v-btn.menu-btn[aria-expanded='true']) {
+		background: var(--hover-bg);
+	}
+	.menu-btn-name {
+		color: var(--color-foreground-subtle);
+	}
+	.menu-btn-value {
 		color: var(--color-foreground);
-		white-space: nowrap;
 	}
 
-	/* Menu shared by the group control. Same surface as .add-popover — one
-	   popover look for the whole toolbar. */
+	/* Menu shared by the group and sort controls. Same surface and shadow as the
+	   context menu, so every menu in the app is one look. */
 	.menu-popover {
 		min-width: 170px;
 		display: flex;
 		flex-direction: column;
 		padding: 0.25rem;
-		background: var(--color-background, #fff);
+		background: var(--color-surface);
 		border: 1px solid var(--color-border);
-		border-radius: 8px;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-float);
 	}
 	/* Filter add: button + popover wrapper */
 	.filter-add {
@@ -1560,9 +1709,9 @@
 		align-items: center;
 		justify-content: center;
 		font-size: 10px;
-		font-weight: 600;
+		font-weight: 400;
 		line-height: 1;
-		color: white;
+		color: var(--color-surface);
 		background: var(--color-primary);
 		border-radius: var(--radius-full);
 		box-sizing: border-box;
@@ -1576,10 +1725,10 @@
 		display: flex;
 		flex-direction: column;
 		padding: 0.25rem;
-		background: var(--color-background, #fff);
+		background: var(--color-surface);
 		border: 1px solid var(--color-border);
-		border-radius: 8px;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-float);
 	}
 
 	/* States */
@@ -1596,12 +1745,7 @@
 	}
 
 	.loading-state :global(svg) {
-		animation: spin 1s linear infinite;
-	}
-
-	@keyframes spin {
-		from { transform: rotate(0deg); }
-		to { transform: rotate(360deg); }
+		animation: virtues-spin 1s linear infinite;
 	}
 
 	.empty-state :global(svg) {
@@ -1707,17 +1851,12 @@
 		border: none;
 		padding: 0;
 		cursor: pointer;
-		border-radius: 4px;
+		border-radius: var(--radius-sm);
 	}
 
 	th.sortable:hover .th-sort,
 	th.sorted .th-sort {
 		color: var(--color-foreground);
-	}
-
-	.th-sort:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
 	}
 
 	.th-content :global(svg),
@@ -1753,8 +1892,6 @@
 	}
 
 	.data-row:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: -2px;
 		background: color-mix(in srgb, var(--wash-ink) 3.5%, transparent);
 	}
 
@@ -1841,17 +1978,17 @@
 		place-content: center;
 		vertical-align: middle;
 		border: 1.5px solid var(--color-border-strong, var(--color-border));
-		border-radius: 4px;
+		border-radius: var(--radius-sm);
 		background: var(--color-surface);
 		cursor: pointer;
-		transition: background-color 0.12s ease, border-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease, border-color var(--motion-exit) ease;
 	}
 	.sel-box::before {
 		content: '';
 		width: 9px;
 		height: 9px;
 		transform: scale(0);
-		transition: transform 0.12s cubic-bezier(0.2, 0.7, 0.3, 1);
+		transition: transform var(--motion-exit) cubic-bezier(0.2, 0.7, 0.3, 1);
 		background: var(--color-background);
 		clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
 	}
@@ -1866,10 +2003,6 @@
 	.sel-box:indeterminate::before {
 		transform: scale(1);
 		clip-path: inset(42% 8% 42% 8%);
-	}
-	.sel-box:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.sel-box, .sel-box::before { transition: none; }
@@ -1890,7 +2023,7 @@
 		align-items: center;
 		gap: 2px;
 		opacity: 0;
-		transition: opacity 0.12s ease;
+		transition: opacity var(--motion-exit) ease;
 	}
 	.data-row:hover .row-actions,
 	.data-row:focus-within .row-actions { opacity: 1; }
@@ -1911,29 +2044,6 @@
 		padding: 0.62rem 0.75rem 0.62rem 0;
 		border-bottom: 1px solid var(--color-border);
 	}
-	.sk-box, .sk-bar {
-		display: block;
-		height: 9px;
-		border-radius: 4px;
-		background: linear-gradient(
-			90deg,
-			var(--color-surface-elevated) 0%,
-			color-mix(in srgb, var(--color-foreground) 8%, var(--color-surface-elevated)) 50%,
-			var(--color-surface-elevated) 100%
-		);
-		background-size: 200% 100%;
-		animation: sk-sweep 1.4s ease-in-out infinite;
-		animation-delay: var(--sk-delay, 0ms);
-	}
-	.sk-box { width: 14px; height: 14px; border-radius: 3px; flex: none; }
-	.sk-narrow { width: 68px; flex: none; }
-	@keyframes sk-sweep {
-		from { background-position: 200% 0; }
-		to { background-position: -200% 0; }
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.sk-box, .sk-bar { animation: none; }
-	}
 
 	/* ============================================
 	   GROUPING
@@ -1951,18 +2061,143 @@
 		color: var(--color-foreground-muted);
 		font: inherit;
 		font-size: 0.78125rem;
-		font-weight: 600;
+		font-weight: 400;
 		text-align: left;
 		cursor: pointer;
 	}
 	.group-toggle:hover { color: var(--color-foreground); }
-	.group-toggle:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 	.group-toggle :global(.group-chev) {
 		color: var(--color-foreground-subtle);
-		transition: transform 0.16s ease;
+		transition: transform var(--motion-state) ease;
 		flex-shrink: 0;
 	}
 	.group-toggle.closed :global(.group-chev) { transform: rotate(-90deg); }
+	/* List view */
+	.list-view {
+		padding-top: 1.5rem;
+	}
+	.list-group {
+		margin-bottom: 2.5rem;
+	}
+	.list-group.ungrouped {
+		margin-bottom: 0;
+	}
+	.list-group-head {
+		position: relative;
+		display: flex;
+		align-items: baseline;
+		gap: 0.75rem;
+		padding-bottom: 0.5rem;
+		margin-bottom: 0.25rem;
+		border-bottom: 1px solid var(--color-border);
+	}
+	/* The chevron hangs in the margin and shows on hover, so a group header
+	   reads as a heading until you reach for it. */
+	.list-group-chev {
+		position: absolute;
+		left: -1.75rem;
+		top: 0.25rem;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.5rem;
+		height: 1.5rem;
+		opacity: 0;
+		transition: opacity var(--motion-exit) ease;
+	}
+	.list-group-head:hover .list-group-chev,
+	.list-group-chev:focus-within,
+	.list-group-chev.closed {
+		opacity: 1;
+	}
+	.list-group-chev :global(svg) {
+		transition: transform var(--motion-state) ease;
+	}
+	.list-group-chev.closed :global(svg) {
+		transform: rotate(-90deg);
+	}
+	.list-group-name {
+		font-family: var(--font-serif);
+		font-size: var(--md-h2-size);
+		color: var(--color-foreground);
+	}
+	.list-rows {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	/* One rule per group, under its heading; rows are set apart by space and
+	   a fill under the pointer, not a line each. */
+	.list-item {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		border-radius: var(--radius-md);
+	}
+	/* The row with keyboard focus takes the hover tint: there are no focus
+	   rings, so the tint is how you see where you are. */
+	.list-item:hover,
+	.list-item:has(.list-row:focus-visible) {
+		background: color-mix(in srgb, var(--wash-ink) 4%, transparent);
+	}
+	.list-row {
+		display: block;
+		flex: 1 1 auto;
+		min-width: 0;
+		padding: 0.75rem 0.5rem;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		font: inherit;
+		text-align: left;
+		color: inherit;
+		cursor: pointer;
+	}
+	.list-item.selectable {
+		position: relative;
+	}
+	.list-item.selected {
+		background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+	}
+	/* Over ListRow's 16px glyph: the row's padding plus the glyph's own top
+	   margin, centered in the glyph's box. */
+	.list-sel {
+		position: absolute;
+		z-index: 1;
+		left: calc(0.5rem + 1px);
+		top: calc(0.75rem + 0.25rem + 1px);
+		opacity: 0;
+		transition: opacity 0.1s ease;
+	}
+	.list-item.selectable:hover .list-sel,
+	.list-item.selectable:focus-within .list-sel,
+	.sel-on .list-sel {
+		opacity: 1;
+	}
+	.list-item.selectable:hover :global(.row-icon),
+	.list-item.selectable:focus-within :global(.row-icon),
+	.sel-on .list-item :global(.row-icon) {
+		opacity: 0;
+	}
+	@media (hover: none) {
+		.list-sel {
+			display: none;
+		}
+	}
+	.list-row-actions {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding-right: 0.5rem;
+	}
+	@media (max-width: 768px) {
+		.list-group-chev {
+			position: static;
+			opacity: 1;
+		}
+	}
+
 	.group-count {
 		font-family: var(--font-mono);
 		font-size: 0.625rem;
@@ -1970,7 +2205,7 @@
 		font-variant-numeric: tabular-nums;
 		color: var(--color-foreground-subtle);
 		background: var(--color-surface-elevated);
-		border-radius: 3px;
+		border-radius: var(--radius-sm);
 		padding: 1px 6px;
 	}
 
@@ -2001,9 +2236,13 @@
 	/* ============================================
 	   CARD GRID VIEW
 	   ============================================ */
+	/* Dense, for an open card's full-width detail: sparse placement would push
+	   the cards after it below the detail and leave holes in its row. With
+	   every item one cell wide, dense and sparse place alike. */
 	.card-grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(var(--grid-min, 200px), 1fr));
+		grid-auto-flow: row dense;
 		gap: 0.75rem;
 		padding-top: 1rem;
 	}
@@ -2032,12 +2271,6 @@
 		cursor: pointer;
 	}
 
-	.wall-tile:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
-		border-radius: 0.375rem;
-	}
-
 	@media (max-width: 900px) {
 		.wall {
 			columns: 2;
@@ -2048,6 +2281,28 @@
 		.wall {
 			columns: 1;
 		}
+	}
+
+	/* A card's cell in the grid. It stretches to the row like the card did, and
+	   the card fills it, so a row of cards still shares one height. */
+	.card-cell {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.card-cell > .card {
+		flex: 1 1 auto;
+	}
+
+	/* Open, the cell steps aside so the card keeps its column and the detail
+	   takes the whole next row, directly under it. A cell with no box gives
+	   flip nothing to move, so an open card skips the reorder animation. */
+	.card-cell.card-open {
+		display: contents;
+	}
+
+	.card-detail {
+		grid-column: 1 / -1;
 	}
 
 	.card {
@@ -2065,12 +2320,6 @@
 		color: inherit;
 	}
 
-	.card:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
-		border-radius: 8px;
-	}
-
 	/* The default card body. `.card` itself stays an unstyled button because
 	   consumers passing a `card` snippet draw their own surface inside it —
 	   giving the button a border would double it. So the surface lives here,
@@ -2086,9 +2335,9 @@
 		height: 100%;
 		padding: 0.85rem 0.9rem;
 		border: 1px solid var(--color-border);
-		border-radius: 10px;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface);
-		transition: background-color 0.12s ease, border-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease, border-color var(--motion-exit) ease;
 	}
 
 	.card:hover .card-content {

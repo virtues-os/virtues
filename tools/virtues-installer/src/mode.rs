@@ -1,14 +1,10 @@
 //! Inference mode resolution + manual-endpoint validation.
 //!
-//! Inference is decided once per install, in three flavors:
+//! Inference is decided once per install, in two flavors:
 //!
-//!   · **Dragon** — our own board (Radxa Dragon Q6A, Hexagon v68 NPU),
-//!     detected from the device tree. Inference is built in: the installer
-//!     provisions the on-box NPU daemon and the runtime talks to it over
-//!     loopback. Zero config, the "it just works" appliance path.
 //!   · **Bundled (the default)** — a portable CPU-only llama-server we
 //!     build+test in CI, running the recommended embedding model, which
-//!     `virtues upgrade` keeps current. A detected GPU or NPU gets a guide.
+//!     `virtues update` keeps current. A detected GPU or NPU gets a guide.
 //!   · **Manual / bring-your-own** — the user runs their own OpenAI-style
 //!     embedding endpoint on whatever their silicon supports; the installer
 //!     asks for the URL, probes it (auto-detecting the embedding dimension),
@@ -17,8 +13,11 @@
 //!
 //! There is deliberately no general "managed" mode for arbitrary accelerators:
 //! provisioning tuned sidecars on the thousand SBCs we can't test produces more
-//! broken boxes than it saves keystrokes. Either it's our board (NPU built in),
-//! the CPU engine we ship, or the user owns the endpoint and we validate it.
+//! broken boxes than it saves keystrokes. Either it's the CPU engine we ship,
+//! or the user owns the endpoint and we validate it.
+//!
+//! A re-run keeps the owner's own server: `manual` in the box's env file is
+//! read before anything is detected or asked.
 
 use std::time::{Duration, Instant};
 
@@ -28,11 +27,7 @@ use sha2::{Digest, Sha256};
 use crate::ui;
 
 pub enum InferenceMode {
-    /// Our board (Radxa Dragon Q6A, Hexagon v68 NPU), detected automatically.
-    /// Inference is built in — the installer provisions the on-box NPU daemon
-    /// and the runtime talks to it over loopback.
-    Dragon,
-    /// The default on non-Dragon hardware: a portable **CPU-only**
+    /// The default: a portable **CPU-only**
     /// llama-server (the one we build + test in CI — no GPU/driver
     /// babysitting) with our models, zero config. Fine for a box's daily
     /// volume; an accelerator, when present, is faster still, and the
@@ -51,16 +46,15 @@ pub enum InferenceMode {
 }
 
 impl InferenceMode {
-    /// Decide the mode, in order: env override (image builds / CI, no TTY
-    /// needed) → Dragon board detection → interactive manual prompts.
-    pub fn resolve() -> Result<Self> {
+    /// Decide the mode, in order: env override (scripted installs, CI, no TTY
+    /// needed) → the box's own `manual` setup on a re-run → interactive
+    /// prompts. With `ask` false (an install the
+    /// desktop app started, which has no terminal and must never wait on
+    /// one), the last step is the default instead of a prompt.
+    pub fn resolve(box_env: &std::path::Path, ask: bool) -> Result<Self> {
         // 1. Env override — the non-interactive path for image builds and
         //    scripted installs.
         match std::env::var("VIRTUES_INFERENCE").ok().as_deref() {
-            Some("dragon") => {
-                ui::ok("Inference mode: dragon (VIRTUES_INFERENCE=dragon)");
-                return Ok(Self::Dragon);
-            }
             Some("bundled") => {
                 ui::ok("Inference mode: bundled local CPU engine (VIRTUES_INFERENCE=bundled)");
                 return Ok(Self::Bundled);
@@ -78,36 +72,28 @@ impl InferenceMode {
                     })?;
                 let embed_url = normalize_url(&embed_url)
                     .context("VIRTUES_EMBED_URL is not a valid http(s) URL")?;
-                ensure_local(&embed_url, "Embedding endpoint")?;
+                confirm_destination(&embed_url, "Embedding endpoint")?;
                 let embed_model = embed_model_from_env();
                 ui::ok(&format!("Inference mode: manual (embed: {embed_url})"));
                 return Ok(Self::Manual { embed_url, embed_model });
             }
             Some(other) => bail!(
-                "unrecognized VIRTUES_INFERENCE={other} — expected \"bundled\", \"manual\", or \"dragon\""
+                "unrecognized VIRTUES_INFERENCE={other} — expected \"bundled\" or \"manual\""
             ),
             None => {}
         }
 
-        // 2. Board detection — our hardware means inference is built in,
-        //    no questions asked.
-        if is_dragon() {
-            ui::ok("Dragon detected — inference is built in");
-            return Ok(Self::Dragon);
+        // 2. A re-run on a box whose owner runs their own embedding server
+        //    keeps it. Their choice is theirs to undo, with
+        //    `virtues configure-inference`, not the installer's to override.
+        if let Some(own) = own_server(box_env) {
+            ui::ok(&format!("Inference mode: manual, keeping your embedding server at {}", own.0));
+            return Ok(Self::Manual { embed_url: own.0, embed_model: own.1 });
         }
-        // When detection MISSES on hardware that smells like ours, say what
-        // was read: a field Dragon fell through to the DIY path on 2026-08-19
-        // and the transcript carried no clue why. This line makes the next
-        // such report self-diagnosing.
-        if let Ok(bytes) = std::fs::read("/proc/device-tree/compatible") {
-            let text = String::from_utf8_lossy(&bytes).replace('\0', " ");
-            if text.to_lowercase().contains("qcom") {
-                ui::warn(&format!(
-                    "board reports \"{}\" — not recognized as a Dragon; if it is one, \
-                     re-run with --appliance (and tell us that string)",
-                    text.trim()
-                ));
-            }
+
+        if !ask {
+            ui::ok("Inference mode: bundled local CPU engine (the default)");
+            return Ok(Self::Bundled);
         }
 
         // 3. Interactive flow. cliclack reads /dev/tty directly, so this works
@@ -124,64 +110,47 @@ impl InferenceMode {
         }
 
         // CPU is the default: the bundled sidecars are identical on every
-        // machine and need nothing from the owner. An accelerator, when the
-        // kernel shows one, gets a strong nudge toward its guide — the
-        // installer still never installs GPU/NPU software itself (see
-        // `accel`). Pick the path BEFORE demanding a URL, so an owner who
-        // hasn't stood up a server yet is never stuck.
+        // machine and need nothing from the owner. Every machine gets the same
+        // two options, so the docs can quote one menu. A detected accelerator
+        // adds a note and its guide above it; the installer still never
+        // installs GPU/NPU software itself (see `accel`), and
+        // `virtues configure-inference` moves search later, so the install
+        // never has to stop for a server that isn't set up yet.
         let accels = crate::accel::detect();
-        let choice = if let Some(best) = accels.first() {
+        if let Some(best) = accels.first() {
             println!();
             println!(
                 "  {} {}",
                 console::style("Found:").bold(),
                 accels.iter().map(|a| a.label.as_str()).collect::<Vec<_>>().join(", ")
             );
-            println!("  Search runs on this computer's CPU unless you point it at a server on that");
-            println!("  hardware. Search and your first index are much faster there, so we strongly");
-            println!("  recommend setting it up. The guide takes about ten minutes:");
+            println!("  Search and your first index run much faster on an embedding server on that");
+            println!("  hardware. The guide takes about ten minutes, and you can follow it now or later:");
             println!("    {}", console::style(best.kind.guide_url()).cyan());
             println!();
-            cliclack::select("How should search run?")
-                .item(
-                    "bundled",
-                    "On this computer's CPU for now",
-                    "works today; switch later with `virtues configure-inference --embed-url <URL>`",
-                )
-                .item("byo", "On a server I've already set up", "you'll enter its URL next")
-                .item("exit", "Stop, so I can set up the server first", "re-run this installer afterwards")
-                .interact()
-                .context("choosing where search runs")?
-        } else {
-            cliclack::select("How should search run?")
-                .item(
-                    "bundled",
-                    "On this computer's CPU  (recommended)",
-                    "nothing to set up; Virtues installs a small local engine and its models",
-                )
-                .item(
-                    "byo",
-                    "On my own server",
-                    "llama.cpp, Ollama or another server you run on this machine or your network",
-                )
-                .interact()
-                .context("choosing where search runs")?
-        };
-
-        if choice == "exit" {
-            let url = accels.first().map(|a| a.kind.guide_url()).unwrap_or("https://virtues.com/docs/setup/accelerators");
-            println!();
-            println!("  Set up the server with the guide, then run the installer again:");
-            println!("    {url}");
-            println!();
-            std::process::exit(0);
         }
+        let choice = cliclack::select("How should search run?")
+            .item(
+                "bundled",
+                "On this computer's CPU (recommended)",
+                "nothing to set up. To switch later, run `virtues configure-inference`. \
+                 Switching is fastest before you connect any device or source",
+            )
+            .item(
+                "byo",
+                "On an embedding server I run",
+                "llama.cpp, Ollama or another server on this machine or your network. \
+                 You'll enter its URL next",
+            )
+            .interact()
+            .context("choosing where search runs")?;
+
         if choice == "bundled" {
             ui::ok("Search runs on this computer's CPU");
             return Ok(Self::Bundled);
         }
 
-        // Manual (bring-your-own) — the recommended generic path. Show the
+        // Manual (bring-your-own). Show the
         // per-silicon guide + how to stand a server up, then ask for the URL.
         // Re-running the installer is always safe (idempotent), so "Ctrl-C,
         // start your server, re-run" is a fine path too.
@@ -199,7 +168,7 @@ impl InferenceMode {
             .interact()
             .context("reading embedding endpoint URL")?;
         let embed_url = normalize_url(&embed_url)?;
-        ensure_local(&embed_url, "Embedding endpoint")?;
+        confirm_destination(&embed_url, "Embedding endpoint")?;
 
         // One URL and we're done — no model-name question. llama.cpp / vLLM
         // serve whatever they loaded, so `"default"` is right for them. The one
@@ -222,26 +191,23 @@ fn embed_model_from_env() -> String {
         .unwrap_or_else(|| "default".to_string())
 }
 
-/// Are we on our own board? The Dragon device tree carries a
-/// "radxa,dragon…" compatible string (covers the q6a/q8b variants).
-/// `VIRTUES_BOARD=dragon` is the image-build escape hatch — the image is
-/// assembled off-board, where there is no device tree to read.
-fn is_dragon() -> bool {
-    if std::env::var("VIRTUES_BOARD").as_deref() == Ok("dragon") {
-        return true;
+/// The embedding server a re-run box's owner chose, as `(url, model)`, when its
+/// env file says `VIRTUES_INFERENCE=manual` and names one.
+pub(crate) fn own_server(box_env: &std::path::Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(box_env).ok()?;
+    let get = |key: &str| {
+        text.lines().rev().find_map(|l| {
+            let (k, v) = l.trim().split_once('=')?;
+            (k.trim() == key).then(|| v.trim().trim_matches('"').to_string()).filter(|v| !v.is_empty())
+        })
+    };
+    if get("VIRTUES_INFERENCE").as_deref() != Some("manual") {
+        return None;
     }
-    // /proc/device-tree/compatible is a NUL-separated list of byte strings
-    // ("radxa,dragon-q6a\0qcom,…"); lossy UTF-8 is fine for a substring match.
-    for path in ["/proc/device-tree/compatible", "/proc/device-tree/model"] {
-        if let Ok(bytes) = std::fs::read(path) {
-            let text = String::from_utf8_lossy(&bytes).to_lowercase();
-            if text.contains("radxa,dragon") || text.contains("radxa dragon") {
-                return true;
-            }
-        }
-    }
-    false
+    let url = normalize_url(&get("VIRTUES_EMBED_URL")?).ok()?;
+    Some((url, get("VIRTUES_EMBED_MODEL").unwrap_or_else(|| "default".to_string())))
 }
+
 
 /// Can we prompt? cliclack reads /dev/tty (not stdin), so this — not
 /// `isatty(stdin)` — is the right existence check under `curl | sh`.
@@ -250,20 +216,21 @@ fn has_tty() -> bool {
 }
 
 /// The "what do I point this at" card shown before the URL prompts. Because we
-/// support exactly one board fully (the Dragon NPU) and can't tune sidecars for
-/// the thousand other SBCs, the bring-your-own path leans on the user knowing
+/// can't tune sidecars for the thousand SBCs we can't test, the bring-your-own
+/// path leans on the user knowing
 /// their own silicon — so this maps common accelerators to a server that lands
 /// on them, lists known-good models (with dims, for picking — we auto-detect the
 /// real dim when we probe), then shows concrete start commands. Everything
 /// speaks the contracts we pin: OpenAI `/v1/embeddings` (llama.cpp / Ollama /
-/// vLLM all work). Cloud APIs are
-/// intentionally absent — see `ensure_local`.
+/// vLLM all work). Cloud APIs are left out of the list; a public URL still
+/// works over HTTPS once the owner confirms it (`confirm_destination`).
 fn print_byo_guide() {
     use console::style;
     println!();
-    println!("  Virtues runs inference on a service YOU host — this box, a machine on your");
-    println!("  LAN, or one over your VPN. It needs an OpenAI-style /v1/embeddings endpoint.");
-    println!("  Cloud APIs (OpenAI, Cohere, …) are not supported — your data stays yours.");
+    println!("  Search needs an OpenAI-style /v1/embeddings endpoint, usually a server you run");
+    println!("  on this machine, another machine on your network, or one over your VPN.");
+    println!("  A public address works only over HTTPS, and you'll be asked to confirm it,");
+    println!("  because the text your server indexes then leaves your network.");
     println!("  {}", style("You don't need to know your model's dimension — we detect it when we probe.").dim());
     println!();
     println!("  {}", style("Pick a server for your silicon:").bold());
@@ -347,69 +314,99 @@ fn is_local_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-fn public_endpoint_msg(label: &str, host: &str) -> String {
+fn public_endpoint_msg(label: &str, host: &str, why: &str) -> String {
     format!(
-        "{label} ({host}) looks like a public address. Virtues runs inference on a \
-         service you host — this box, a machine on your LAN, or one over your VPN — so \
-         your data never leaves your network. Cloud embedding APIs (OpenAI, Cohere, …) \
-         are deliberately not supported. Point this at a local endpoint (see the recipes \
-         above). Expert override (traffic may leave your network): \
-         VIRTUES_ALLOW_REMOTE_INFERENCE=1."
+        "{label} ({host}) is a public address, outside your network. {why} \
+         Nothing was changed. Use an HTTPS URL, or a server on this machine, your \
+         network or your VPN (see the list above). To skip this check in a scripted \
+         install, set VIRTUES_ALLOW_REMOTE_INFERENCE=1."
     )
 }
 
-/// Refuse an inference endpoint that isn't on the user's own machine/LAN/VPN.
-/// This is the enforcement behind "no cloud APIs": a public host (or a name that
-/// resolves to one) is rejected. `VIRTUES_ALLOW_REMOTE_INFERENCE=1` is the
-/// logged escape hatch for the expert running their own model off-network.
-fn ensure_local(url: &str, label: &str) -> Result<()> {
+/// Check where an inference endpoint sends your text. An address on this
+/// machine, the LAN or a VPN passes. A public address (or a name that resolves
+/// to one) passes only over HTTPS, and only after the owner confirms the host
+/// by name, because your server sends it the text of everything it indexes;
+/// plain HTTP would carry that text across the internet unencrypted.
+/// `VIRTUES_ALLOW_REMOTE_INFERENCE=1` skips the check, for scripted installs
+/// with no terminal to ask on.
+fn confirm_destination(url: &str, label: &str) -> Result<()> {
     use std::net::ToSocketAddrs;
 
     if std::env::var("VIRTUES_ALLOW_REMOTE_INFERENCE").as_deref() == Ok("1") {
         ui::warn(&format!(
-            "{label} locality check bypassed (VIRTUES_ALLOW_REMOTE_INFERENCE=1) — \
-             inference traffic may leave your network"
+            "{label} locality check skipped (VIRTUES_ALLOW_REMOTE_INFERENCE=1). \
+             If it's a public address, the text your server indexes leaves your network"
         ));
         return Ok(());
     }
 
     let host = host_of(url);
     // localhost + mDNS names are LAN by definition (and .local may not resolve
-    // yet — avahi is installed after this check runs).
+    // here at all: the installer adds no mDNS resolver, so it is the distro's
+    // nss-mdns or nothing).
     if host.eq_ignore_ascii_case("localhost") || host.to_lowercase().ends_with(".local") {
         return Ok(());
     }
-    // Literal IP → classify directly.
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        if is_local_ip(ip) {
-            return Ok(());
-        }
-        bail!(public_endpoint_msg(label, &host));
-    }
-    // Hostname → resolve; require every resolved address to be local. If it
-    // can't be resolved right now (private DNS not reachable at install time),
-    // don't hard-block a plausibly-local name — a cloud API always resolves.
-    match (host.as_str(), 0u16).to_socket_addrs() {
-        Ok(addrs) => {
-            let ips: Vec<std::net::IpAddr> = addrs.map(|s| s.ip()).collect();
-            if ips.is_empty() || ips.iter().all(|ip| is_local_ip(*ip)) {
+    let public = if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        !is_local_ip(ip)
+    } else {
+        // Hostname → resolve; any public address counts as public. If it can't
+        // be resolved right now (private DNS not reachable at install time),
+        // don't hard-block a plausibly-local name — a cloud API always resolves.
+        match (host.as_str(), 0u16).to_socket_addrs() {
+            Ok(addrs) => {
+                let ips: Vec<std::net::IpAddr> = addrs.map(|s| s.ip()).collect();
                 if ips.is_empty() {
                     ui::warn(&format!(
                         "{label}: couldn't resolve {host} to verify it's local — proceeding"
                     ));
                 }
-                Ok(())
-            } else {
-                bail!(public_endpoint_msg(label, &host))
+                ips.iter().any(|ip| !is_local_ip(*ip))
+            }
+            Err(_) => {
+                ui::warn(&format!(
+                    "{label}: couldn't resolve {host} to verify it's local — proceeding"
+                ));
+                false
             }
         }
-        Err(_) => {
-            ui::warn(&format!(
-                "{label}: couldn't resolve {host} to verify it's local — proceeding"
-            ));
-            Ok(())
-        }
+    };
+    if !public {
+        return Ok(());
     }
+
+    if !url.starts_with("https://") {
+        bail!(public_endpoint_msg(
+            label,
+            &host,
+            "Over plain HTTP, your text would cross the internet unencrypted.",
+        ));
+    }
+    if !has_tty() {
+        bail!(public_endpoint_msg(
+            label,
+            &host,
+            "Sending your text there needs your confirmation, and there's no terminal to ask on.",
+        ));
+    }
+    println!();
+    println!("  {host} is outside your network. Your server sends it the text of everything");
+    println!("  it indexes for search, from every source you connect, and whoever runs {host}");
+    println!("  can read that text.");
+    println!();
+    let send = cliclack::confirm(format!("Send your search text to {host}?"))
+        .initial_value(false)
+        .interact()
+        .context("confirming a public embedding endpoint")?;
+    if !send {
+        bail!(
+            "{label} not set. Nothing was changed. Run the installer again and choose a \
+             server on your own network, or this computer's CPU."
+        );
+    }
+    ui::ok(&format!("{label}: your search text goes to {host}"));
+    Ok(())
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -450,10 +447,6 @@ pub struct ValidationReport {
     /// embedder. Never affects the fingerprint (probes are embedded raw).
     pub query_prompt: String,
     pub doc_prompt: String,
-    /// Recorded for the verdict printed by `validate_manual`; only dims +
-    /// fingerprint + prompts end up in the env file today.
-    #[allow(dead_code)]
-    pub p50_ms: u128,
 }
 
 /// Probe the user's endpoint: shape check + dims + latency + fingerprint
@@ -493,8 +486,7 @@ pub async fn validate_manual(embed_url: &str, embed_model: &str) -> Result<Valid
     lat_ms.sort_unstable();
     let p50_ms = lat_ms[2];
 
-    // `/health` — reported, never enforced. llama-server and `virtues-qnnd`
-    // answer it and the box uses it as a fast startup signal, but it is not
+    // `/health` — reported, never enforced. llama-server answers it and the box uses it as a fast startup signal, but it is not
     // part of the OpenAI shape and Ollama (recommended first in the guide
     // above, for NVIDIA and x86 CPU) returns 404 while embedding perfectly.
     // The runtime treats a non-2xx as unknown and verifies with a real embed,
@@ -526,7 +518,7 @@ pub async fn validate_manual(embed_url: &str, embed_model: &str) -> Result<Valid
 
     let (query_prompt, doc_prompt) = resolve_prompts(embed_model);
 
-    Ok(ValidationReport { dims, p50_ms, fingerprint, query_prompt, doc_prompt })
+    Ok(ValidationReport { dims, fingerprint, query_prompt, doc_prompt })
 }
 
 /// Resolve the asymmetric (query, document) prompt prefixes for a manual model.
@@ -679,5 +671,26 @@ mod tests {
         assert_eq!(host_of("https://api.openai.com"), "api.openai.com");
         assert_eq!(host_of("http://[::1]:8080"), "::1");
         assert_eq!(host_of("http://[fd7a:115c::1]:18181/x"), "fd7a:115c::1");
+    }
+}
+
+#[cfg(test)]
+mod own_server_tests {
+    use super::own_server;
+
+    #[test]
+    fn a_rerun_keeps_the_owners_own_server_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("virtues-own-server-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = dir.join("virtues.env");
+        std::fs::write(&env, "VIRTUES_INFERENCE=manual\nVIRTUES_EMBED_URL=http://192.168.1.20:11434/\nVIRTUES_EMBED_MODEL=nomic-embed-text\n").unwrap();
+        assert_eq!(
+            own_server(&env),
+            Some(("http://192.168.1.20:11434".to_string(), "nomic-embed-text".to_string()))
+        );
+        std::fs::write(&env, "VIRTUES_INFERENCE=bundled\nVIRTUES_EMBED_URL=http://127.0.0.1:18181\n").unwrap();
+        assert_eq!(own_server(&env), None);
+        assert_eq!(own_server(&dir.join("missing.env")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

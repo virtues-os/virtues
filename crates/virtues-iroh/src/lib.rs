@@ -17,18 +17,27 @@ mod client;
 mod endpoint;
 mod server;
 
+pub mod owner_proof;
+/// The hybrid post-quantum key exchange; lives in its own crate so the
+/// services can use it without iroh.
+pub use virtues_pqkx as pqkx;
+
 pub use client::{is_not_allowlisted, NotAllowlisted, PathKind, VirtuesIrohClient};
 pub use endpoint::{
-    build_endpoint, install_crypto_provider, iroh_port, DEFAULT_IROH_PORT, VIRTUES_ALPN,
+    build_classical_probe, build_endpoint, install_crypto_provider, iroh_port, DEFAULT_IROH_PORT, DEFAULT_RELAY_URL, PAIR_ALPN,
+    VIRTUES_ALPN,
 };
-pub use server::{serve, AllowPolicy, ProvenPeer, StaticAllow, CLOSE_NOT_ALLOWLISTED};
+pub use server::{
+    serve, serve_with_pairing, AllowPolicy, PairingPeer, ProvenPeer, StaticAllow, CLOSE_NOT_ALLOWLISTED,
+    CLOSE_PAIRING_BUSY,
+};
 
 // Re-export the iroh types callers need so they don't depend on iroh directly.
 // `Watcher` is the trait behind `Endpoint::home_relay_status()`; a consumer
 // that wants to know whether the relay leg is actually UP (rather than
 // whether bind returned) needs it in scope to call `.get()`/`.updated()`.
 // `Signature` is for proofs made with a device's own iroh key away from any
-// iroh connection — the Bluetooth owner proof, when the box is offline.
+// iroh connection — the HTTP owner proof (`owner_proof`).
 pub use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, Signature, Watcher};
 
 #[cfg(test)]
@@ -81,6 +90,64 @@ mod tests {
         let text = String::from_utf8_lossy(&resp);
         assert!(text.starts_with("HTTP/1.1 200"), "unexpected status: {text}");
         assert!(text.contains("world"), "missing body: {text}");
+    }
+
+    /// A key the box has never seen is served on the pairing protocol, the
+    /// request carries that key as `PairingPeer`, the connection takes one
+    /// request, and the same key is still refused on the main protocol.
+    #[tokio::test]
+    async fn a_stranger_reaches_only_the_pairing_router() {
+        use axum::{extract::Extension, routing::post};
+        use tokio::io::AsyncWriteExt;
+
+        let server_ep = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .expect("bind server");
+        let client_ep = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .expect("bind client");
+        let server_id = server_ep.id();
+        let client_id = client_ep.id();
+        let port = server_ep
+            .bound_sockets()
+            .iter()
+            .find(|s| s.is_ipv4())
+            .map(|s| s.port())
+            .expect("server bound port");
+
+        let allow: Arc<dyn AllowPolicy> = Arc::new(StaticAllow::new([]));
+        let app = AxumRouter::new().route("/hello", get(|| async { "world" }));
+        let pairing = AxumRouter::new().route(
+            "/pair",
+            post(|Extension(PairingPeer(peer)): Extension<PairingPeer>| async move { peer.to_string() }),
+        );
+        let _iroh_router = serve_with_pairing(server_ep, app, allow, Some(pairing));
+        let addr = EndpointAddr::new(server_id).with_ip_addr(format!("127.0.0.1:{port}").parse().unwrap());
+
+        let conn = client_ep.connect(addr.clone(), PAIR_ALPN).await.expect("pairing connect");
+        let (mut send, mut recv) = conn.open_bi().await.expect("open stream");
+        // Two requests, each with a body, and the send half left open until
+        // the reply is in: a FIN before reading makes hyper abort
+        // (`VirtuesIrohClient::request`).
+        let two = b"POST /pair HTTP/1.1\r\nHost: box\r\nContent-Length: 2\r\n\r\n{}\
+                    POST /pair HTTP/1.1\r\nHost: box\r\nContent-Length: 2\r\n\r\n{}";
+        send.write_all(two).await.unwrap();
+        let resp = recv.read_to_end(64 * 1024).await.expect("read reply");
+        let _ = send.finish();
+        conn.close(0u32.into(), b"done");
+        let text = String::from_utf8_lossy(&resp);
+        assert!(text.starts_with("HTTP/1.1 200"), "unexpected reply: {text}");
+        assert!(text.contains(&client_id.to_string()), "the handler saw another key: {text}");
+        assert_eq!(text.matches("HTTP/1.1").count(), 1, "one request per connection: {text}");
+
+        let client = VirtuesIrohClient::new(client_ep, addr);
+        let req = b"GET /hello HTTP/1.1\r\nHost: box\r\nConnection: close\r\n\r\n";
+        let err = client.request(req).await.expect_err("the main protocol still refuses the key");
+        assert!(is_not_allowlisted(&err), "refusal not recognized: {err:#}");
     }
 
     /// A device the box doesn't have on its allowlist gets a request error

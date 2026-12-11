@@ -20,7 +20,9 @@
  */
 import type * as Leaflet from "leaflet";
 import type { LayerSpecification, StyleSpecification } from "maplibre-gl";
+import { request } from "$lib/api/client";
 import { backendUrl } from "$lib/config/backend";
+import { isDarkTheme } from "$lib/sidebar/pin-colors";
 
 export type AtlasStyle = "light" | "dark";
 
@@ -55,10 +57,7 @@ function union(squares: number[][]): [number, number, number, number] {
 let sources: Promise<Sources> | null = null;
 
 function loadSources(): Promise<Sources> {
-	sources ??= fetch("/api/map/sources").then((r) => {
-		if (!r.ok) throw new Error(`map sources: ${r.status}`);
-		return r.json() as Promise<Sources>;
-	});
+	sources ??= request<Sources>("/map/sources");
 	// A failure (the box restarting) must not stick for the session.
 	sources.catch(() => (sources = null));
 	return sources;
@@ -159,18 +158,19 @@ export async function atlasStyle(style: AtlasStyle): Promise<StyleSpecification 
 }
 
 /**
- * Every square the box holds street maps for, as [west, south, east, north]:
- * the visited regions to zoom 13 and home to zoom 15. Outside them only the
- * world overview draws, to zoom 7. Null when the box cannot be reached.
+ * The deepest zoom at which the box's maps still have detail at a point:
+ * street level with buildings in home's squares, streets in the regions you
+ * have visited, only the world's big roads elsewhere. A map opened closer
+ * than this shows an empty gray square. With no map files at all, the map
+ * draws its own marks alone, at street level.
  */
-export async function atlasSquares(): Promise<number[][] | null> {
-	try {
-		const have = await loadSources();
-		return [...have.visited, ...have.home];
-	} catch (e) {
-		console.warn("atlas: sources unavailable", e);
-		return null;
-	}
+export async function detailZoomAt(lat: number, lon: number): Promise<number> {
+	const have = await loadSources().catch(() => null);
+	if (!have) return 16;
+	const inside = (squares: number[][]) => squares.some(([w, s, e, n]) => lon >= w && lon <= e && lat >= s && lat <= n);
+	if (inside(have.home)) return 17;
+	if (inside(have.visited)) return 15;
+	return have.world ? 10 : 16;
 }
 
 /**
@@ -189,4 +189,33 @@ export async function atlasLayer(style: AtlasStyle): Promise<Leaflet.Layer | nul
 		console.warn("atlas: basemap unavailable", e);
 		return null;
 	}
+}
+
+/**
+ * Put the basemap for the app's theme on `map`, and change it when the theme
+ * changes. `onChange` runs each time with the layer now on the map, or null
+ * when the box holds no map files. Returns a function that stops following
+ * the theme; call it before removing the map.
+ */
+export function themedBasemap(map: Leaflet.Map, onChange?: (layer: Leaflet.Layer | null) => void): () => void {
+	let current: Leaflet.Layer | null = null;
+	let turn = 0;
+	let stopped = false;
+	const dress = async () => {
+		const mine = ++turn;
+		const layer = await atlasLayer(isDarkTheme() ? "dark" : "light");
+		// A later theme change, or the map's removal, overtook this load.
+		if (stopped || mine !== turn) return;
+		current?.remove();
+		current = layer;
+		layer?.addTo(map);
+		onChange?.(layer);
+	};
+	const restyle = () => void dress();
+	window.addEventListener("themechange", restyle);
+	void dress();
+	return () => {
+		stopped = true;
+		window.removeEventListener("themechange", restyle);
+	};
 }

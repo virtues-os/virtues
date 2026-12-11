@@ -82,8 +82,6 @@
 			case 'person': return 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z';
 			case 'place': return 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z';
 			case 'action': return 'M13 2L3 14h7v8l10-12h-7z';
-			case 'command': return 'M4 17l6-5-6-5M12 19h8';
-			case 'publish': return 'M12 16V4M7 9l5-5 5 5M4 20h16';
 			default: return 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z';
 		}
 	}
@@ -103,10 +101,6 @@
 		</div>
 		<div class="binding-text">
 			<span class="binding-message">{displayMessage()}</span>
-			{#if permissionMode && (entityType === 'command' || entityType === 'publish') && entityTitle}
-				<!-- A sudo change runs exactly this text; a publish goes exactly here. -->
-				<pre class="binding-command">{entityTitle}</pre>
-			{/if}
 			{#if entityId && !permissionMode}
 				<span class="binding-page-title">{displayTitle}</span>
 			{/if}
@@ -139,7 +133,7 @@
 			{/if}
 		{:else if entityId}
 			<!-- Binding mode: Open & Edit -->
-			<Button variant="primary" size="sm" onclick={handleBind}>Open & Edit</Button>
+			<Button variant="primary" onclick={handleBind}>Open & Edit</Button>
 		{/if}
 	</div>
 </div>
@@ -153,7 +147,7 @@
 		padding: 0.75rem 1rem;
 		background: var(--color-surface-elevated);
 		border: 1px solid var(--color-border);
-		border-radius: 0.5rem;
+		border-radius: var(--radius-lg);
 		margin: 0.75rem 0;
 	}
 
@@ -193,24 +187,13 @@
 		color: var(--color-foreground-muted);
 	}
 
-	.binding-command {
-		margin: 0.25rem 0 0;
-		font: inherit;
-		font-size: 0.8125rem;
-		color: var(--color-foreground);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		max-height: 12rem;
-		overflow-y: auto;
-	}
-
 	.permission-mode .binding-message {
 		/* Same as regular mode */
 	}
 
 	.binding-page-title {
 		font-size: 0.875rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -235,11 +218,11 @@
 	.action-btn {
 		padding: 0.375rem 0.75rem;
 		border: none;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-md);
 		font-size: 0.8125rem;
-		font-weight: 500;
+		font-weight: 400;
 		cursor: pointer;
-		transition: opacity 0.15s ease;
+		transition: opacity var(--motion-state) ease;
 		white-space: nowrap;
 	}
 

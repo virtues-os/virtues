@@ -34,7 +34,9 @@ const SUBJECT_ROUTES: Record<string, string | null> = {
 	day: 'day',
 	year: 'year',
 	chapter: null,
-	story: null,
+	thing: 'object',
+	// A project's ids keep the `nb` prefix from when it was called a notebook.
+	nb: 'project',
 	nar: null
 };
 

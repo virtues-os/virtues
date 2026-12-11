@@ -1,10 +1,56 @@
 use serde::{Deserialize, Serialize};
 
+/// Start dictation. Swift sends `{text, final}` over `on_event` as words
+/// are heard, then `final: true` when the session is over.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDictationRequest {
+  pub on_event: tauri::ipc::Channel<serde_json::Value>,
+}
+
+/// Start a voice session. `session` is the session route's answer as JSON
+/// text, which Swift parses as it is: its `tools` are passed to the gateway
+/// unchanged.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceOpenRequest {
+  pub session: String,
+  pub on_event: tauri::ipc::Channel<serde_json::Value>,
+}
+
+/// Answer one tool call of a voice session.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceToolResultRequest {
+  pub call_id: String,
+  pub name: String,
+  pub output: String,
+}
+
+/// Text for the voice session to say.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct VoiceTellRequest {
+  pub text: String,
+}
+
+/// Claim one wake for a voice session (`WakeTalk.swift`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct WakeClaimRequest {
+  pub id: u64,
+}
+
+/// The greetings your server wrote: a version and the audio files, base64.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct GreetingsRequest {
+  pub version: String,
+  pub clips: Vec<String>,
+}
+
 /// Empty payload for the mobile-plugin calls.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct EmptyRequest {}
 
-/// Toggle the "notify me if recording stops" gap-nudge.
+/// Toggle the "notify me if recording stops" gap-nudge, or the wake phrase.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct SetNotifyRequest {
   pub enabled: bool,
@@ -79,6 +125,16 @@ pub struct AudioStatus {
   /// The gap-nudge notification is enabled (default true).
   #[serde(default)]
   pub notify: bool,
+  /// The phone listens for the wake phrase ("Hey Virtues"). Absent on a
+  /// native build that predates it.
+  #[serde(default)]
+  pub wake_phrase: Option<bool>,
+  /// A wake opens a live voice session. Absent on a native build that predates it.
+  #[serde(default)]
+  pub wake_talk_back: Option<bool>,
+  /// The version of the greetings stored on the phone. Absent when none are.
+  #[serde(default)]
+  pub greetings_version: Option<String>,
   /// Quiet-hours window in minutes since local midnight. Only the `status`
   /// command reports these; None elsewhere (and on desktop).
   #[serde(default)]
@@ -112,4 +168,9 @@ pub struct AudioStatus {
   /// When the override ends, in epoch milliseconds. Absent = open-ended.
   #[serde(default)]
   pub override_until: Option<f64>,
+  /// Seconds the phone has spent listening (mic open, nothing written)
+  /// since local midnight. Absent on a build that predates the gate, and
+  /// on desktop.
+  #[serde(default)]
+  pub listening_seconds: Option<i64>,
 }

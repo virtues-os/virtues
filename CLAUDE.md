@@ -1,5 +1,38 @@
 # virtues
 
+## Who Virtues is for — read this before any product decision
+
+Every product decision is made for five people, defined in
+[`agents/build/personas.md`](agents/build/personas.md):
+
+| Tier | Persona | What they want |
+|---|---|---|
+| Primary | Narrative seeker | "I want answers about my life written with care, in words." |
+| Primary | Quantified self | "I want charts and numbers from my own data, right in the reply." |
+| Secondary | Tech prosumer | "I want to find something new and beautifully polished before anyone else, with features worth showing off and posting about." |
+| Tertiary | Recovery | "I want a chat that remembers my progress and setbacks, and helps me understand what drives them. Streaks and games don't help me." |
+| Tertiary | Data sovereign | "I want my data on my own server, and to find out exactly what leaves it when I look." |
+
+Before you change anything a person sees or reads (UI, copy, a reply's
+shape, a prompt, a default, an empty state, the manual), say which persona
+it serves and check it against the rest:
+
+- The two primaries set the default. A change that helps a lower tier must
+  not make the default worse for either primary.
+- Recovery is weighed like the other lower tiers and does not veto a
+  feature by itself. Counts and social features are fine. Leave out
+  pressure that lands as guilt on someone in recovery: a streak you can
+  break, a nag about a lapse ("you haven't posted in a while"), an overdue
+  alarm.
+- Don't mark work as on or off your server anywhere a person looks: no
+  cloud marks, no "off your server" labels, no lanes. The marks worried
+  people and nobody used them. Where data goes is written down in the
+  manual and in `agents/build/privacy-boundary.md`.
+- When you report a design or review one, name what each persona gets from
+  it, primaries first.
+
+Don't add, rename or re-tier personas without the owner.
+
 ## Branching — read this before any git command
 
 **Several agents work in this one checkout at the same time.** That is the whole
@@ -8,8 +41,8 @@ stash, and one working tree, and all of them are shared. A git command that is
 harmless when one human runs it can destroy another agent's work here.
 
 Worktrees are **not** used (one `make dev` serves everyone, and a stray worktree
-has already been swept into someone's commit). So isolation is unavailable, and
-discipline replaces it.
+has already been swept into someone's commit). So agents are not isolated from
+each other, and the rules below are what keep their work apart.
 
 ### The three branches
 
@@ -34,7 +67,7 @@ branch from it.
 >
 > This note said "no stable release exists" for days after that stopped being
 > true, and an agent copied the claim into a user-facing docs page. **Any
-> statement here about what is released is stale by construction** — read it
+> statement here about what is released is always out of date** — read it
 > off the repo instead:
 >
 > ```sh
@@ -47,9 +80,9 @@ branch from it.
 
 Why `wave` exists rather than working on `staging` directly: `staging.N`
 prereleases cut from `staging`, and real boxes install them with
-`virtues upgrade --pre`. Half-finished work must not land there.
+`virtues update --pre`. Half-finished work must not land there.
 
-### Never — these destroy other agents' work
+### Commands that destroy other agents' work
 
 | Command | What it does to everyone else |
 |---|---|
@@ -71,7 +104,7 @@ them to `wave` and revert later. Commits are cheap; the stash is shared.
 Stage explicit paths, then commit with an explicit pathspec:
 
 ```sh
-make commit MSG="fix(applets): the thing" FILES="path/one.rs path/two.rs"
+make commit MSG="fix(skills): the thing" FILES="path/one.rs path/two.rs"
 ```
 
 `make commit` takes a lock and does the safe thing. If you commit by hand, the
@@ -112,14 +145,13 @@ Other rules that follow from a shared tree:
 
   Both halves of that have already cost a release. On 2026-09-21 a
   `design-lint.sh --update-baseline` run in this tree **raised** five counts by
-  sweeping in other agents' uncommitted edits, and `copy-baseline.json`
-  recorded `em-dash: 0` while an uncommitted fix for the one em dash sat in the
-  working tree — the string was still committed, so every CI run afterwards
-  failed on a line that looked clean to everyone here. It applies to every
-  ratchet, `check-swallowed-queries.sh`, `check-copy.py` and `design-lint.sh`
-  today, and to `check-manual.py` or the arch lint the moment either grows one.
+  sweeping in other agents' uncommitted edits. Another baseline recorded a
+  count of zero while an uncommitted fix sat in the working tree. The string
+  was still committed, so every CI run afterwards failed on a line that looked
+  clean to everyone here. It applies to every ratchet, `check-swallowed-queries.sh`
+  and `design-lint.sh` today, and to `check-manual.py` or the arch lint the moment either grows one.
 
-### Merging up
+### Merging `wave` into `staging`
 
 From `wave`, when a slice is green: open a PR to `staging`. Never delete
 `wave` afterward — keep committing to it.
@@ -211,7 +243,14 @@ this stop being true when we ship?** Describing + permanent is a record;
 prescribing + permanent is build; prescribing + temporary is a plan. There is
 no fourth genre — a description of something temporary is just a record of it.
 
-The rules that keep it from rotting back into the 63-file pile this replaced:
+Business material does not go in this repo at all: strategy, positioning,
+pricing, competitors, fundraising, marketing and website plans, roadmap
+thinking, partner talks, and the owner's decisions about direction. That lives
+in the private `virtues-os/virtues-wiki` repo (`~/Documents/GitHub/virtues-wiki`),
+which has its own `CLAUDE.md`. Nothing here links to it or quotes it.
+
+The rules that stop it from growing back into the unreadable 63-file pile it
+replaced:
 
 - **Delete a plan when the thing ships.** What survives is a record and a
   manual page, never a plan describing an intention that is now a fact. Nothing
@@ -230,9 +269,14 @@ The rules that keep it from rotting back into the 63-file pile this replaced:
 
 ## Conventions
 
-- Authored applets (chat/AI-created) are per-box runtime state and live in the
-  **state root**, never in `applets/`: `/var/lib/virtues/applets` on a box,
-  `.applet-state/` in a dev checkout. `applets/` is shipped, read-only package
+- The product's words are defined in
+  [`agents/build/ontology.md`](agents/build/ontology.md). Read its first
+  section, "The primitives in one screen", before you name anything in UI
+  copy, a prompt, a doc or new code. Where a name in the code differs from
+  the word, that page says so.
+- Authored skills (chat/AI-created) are per-box runtime state and live in the
+  **state root**, never in `skills/`: `/var/lib/virtues/skills` on a box,
+  `data/skills/` in a dev checkout. `skills/` is shipped, read-only package
   data that the installer replaces wholesale. Both state paths are gitignored
   and must not be committed.
 - Model selection goes through the slot system and registry — no model-id
@@ -263,7 +307,31 @@ and the web API client.
   re-adding it, and then keep it to a few lines. A comment that has become
   false is a bug: fix it when you notice it.
 
-### Never commit anything from a real life
+### Writing style
+
+These rules cover every piece of prose in the repo: UI strings, the manual,
+`agents/`, model prompts, code comments, commit messages, and agent memory.
+
+- Write plain, direct English, the way an engineer explains work to a peer.
+  Use complete sentences in subject-verb-object order.
+- Don't write aphorisms or "X, not Y" / "not X but Y" contrasts for effect.
+  State what the thing does. A literal factual contrast is fine.
+- Don't use courtroom or ceremonial words for ordinary software: verdict,
+  testify, witness, covenant, doctrine, law, vows, "by construction" (say "by
+  design"), "on the record". A test fails; it doesn't "decline".
+- Headings are literal titles ("Why the vector test failed"), not clipped
+  fragments ("The thesis", "One word, many worlds").
+- Explain a method once. Don't praise the project's own honesty or rigor
+  ("honest", "deliberately", "to be precise").
+- Don't use "salient", "register" (for tone), "the bet is", "reads more like
+  X than Y", or "held" (for stored data).
+- "The record" never acts. Name the real actor: you, your server, the wiki
+  editor, the day-summary job.
+- UI strings also use sentence case, second person, sentences under about 25
+  words, and hyphens or periods instead of em dashes. An error says what
+  happened and how to fix it.
+
+### Never commit real personal data
 
 No real names, phone numbers, addresses, emails, employers, account numbers, or
 coordinates — in code, comments, docs, tests, seeds, or **commit messages**. Use
@@ -271,58 +339,43 @@ the reserved fictional block the repo already uses: `+1512555xxxx`,
 `@example.com`, names like `Nick` and `David Okafor`.
 
 This leaks twice: the repo is public, and code context reaches model providers
-at runtime. On 2026-08-18 a third party's real mobile and first name were found
-in a doc comment, a test constant, fixture data — and in a commit subject line,
-where no file edit can reach them.
+at runtime. A real detail also spreads once it lands: from a doc comment into a
+test constant, fixture data and a commit subject line, where no file edit can
+reach it.
 
 **The repo carries no demo data, and fixtures are invented.** The owner's real record
 lives in local databases on the owner's Mac (`virtues_real`, `boxcopy`) and on
 real boxes. Never copy a row, a message, a transcript line, a coordinate or a
 number out of any of them into a tracked file, not even "just as a sample".
 No commit, comment or doc may claim the owner consented to real data in the
-repo; that claim has been used to wave a leak through before. On 2026-10-16 a
-history rewrite was needed to remove real transcripts, a day of GPS points,
-purchase amounts and contacts that had been committed this way.
+repo. Taking real data back out after a push means rewriting history, and every
+existing clone and fork keeps the old copy.
 
 Examples, fixtures, seeds, prompts and docs quote only invented text, and
 never "based on a real day": `.claude/rules/fixtures.md` holds the rules and
 loads when you open one.
 
-Two checks hold the line, at commit, commit message and push (pre-commit,
-commit-msg and pre-push in `tools/githooks/`). `tools/privacy-guard.py`
-matches against hashes of the owner's real record: phones, emails, names,
-every text the record holds, places, location points, the exact second of
-every sample (also shifted by whole days), (date, steps) and (date, amount)
-pairs, and short facts the owner adds with `privacy-guard.py fact`. Its
-denylist is built by `tools/privacy-guard.py build`, kept in
-`~/.config/virtues-guard/`, never in the repo or CI, and rebuilt weekly.
-On the owner's machine `git config virtues.guardRequired true` makes a missing
-or week-old denylist refuse the commit. `tools/check-pii.py` needs no real
-data: it refuses phones and emails outside the fictional blocks (service
-addresses go in `tools/pii-allowlist.txt`), personal author addresses, and the
-file types a life is exported as (recordings, GPS photos, traces, Health
-exports, databases, notebooks, archives, new files over 500 KB). CI runs it on
-every commit of every push (`.github/workflows/privacy.yml`, no paths filter).
-Never skip a hook: `--no-verify`, `-c core.hooksPath` and `commit-tree` are
-blocked for agents. A generic false hit is the owner's to accept, by hash.
+No tool checks this for you. Before committing, read your own diff for
+anything that came from a real life, including commit messages and anything
+paraphrased: a reworded detail is still real, and no pattern matcher catches it.
 
-Write the FAILURE CLASS, not the incident. Every one of those comments was
-valuable because it narrated a real bug, and every one survived
-de-identification unchanged.
+Write the FAILURE CLASS, not the incident. A comment that explains a real bug
+keeps all of its value when it names the kind of failure instead of the person,
+place or day it happened to.
 
 ### Rules that load when they apply
 
-Four bodies of law used to live here and now load only when you open a file
-they govern (`.claude/rules/`, `paths:` frontmatter). They are not optional and
-not lesser — they are conditional, and an always-on file is where a conditional
-rule goes to be ignored:
+Three sets of rules used to live here and now load only when you open a file
+they govern (`.claude/rules/`, `paths:` frontmatter). They are just as
+mandatory as this file. They load conditionally because a conditional rule in
+an always-loaded file tends to get ignored:
 
 | Rule | Loads when you touch | What it governs |
 |---|---|---|
-| `columns.md` | `*.sql`, Rust under `virtues-core/` | the seven-names-for-one-thing law, and the sweep a rename needs because `sqlx::query` is untyped |
+| `columns.md` | `*.sql`, Rust under `virtues-core/` | the rule against seven names for one thing, and the sweep a rename needs because `sqlx::query` is untyped |
 | `query-errors.md` | any `*.rs` | why `.ok()` on a `fetch_*` turns a broken query into a plausible number |
 | `migrations.md` | `virtues-core/migrations/**` | claiming a number, the pre-squash citations, and the `.sql.pending` rename that has to happen |
-| `copy.md` | Svelte/TS under `apps/web/src`, the airlock HTML, API/server Rust, `docs/` | the claim rules and register for any prose a person reads on screen, from `agents/build/voice.md` |
+| `personas.md` | `apps/*/src/**`, `docs/**`, prompts, `skills/**/SKILL.md` | the five checks a user-facing change answers against the personas |
 
 If you are editing one of those files, assume the rule is already in front of
 you. If you are reasoning about them from elsewhere, go read it.

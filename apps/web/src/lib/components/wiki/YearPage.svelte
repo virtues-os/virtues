@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
 	/**
 	 * A year.
 	 *
@@ -21,8 +22,12 @@
 	 * The page is readable with no AI in any of them: the dateline, the counts
 	 * and the days are all record, not prose.
 	 */
+	import { fly } from '$lib/utils/transitions';
+	import { lateFlag } from '$lib/utils/lateFlag.svelte';
 	import { onMount } from 'svelte';
 	import Markdown from '$lib/components/Markdown.svelte';
+	import WikiCrumbs from './WikiCrumbs.svelte';
+	import DayLede from './DayLede.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import { getYear, updateYear, writeYearArticle, type YearApi } from '$lib/wiki/api';
 
@@ -31,8 +36,13 @@
 	}
 	let { year }: Props = $props();
 
+	const width = usePageWidth(() => "reading");
+
 	let page = $state<YearApi | null>(null);
 	let loading = $state(true);
+	let loadFailed = $state(false);
+	/** The "Loading" line waits, so a year that loads quickly never flashes it. */
+	const slow = lateFlag(() => loading);
 	let writing = $state(false);
 	let failed = $state<string | null>(null);
 	let editingTitle = $state(false);
@@ -44,8 +54,14 @@
 
 	async function load() {
 		loading = true;
-		page = await getYear(year);
-		loading = false;
+		loadFailed = false;
+		try {
+			page = await getYear(year);
+		} catch {
+			loadFailed = true;
+		} finally {
+			loading = false;
+		}
 	}
 
 	const narratedDays = $derived(page ? page.days.filter((d) => d.narrated) : []);
@@ -98,11 +114,14 @@
 </script>
 
 {#if loading}
-	<p class="quiet">Loading {year}…</p>
+	{#if slow.current}<p class="quiet">Loading {year}…</p>{/if}
+{:else if loadFailed}
+	<p class="quiet">Your server couldn't load {year}. <TextAction inline onclick={load}>Try again</TextAction></p>
 {:else if !page}
 	<p class="quiet">There is no page for {year}.</p>
 {:else}
-	<article class="year">
+	<article style:max-width={width.css} class="year" in:fly={{ y: 4, duration: 200 }}>
+		<WikiCrumbs bar path={[{ label: 'Years', route: '/wiki/years' }, { label: String(year) }]} />
 		<header>
 			<p class="eyebrow">Year</p>
 			{#if editingTitle}
@@ -116,7 +135,7 @@
 					placeholder="What do you call this year?"
 				/>
 			{:else}
-				<h1>
+				<h1 data-page-heading>
 					{page.title ?? page.year}
 					{#if page.title}<span class="numeral">{page.year}</span>{/if}
 				</h1>
@@ -170,9 +189,9 @@
 		{:else if page.state === 'thin'}
 			<section class="state">
 				<p class="quiet">
-					The record for {page.year} runs from {first ? when(first) : '—'} to {last
+					Your data for {page.year} runs from {first ? when(first) : '—'} to {last
 						? when(last)
-						: '—'} — {page.days_recorded}
+						: '—'}: {page.days_recorded}
 					{page.days_recorded === 1 ? 'day' : 'days'}, {page.days_narrated} written up.
 				</p>
 				{#if page.days_narrated > 0 && !page.has_article}
@@ -184,7 +203,7 @@
 		{/if}
 
 		{#if page.article}
-			<div class="prose">
+			<div class="year-article">
 				<Markdown content={page.article} refVariant="quiet" variant="article" />
 			</div>
 		{/if}
@@ -200,7 +219,7 @@
 					{#each narratedDays as d}
 						<li>
 							<a href="/day/day_{d.date}">{when(d.date)}</a>
-							{#if d.lede}<span class="lede">{d.lede}</span>{/if}
+							{#if d.lede}<span class="lede"><DayLede markdown={d.lede} /></span>{/if}
 						</li>
 					{/each}
 				</ul>
@@ -211,9 +230,8 @@
 
 <style>
 	.year {
-		max-width: 44rem;
 		margin: 0 auto;
-		padding: 2rem 1.5rem 4rem;
+		padding: 0.5rem 1.5rem 4rem;
 	}
 
 	.eyebrow {
@@ -286,7 +304,7 @@
 
 	/* Type comes from `variant="article"` on the renderer; only the space
 	   above it is this page's business. */
-	.prose {
+	.year-article {
 		margin-top: 2rem;
 	}
 
@@ -341,7 +359,7 @@
 	}
 
 	.failed {
-		color: var(--color-danger, #b00);
+		color: var(--color-error);
 		font-size: 0.875rem;
 	}
 

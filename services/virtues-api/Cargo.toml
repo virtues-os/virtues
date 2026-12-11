@@ -13,6 +13,8 @@ name = "virtues-api"
 path = "src/main.rs"
 
 [dependencies]
+# ring plus the hybrid post-quantum TLS group, installed as the rustls default.
+virtues-pqkx = { path = "../../crates/virtues-pqkx" }
 # Shared registry
 virtues-registry = { path = "../../crates/virtues-registry" }
 
@@ -25,13 +27,13 @@ tower = "0.4"
 tower-http = { version = "0.5", features = ["cors", "trace", "fs"] }
 
 # HTTP Client (for proxying)
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider", "rustls-tls-webpki-roots-no-provider", "stream"] }
+# http2: Apple's push service speaks only HTTP/2 (routes/apns.rs).
+reqwest = { version = "0.12", default-features = false, features = ["json", "http2", "rustls-tls-no-provider", "rustls-tls-webpki-roots-no-provider", "stream"] }
 # rustls CryptoProvider must be installed at startup (reqwest uses rustls-tls-no-provider)
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
 
 # Streaming support
 futures = "0.3"
-async-stream = "0.3"
 tokio-stream = { version = "0.1", features = ["sync"] }
 
 # Bytes (for request/response bodies)
@@ -61,7 +63,6 @@ base64 = "0.22"
 
 # Error handling
 anyhow = "1.0"
-thiserror = "1.0"
 
 # Logging
 tracing = "0.1"
@@ -74,8 +75,6 @@ uuid = { version = "1.10", features = ["v4", "serde"] }
 # Environment
 dotenvy = "0.15"
 
-# Atomics for lock-free budget updates
-portable-atomic = { version = "1.6", features = ["float"] }
-
 [dev-dependencies]
-tokio-test = "0.4"
+# Makes a throwaway P-256 key for the Apple push tests (routes/apns.rs).
+ring = "0.17"

@@ -196,30 +196,49 @@ if [ -d "services/virtues-atlas/migrations" ]; then
     fi
 fi
 
-# Applets must not build a bare reqwest client.
+# Skills must not build a bare reqwest client.
 #
-# `applets/Cargo.toml` builds reqwest with `rustls-tls-no-provider`, so a bare
+# `skills/Cargo.toml` builds reqwest with `rustls-tls-no-provider`, so a bare
 # `reqwest::Client::new()` compiles fine and then PANICS ("No provider set") on
 # its first HTTPS call. That failure only surfaces at runtime, on a box, for a
 # source someone actually connected — which is how google/notion/strava sat
-# broken. `virtues_applets::http_client()` installs the ring provider (and adds
+# broken. `virtues_skills::http_client()` installs the ring provider (and adds
 # a timeout a bare client lacks).
-if [ -d "applets" ]; then
-    violations=$(grep -rEn 'reqwest::Client::(new|builder)\(\)' applets/ \
+if [ -d "skills" ]; then
+    violations=$(grep -rEn 'reqwest::Client::(new|builder)\(\)' skills/ \
         --include='*.rs' \
-        | grep -v '^applets/src/' \
+        | grep -v '^skills/src/' \
         | grep -vE ':[[:space:]]*//' \
         || true)
     if [ -n "$violations" ]; then
         report \
-            "applet builds its own reqwest client" \
-            "reqwest is built rustls-tls-no-provider here, so a bare client panics 'No provider set' on first use — at runtime, on a box. Use virtues_applets::http_client()." \
+            "skill builds its own reqwest client" \
+            "reqwest is built rustls-tls-no-provider here, so a bare client panics 'No provider set' on first use — at runtime, on a box. Use virtues_skills::http_client()." \
             "$violations"
     fi
 fi
 
+# ─── Lint 12: Svelte transitions come from $lib/utils/transitions ─────────
+# Svelte 5 runs `in:`, `out:`, `transition:` and `animate:` on the Web
+# Animations API, which neither the reduced-motion media query nor the
+# Settings choice (`:root[data-reduce-motion]`) reaches. The module's
+# versions ask reducedMotion() and default to the motion scale. Type imports
+# are fine, and so is `crossfade`, which the module has no version of.
+violations=$(grep -rEn "from[[:space:]]+['\"]svelte/(transition|animate)['\"]" \
+    apps/web/src/ --include='*.svelte' --include='*.ts' 2>/dev/null \
+    | grep -v 'apps/web/src/lib/utils/transitions.ts:' \
+    | grep -vE 'import[[:space:]]+type[[:space:]]' \
+    | grep -vE 'import[[:space:]]*\{[[:space:]]*crossfade[[:space:]]*\}' \
+    || true)
+if [ -n "$violations" ]; then
+    report \
+        "Svelte transition imported from svelte/transition or svelte/animate" \
+        "Import fade, fly, slide, scale and flip from \$lib/utils/transitions, which follows reduced motion and the motion scale (agents/build/design.md, Motion)." \
+        "$violations"
+fi
+
 if [ "$fail" -eq 0 ]; then
-    echo "arch_lint: OK (11 invariants enforced)"
+    echo "arch_lint: OK (12 invariants enforced)"
 else
     exit 1
 fi

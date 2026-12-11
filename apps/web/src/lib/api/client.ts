@@ -9,6 +9,9 @@ import { sanitizeUrl } from '$lib/utils/urlUtils';
 
 import { noteRequestId } from '$lib/log';
 import { backendUrl } from '$lib/config/backend';
+import { isTauri } from '$lib/utils/platform';
+import { shellSupports } from '$lib/tauri/bridge';
+import { boxApiVersion } from '$lib/boxApi';
 
 const API_BASE = '/api';
 
@@ -60,9 +63,105 @@ export function deadline(ms: number): AbortSignal {
 }
 
 /**
+ * How long a GET may take when the caller passes no signal of its own. A
+ * request stalled on the relay otherwise never settles, and a poll that waits
+ * on it (an `inflight` latch) stops for good. POSTs have no default: some wait
+ * on a model for longer than this.
+ */
+const GET_DEADLINE_MS = 30_000;
+
+/** A response read to text, so callers sharing one fetch each parse their own copy. */
+interface ReadResponse {
+	ok: boolean;
+	status: number;
+	statusText: string;
+	requestId?: string;
+	text: string;
+}
+
+/**
+ * GETs in flight, by URL. Components and stores that mount together ask for
+ * the same endpoint at once (the profile, the assistant profile), and each
+ * used to pay a round trip. A second identical GET while the first is out
+ * waits on it instead. Only the text is shared: each caller parses its own
+ * object, so one store changing its copy cannot reach another's.
+ */
+const inflightGets = new Map<string, Promise<ReadResponse>>();
+
+/**
+ * GETs started ahead of need by {@link prefetchGet}, by URL. Every identical
+ * GET through `request()` in the next `PREFETCH_TTL_MS` takes the answer: a
+ * hover card and the page it opens can both ask for the same record. Each
+ * entry is deleted when that time runs out, so rows hovered and never opened
+ * leave nothing behind, and any write clears them all, for the same reason a
+ * write ends `inflightGets` sharing.
+ */
+const prefetchedGets = new Map<string, Promise<ReadResponse>>();
+const PREFETCH_TTL_MS = 5_000;
+
+function apiUrl(path: string, query?: Record<string, QueryValue>): string {
+	let url = `${API_BASE}${path}`;
+	if (query) {
+		const qs = new URLSearchParams();
+		for (const [key, value] of Object.entries(query)) {
+			if (value !== undefined && value !== null) qs.set(key, String(value));
+		}
+		const q = qs.toString();
+		if (q) url += `?${q}`;
+	}
+	return url;
+}
+
+/**
+ * Start a GET that a view is about to make, so its answer is waiting when the
+ * view asks (see `$lib/tabs/prefetch`). Only GETs: a write must happen when
+ * the person acts, never on a hover. Does nothing when the same GET was
+ * prefetched within the last few seconds. Errors are dropped here; the
+ * view's own request sees them.
+ */
+export function prefetchGet(path: string, query?: Record<string, QueryValue>): void {
+	const url = apiUrl(path, query);
+	if (prefetchedGets.has(url)) return;
+	// A GET already out (a hover card's) is kept as the prefetch, so the page
+	// it opens can still use its answer after it settles.
+	const pending = inflightGets.get(url) ?? readResponse(url, { signal: deadline(GET_DEADLINE_MS) });
+	prefetchedGets.set(url, pending);
+	const forget = () => {
+		if (prefetchedGets.get(url) === pending) prefetchedGets.delete(url);
+	};
+	setTimeout(forget, PREFETCH_TTL_MS);
+	// A failed answer is not kept: the next GET asks the server again.
+	pending.then((res) => {
+		if (!res.ok) forget();
+	}, forget);
+}
+
+async function readResponse(url: string, init?: RequestInit): Promise<ReadResponse> {
+	const res = await fetch(url, init);
+	// Remember it whether or not this request failed: an error thrown LATER,
+	// or an uncaught exception with no request of its own, still wants the
+	// most recent one as a hint. See `noteRequestId`.
+	const requestId = res.headers.get('x-request-id') ?? undefined;
+	if (requestId) noteRequestId(requestId);
+	let text = '';
+	try {
+		text = res.status === 204 ? '' : await res.text();
+	} catch (e) {
+		// A body that failed to read is a failed request when it was meant to
+		// succeed; an error response keeps its status either way.
+		if (res.ok) throw e;
+	}
+	return { ok: res.ok, status: res.status, statusText: res.statusText, requestId, text };
+}
+
+/**
  * Core fetch wrapper for JSON endpoints under `/api`. Serializes an optional
  * query object, throws {@link ApiError} (with status) on non-2xx, and returns
  * the parsed JSON body (or `undefined` for empty/204 responses).
+ *
+ * A GET without its own signal gets a 30s deadline, and joins an identical GET
+ * already in flight (see `inflightGets`) or one {@link prefetchGet} started a
+ * moment ago.
  *
  * Not for binary/blob endpoints or progress-tracked uploads — those keep their
  * own `fetch`/XHR (see uploadMedia, downloadDriveFile).
@@ -71,52 +170,70 @@ export async function request<T>(
 	path: string,
 	init?: RequestInit & { query?: Record<string, QueryValue> },
 ): Promise<T> {
-	let url = `${API_BASE}${path}`;
-	if (init?.query) {
-		const qs = new URLSearchParams();
-		for (const [key, value] of Object.entries(init.query)) {
-			if (value !== undefined && value !== null) qs.set(key, String(value));
-		}
-		const q = qs.toString();
-		if (q) url += `?${q}`;
-	}
+	const url = apiUrl(path, init?.query);
 
-	const res = await fetch(url, init);
-	// Remember it whether or not this request failed: an error thrown LATER,
-	// or an uncaught exception with no request of its own, still wants the
-	// most recent one as a hint. See `noteRequestId`.
-	const requestId = res.headers.get('x-request-id') ?? undefined;
-	if (requestId) noteRequestId(requestId);
+	const { query: _query, ...fetchInit } = init ?? {};
+	const isGet = (fetchInit.method ?? 'GET').toUpperCase() === 'GET';
+	let res: ReadResponse;
+	// A write ends sharing: a GET that starts after it must not take the
+	// answer of one that started before it and read the old state.
+	if (!isGet) {
+		inflightGets.clear();
+		prefetchedGets.clear();
+	}
+	if (isGet && !fetchInit.signal && fetchInit.body == null) {
+		// Headers would make two GETs differ; the shared ones are header-free.
+		const shareable = fetchInit.headers == null;
+		let pending = shareable ? inflightGets.get(url) : undefined;
+		if (!pending) {
+			pending =
+				(shareable ? prefetchedGets.get(url) : undefined) ??
+				readResponse(url, { ...fetchInit, signal: deadline(GET_DEADLINE_MS) });
+			if (shareable) {
+				inflightGets.set(url, pending);
+				const forget = () => {
+					if (inflightGets.get(url) === pending) inflightGets.delete(url);
+				};
+				pending.then(forget, forget);
+			}
+		}
+		res = await pending;
+	} else {
+		res = await readResponse(url, fetchInit);
+	}
 
 	if (!res.ok) {
 		let body: unknown;
 		let message = res.statusText || `HTTP ${res.status}`;
-		try {
-			const text = await res.text();
-			if (text) {
-				try {
-					body = JSON.parse(text);
-					const parsed = body as { error?: string; message?: string };
-					message = parsed?.error || parsed?.message || message;
-				} catch {
-					body = text;
-					message = text;
-				}
+		if (res.text) {
+			try {
+				body = JSON.parse(res.text);
+				const parsed = body as { error?: string; message?: string };
+				message = parsed?.error || parsed?.message || message;
+			} catch {
+				body = res.text;
+				message = res.text;
 			}
-		} catch {
-			/* keep statusText fallback */
 		}
-		throw new ApiError(res.status, message, body, requestId);
+		throw new ApiError(res.status, message, body, res.requestId);
 	}
 
-	if (res.status === 204) return undefined as T;
-	const text = await res.text();
-	return (text ? JSON.parse(text) : undefined) as T;
+	return (res.text ? JSON.parse(res.text) : undefined) as T;
 }
 
-/** GET a JSON endpoint, with an optional query object. */
-export function apiGet<T>(path: string, query?: Record<string, QueryValue>): Promise<T> {
-	return request<T>(path, { query });
+/**
+ * GET a JSON endpoint, with an optional query object. `priority: 'low'` is for
+ * what no first screen shows: the browser opens at most six connections to the
+ * box (and to the apps' loopback proxy), so on a cold start over the relay a
+ * request waits its turn, and a low one waits behind the sidebar's and the
+ * chat's.
+ */
+export function apiGet<T>(
+	path: string,
+	query?: Record<string, QueryValue>,
+	opts?: { priority?: RequestPriority },
+): Promise<T> {
+	return request<T>(path, { query, priority: opts?.priority });
 }
 
 /** Send a JSON body (POST/PUT/PATCH/DELETE) and parse the JSON response. */
@@ -129,14 +246,139 @@ export function apiSend<T>(method: string, path: string, jsonBody?: unknown): Pr
 }
 
 // ============================================================================
+// Owner proof (virtues-core/src/api/owner_proof.rs)
+// ============================================================================
+
+/**
+ * A few routes need a fresh signature from the Virtues app itself, because any
+ * process on a paired Mac reaches the box as that Mac through the app's
+ * loopback port, and only the app holds the device's key: revealing a password
+ * or a key, adding a device or minting a pair code, changing the AI key or auto
+ * top-up, and the terminal. {@link apiSendProven} and {@link requestProven}
+ * call the ordinary routes; the terminal socket takes {@link ownerProof}
+ * directly.
+ *
+ * The box issues a one-time nonce, and the app signs it with the method and
+ * path (`plugin:reach|owner_proof_sign`); the key never reaches this page.
+ * Outside the app, in a browser on `make dev`, nothing can sign and no header
+ * goes out, and the box's console needs none. A server too old to issue a
+ * nonce answers 404 and does not ask for a proof.
+ *
+ * An app too old to sign gets an error saying to update it, and nothing goes
+ * to the box. Sent unsigned, the request would only come back refused.
+ *
+ * `path` is the whole path the box sees, such as `/ws/terminal`. The result is
+ * the proof's value, or null when no proof goes out.
+ */
+export async function ownerProof(method: string, path: string): Promise<string | null> {
+	if (!isTauri) return null;
+	let nonce: string;
+	try {
+		({ nonce } = await apiSend<{ nonce: string }>('POST', '/owner-proof/nonce'));
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 404) return null;
+		throw e;
+	}
+	const { invoke } = await import('@tauri-apps/api/core');
+	try {
+		return await invoke<string>('plugin:reach|owner_proof_sign', { method, path, nonce });
+	} catch (e) {
+		// The surface is asked only after the signing failed, so an app that
+		// signs is never told to update. That includes a shell that cannot
+		// report its surface (Android's capabilities don't allow the command).
+		if (!(await shellSupports(OWNER_PROOF_SURFACE))) {
+			throw new ApiError(403, "Update the Virtues app to do this. This version can't sign the check your server asks for.");
+		}
+		throw new Error(e instanceof Error ? e.message : String(e));
+	}
+}
+
+/**
+ * The owner proof header for `method` on `path` under `/api`, or none where
+ * {@link ownerProof} returns none.
+ */
+async function ownerProofHeaders(method: string, path: string): Promise<Record<string, string>> {
+	const proof = await ownerProof(method, `${API_BASE}${path}`);
+	return proof ? { 'X-Virtues-Owner-Proof': proof } : {};
+}
+
+/** The surface that added `owner_proof_sign` (lib.rs `COMMAND_SURFACE_VERSION`). */
+const OWNER_PROOF_SURFACE = 15;
+
+/**
+ * A server from before the owner proof still asks for a `virtues sudo`
+ * approval on the AI key and on imports, and this app no longer sends one.
+ * The owner sees what to do; the server's own words stay on `body` with the
+ * request id, for support.
+ */
+function explainOldServer(e: unknown): unknown {
+	if (!(e instanceof ApiError) || !/sudo/i.test(e.message)) return e;
+	return new ApiError(
+		e.status,
+		'Your server is older than this app and still asks for an approval at its command line. Update your server, then try again.',
+		e.body,
+		e.requestId,
+	);
+}
+
+/** {@link apiSend} for a route that needs the app's owner proof. */
+export function apiSendProven<T>(method: string, path: string, jsonBody?: unknown): Promise<T> {
+	return requestProven<T>(method, path, {
+		headers: jsonBody !== undefined ? { 'Content-Type': 'application/json' } : {},
+		body: jsonBody !== undefined ? JSON.stringify(jsonBody) : undefined,
+	});
+}
+
+/** {@link request} for a route that needs the app's owner proof, with any body. */
+export async function requestProven<T>(
+	method: string,
+	path: string,
+	init: { headers?: Record<string, string>; body?: BodyInit } = {},
+): Promise<T> {
+	const send = async (): Promise<{ result: T } | { error: unknown; proved: boolean }> => {
+		const headers = { ...init.headers, ...(await ownerProofHeaders(method, path)) };
+		try {
+			const result = await request<T>(path, { method, headers, body: init.body });
+			return { result };
+		} catch (error) {
+			return { error, proved: 'X-Virtues-Owner-Proof' in headers };
+		}
+	};
+	let sent = await send();
+	// A signed proof refused once is most often a nonce the server lost when
+	// it restarted. One fresh try settles it; a real refusal repeats.
+	if ('error' in sent && sent.proved && isOwnerProofRefusal(sent.error)) sent = await send();
+	if ('error' in sent) throw explainOldServer(sent.error);
+	return sent.result;
+}
+
+function isOwnerProofRefusal(e: unknown): boolean {
+	return (
+		e instanceof ApiError &&
+		e.status === 403 &&
+		(e.body as { code?: string } | undefined)?.code === 'owner_proof_required'
+	);
+}
+
+// ============================================================================
 // Actions — new schema (post cutover + PR 2 endpoints)
 // ============================================================================
 
-export type AppletTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message';
+export type SkillTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
 
-export interface AppletRun {
+/** A data trigger: the skill starts on rows in one of your data tables. */
+export interface SkillWatch {
+	table: string;
+	/** `new` rows, a time `before` each row starts, or a time after it ends. */
+	kind: 'new' | 'before' | 'after_end';
+	minutes: number;
+	/** The table as a person says it, "calendar events". */
+	label: string;
+}
+
+export interface SkillRun {
 	id: string;
-	applet_id: string | null;
+	skill_id: string | null;
 	/** `budget_exceeded` is not a failure: a spend ceiling the owner set in
 	 *  `config.limits` was reached, so the run stopped deliberately. It stays
 	 *  out of the needs-attention strip for that reason. */
@@ -145,19 +387,32 @@ export interface AppletRun {
 	completed_at: string | null;
 	records_processed: number;
 	error: string | null;
-	trigger: AppletTrigger;
+	trigger: SkillTrigger;
 	result_summary: string | null;
 	/** What the user said, for `message` runs. This plus `result_summary` is
-	 *  the exchange — the conversation lives on the run, not in a thread. */
+	 *  the exchange — the conversation lives on the run, not in a chat. */
 	message: string | null;
 	/** What this run spent with the model, in micros-USD — summed from the
 	 *  gateway's authoritative per-call figures. Zero for runs that called no
 	 *  model, and for every run recorded before spend was attributed. */
 	cost_micros: number;
+	/** What the run reached through its egress proxy, one entry per host.
+	 *  Empty for a run with no network. */
+	requests: HostRequests[];
 	created_at: string;
 }
 
-export interface AppletLastRun {
+/** Requests to one host through a skill run's egress proxy. */
+export interface HostRequests {
+	host: string;
+	requests: number;
+	/** How many the proxy refused. */
+	refused: number;
+	sent_bytes: number;
+	received_bytes: number;
+}
+
+export interface SkillLastRun {
 	status: string;
 	started_at: string | null;
 	completed_at?: string | null;
@@ -167,50 +422,58 @@ export interface AppletLastRun {
 }
 
 /**
- * Which of the four things made this applet — the facet lists and filters use.
+ * Which of the four things made this skill — the facet lists and filters use.
  *
  * Derived server-side, not stored: `owner` is the write-authority field
  * (reconcile overwrites and GCs `system` rows, leaves `user`/`ai` alone), and
  * every source fan-out row is `system` under it. Faceting on `owner` therefore
  * files a Gmail sync with the embedding indexer; `origin` splits them.
  */
-export type AppletOrigin = 'source' | 'system' | 'user' | 'ai';
+export type SkillOrigin = 'source' | 'system' | 'user' | 'ai';
 
-export interface Applet {
+/** A site, a skill, or a task of the server's. */
+export type SkillKind = 'site' | 'server_task' | 'skill';
+
+export interface Skill {
 	id: string;
 	owner: 'system' | 'user' | 'ai';
 	name: string;
-	/** The applet's one-sentence intent, from its manifest — what it is for,
+	/** The skill's one-sentence intent, from its SKILL.md — what it is for,
 	 *  in the user's terms. The list row's plain-English line and the detail
-	 *  headline. Null only for a row whose manifest omits it. */
+	 *  headline. */
 	description: string | null;
 	agent: string | null;
-	/** The prompt we last SHIPPED, which is a different question from the one
-	 *  the applet is running. They differ once the person has written their
-	 *  own — and knowing that is what lets this page offer a diff and a way
-	 *  back to the default, rather than silently keeping either. */
-	agent_shipped: string | null;
 	schedule: string | null;
 	enabled: boolean;
 	config: Record<string, unknown>;
-	condition: string | null;
-	triggers: AppletTrigger[];
+	triggers: SkillTrigger[];
+	/** Its data trigger, when its file has one. */
+	watch?: SkillWatch | null;
 	memory: string | null;
-	/** Set when the applet is one source connection's fan-out (OAuth/API-key). */
+	/** Set when the skill is one source connection's fan-out (OAuth/API-key). */
 	credential_id: string | null;
-	/** Set when the applet is one paired device's ingest webhook (iOS/Mac). */
+	/** Set when the skill is one paired device's ingest webhook (iOS/Mac). */
 	device_id: string | null;
-	origin: AppletOrigin;
+	origin: SkillOrigin;
+	/** What it is to the person who meets it, as the server decides it. */
+	kind: SkillKind;
 	/** Polyglot escape: explicit argv to spawn instead of resolving a Cargo
 	 *  binary by `function_name`. Null when the action uses the function_name
 	 *  shortcut. */
 	command: string[] | null;
+	/** A shipped skill you changed: its prompt or schedule is yours, kept
+	 *  apart from the shipped file so a shipped fix still reaches the rest.
+	 *  `reset` in a patch returns it to what ships. */
+	has_override?: boolean;
+	/** The parts of that change that could not apply, one sentence each.
+	 *  The rest of the change still applies. */
+	override_notes?: string[];
 	/** Lifecycle: null = forever · "once" = archive after first success ·
 	 *  anything else = SQL boolean checked after each success. */
 	until: string | null;
-	/** Set when the lifecycle completed; archived applets are disabled. */
+	/** Set when the lifecycle completed; archived skills are disabled. */
 	archived_at: string | null;
-	/** The scheduled slot this applet currently owes. Null when it has no
+	/** The scheduled slot this skill currently owes. Null when it has no
 	 *  schedule, or the scheduler has not seen it yet. Far enough in the past
 	 *  means it was expected and didn't run. */
 	next_due_at: string | null;
@@ -218,39 +481,60 @@ export interface Applet {
 	 *  skipped. Not the same as the last run's `started_at`: a catch-up run at
 	 *  07:12 handles the 06:00 slot. */
 	last_slot_at: string | null;
-	/** True when the applet folder ships a face/ (sandboxed-iframe HTML UI). */
+	/** True when the skill folder ships a face/ (sandboxed-iframe HTML UI). */
 	has_face: boolean;
+	/** The named keys the skill declares (`secrets` in its manifest), each
+	 *  with whether the owner has set it. Names only. On the one-skill
+	 *  response; absent from list rows and from boxes older than the field. */
+	secrets?: { name: string; is_set: boolean }[];
+	/** What a person can set on the skill (`settings` in its file), each with
+	 *  its own value or null. On the one-skill response only. */
+	settings?: SkillSettingField[];
+	/** One sentence for each stored setting value the skill no longer uses. */
+	settings_notes?: string[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
-	 *  the row so the list does not fetch it per applet. */
-	pulse: AppletRun['status'][];
-	/** The last successful run's summary — what the applet last produced. */
+	 *  the row so the list does not fetch it per skill. */
+	pulse: SkillRun['status'][];
+	/** What the latest run that left something said. For a prompt, the
+	 *  model's answer; for a program, the summary it wrote. */
 	last_success_summary: string | null;
-	/** LLM spend charged to this applet over the last 7 days, in micros-USD.
+	/** The title of the page that run wrote, when it wrote one. */
+	last_success_page?: string | null;
+	/** LLM spend charged to this skill over the last 7 days, in micros-USD.
 	 *  0 for everything deterministic, which is most of them. `null` means the
 	 *  box could not read it — NOT that it was free; render those differently
 	 *  from a real zero or the column quietly reassures. */
 	spend_week_micros: number | null;
 	created_at: string;
 	updated_at: string;
-	last_run: AppletLastRun | null;
+	last_run: SkillLastRun | null;
 }
 
-export interface AppletDetail extends Applet {
-	recent_runs?: AppletRun[];
+export interface SkillDetail extends Skill {
+	recent_runs?: SkillRun[];
 }
 
 export async function mintFaceToken(
-	appletId: string
+	skillId: string
 ): Promise<{ token: string; expires_in_seconds: number }> {
-	return request(`/applets/${encodeURIComponent(appletId)}/face-token`);
+	return request(`/skills/${encodeURIComponent(skillId)}/view-token`);
 }
 
-export function listApplets(): Promise<Applet[]> {
-	return apiGet<Applet[]>('/applets');
+/**
+ * A server from before `/api/skills` listed skills answers this path with the
+ * composer menu, an object, and a 200. Every caller filters the result, so
+ * anything but a list is a failed request here.
+ */
+export async function listSkills(): Promise<Skill[]> {
+	const list = await apiGet<unknown>('/skills');
+	if (!Array.isArray(list)) {
+		throw new Error('Your server sent no list of skills. It may be older than this app.');
+	}
+	return list as Skill[];
 }
 
-export function getApplet(id: string): Promise<Applet> {
-	return apiGet<Applet>(`/applets/${encodeURIComponent(id)}`);
+export function getSkill(id: string): Promise<Skill> {
+	return apiGet<Skill>(`/skills/${encodeURIComponent(id)}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -296,8 +580,11 @@ export function searchLocal(
 
 /** Settings → Search. Mirrors `api::search_status::SearchStatus`. */
 export interface SearchStatus {
-	mode: 'dragon' | 'bundled' | 'manual' | 'unknown' | string;
+	mode: 'bundled' | 'manual' | 'unknown' | string;
 	embed_url: string;
+	/** Whether the embedding server is on your network. A public one receives
+	 *  the text of everything your server indexes. */
+	embed_locality: 'local' | 'public' | 'unknown';
 	index_model: string | null;
 	index_dims: number | null;
 	/** A move to another model, built in the background while search keeps
@@ -320,7 +607,7 @@ export function getSearchStatus(): Promise<SearchStatus> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Box updates (Settings → Box)
+// Server updates (Settings → Updates and network)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** A release already downloaded, verified and preflighted on the box. */
@@ -368,18 +655,17 @@ export async function setUpdateChannel(channel: 'stable' | 'prerelease'): Promis
 
 export interface ReopenOnboardingResponse {
 	devices: number;
-	credentials: number;
 }
 
 /**
  * Revoke every paired device, keeping data, sources, subscription and box
- * identity. The box becomes unclaimed: it advertises over Bluetooth again and
- * the panel returns to a setup screen.
+ * identity. The server becomes unclaimed and pairs with its standing code
+ * again (`virtues pair` prints it).
  *
  * This device is revoked too — the caller loses its own session, by design.
  */
 export function reopenOnboarding(): Promise<ReopenOnboardingResponse> {
-	return apiSend<ReopenOnboardingResponse>('POST', '/pair/reopen-onboarding');
+	return apiSendProven<ReopenOnboardingResponse>('POST', '/pair/reopen-onboarding');
 }
 
 export interface ApplyUpdateResponse {
@@ -404,105 +690,25 @@ export function applyUpdate(): Promise<ApplyUpdateResponse> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Display — the box's attached screen (Settings → Display)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** The face the panel wears in its ambient slot. */
-export interface DisplayFaceConfig {
-	kind: 'builtin' | 'applet';
-	/** Which built-in, when kind is 'builtin': 'record' | 'matte'. */
-	builtin: string;
-	applet_id?: string | null;
-}
-
-export interface DisplayPanelInfo {
-	/** DRM connector name, e.g. `card0-HDMI-A-1`. */
-	connector: string;
-	mode_width?: number;
-	mode_height?: number;
-}
-
-/**
- * What the glass is showing, redacted for the LAN: the mirror may say THAT
- * the panel is on its setup screen, never what the words are.
- */
-export interface DisplayGlassState {
-	claimed: boolean;
-	online: boolean;
-	connectivity: string;
-	devices: number;
-	box_name: string;
-	data_disk_fault?: string | null;
-	record?: Array<{ label: string; count: number }>;
-	record_since?: string | null;
-	updating: boolean;
-	/** Hours is holding the glass dark right now (backlight off). */
-	asleep: boolean;
-}
-
-/** The screen's hours. Times are box-local "HH:MM:SS"; absent = never sleeps. */
-export interface DisplayHours {
-	sleep_start?: string | null;
-	sleep_end?: string | null;
-}
-
-export interface DisplaySettings {
-	/** This box has the kiosk stack installed at all. */
-	attached: boolean;
-	unit_state: 'active' | 'installed but not running' | 'not installed';
-	panel?: DisplayPanelInfo | null;
-	zoom_derived?: number | null;
-	zoom_override?: number | null;
-	face: DisplayFaceConfig;
-	hours: DisplayHours;
-	state: DisplayGlassState;
-}
-
-export function getDisplaySettings(): Promise<DisplaySettings> {
-	return apiGet('/system/display');
-}
-
-export function setDisplayFace(face: {
-	kind: 'builtin' | 'applet';
-	builtin?: string;
-	applet_id?: string;
-}): Promise<DisplayFaceConfig> {
-	return apiSend('PUT', '/system/display/face', face);
-}
-
-export function restartDisplay(): Promise<{ restarted: boolean }> {
-	return apiSend('POST', '/system/display/restart');
-}
-
-/** Set the sleep schedule ("HH:MM" box-local), or both null for never. */
-export function setDisplayHours(hours: {
-	sleep_start: string | null;
-	sleep_end: string | null;
-}): Promise<DisplayHours> {
-	return apiSend('PUT', '/system/display/hours', hours);
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Sidebar pins
+// Sidebar pins (api/pins.rs)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * A pin as the box resolves it (`api/pins.rs` PinView): the URL, plus what it
- * points at now. `title`, `icon` and `color` are the thing's; `label` is the
- * pin's own and names only a pin with no record behind it.
+ * A pin as your server resolves it (PinView): the URL, plus what it points
+ * at now. `title`, `icon` and `color` are the thing's; `label` is the pin's
+ * own and names only a pin with no record behind it.
  */
 export interface Pin {
 	id: string;
 	url: string;
-	/** `chat`, `page`, `project`, a wiki kind, `web`, or `route`. Absent from an older box. */
+	/** `chat`, `page`, `project`, a wiki kind, `web`, or `route`. */
 	kind?: string;
-	/** The thing's name now. Absent from an older box, which sends `label` only. */
+	/** The thing's name now. */
 	title?: string;
 	label: string | null;
 	icon: string | null;
 	sort_order: number;
 	pinned_at: string;
-	/** A `--cat-*` token key, or a custom hex (see pin-colors.ts). */
 	color: string | null;
 }
 
@@ -510,20 +716,8 @@ export function listPins(): Promise<Pin[]> {
 	return apiGet<Pin[]>('/pins');
 }
 
-export function createPin(req: {
-	url: string;
-	label?: string | null;
-	icon?: string | null;
-	color?: string | null;
-}): Promise<Pin> {
+export function createPin(req: { url: string; label?: string | null; icon?: string | null }): Promise<Pin> {
 	return apiSend<Pin>('POST', '/pins', req);
-}
-
-export function updatePin(
-	id: string,
-	req: { label?: string | null; icon?: string | null; sort_order?: number; color?: string | null }
-): Promise<Pin> {
-	return apiSend<Pin>('PATCH', `/pins/${encodeURIComponent(id)}`, req);
 }
 
 export async function deletePin(id: string): Promise<void> {
@@ -534,66 +728,69 @@ export async function reorderPins(urls: string[]): Promise<void> {
 	await apiSend('PUT', '/pins/reorder', { urls });
 }
 
-/** POST /api/admin/reconcile — re-reads manifests and upserts applet rows. */
+// ─────────────────────────────────────────────────────────────────────────────
+// Skills
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** POST /api/admin/reconcile — re-reads manifests and upserts skill rows. */
 export function adminReconcile(): Promise<{ upserted: number }> {
 	return apiSend<{ upserted: number }>('POST', '/admin/reconcile');
 }
 
-/**
- * POST /api/admin/applets/import-git — clones a repo into `actions/<slug>/`
- * and runs the standard scanner. Any folder under the slug containing a
- * `manifest.toml` becomes an action. Returns added/updated/removed ids.
- */
-export function importActionsFromGit(body: {
-	url: string;
-	ref?: string;
-	/** From `/api/sudo/request` — importing runs someone else's code. */
-	sudo_request_id: string;
-}): Promise<{
-	/** Folder the package landed in — host + owner + repo, so two remotes with
-	 *  the same repo name can't claim each other's. */
-	slug: string;
-	/** Commit actually checked out. The server has always resolved this; the
-	 *  client used to drop it, which is why "is there a newer version" was
-	 *  unanswerable. */
-	commit: string | null;
-	added: string[];
-	updated: string[];
-	removed: string[];
-}> {
-	return apiSend('POST', '/admin/applets/import-git', body);
-}
+/** One setting a skill declares, as its page shows it. */
+export type SkillSettingField = {
+	name: string;
+	/** The person's own value; null when they set none or it no longer fits. */
+	value: number | string | null;
+	/** Null makes the setting required. */
+	default: number | string | null;
+	required: boolean;
+	/** Required and without a value, so the skill does not run. */
+	missing: boolean;
+} & (
+	| { type: 'number'; min: number | null; max: number | null }
+	| { type: 'text' }
+	| { type: 'choice'; options: string[] }
+);
 
-export interface PatchAppletBody {
+export interface PatchSkillBody {
 	name?: string;
 	agent?: string | null;
 	schedule?: string | null;
 	enabled?: boolean;
 	config?: Record<string, unknown>;
-	condition?: string | null;
-	triggers?: AppletTrigger[];
+	triggers?: SkillTrigger[];
 	memory?: string | null;
+	/** Remove your changes to a shipped skill. */
+	reset?: boolean;
+	/** Settings values by name; null returns one to its default. */
+	settings?: Record<string, number | string | null>;
 }
 
-export function patchApplet(id: string, patch: PatchAppletBody): Promise<Applet> {
-	return apiSend<Applet>('PATCH', `/applets/${encodeURIComponent(id)}`, patch);
+export function patchSkill(id: string, patch: PatchSkillBody): Promise<Skill> {
+	return apiSend<Skill>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
 }
 
-export async function deleteApplet(id: string, dropData = false): Promise<void> {
-	await request(`/applets/${encodeURIComponent(id)}`, {
+/** The owner opened a skill's page, which clears its "new" Inbox item. */
+export async function markSkillSeen(id: string): Promise<void> {
+	await request(`/skills/${encodeURIComponent(id)}/seen`, { method: 'POST' });
+}
+
+export async function deleteSkill(id: string, dropData = false): Promise<void> {
+	await request(`/skills/${encodeURIComponent(id)}`, {
 		method: 'DELETE',
 		query: { drop_data: dropData ? 'true' : undefined },
 	});
 }
 
-/** One line of an applet's log: consecutive runs that shared an outcome,
- *  counted. `occurrences > 1` means the applet repeated itself — which on a
+/** One line of a skill's log: consecutive runs that shared an outcome,
+ *  counted. `occurrences > 1` means the skill repeated itself — which on a
  *  real box is most of history, since a poll that finds nothing still records
  *  a run. An agent's output varies, so its entries never group. */
-export interface AppletLogEntry {
+export interface SkillLogEntry {
 	run_id: string | null;
-	status: AppletRun['status'];
-	trigger: AppletTrigger | null;
+	status: SkillRun['status'];
+	trigger: SkillTrigger | null;
 	summary: string | null;
 	/** What the user said, for `message` runs. */
 	message: string | null;
@@ -602,110 +799,136 @@ export interface AppletLogEntry {
 	first_at: string | null;
 	last_at: string | null;
 	cost_micros: number;
+	/** Summed per host across the runs this line stands for. */
+	requests: HostRequests[];
+	/** What the line's latest run made. */
+	made?: RunMade[];
 }
 
-export function getAppletLog(id: string, limit = 50): Promise<AppletLogEntry[]> {
-	return apiGet<AppletLogEntry[]>(`/applets/${encodeURIComponent(id)}/log`, { limit });
+/** One thing a run made or changed: a page, the rows it wrote into a table, a task. */
+export interface RunMade {
+	kind: 'page' | 'rows' | 'task';
+	/** The page or task id, or the table's name. */
+	ref_id: string;
+	title: string | null;
+	count: number;
+	/** `changed` for a page or task that was already there. */
+	change: 'made' | 'changed';
 }
 
-/** Say something to an applet — the `message` wake. Returns once the run row
+/** A page a skill's runs wrote, with the last time one of them did. */
+export interface SkillPage {
+	page_id: string;
+	title: string;
+	written_at: string;
+	run_id: string;
+}
+
+/** The pages a skill wrote, most recently written first. */
+export function getSkillPages(id: string): Promise<SkillPage[]> {
+	return apiGet<SkillPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
+}
+
+export function getSkillLog(id: string, limit = 50): Promise<SkillLogEntry[]> {
+	return apiGet<SkillLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
+}
+
+/** Say something to a skill — the `message` wake. Returns once the run row
  *  exists; the agent turn continues detached. */
-export function messageApplet(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
-	return apiSend('POST', `/applets/${encodeURIComponent(id)}/message`, { message });
+export function messageSkill(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
+	return apiSend('POST', `/skills/${encodeURIComponent(id)}/message`, { message });
 }
 
-/** The private tables an applet owns — shown on the delete confirm so the user
+/** The private tables a skill owns — shown on the delete confirm so the user
  *  can choose whether to also drop its data. Empty when it owns none. */
-export interface AppletData {
+export interface SkillData {
 	schema: string | null;
 	tables: string[];
 }
 
-export async function getAppletData(id: string): Promise<AppletData> {
-	const res = await fetch(`${API_BASE}/applets/${encodeURIComponent(id)}/data`);
-	if (!res.ok) return { schema: null, tables: [] };
-	return (await res.json()) as AppletData;
+export function getSkillData(id: string): Promise<SkillData> {
+	return apiGet<SkillData>(`/skills/${encodeURIComponent(id)}/data`);
 }
 
 export interface TriggerActionResponse {
 	run_id: string | null;
-	applet_id: string;
+	skill_id: string;
 	status: string;
 	summary: string;
 	error: string | null;
 }
 
-export async function runApplet(
+export async function runSkill(
 	id: string,
 	payload?: Record<string, unknown>
 ): Promise<TriggerActionResponse> {
-	const res = await fetch(`${API_BASE}/applets/${encodeURIComponent(id)}/run`, {
+	const res = await fetch(`${API_BASE}/skills/${encodeURIComponent(id)}/run`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(payload ? { payload } : {})
 	});
 	if (!res.ok && res.status !== 500) {
 		const err = await res.json().catch(() => ({ error: res.statusText }));
-		throw new Error(err.error || `Failed to run applet: ${res.statusText}`);
+		throw new Error(err.error || `Your server didn't start it: ${res.statusText}`);
 	}
 	return res.json();
 }
 
-// ── Applet source ───────────────────────────────────────────────────────────
-// Reading the code that ran. Every applet, whatever its provenance.
+// ── Skill source ───────────────────────────────────────────────────────────
+// Reading the code that ran. Every skill, whatever its provenance.
 
-export interface AppletSourceFile {
+export interface SkillSourceFile {
 	path: string;
 	size: number;
 	/** False for binary or oversized files — don't offer to open them. */
 	readable: boolean;
 }
 
-export interface AppletSourceListing {
+export interface SkillSourceListing {
 	dir: string;
 	/** Which root the folder resolved in — `shipped` came with the box. */
 	origin_root: 'shipped' | 'state';
 	/** `<origin>@<version>` the folder was copied from, when its manifest records it. */
 	forked_from: string | null;
-	files: AppletSourceFile[];
+	files: SkillSourceFile[];
 	truncated: boolean;
 }
 
-export async function getAppletSource(id: string): Promise<AppletSourceListing> {
-	return apiGet<AppletSourceListing>(`/applets/${encodeURIComponent(id)}/source`);
+export async function getSkillSource(id: string): Promise<SkillSourceListing> {
+	return apiGet<SkillSourceListing>(`/skills/${encodeURIComponent(id)}/source`);
 }
 
 /**
- * Copy a shipped applet onto this box so it can be changed. Reverting is
+ * Copy a shipped skill onto this box so it can be changed. Reverting is
  * deleting the copy; the shipped version is never touched.
  */
-export async function forkApplet(id: string): Promise<{ status: string; dir: string }> {
+export async function forkSkill(id: string): Promise<{ status: string; dir: string }> {
 	return apiSend<{ status: string; dir: string }>(
 		'POST',
-		`/applets/${encodeURIComponent(id)}/fork`
+		`/skills/${encodeURIComponent(id)}/fork`
 	);
 }
 
-export async function getAppletSourceFile(
+export async function getSkillSourceFile(
 	id: string,
 	path: string
 ): Promise<{ path: string; text: string }> {
 	const safe = path.split('/').map(encodeURIComponent).join('/');
 	return apiGet<{ path: string; text: string }>(
-		`/applets/${encodeURIComponent(id)}/source/${safe}`
+		`/skills/${encodeURIComponent(id)}/source/${safe}`
 	);
 }
 
 export function listRuns(opts?: {
 	limit?: number;
 	status?: string;
-	applet_id?: string;
-}): Promise<AppletRun[]> {
-	// `||` keeps the old rule: an empty status/applet_id is left off the query.
-	return apiGet<AppletRun[]>('/runs', {
+	skill_id?: string;
+}): Promise<SkillRun[]> {
+	// `||` keeps the old rule: an empty status/skill_id is left off the query.
+	return apiGet<SkillRun[]>('/runs', {
 		limit: opts?.limit,
 		status: opts?.status || undefined,
-		applet_id: opts?.applet_id || undefined,
+		skill_id: opts?.skill_id || undefined,
 	});
 }
 
@@ -747,7 +970,7 @@ export interface Credential {
 	device_info: DeviceInfo | null;
 	last_seen_at: string | null;
 	created_at: string;
-	applet_count: number;
+	skill_count: number;
 	/** Tier-2 init-sync lifecycle for active credentials:
 	 *  'connected' → 'backfilling' → 'live'. Absent for pending/revoked. */
 	sync_state?: 'connected' | 'backfilling' | 'live';
@@ -763,6 +986,94 @@ export async function renameCredential(id: string, name: string): Promise<void> 
 
 export async function revokeCredential(id: string): Promise<void> {
 	await apiSend('DELETE', `/credentials/${encodeURIComponent(id)}`);
+}
+
+// Keys (api/keys.rs)
+
+/** A named key a skill can be given (`OPENAI_API_KEY`). Names only. */
+export interface KeyItem {
+	name: string;
+	is_set: boolean;
+	/** When the value last changed; null for a declared key not yet set. */
+	updated_at: string | null;
+	/** The skills that declare it, by name. */
+	used_by: string[];
+}
+
+export interface KeysOverview {
+	sign_ins: Credential[];
+	keys: KeyItem[];
+}
+
+export function getKeys(): Promise<KeysOverview> {
+	return apiGet<KeysOverview>('/keys');
+}
+
+export async function setKey(name: string, value: string): Promise<void> {
+	await apiSend('PUT', `/keys/${encodeURIComponent(name)}`, { value });
+}
+
+export async function deleteKey(name: string): Promise<void> {
+	await apiSend('DELETE', `/keys/${encodeURIComponent(name)}`);
+}
+
+/** A key's value, fetched only when the owner asks to see it, with the
+ *  owner proof. */
+export async function revealKey(name: string): Promise<string> {
+	const { value } = await apiSendProven<{ value: string }>(
+		'GET',
+		`/keys/${encodeURIComponent(name)}/value`,
+	);
+	return value;
+}
+
+// Passwords (api/passwords.rs)
+//
+// Saved logins in Drive. The list carries no passwords; `revealLogin` fetches
+// one when the owner opens a login.
+
+export interface LoginItem {
+	id: string;
+	/** The site's origin, `https://example.com`. */
+	site: string;
+	name: string;
+	/** Empty when `unreadable`. */
+	username: string;
+	updated_at: string;
+	/** The server's key does not open this login. It can be removed, not
+	 *  opened or edited. Absent from servers that predate the flag. */
+	unreadable?: boolean;
+}
+
+/** A new login, or an edit. On an edit, an empty `password` keeps the saved
+ *  one and a missing `notes` keeps the saved notes. */
+export interface LoginInput {
+	site: string;
+	name?: string;
+	username: string;
+	password?: string;
+	notes?: string;
+}
+
+export function getLogins(): Promise<LoginItem[]> {
+	return apiGet<LoginItem[]>('/passwords');
+}
+
+export function createLogin(input: LoginInput): Promise<LoginItem> {
+	return apiSend<LoginItem>('POST', '/passwords', input);
+}
+
+export function updateLogin(id: string, input: LoginInput): Promise<LoginItem> {
+	return apiSend<LoginItem>('PUT', `/passwords/${encodeURIComponent(id)}`, input);
+}
+
+export async function deleteLogin(id: string): Promise<void> {
+	await apiSend('DELETE', `/passwords/${encodeURIComponent(id)}`);
+}
+
+/** A login's password and notes, with the owner proof. */
+export function revealLogin(id: string): Promise<{ password: string; notes: string }> {
+	return apiSendProven('GET', `/passwords/${encodeURIComponent(id)}/secret`);
 }
 
 // Source catalog
@@ -787,7 +1098,7 @@ export interface SourceCatalogItem {
 	 *  them. Null when the code is entirely the box's. */
 	repo?: string | null;
 	repo_ref?: string | null;
-	/** Ontologies this source can produce, by display name — what connecting it
+	/** Record types this source can produce, by display name — what connecting it
 	 *  would actually give you. */
 	provides?: string[];
 	/** The life-domains those fall in (`health`, `financial`, …). */
@@ -803,6 +1114,8 @@ export interface SourceLogin {
 	url: string;
 	cookies: string[];
 	jar_field?: string | null;
+	/** Other domains the sign-in sets cookies on (ChatGPT's openai.com). */
+	domains?: string[];
 }
 
 /**
@@ -818,7 +1131,7 @@ export interface StreamHealth {
 	display_name: string;
 	/** never = source never connected · live = data in last 24h ·
 	 *  stalled = was flowing this week, silent for a day · idle = nothing in 7d ·
-	 *  blocked = the applet writing this stream is failing, so the emptiness has
+	 *  blocked = the skill writing this stream is failing, so the emptiness has
 	 *  a known cause and must not be drawn as quiet. */
 	status: 'never' | 'live' | 'stalled' | 'idle' | 'blocked';
 	total: number;
@@ -831,7 +1144,7 @@ export interface StreamHealth {
 	/** At least one of those sources is connected. Distinguishes "nothing
 	 *  provides this" from "provided, but switched off or not yet delivering". */
 	connected: boolean;
-	/** Why the stream is `blocked`, from the failing applet's last run. */
+	/** Why the stream is `blocked`, from the failing skill's last run. */
 	blocked_reason?: string | null;
 	/** No source writes it, yet rows exist — the box computes it from other
 	 *  streams, so "connect something" is the wrong advice. */
@@ -877,6 +1190,219 @@ export async function getStreamHealth(): Promise<StreamHealth[]> {
 	return apiGet<StreamHealth[]>('/streams/health');
 }
 
+/** One thing that needs the owner (`api/attention.rs`). `key` stays the same
+ *  while the condition holds; the item goes when the server sees it fixed. */
+export interface AttentionItem {
+	key: string;
+	/** `key` | `update` | `disk` | `backup` | `source` | `connection` |
+	 *  `stream` | `skill` | `skill_new`, most urgent first. */
+	kind: string;
+	title: string;
+	body: string;
+	/** The in-app page that shows or fixes it. */
+	route: string;
+}
+
+/** What your server noticed about your tasks and projects (`api/notes.rs`).
+ *  Worked out on each read, so a note goes once its condition clears. */
+export interface Note {
+	key: string;
+	/** `clash` | `unplanned`. */
+	kind: string;
+	/** The note, in one sentence. */
+	text: string;
+	/** The note in a few words, for a row in a list. An older server sends none. */
+	title?: string;
+	/** What it is about (`/project/…`, `/task/…`); the first is the one it is listed under. */
+	subjects: string[];
+	/** The first subject's name. */
+	about: string;
+	/** When it matters, in words. */
+	when: string;
+	/** The one thing to do about it, and where. */
+	action: string;
+	action_route: string;
+	/** When its moment passes and it leaves on its own. */
+	until: string;
+}
+
+/** A calendar entry a note rests on, with the project it is filed in. */
+export interface NoteEvent {
+	id: string;
+	title: string;
+	started_at: string;
+	ended_at: string;
+	project_id: string;
+	project_name: string;
+	project_icon: string | null;
+	project_color: string | null;
+}
+
+/** One note and what it rests on, for its page (`GET /api/notes/:key`). */
+export interface NoteDetail extends Note {
+	is_dismissed: boolean;
+	/** "A calendar clash", "No time set aside". */
+	kind_label: string;
+	/** Why it was raised, in one sentence. */
+	why: string;
+	/** How it was found. */
+	found_by: string;
+	events: NoteEvent[];
+	task: { id: string; title: string; due_on: string; project_id: string; project_name: string } | null;
+	/** What acting on it would change, under a heading ("If you move it"). */
+	remedy_title: string;
+	remedy: string;
+	/** When your server first worked it out. */
+	raised_at: string | null;
+	/** What happened to it, oldest first. */
+	history: { kind: 'raised' | 'set_aside' | 'brought_back'; occurred_at: string }[];
+	/** "Fewer like this" is on for its kind and projects. */
+	is_muted: boolean;
+	/** The "Fewer like this" choice, in words. */
+	mute_label: string;
+	/** The home time zone its sentences are written in (IANA), for showing its times the same way. */
+	time_zone: string;
+}
+
+export function getNote(key: string): Promise<NoteDetail> {
+	return apiGet<NoteDetail>(`/notes/${encodeURIComponent(key)}`);
+}
+
+/** The notes raised now, or with `setAside` the ones set aside with "Not now" whose condition still holds. */
+export function getNotes(opts?: { setAside?: boolean }): Promise<Note[]> {
+	return apiGet<Note[]>('/notes', opts?.setAside ? { set_aside: 'true' } : {});
+}
+
+/** Not now: set a note aside until its condition changes. */
+export function dismissNote(key: string): Promise<void> {
+	return apiSend<void>('POST', `/notes/${encodeURIComponent(key)}/dismiss`);
+}
+
+/** Bring a set-aside note back. */
+export function restoreNote(key: string): Promise<void> {
+	return apiSend<void>('DELETE', `/notes/${encodeURIComponent(key)}/dismiss`);
+}
+
+/** Fewer like this: stop raising this kind of note for its projects, or start again. */
+export function setNoteMuted(key: string, muted: boolean): Promise<void> {
+	return apiSend<void>(muted ? 'POST' : 'DELETE', `/notes/${encodeURIComponent(key)}/mute`);
+}
+
+/** One turn of a message conversation, oldest first. */
+export interface WaitingTurn {
+	from_me: boolean;
+	body: string;
+	occurred_at: string;
+}
+
+/**
+ * Something that waits on you and has no row of its own: a message or an
+ * email that asks something of you, or an invite you have not answered
+ * (`GET /api/inbox/waiting`). It leaves once you answer it anywhere your
+ * server can see.
+ */
+export interface Waiting {
+	/** `message:…`, `email:…` or `invite:…`; a new message is a new key. */
+	key: string;
+	kind: 'message' | 'email' | 'invite';
+	who: string;
+	person_id: string | null;
+	/** The sender as the message carries it: a number, a handle or an address. */
+	sender: string;
+	/** Their last message, an email's subject, or an invite's title. */
+	title: string;
+	/** When the last message arrived, or when the event starts. */
+	occurred_at: string;
+	/** The active project the person is linked to. */
+	project_id: string | null;
+	/** Why it is here, in one sentence. */
+	why: string;
+	/** Here only because you asked to bring mail from its sender. */
+	brought: boolean;
+	/** Where to answer it: Messages, Gmail or the calendar. */
+	open_url: string | null;
+	turns: WaitingTurn[];
+	preview: string | null;
+	ended_at: string | null;
+	/** An invite that lasts all day: `occurred_at` is midnight UTC of its date. */
+	all_day: boolean;
+	location: string | null;
+}
+
+export function getWaiting(): Promise<Waiting[]> {
+	return apiGet<Waiting[]>('/inbox/waiting');
+}
+
+/** Your server's Inbox items that were showing at your last look. */
+export interface InboxSeen {
+	keys: string[];
+	seen_at: string;
+}
+
+/**
+ * GET /api/inbox/seen — your last look at the Inbox, null if you have not
+ * opened it since your server began keeping it. A server below API 17 has
+ * no route and answers 404.
+ */
+export function getInboxSeen(): Promise<InboxSeen | null> {
+	return apiGet<InboxSeen | null>('/inbox/seen');
+}
+
+/** PUT /api/inbox/seen — you opened the Inbox, and these keys showed. */
+export function putInboxSeen(keys: string[]): Promise<void> {
+	return apiSend<void>('PUT', '/inbox/seen', { keys });
+}
+
+/** Done: you answered it somewhere your server cannot see. */
+export function markWaitingDone(key: string): Promise<void> {
+	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/done`);
+}
+
+/** Later: out of the Inbox until `when`. */
+export function setWaitingLater(key: string, when: Date): Promise<void> {
+	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/later`, { remind_at: when.toISOString() });
+}
+
+/** Undo Done or Later. */
+export function unmarkWaiting(key: string): Promise<void> {
+	return apiSend<void>('DELETE', `/inbox/waiting/${encodeURIComponent(key)}/mark`);
+}
+
+/**
+ * What you told your Inbox: don't bring this kind of item, from this person
+ * or sender, or for this project. With none of the three it covers the kind.
+ */
+export interface InboxRule {
+	id: string;
+	kind: Waiting['kind'];
+	person_id: string | null;
+	sender: string | null;
+	project_id: string | null;
+	/** Bring this person's mail, rather than keep it out. Mail only, from one person or sender. */
+	bring: boolean;
+	/** "Don't bring messages from Maya", "Bring mail from David Okafor". */
+	sentence: string;
+	created_at: string;
+}
+
+export type NewInboxRule = Pick<InboxRule, 'kind'> & Partial<Pick<InboxRule, 'person_id' | 'sender' | 'project_id' | 'bring'>>;
+
+export function getInboxRules(): Promise<InboxRule[]> {
+	return apiGet<InboxRule[]>('/inbox/rules');
+}
+
+export function addInboxRule(rule: NewInboxRule): Promise<InboxRule> {
+	return apiSend<InboxRule>('POST', '/inbox/rules', rule);
+}
+
+export function removeInboxRule(id: string): Promise<void> {
+	return apiSend<void>('DELETE', `/inbox/rules/${encodeURIComponent(id)}`);
+}
+
+export async function getAttention(): Promise<AttentionItem[]> {
+	return apiGet<AttentionItem[]>('/attention');
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Source-connect flows (drive the 5 thin handlers in virtues-core/src/api/source_auth.rs)
@@ -884,20 +1410,27 @@ export async function getStreamHealth(): Promise<StreamHealth[]> {
 
 // ─── Unified pairing (`/api/pair/*`) ─────────────────────────────────────────
 // One token mechanism for every device: the owner's authenticated session mints
-// a token, the new device redeems it at `/api/pair/consume`. The phone scans the
-// QR (`/pair#t=<token>`); the Mac app / collector takes the token directly.
+// a token, the new device redeems it at `/api/pair/consume`. In the apps the
+// person types the server's address and the token; a collector takes the token
+// directly. The response's `scan_qr_svg` is the server's QR of the line
+// `virtues pair` prints, which the iPhone app pairs from by scanning.
 
 export interface PairMintResponse {
 	id: string;
 	token: string;
 	pair_url: string;
-	qr_svg: string;
+	/** Absent from an older server, whose QR held a link nothing pairs from. */
+	scan_qr_svg?: string;
 	expires_at: string;
+	/** The server's fingerprint, to show beside the code. Absent from an
+	 *  older server. */
+	server_fingerprint?: string | null;
 }
 
-/** POST /api/pair/mint — auth'd. Mint a `pending` token to add a device. */
+/** POST /api/pair/mint — auth'd, with the owner proof. Mint a token to add a
+ *  device. */
 function pairMint(intendedKind?: string): Promise<PairMintResponse> {
-	return apiSend<PairMintResponse>('POST', '/pair/mint', { intended_kind: intendedKind ?? null });
+	return apiSendProven<PairMintResponse>('POST', '/pair/mint', { intended_kind: intendedKind ?? null });
 }
 
 /** DELETE /api/devices/:id — best-effort, no confirmation.
@@ -932,33 +1465,59 @@ function pairStatus(id: string): Promise<PairStatusResponse> {
 	return apiGet<PairStatusResponse>(`/pair/status/${encodeURIComponent(id)}`);
 }
 
-export interface ChatImportResponse {
-	status: string;
-	summary: string;
+export interface ImportResponse {
+	/** `running` once the import has started in the background. */
+	status: 'running' | 'success' | 'skipped' | 'error' | 'budget_exceeded';
+	summary: string | null;
+	error: string | null;
 	run_id: string | null;
 }
 
 /**
- * POST /api/chat-import/upload — multipart upload of a chat export (Tier 3
- * one-time import). Parsed + ingested box-side; returns the "Imported N
- * messages" summary once the run completes.
+ * POST /api/chat-import/upload — multipart upload of a chat export: the zip
+ * Claude or ChatGPT emails, or the conversations.json inside it. The server
+ * reads which site each chat came from. Returns as soon as the import has
+ * started; follow `run_id` in `listRuns({ skill_id: 'chat-import' })`
+ * for the result. `chat-import.ts` does both. `onProgress` reports the
+ * upload as a percentage; an export can be gigabytes.
  */
-export async function uploadChatImport(
+export function uploadChatImport(
 	file: File,
-	provider: string
-): Promise<ChatImportResponse> {
+	onProgress?: (percent: number) => void
+): Promise<ImportResponse> {
 	const form = new FormData();
-	form.append('provider', provider);
 	form.append('file', file);
-	const res = await fetch(`${API_BASE}/chat-import/upload`, {
-		method: 'POST',
-		body: form
-	});
-	if (!res.ok) {
-		const err = await res.json().catch(() => ({ error: res.statusText }));
-		throw new Error(err.error || `chat_import upload failed: ${res.statusText}`);
-	}
-	return res.json();
+	return postFormWithProgress<ImportResponse>('/chat-import/upload', form, onProgress);
+}
+
+/**
+ * POST /api/imports/:source/upload — multipart upload of a service's data
+ * download (`spotify`, `amazon`, `discord`, `slack`). `fields` are text
+ * fields the source asks for (Slack's `email`); they go before the file,
+ * because the server reads them only until the file starts. Returns as soon
+ * as the import has started; `imports.ts` follows the run.
+ */
+export function uploadImport(
+	source: string,
+	file: File,
+	onProgress?: (percent: number) => void,
+	fields: Record<string, string> = {}
+): Promise<ImportResponse> {
+	const form = new FormData();
+	for (const [k, v] of Object.entries(fields)) form.append(k, v);
+	form.append('file', file);
+	return postFormWithProgress<ImportResponse>(`/imports/${encodeURIComponent(source)}/upload`, form, onProgress);
+}
+
+/** One chat site's history on the server: the months with messages, oldest first. */
+export interface ChatHistory {
+	provider: 'chatgpt' | 'claude' | 'gemini' | 'grok' | string;
+	months: { month: string; messages: number }[];
+}
+
+/** GET /api/chat-import/status — what has arrived from other AI chat sites, by site and month. */
+export function getChatHistory(): Promise<ChatHistory[]> {
+	return apiGet<ChatHistory[]>('/chat-import/status');
 }
 
 export interface MintCollectorResponse {
@@ -967,12 +1526,12 @@ export interface MintCollectorResponse {
 }
 
 /**
- * POST /api/pair/mint-collector — auth'd. Mint + self-authorize a token for
- * installing the local collector on THIS machine (handed to
+ * POST /api/pair/mint-collector — auth'd, with the owner proof. Mint a token
+ * for installing the local collector on THIS machine (handed to
  * `installCollector(token)` via the Tauri bridge).
  */
 export function mintCollectorToken(): Promise<MintCollectorResponse> {
-	return apiSend<MintCollectorResponse>('POST', '/pair/mint-collector');
+	return apiSendProven<MintCollectorResponse>('POST', '/pair/mint-collector');
 }
 
 export interface OauthStartResponse {
@@ -996,7 +1555,7 @@ export interface ApiKeyCompleteResponse {
 export function apikeyComplete(
 	source_id: string,
 	name: string,
-	fields: Record<string, string>,
+	fields: Record<string, unknown>,
 	credentialId?: string
 ): Promise<ApiKeyCompleteResponse> {
 	return apiSend<ApiKeyCompleteResponse>(
@@ -1007,18 +1566,14 @@ export function apikeyComplete(
 }
 
 // Device Pairing
-import type {
-	PairingInitResponse,
-	PairingStatus,
-	PendingPairing
-} from '$lib/types/device-pairing';
+import type { PairingInitResponse, PairingStatus } from '$lib/types/device-pairing';
 
 /**
  * Initiate device pairing via the unified `/api/pair/mint` flow.
  *
  * Returns a `PairingInitResponse` whose `source_id` is the pair-token id (polled
- * via {@link getPairingStatus}), plus the QR/token redemption payload the new
- * device scans (`qr_svg` encodes `/pair#t=<token>`) or types (`token`).
+ * via {@link getPairingStatus}), the `token` the new device types, and the
+ * `pair_url` the sheet takes the server's address from.
  *
  * @param deviceType - "ios" → `mobile_app`, otherwise `desktop_app`.
  * @param _name - Display name (the device labels itself at consume time).
@@ -1032,8 +1587,10 @@ export async function initiatePairing(
 	return {
 		source_id: minted.id,
 		token: minted.token,
-		qr_svg: minted.qr_svg,
-		pair_url: minted.pair_url
+		pair_url: minted.pair_url,
+		server_fingerprint: minted.server_fingerprint ?? null,
+		// Empty when the server could not draw it.
+		scan_qr_svg: minted.scan_qr_svg || null
 	};
 }
 
@@ -1074,6 +1631,13 @@ export interface Profile {
 	theme?: string | null;
 	update_check_hour?: number | null;
 	home_timezone?: string | null;
+	/** The units the owner reads in (Settings · Profile). */
+	units?: 'us' | 'metric';
+	/** Days audio recordings are kept (30, 90, 365); null keeps them forever. */
+	keep_recordings_days?: number | null;
+	/** What brings you to Virtues, from Setup's Welcome; null when you have
+	 *  not said (`$lib/settings/startWith`). */
+	start_with?: 'insights' | 'days' | 'threads' | 'numbers' | 'ownership' | null;
 	home_place_id?: string | null;
 	/** Which wiki_people row is the owner (migration 0080). */
 	self_person_id?: string | null;
@@ -1083,6 +1647,9 @@ export interface Profile {
 	/** Getting-started sections dismissed from Home. Send the whole array —
 	 *  the box remembers it verbatim; the client owns the merge. */
 	getting_started_dismissed?: string[];
+	/** The sidebar's doors as the owner arranged them, by door id. Null is the
+	 *  shipped arrangement. Send the whole value. */
+	sidebar_doors?: { order: string[]; hidden: string[] } | null;
 }
 
 export function getProfile(): Promise<Profile> {
@@ -1138,12 +1705,12 @@ export async function replaceLifeChapters(chapters: LifeChapterInput[]): Promise
 	return body?.chapters ?? [];
 }
 
-/** A rule the assistant obeys (`<rules>` in its prompt). `avoid` keeps a
- *  subject out unless the person raises it; `defend` holds them to one. */
+/** A rule the assistant obeys (`<rules>` in its prompt): a subject it never
+ *  raises unless the person does. */
 export interface NarrativeRule {
 	id: string;
 	rule: string;
-	kind: 'avoid' | 'defend';
+	kind: 'avoid';
 	active: boolean;
 }
 
@@ -1155,9 +1722,14 @@ export async function getNarrativeRules(): Promise<{ rules: NarrativeRule[]; pro
 }
 
 /** `POST /api/narrative/rules`: replace the whole set with exactly these.
- *  Proposals not included are dropped. */
-export async function saveNarrativeRules(rules: { rule: string; kind: 'avoid' | 'defend' }[]): Promise<void> {
-	await apiSend('POST', '/narrative/rules', { rules });
+ *  The interview's pending proposals are dropped unless `keepProposed`, which
+ *  Settings always sends: it edits the rules in force, and proposals belong to
+ *  the interview's close. */
+export async function saveNarrativeRules(
+	rules: { rule: string; kind: 'avoid' }[],
+	{ keepProposed = false }: { keepProposed?: boolean } = {},
+): Promise<void> {
+	await apiSend('POST', '/narrative/rules', { rules, keep_proposed: keepProposed });
 }
 
 // =============================================================================
@@ -1186,7 +1758,7 @@ export function reextractDriveFile(fileId: string): Promise<DriveFile> {
 	return apiSend<DriveFile>('POST', `/drive/files/${fileId}/reextract`);
 }
 
-// ── Annotations (document highlights + margin notes, researcher-plan D2) ──
+// ── Annotations (document highlights + margin notes, agents/record/researcher.md D2) ──
 
 export interface AnnotationRect {
 	x: number;
@@ -1323,7 +1895,7 @@ export function getDriveFile(fileId: string): Promise<DriveFile> {
 }
 
 /** One raw life-graph record (the data viewer / citation target). */
-export interface OntologyRecord {
+export interface TypedRecord {
 	ontology: string;
 	record_id: string;
 	display_name: string;
@@ -1333,34 +1905,27 @@ export interface OntologyRecord {
 	row: Record<string, unknown>;
 }
 
-/** Fetch a single raw record by ontology + id — backs the data viewer. */
-export function getRecord(ontology: string, recordId: string): Promise<OntologyRecord> {
-	return apiGet<OntologyRecord>(
+/** Fetch a single raw record by record type + id — backs the data viewer. */
+export function getRecord(ontology: string, recordId: string): Promise<TypedRecord> {
+	return apiGet<TypedRecord>(
 		`/records/${encodeURIComponent(ontology)}/${encodeURIComponent(recordId)}`
 	);
 }
 
 /**
- * Upload a file to drive
- * @param path - Target folder path
- * @param file - File to upload
- * @param onProgress - Optional progress callback (0-100)
+ * POST a multipart form to `path` (under `API_BASE`), reporting upload
+ * progress as a percentage. XMLHttpRequest, because fetch reports no upload
+ * progress; it bypasses the fetch rewrite, so the box's origin is spelled
+ * out.
  */
-export async function uploadDriveFile(
+function postFormWithProgress<T>(
 	path: string,
-	file: File,
+	form: FormData,
 	onProgress?: (percent: number) => void
-): Promise<DriveFile> {
-	const formData = new FormData();
-	formData.append('file', file);
-	formData.append('path', path);
-	formData.append('filename', file.name);
-
-	// Use XMLHttpRequest for progress tracking
+): Promise<T> {
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
-		// XHR bypasses the fetch rewrite, so the box's origin is spelled out.
-		xhr.open('POST', backendUrl(`${API_BASE}/drive/upload`));
+		xhr.open('POST', backendUrl(`${API_BASE}${path}`));
 
 		xhr.upload.onprogress = (e) => {
 			if (e.lengthComputable && onProgress) {
@@ -1382,19 +1947,65 @@ export async function uploadDriveFile(
 		};
 
 		xhr.onerror = () => reject(new Error('Upload failed: network error'));
-		xhr.send(formData);
+		xhr.send(form);
 	});
 }
 
 /**
- * Path of a message's stored attachment (an iMessage photo the Mac sent), by
- * the message row's id and the attachment's position in
- * `metadata.attachments`. Use as an image src via `backendUrl(...)`. 404 until
- * the Mac has sent it — iCloud may not have downloaded it yet, and video and
- * audio are never sent.
+ * Upload a file to drive
+ * @param path - Target folder path
+ * @param file - File to upload
+ * @param onProgress - Optional progress callback (0-100)
  */
-export function messageAttachmentPath(messageId: string, index: number): string {
-	return `${API_BASE}/messages/${encodeURIComponent(messageId)}/attachments/${index}`;
+export async function uploadDriveFile(
+	path: string,
+	file: File,
+	onProgress?: (percent: number) => void
+): Promise<DriveFile> {
+	const formData = new FormData();
+	formData.append('file', file);
+	formData.append('path', path);
+	formData.append('filename', file.name);
+
+	return postFormWithProgress<DriveFile>('/drive/upload', formData, onProgress);
+}
+
+/**
+ * A message the assistant is sending as the owner, as the box's outbox holds
+ * it (`virtues-core/src/outbox.rs`). `pending` can still be cancelled.
+ */
+export interface OutboxMessage {
+	id: string;
+	person_id: string | null;
+	recipient: string;
+	/** Empty for a group chat, which is reached by its thread alone. */
+	handle: string;
+	thread_id: string | null;
+	body: string;
+	send_at: string;
+	state: "pending" | "sending" | "sent" | "delivered" | "failed" | "cancelled";
+	error: string | null;
+	sent_at: string | null;
+	delivered_at: string | null;
+	/** Files sent after the text, by reference; the bytes stay on the box. */
+	attachments: OutboxAttachment[];
+}
+
+export interface OutboxAttachment {
+	/** `/drive/<id>` or `/api/messages/<id>/attachments/<n>`. */
+	ref: string;
+	filename: string;
+	mime_type: string;
+	size_bytes: number;
+}
+
+export async function getOutboxMessage(id: string): Promise<OutboxMessage> {
+	return request<OutboxMessage>(`/messages/outbox/${encodeURIComponent(id)}`);
+}
+
+/** Answers with the row: `cancelled`, or the state it had already reached. */
+export async function cancelOutboxMessage(id: string): Promise<OutboxMessage> {
+	return request<OutboxMessage>(`/messages/outbox/${encodeURIComponent(id)}/cancel`, { method: "POST" });
 }
 
 /**
@@ -1504,7 +2115,22 @@ export function emptyTrash(): Promise<{ deleted_count: number }> {
 // Visits — the frecency log behind ⌘K (`api::visits` on the box)
 // ============================================================================
 
-export type VisitKind = 'chat' | 'page' | 'project';
+/** What a visit can be of: everything ⌘K finds. The box's `api::visits::KINDS` names the same set. */
+export type VisitKind =
+	| 'chat'
+	| 'page'
+	| 'project'
+	| 'skill'
+	| 'person'
+	| 'place'
+	| 'org'
+	| 'object'
+	| 'day'
+	| 'bookmark'
+	| 'photo'
+	| 'record'
+	| 'setting'
+	| 'command';
 
 export interface Frecency {
 	kind: VisitKind;
@@ -1517,9 +2143,38 @@ export function recordVisit(kind: VisitKind, recordId: string): Promise<void> {
 	return apiSend<void>('POST', '/visits', { kind, record_id: recordId });
 }
 
+export interface RecentVisit {
+	kind: VisitKind;
+	record_id: string;
+	last_visited_at: string;
+}
+
+/** GET /api/visits/recent — each chat, page, project or skill's last visit, newest first. */
+export function getRecentVisits(): Promise<RecentVisit[]> {
+	return apiGet<RecentVisit[]>('/visits/recent', undefined, { priority: 'low' });
+}
+
 /** GET /api/visits/frecency — every visited record's score, highest first. */
 export function getFrecency(): Promise<Frecency[]> {
 	return apiGet<Frecency[]>('/visits/frecency');
+}
+
+/** A typed text in ⌘K and the row chosen for it, scored like frecency. */
+export interface SearchPick {
+	query: string;
+	kind: VisitKind;
+	record_id: string;
+	score: number;
+}
+
+/** POST /api/visits/picks — the owner chose this row in ⌘K after typing `query`. 204. */
+export function recordPick(query: string, kind: VisitKind, recordId: string): Promise<void> {
+	return apiSend<void>('POST', '/visits/picks', { query, kind, record_id: recordId });
+}
+
+/** GET /api/visits/picks — every typed text and choice, highest first. */
+export function getPicks(): Promise<SearchPick[]> {
+	return apiGet<SearchPick[]>('/visits/picks', undefined, { priority: 'low' });
 }
 
 /**
@@ -1556,34 +2211,7 @@ export async function uploadMedia(
 	formData.append('file', file);
 	formData.append('filename', file.name);
 
-	// Use XMLHttpRequest for progress tracking
-	return new Promise((resolve, reject) => {
-		const xhr = new XMLHttpRequest();
-		// XHR bypasses the fetch rewrite, so the box's origin is spelled out.
-		xhr.open('POST', backendUrl(`${API_BASE}/media/upload`));
-
-		xhr.upload.onprogress = (e) => {
-			if (e.lengthComputable && onProgress) {
-				onProgress(Math.round((e.loaded / e.total) * 100));
-			}
-		};
-
-		xhr.onload = () => {
-			if (xhr.status >= 200 && xhr.status < 300) {
-				resolve(JSON.parse(xhr.responseText));
-			} else {
-				try {
-					const error = JSON.parse(xhr.responseText);
-					reject(new Error(error.error || `Upload failed: ${xhr.statusText}`));
-				} catch {
-					reject(new Error(`Upload failed: ${xhr.statusText}`));
-				}
-			}
-		};
-
-		xhr.onerror = () => reject(new Error('Network error during upload'));
-		xhr.send(formData);
-	});
+	return postFormWithProgress<MediaFile>('/media/upload', formData, onProgress);
 }
 
 /**
@@ -1719,7 +2347,7 @@ export function updateChat(
 		title?: string;
 		icon?: string | null;
 		icon_color?: string | null;
-		projectId?: string | null;
+		threadId?: string | null;
 	}
 ): Promise<{
 	conversation_id: string;
@@ -1741,10 +2369,11 @@ export function deleteChat(chatId: string): Promise<{ deleted: boolean }> {
 // =============================================================================
 // Projects API — the "room" a chat lives in
 //
-// A Project is a manual collection the user returns to: a project, pet, hobby,
-// goal, or topic. It gathers entities, chats, and pages as URL-native members
-// and carries an icon, a color and a brief (`instructions`).
-// A chat lives in at most one Project (see `updateChat`'s `projectId`).
+// A project is something unresolved in the person's life that can be finished
+// and takes more than one step. It ends finished or archived, and can sit under
+// a thing. It gathers entities, chats, and pages as URL-native members and
+// carries an icon, a color and a brief (`instructions`).
+// A chat lives in at most one project (see `updateChat`'s `threadId`).
 // =============================================================================
 
 /** Core Project row (no counts). Returned by create/update. */
@@ -1753,18 +2382,55 @@ export interface Project {
 	name: string;
 	icon: string | null;
 	accent_color: string | null;
+	/** A cover picture's url, as a page has. Absent from a box below API 7. */
+	cover_url?: string | null;
 	instructions: string | null;
+	/** What the project aims for: the first day of a day, week, month or season, `YYYY-MM-DD`. Absent from a box below API 8. */
+	target_on?: string | null;
+	/** Which span `target_on` starts. Set whenever `target_on` is. */
+	target_span?: ProjectTargetSpan | null;
+	/** The main link: the subject the project is mainly about, as its ref url. It is the one you chose, or else the first subject linked; absent on a project with no links. Absent from a server below API 11. */
+	main_subject_url?: string | null;
 	sort_order: number;
-	/** Set when the project is closed: kept, out of the working view. Not the trash. */
+	/** When you archived the project: kept, out of the working view. Not the trash. A project has no other state. */
 	archived_at: string | null;
+	/** How far a chat in the project reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
+	answers_from?: number;
+	/** What the project aims for, in your words. Absent from a server below API 13. */
+	goal?: string | null;
+	/** Virtues Tracking. On only with a goal (below API 16, a goal and a target). Nothing on the server reads it yet. */
+	is_tracking?: boolean;
+	/** The look back your server was asked for when the project was made: `year`. Null on a project made before look backs. Absent from a server below API 19. */
+	look_back?: string | null;
+	/** When the look back finished. Null with `look_back` set is a look back that is running or waiting for search. */
+	looked_back_at?: string | null;
 	created_at: string;
 	updated_at: string;
 }
+
+/** The span a project's target covers (`$lib/projects/target`). */
+export type ProjectTargetSpan = 'day' | 'week' | 'month' | 'season';
 
 /** List-view summary — adds member and chat counts. */
 export interface ProjectSummary extends Project {
 	item_count: number;
 	chat_count: number;
+	/** Every subject linked, as ref urls in the order added. Absent from a server below API 14. */
+	link_urls?: string[];
+	/** Tracking is on and your server filed something in after you last opened the page. Absent below API 17. */
+	has_unseen?: boolean;
+}
+
+/** A subject whose whole name a new project's name matches. */
+export interface SubjectMatch {
+	url: string;
+	kind: 'person' | 'place' | 'organization' | 'object';
+	name: string;
+}
+
+/** GET /api/subjects/match — the subjects you already have under this name. */
+export function matchSubjectName(name: string): Promise<SubjectMatch[]> {
+	return apiGet<SubjectMatch[]>('/subjects/match', { name });
 }
 
 /**
@@ -1782,11 +2448,19 @@ export interface ProjectItem {
 	sort_order: number;
 	role: ProjectItemRole;
 	added_at: string;
+	/** `user` (you filed it), `magnet`, or `model` (filed into a project set to Adding: Automatic). Absent from an older box. */
+	added_by?: 'user' | 'magnet' | 'model';
+	/** Why the model filed it, one line. */
+	reason?: string | null;
 	/** Resolved by the server with the project. Absent from a box older than the field. */
 	title?: string;
 	kind?: string;
 	/** Drive files only: `extraction_status` as stored. */
 	status?: string;
+	/** Records only: when it happened, so a project's line puts it on its own day. */
+	occurred_at?: string;
+	/** Where it opens when that is not `url`: a recorded conversation opens on its day's page. */
+	open_url?: string;
 }
 
 /** One entity referenced across a project's members. */
@@ -1819,12 +2493,47 @@ export interface ProjectChat {
 	icon: string | null;
 	message_count: number;
 	last_message_at: string;
+	/** When the chat began. Absent from a box below API 6. */
+	created_at?: string;
 }
 
 export interface ProjectDetail extends Project {
 	items: ProjectItem[];
 	/** Every chat filed here. Absent from a box older than the field. */
 	chats?: ProjectChat[];
+	/** Its open tasks, and open tasks homed elsewhere that are also about it. */
+	tasks?: Task[];
+	tasks_also_about?: Task[];
+}
+
+/** One day of a project's week: minutes spent and minutes ahead. */
+export interface ProjectWeekDay {
+	date: string;
+	done_minutes: number;
+	ahead_minutes: number;
+}
+
+/** An active project's week, day by day. */
+export interface ProjectWeek {
+	id: string;
+	name: string;
+	icon: string | null;
+	accent_color: string | null;
+	days: ProjectWeekDay[];
+}
+
+/** GET /api/projects/week — each active project's time over seven days. */
+export interface Week {
+	start: string;
+	today: string;
+	threads: ProjectWeek[];
+	/** Recorded minutes in no project, one per day. */
+	unfiled_minutes: number[];
+}
+
+/** The week from `start` (`YYYY-MM-DD`), or the owner's current week. */
+export function getProjectWeek(start?: string): Promise<Week> {
+	return apiGet<Week>('/projects/week', start ? { start } : {});
 }
 
 /** GET /api/projects — all Projects with counts. */
@@ -1832,26 +2541,40 @@ export async function listProjects(opts?: {
 	includeArchived?: boolean;
 	/** Only the projects holding this member url (a page asking where it is filed). */
 	member?: string;
-}): Promise<{ projects: ProjectSummary[] }> {
-	return apiGet<{ projects: ProjectSummary[] }>('/projects', {
+}): Promise<{ threads: ProjectSummary[] }> {
+	return apiGet<{ threads: ProjectSummary[] }>('/projects', {
 		include_archived: opts?.includeArchived ? 'true' : undefined,
 		member: opts?.member,
 	});
 }
 
-/** POST /api/projects/:id/archive — close a project. Reversible; no confirm needed. */
+/** PUT /api/projects/reorder — your order of projects, most significant first. */
+export async function reorderProjects(ids: string[]): Promise<void> {
+	await apiSend('PUT', '/projects/reorder', { ids });
+}
+
+/**
+ * POST /api/projects/:id/archive — archive a project. Reversible; no confirm
+ * needed. With no body, every box archives it.
+ */
 export function archiveProject(id: string): Promise<void> {
 	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/archive`);
 }
 
-/** POST /api/projects/:id/unarchive — reopen it. */
+/** POST /api/projects/:id/seen — you opened the project's page. Below API 17 the route is missing. */
+export function markProjectSeen(id: string): Promise<void> {
+	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/seen`);
+}
+
+/** POST /api/projects/:id/unarchive — unarchive it. */
 export function unarchiveProject(id: string): Promise<void> {
 	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/unarchive`);
 }
 
 /** GET /api/projects/:id — a Project with its ordered members. */
-export function getProject(id: string): Promise<ProjectDetail> {
-	return apiGet<ProjectDetail>(`/projects/${encodeURIComponent(id)}`);
+export async function getProject(id: string): Promise<ProjectDetail> {
+	const p = await apiGet<ProjectDetail>(`/projects/${encodeURIComponent(id)}`);
+	return { ...p, tasks: p.tasks?.map(taskIn), tasks_also_about: p.tasks_also_about?.map(taskIn) };
 }
 
 /** POST /api/projects — create a Project. */
@@ -1859,14 +2582,18 @@ export function createProject(body: {
 	name: string;
 	icon?: string | null;
 	accent_color?: string | null;
+	/** A subject to link it to from the start, as its ref url. */
+	main_subject_url?: string | null;
+	/** What it aims for. */
+	goal?: string | null;
 }): Promise<Project> {
 	return apiSend<Project>('POST', '/projects', body);
 }
 
 /**
  * PUT /api/projects/:id — update a Project. For the nullable fields
- * (`icon`/`accent_color`/`instructions`): omit the key to leave unchanged,
- * send `null` to clear, send a value to set.
+ * (`icon`/`accent_color`/`instructions`): omit the key to leave
+ * unchanged, send `null` to clear, send a value to set.
  */
 export function updateProject(
 	id: string,
@@ -1874,11 +2601,45 @@ export function updateProject(
 		name?: string;
 		icon?: string | null;
 		accent_color?: string | null;
+		cover_url?: string | null;
 		instructions?: string | null;
+		/** A day inside the target's span; null removes the target. */
+		target_on?: string | null;
+		target_span?: ProjectTargetSpan;
+		main_subject_url?: string | null;
 		sort_order?: number;
+		answers_from?: number;
+		/** null removes the goal, which also turns tracking off. A goal on a project that had none turns tracking on. */
+		goal?: string | null;
+		/** Virtues Tracking. True needs a goal. */
+		is_tracking?: boolean;
 	}
 ): Promise<Project> {
 	return apiSend<Project>('PUT', `/projects/${encodeURIComponent(id)}`, patch);
+}
+
+/** The first words of one thing in a project: a page's opening lines, a file's first text, a link's title and description, a chat's first question and reply. */
+export interface ItemPreview {
+	title?: string;
+	question?: string;
+	text: string;
+}
+
+/** GET /api/projects/:id/previews — previews keyed by the item's url. A thing with no text has no entry. */
+export function getProjectPreviews(id: string): Promise<Record<string, ItemPreview>> {
+	return apiGet<Record<string, ItemPreview>>(`/projects/${encodeURIComponent(id)}/previews`);
+}
+
+/** One span of time spent in the app on a project's tabs. */
+export interface ProjectTimeSpan {
+	project_id: string;
+	started_at: string;
+	ended_at: string;
+}
+
+/** POST /api/projects/time — spans the week counts as time spent. */
+export function recordProjectTime(device_id: string, spans: ProjectTimeSpan[]): Promise<{ stored: number }> {
+	return apiSend<{ stored: number }>('POST', '/projects/time', { device_id, spans });
 }
 
 /** DELETE /api/projects/:id */
@@ -1984,6 +2745,12 @@ export interface Page {
 	contract?: number | null;
 	/** The newest contract the server reads (`GET /api/pages/:id` only). */
 	box_contract?: number;
+	/** `screen`, or a printable sheet. Absent from a server older than page layout. */
+	paper?: PagePaper;
+	/** One column or two; two is drawn only on paper. */
+	column_count?: 1 | 2;
+	/** A report's header, when it has one. */
+	masthead?: Masthead | null;
 	/**
 	 * `page` or `article` (`GET /api/pages/:id` only): an article's markdown
 	 * reads as an article, its footnotes, figures and veils included. Absent
@@ -2002,7 +2769,10 @@ export interface Page {
 export interface PageSummary {
 	id: string;
 	title: string;
-	project_id: string | null;
+	/** The first line of text after the title, plain. Empty when the page has no text. */
+	excerpt: string;
+	/** The open projects that hold this page. A page can be in several. */
+	threads: { id: string; name: string }[];
 	icon: string | null;
 	icon_color: string | null;
 	cover_url: string | null;
@@ -2018,12 +2788,383 @@ export interface PageListResponse {
 	offset: number;
 }
 
+// ============================================================================
+// Tasks — the owner's to-do list (/api/tasks)
+// ============================================================================
+
+export type TaskActor = 'owner' | 'assistant';
+export type TaskStatus = 'open' | 'active' | 'done' | 'dismissed';
+export type RecurUnit = 'day' | 'week' | 'month' | 'year';
+
+/** Something a task is about: a project or a subject. */
+/** A time you asked to be reminded of a task, and when you asked. */
+export interface TaskReminder {
+	id: string;
+	remind_at: string;
+	created_at: string;
+}
+
+export interface TaskLink {
+	kind: 'project' | 'person' | 'place' | 'org' | 'object';
+	id: string;
+}
+
+export interface Task {
+	id: string;
+	title: string;
+	notes: string | null;
+	status: TaskStatus;
+	/** The deadline, a day, `YYYY-MM-DD`. */
+	due_on: string | null;
+	/** When it is planned to start, on the calendar. With `duration_minutes`
+	 *  it is the block the task fills. Independent of `due_on`. */
+	planned_at: string | null;
+	/** Its home, one at most of these five. Absent fields: a box older than them. */
+	project_id: string | null;
+	object_id?: string | null;
+	person_id?: string | null;
+	place_id?: string | null;
+	org_id?: string | null;
+	/** What else it is about, besides its home. */
+	also_about?: TaskLink[];
+	/**
+	 * How long it takes, in minutes, and whether your server filled that in
+	 * as an estimate. Absent from a server older than the fields.
+	 */
+	duration_minutes?: number | null;
+	is_duration_estimated?: boolean;
+	/**
+	 * You said the task is fine with no project and no day, so the Inbox's
+	 * Triage section leaves it out. Absent from a server older than the field.
+	 */
+	is_triaged?: boolean;
+	/** Low, medium or high, or null when it has none. Absent from a server older than the field. */
+	priority?: TaskPriority | null;
+	/**
+	 * The times you asked to be reminded of it, earliest first, past ones
+	 * included. Absent from a server older than the field.
+	 */
+	reminders?: TaskReminder[];
+	/**
+	 * It recurs every `recur_every` `recur_unit`s, counted from the day it is
+	 * finished. Both null: once. Absent from a box older than the fields.
+	 */
+	recur_every?: number | null;
+	recur_unit?: RecurUnit | null;
+	/** The occurrence this one followed, for a task that recurred. */
+	recurred_from_id?: string | null;
+	/** Who created it: typed into the list, asked for in chat, or the assistant's own. */
+	origin: 'owner' | 'chat' | 'assistant';
+	/** An app URL (`/page/page_…`) the task came from. */
+	source_url: string | null;
+	sort_order: number;
+	closed_at: string | null;
+	created_at: string;
+	updated_at: string;
+}
+
+/** A task's priority (`lib/tasks/priority.ts`). */
+export type TaskPriority = 'low' | 'medium' | 'high';
+
+/** What your server guessed about a task being typed: each field null when it has no guess. */
+export interface TaskGuess {
+	project_id: string | null;
+	/** A person's ref url, `/person/{id}`. */
+	person_url: string | null;
+	person_name: string | null;
+	minutes: number | null;
+}
+
+/** POST /api/tasks/guess — the project, person and length of a task being typed. One lite-slot call; nothing is saved. A server without the route answers 404. */
+export function guessTask(text: string): Promise<TaskGuess> {
+	return apiSend<TaskGuess>('POST', '/tasks/guess', { text });
+}
+
+export interface TaskEvent {
+	id: number;
+	task_id: string;
+	author: TaskActor;
+	kind: 'created' | 'edited' | 'status' | 'note';
+	body: Record<string, unknown>;
+	chat_id: string | null;
+	created_at: string;
+}
+
+export interface NewTask {
+	title: string;
+	notes?: string | null;
+	due_on?: string | null;
+	planned_at?: string | null;
+	project_id?: string | null;
+	object_id?: string | null;
+	person_id?: string | null;
+	place_id?: string | null;
+	org_id?: string | null;
+	also_about?: TaskLink[];
+	recur_every?: number | null;
+	recur_unit?: RecurUnit | null;
+	duration_minutes?: number | null;
+	priority?: TaskPriority | null;
+}
+
+/**
+ * A partial edit: `null` clears a field, an absent key leaves it. Recurrence
+ * is set or cleared as a pair. Giving a task one new home takes it out of the
+ * old one, and `also_about` replaces the whole list.
+ */
+export type TaskPatch = Partial<
+	Pick<
+		Task,
+		| 'title'
+		| 'notes'
+		| 'status'
+		| 'due_on'
+		| 'planned_at'
+		| 'project_id'
+		| 'object_id'
+		| 'person_id'
+		| 'place_id'
+		| 'org_id'
+		| 'also_about'
+		| 'recur_every'
+		| 'recur_unit'
+		| 'sort_order'
+		| 'duration_minutes'
+		| 'is_triaged'
+		| 'priority'
+	>
+>;
+
+/** The API version from which a task's planned time is `planned_at` (`api_version.rs`, 12). */
+const PLANNED_AT_API = 12;
+
+/**
+ * A task as this app reads it. A server below API version 12 sends the
+ * planned time as `due_at`.
+ * TODO(2026-11-28): migrate: drop once MIN_BOX_API reaches 12.
+ */
+export function taskIn<T extends Task>(t: T): T {
+	if (t.planned_at !== undefined) return t;
+	const { due_at, ...rest } = t as T & { due_at?: string | null };
+	return { ...rest, planned_at: due_at ?? null } as T;
+}
+
+/** What to send for a new task or a change: a server below API version 12 takes the planned time as `due_at`. */
+async function taskOut<T extends { planned_at?: string | null }>(body: T): Promise<object> {
+	if (!('planned_at' in body)) return body;
+	const version = await boxApiVersion();
+	if (version === null || version >= PLANNED_AT_API) return body;
+	const { planned_at, ...rest } = body;
+	return { ...rest, due_at: planned_at };
+}
+
+export async function listTasks(
+	status: 'open' | 'closed' | 'all' = 'open',
+	filter: { project_id?: string; object_id?: string } = {},
+): Promise<Task[]> {
+	return (await apiGet<Task[]>('/tasks', { status, ...filter })).map(taskIn);
+}
+
+/** POST /api/tasks/:id/reminders — remind you of the task at a time still to come. */
+export async function addTaskReminder(id: string, remind_at: string): Promise<Task> {
+	return taskIn(await apiSend<Task>('POST', `/tasks/${encodeURIComponent(id)}/reminders`, { remind_at }));
+}
+
+/** DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off. */
+export async function removeTaskReminder(id: string, reminderId: string): Promise<Task> {
+	return taskIn(await apiSend<Task>('DELETE', `/tasks/${encodeURIComponent(id)}/reminders/${encodeURIComponent(reminderId)}`));
+}
+
+export async function getTask(id: string): Promise<Task> {
+	return taskIn(await apiGet<Task>(`/tasks/${encodeURIComponent(id)}`));
+}
+
+export async function createTask(task: NewTask): Promise<Task> {
+	return taskIn(await apiSend<Task>('POST', '/tasks', await taskOut(task)));
+}
+
+export async function updateTask(id: string, patch: TaskPatch): Promise<Task> {
+	return taskIn(await apiSend<Task>('PATCH', `/tasks/${id}`, await taskOut(patch)));
+}
+
+/** DELETE /api/tasks/:id — delete a task for good, with its history. */
+export async function deleteTask(id: string): Promise<void> {
+	await apiSend('DELETE', `/tasks/${encodeURIComponent(id)}`);
+}
+
+export function addTaskNote(id: string, text: string): Promise<TaskEvent> {
+	return apiSend('POST', `/tasks/${id}/notes`, { text });
+}
+
 export interface RefSearchResult {
 	id: string;
 	name: string;
 	entity_type: string;
 	icon: string;
+	url: string;
+	mime_type?: string;
+	/** The line under the name, by kind: how you know a person, a place's
+	 *  address, an organization's relationship or type, the project a page or
+	 *  chat is in. A box older than this field omits it. */
+	detail?: string | null;
+	/** A person's picture as stored, usually a box path. A box older than this field omits it. */
+	picture?: string | null;
+	/** When the row was written (RFC 3339). A box older than this field omits it. */
+	created_at?: string;
+	/** When the row last changed (RFC 3339). A box older than this field omits it. */
+	updated_at?: string;
 }
+
+/** A skill `/name` starts, as the composer's `/` menu lists it
+ *  (`GET /api/composer/skills`). */
+export interface SkillSummary {
+	name: string;
+	description: string;
+	icon?: string | null;
+	source: "shipped" | "authored";
+	/** The skill behind it. A server from before the field leaves it out. */
+	skill_id?: string;
+}
+
+export interface SkillList {
+	skills: SkillSummary[];
+	/** The skill that writes skills: the menu's pinned create row. */
+	create?: SkillSummary | null;
+}
+
+/** The skills the `/` menu offers: shipped first, then the person's own. */
+export function listSkillMenu(): Promise<SkillList> {
+	return apiGet<SkillList>("/composer/skills");
+}
+
+/** One part of a day in the chat sky (`api::sky::Moment`). Hours count from
+ *  the day's local midnight in its own zone; last night starts below zero. */
+export interface SkyMoment {
+	id: string;
+	kind: "stay" | "event" | "workout" | "sleep";
+	start_hour: number;
+	end_hour: number;
+	label: string;
+	place_id: string | null;
+	/** A calendar item that has not started yet. */
+	planned: boolean;
+	/** The record the moment is mentioned by, when it has one row. */
+	url: string | null;
+	/** What clicking the dot offers to mention. */
+	links: SkyLink[];
+	/** How unusual its place is for its hour and weekday, 0 (always there
+	 *  then) to 1 (never), or null when there is nothing to compare yet. */
+	novelty: number | null;
+}
+
+/** A place, a person or a purchase a moment opens to (`api::sky::SkyLink`). */
+export interface SkyLink {
+	url: string;
+	label: string;
+	kind: "place" | "person" | "purchase";
+}
+
+export interface SkyDay {
+	date: string;
+	zone: string;
+	/** Hours since local midnight, when the day is today. */
+	now_hour: number | null;
+	moments: SkyMoment[];
+	weather: { temperature_c: number | null; condition: string } | null;
+}
+
+/** A local day (`YYYY-MM-DD`) as the chat sky draws it. */
+export function getSkyDay(date: string): Promise<SkyDay> {
+	return apiGet<SkyDay>(`/sky/day/${encodeURIComponent(date)}`);
+}
+
+/** The Monday-to-Sunday week holding a day (`api::sky::SkyWeek`). */
+export interface SkyWeek {
+	/** The Monday, `YYYY-MM-DD`. */
+	start: string;
+	days: SkyDay[];
+	/** What the week's moments belong to, each moment as `date|id`. */
+	threads: SkyThread[];
+}
+
+export function getSkyWeek(date: string): Promise<SkyWeek> {
+	return apiGet<SkyWeek>(`/sky/week/${encodeURIComponent(date)}`);
+}
+
+/** One calendar entry on a local day (`api::calendar::CalendarEntry`). */
+export interface CalendarEntry {
+	id: string;
+	title: string;
+	/** Hours since the day's local midnight, cut to the day. An all-day entry is 0 to 24. */
+	start_hour: number;
+	end_hour: number;
+	is_all_day: boolean;
+	calendar_name: string | null;
+	location_name: string | null;
+	/** The record it opens. */
+	url: string;
+	/** The project it is filed in, itself or through a person on it. */
+	project_id: string | null;
+}
+
+export interface CalendarDay {
+	date: string;
+	zone: string;
+	/** All-day entries first, then by start. */
+	events: CalendarEntry[];
+}
+
+/** The Monday-to-Sunday week holding a day, every entry still on (`api::calendar::CalendarWeek`). */
+export interface CalendarWeek {
+	/** The Monday, `YYYY-MM-DD`. */
+	start: string;
+	days: CalendarDay[];
+}
+
+export function getCalendarWeek(date: string): Promise<CalendarWeek> {
+	return apiGet<CalendarWeek>(`/calendar/week/${encodeURIComponent(date)}`);
+}
+
+/** One thing inside a moment, at its hour on the moment's band (`api::sky::Piece`). */
+export interface SkyPiece {
+	id: string;
+	kind: "arrive" | "leave" | "message" | "voice" | "purchase";
+	hour: number;
+	label: string;
+	detail: string | null;
+	url: string | null;
+}
+
+export interface SkyMomentDetail {
+	date: string;
+	now_hour: number | null;
+	moment: SkyMoment;
+	pieces: SkyPiece[];
+}
+
+/** A moment of a day (its id in `SkyDay`) and what happened inside it. */
+export function getSkyMoment(date: string, id: string): Promise<SkyMomentDetail> {
+	return apiGet<SkyMomentDetail>(`/sky/moment/${encodeURIComponent(date)}?id=${encodeURIComponent(id)}`);
+}
+
+/** A project, page or chat a day's moments belong to (`api::sky::Thread`). */
+export interface SkyThread {
+	url: string;
+	label: string;
+	kind: "project" | "page" | "chat";
+	/** The ids of the moments it links to. */
+	moments: string[];
+}
+
+export interface SkyContext {
+	date: string;
+	threads: SkyThread[];
+}
+
+export function getSkyContext(date: string): Promise<SkyContext> {
+	return apiGet<SkyContext>(`/sky/context/${encodeURIComponent(date)}`);
+}
+
 
 export interface RefSearchResponse {
 	results: RefSearchResult[];
@@ -2032,8 +3173,8 @@ export interface RefSearchResponse {
 /**
  * List all pages with optional pagination and workspace filter
  */
-export function listPages(limit?: number, offset?: number, project_id?: string): Promise<PageListResponse> {
-	return apiGet<PageListResponse>('/pages', { limit, offset, project_id });
+export function listPages(limit?: number, offset?: number): Promise<PageListResponse> {
+	return apiGet<PageListResponse>('/pages', { limit, offset });
 }
 
 /**
@@ -2052,12 +3193,38 @@ export function createPage(
 	project_id: string | null = null,
 	options?: { icon?: string; cover_url?: string; tags?: string }
 ): Promise<Page> {
-	return apiSend<Page>('POST', '/pages', { title, content, projectId: project_id, ...options });
+	return apiSend<Page>('POST', '/pages', { title, content, threadId: project_id, ...options });
 }
 
 /**
  * Update an existing page
  */
+export type PagePaper = 'screen' | 'a4' | 'letter';
+
+/** A report's header: the label above the title, the byline, the last day its records cover, its subjects as app routes, and its abstract. */
+export interface Masthead {
+	label?: string;
+	byline?: string;
+	/** `YYYY-MM-DD`. */
+	records_through?: string;
+	subjects?: string[];
+	abstract?: string;
+	/** Kept but not drawn: the page's Report header is off. */
+	hidden?: boolean;
+}
+
+/** How a page is laid out. What is left out keeps its value; `masthead: null` takes the header off. */
+export interface PageLayout {
+	paper?: PagePaper;
+	column_count?: 1 | 2;
+	masthead?: Masthead | null;
+}
+
+/** PUT /api/pages/:id/layout */
+export function setPageLayout(id: string, layout: PageLayout): Promise<Page> {
+	return apiSend<Page>('PUT', `/pages/${encodeURIComponent(id)}/layout`, layout);
+}
+
 export function updatePage(
 	id: string,
 	updates: {
@@ -2081,15 +3248,26 @@ export async function deletePage(id: string): Promise<void> {
 }
 
 /**
- * Search entities for autocomplete in the page editor
- * Used when typing [[ to link to entities
+ * Search entities for an `@` mention. `kinds` keeps only those entity types,
+ * `createdAfter` only rows created at or after it; `limit` is capped at 50.
  */
-export function searchRefs(query: string): Promise<RefSearchResponse> {
-	return apiGet<RefSearchResponse>('/pages/search/refs', { q: query });
+export function searchRefs(
+	query: string,
+	opts: { kinds?: string[]; createdAfter?: Date; limit?: number; signal?: AbortSignal } = {},
+): Promise<RefSearchResponse> {
+	return request<RefSearchResponse>('/pages/search/refs', {
+		query: {
+			q: query,
+			kinds: opts.kinds?.join(','),
+			created_after: opts.createdAfter?.toISOString(),
+			limit: opts.limit,
+		},
+		signal: opts.signal,
+	});
 }
 
 /**
- * Append a markdown block to a page THROUGH Yjs (researcher-plan D4).
+ * Append a markdown block to a page THROUGH Yjs (agents/record/researcher.md D4).
  *
  * Safe when the page is open in an editor: the server applies the insert to the
  * authoritative Yjs doc and broadcasts it, so an open editor merges the block
@@ -2150,7 +3328,7 @@ export interface DegradedCollector {
 
 export interface SetupState {
 	setup: SetupStep[];
-	/** The box is up: claimed, and linked to an account on an appliance. */
+	/** The server is up: claimed by its first device. */
 	setup_complete: boolean;
 	onboarding: SetupStep[];
 	/** The box has something to keep a record of — at least one source. */
@@ -2183,7 +3361,8 @@ export interface GettingStartedStep {
 	id: GettingStartedStepId;
 	title: string;
 	status: 'done' | 'open' | 'skipped';
-	/** How a done step got done, where it matters ("subscription" | "byo"). */
+	/** How a done step got done, where it matters ("subscription" | "byo" |
+	 *  "chatgpt_plan"). */
 	via?: string;
 	/** Server-authored copy for the step's current state — render verbatim. */
 	detail?: string;
@@ -2222,11 +3401,6 @@ export function skipGettingStartedStep(
 	return apiSend<GettingStartedState>('POST', '/getting-started/skip', { step, skipped });
 }
 
-/** Begin the interview inside the getting-started room. Answers with the new state. */
-export function startGettingStartedInterview(): Promise<GettingStartedState> {
-	return apiSend<GettingStartedState>('POST', '/getting-started/interview');
-}
-
 export function getSetupState(): Promise<SetupState> {
 	return apiGet<SetupState>('/setup/state');
 }
@@ -2239,35 +3413,6 @@ export function getSetupState(): Promise<SetupState> {
 // ============================================================================
 
 // ── Assistant profile ────────────────────────────────────────────────────────
-// ── Assistant memories (What I've learned) ──
-// The machine's per-note memory, visible and editable. Every live note rides
-// in the system prompt of every conversation.
-
-export interface AssistantMemory {
-	id: number;
-	/** facts | manner | practices */
-	lane: string;
-	/** 'ai' until the person edits — then 'human', and the machine can no longer revise it. */
-	author: string;
-	body: string;
-	created_at: string;
-	updated_at: string;
-}
-
-export function listAssistantMemories(): Promise<AssistantMemory[]> {
-	return apiGet<AssistantMemory[]>('/assistant/memories');
-}
-
-/** Rewrite one memory in your own words. It becomes yours. */
-export function editAssistantMemory(id: number, body: string): Promise<AssistantMemory> {
-	return apiSend<AssistantMemory>('PUT', `/assistant/memories/${id}`, { body });
-}
-
-/** Remove a memory from every future conversation (soft-retired with provenance). */
-export async function retireAssistantMemory(id: number): Promise<void> {
-	await apiSend('DELETE', `/assistant/memories/${id}`);
-}
-
 export function getAssistantProfile<T = unknown>(): Promise<T> {
 	return apiGet<T>('/assistant-profile');
 }
@@ -2281,9 +3426,132 @@ export function updateAssistantProfile<T = unknown>(patch: Record<string, unknow
  * rather than writing, because writing the patch alone would erase every
  * other preference.
  */
-export async function updateUiPreferences(patch: Record<string, unknown>): Promise<void> {
-	const profile = await getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>();
-	await updateAssistantProfile({ ui_preferences: { ...(profile?.ui_preferences ?? {}), ...patch } });
+// One write at a time: each reads the stored preferences and writes them back
+// merged, so two that overlapped (a theme click during a background change)
+// would each drop the other's key.
+let uiPreferencesWrite: Promise<void> = Promise.resolve();
+
+export function updateUiPreferences(patch: Record<string, unknown>): Promise<void> {
+	const write = uiPreferencesWrite.then(async () => {
+		const profile = await getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>();
+		await updateAssistantProfile({ ui_preferences: { ...(profile?.ui_preferences ?? {}), ...patch } });
+	});
+	uiPreferencesWrite = write.catch(() => {});
+	return write;
+}
+
+// ── Changed lately (Settings) ────────────────────────────────────────────────
+/** One change on the Settings page's Changed lately list
+ *  (`api/settings_changes.rs`): a setting you changed, or a device you paired. */
+export interface SettingsChange {
+	/** `setting:<id>` or `paired:<id>`. */
+	id: string;
+	kind: 'setting' | 'paired';
+	/** The setting's id in `lib/settings`, for a setting. */
+	setting_id: string | null;
+	/** The stored field it wrote, for a setting. */
+	field: string | null;
+	old_value: unknown;
+	new_value: unknown;
+	/** The device's name, for a pairing. */
+	label: string | null;
+	actor: 'owner' | 'assistant' | null;
+	occurred_at: string;
+	can_undo: boolean;
+}
+
+export interface SettingsLately {
+	/** Changes and pairings in the last four weeks, newest first. */
+	changes: SettingsChange[];
+}
+
+export function getSettingsChanges(): Promise<SettingsLately> {
+	return apiGet<SettingsLately>('/settings/changes');
+}
+
+/** Write a setting change's old value back. `id` is the number in `setting:<id>`. */
+export function undoSettingsChange(id: number): Promise<{ ok: boolean }> {
+	return apiSend<{ ok: boolean }>('POST', `/settings/changes/${id}/undo`);
+}
+
+/** One thing the assistant can do, as the owner switched it (`api/capabilities.rs`). */
+export interface Capability {
+	id: 'web_search' | 'browser' | 'skills' | 'pages' | 'email' | 'calendar';
+	on: boolean;
+}
+
+export function getCapabilities(): Promise<Capability[]> {
+	return apiGet<Capability[]>('/settings/capabilities');
+}
+
+/** Turn one on or off. Returns them all. */
+export function setCapability(id: Capability['id'], on: boolean): Promise<Capability[]> {
+	return apiSend<Capability[]>('PUT', `/settings/capabilities/${id}`, { on });
+}
+
+/** A sample reply in the style notes being typed (`api/style_preview.rs`). */
+export interface StylePreview {
+	question: string;
+	reply: string;
+}
+
+export function previewStyle(notes: string, signal?: AbortSignal): Promise<StylePreview> {
+	return request<StylePreview>('/settings/style-preview', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ notes }),
+		signal,
+	});
+}
+
+/** One change the settings agent proposes, in stored form (`api/settings_draft.rs`). */
+export interface SettingsDraftChange {
+	setting_id: string;
+	field: string;
+	old_value: unknown;
+	new_value: unknown;
+	/** Appearance: the page applies it, not the server. */
+	in_app: boolean;
+	/** What happens that you should know before applying, in a sentence. */
+	consequence: string | null;
+	/** False when what it does can't be put back. */
+	can_undo: boolean;
+}
+
+/** The settings agent's card for what was typed. `kind` says which card. */
+export interface SettingsDraft {
+	kind: 'change' | 'choose' | 'open' | 'answer' | 'none';
+	changes: SettingsDraftChange[];
+	/** For `choose`: one change per option. */
+	options: SettingsDraftChange[];
+	/** For `open`: the page to send you to, and why. `{name}` is the assistant's name. */
+	open: { setting_id: string; reason: string } | null;
+	answer: string | null;
+	/** For `answer`: the settings it is about. */
+	about: string[];
+	/** One sentence, shown when nothing else came back. */
+	note: string | null;
+}
+
+/** The appearance values this browser has, which the server can't see. */
+export interface AppearanceValues {
+	theme: string;
+	accent: string;
+	glass: boolean;
+	text_size: string;
+	reading_font: string;
+	reduce_motion: boolean;
+}
+
+/** Ask the settings agent for a card from what was typed. Saves nothing. */
+export function draftSettings(text: string, app: AppearanceValues): Promise<SettingsDraft> {
+	return apiSend<SettingsDraft>('POST', '/settings/draft', { text, app });
+}
+
+/** Save drafted changes the owner accepted, recorded as the assistant's. */
+/** `old_value` is what the draft said the setting held; the server refuses the draft if it no longer does. */
+export function applySettingsDraft(changes: { field: string; new_value: unknown; old_value?: unknown }[]): Promise<{ ok: boolean }> {
+	return apiSend<{ ok: boolean }>('POST', '/settings/draft/apply', { changes });
 }
 
 // ── Billing / wallet ─────────────────────────────────────────────────────────
@@ -2303,8 +3571,9 @@ export function subscribeBilling<T = unknown>(): Promise<T> {
 export function getBillingState<T = unknown>(): Promise<T> {
 	return apiGet<T>('/billing/state');
 }
+/** Needs the app's owner proof: turning it on charges the owner's card. */
 export function setBillingAutoTopup<T = unknown>(enabled: boolean): Promise<T> {
-	return apiSend<T>('POST', '/billing/auto-topup', { enabled });
+	return apiSendProven<T>('POST', '/billing/auto-topup', { enabled });
 }
 export function getBillingUsage<T = unknown>(): Promise<T> {
 	return apiGet<T>('/billing/usage');
@@ -2312,11 +3581,15 @@ export function getBillingUsage<T = unknown>(): Promise<T> {
 export function getByoKey<T = unknown>(): Promise<T> {
 	return apiGet<T>('/settings/byo-key');
 }
+/** Save the AI key, with the owner proof. */
 export function setByoKey<T = unknown>(body: Record<string, unknown>): Promise<T> {
-	return apiSend<T>('POST', '/settings/byo-key', body);
+	return apiSendProven<T>('POST', '/settings/byo-key', body);
 }
-export function deleteByoKey<T = unknown>(sudoRequestId?: string): Promise<T> {
-	return apiSend<T>('DELETE', '/settings/byo-key', { sudo_request_id: sudoRequestId });
+/** Remove the AI key, with the owner proof. The box reads no body. The empty
+ *  object makes a server that still asks for `virtues sudo` answer about that,
+ *  rather than about a missing body. */
+export function deleteByoKey<T = unknown>(): Promise<T> {
+	return apiSendProven<T>('DELETE', '/settings/byo-key', {});
 }
 
 // ── Chats (extras beyond createChat/updateChat/deleteChat above) ──────────────
@@ -2380,6 +3653,7 @@ export function resolveRefs(urls: string[]): Promise<{ refs: RefIdentity[] }> {
 	return apiSend('POST', '/refs/resolve', { urls });
 }
 
+
 /** The chats with a turn running on the box right now, from any device. */
 export function listLiveChats(): Promise<{ running: string[] }> {
 	return apiGet('/chats/live');
@@ -2391,6 +3665,10 @@ export function markChatSeen(id: string): Promise<unknown> {
 export function setChatTitle<T = unknown>(body: Record<string, unknown>): Promise<T> {
 	return apiSend<T>('POST', '/chats/title', body);
 }
+/** Say no to the project your server suggested for this chat. It is never suggested for it again. */
+export function declineProjectSuggestion(chatId: string): Promise<unknown> {
+	return apiSend('POST', `/chats/${encodeURIComponent(chatId)}/project-suggestion/decline`, {});
+}
 export function cancelChat<T = unknown>(chatId: string): Promise<T> {
 	return apiSend<T>('POST', '/chat/cancel', { chatId });
 }
@@ -2400,7 +3678,7 @@ export function compactChat<T = unknown>(id: string, force = true): Promise<T> {
 export function getChatPermissions<T = unknown>(id: string): Promise<T> {
 	return apiGet<T>(`/chats/${encodeURIComponent(id)}/permissions`);
 }
-export function addChatPermission<T = unknown>(id: string, body: Record<string, unknown>): Promise<T> {
+export function addChatPermission<T = unknown>(id: string, body: { entity_id: string } & Record<string, unknown>): Promise<T> {
 	return apiSend<T>('POST', `/chats/${encodeURIComponent(id)}/permissions`, body);
 }
 export function removeChatPermission<T = unknown>(id: string, entityId: string): Promise<T> {
@@ -2412,7 +3690,7 @@ export function removeChatPermission<T = unknown>(id: string, entityId: string):
 
 // ── Models ───────────────────────────────────────────────────────────────────
 export function listModels<T = unknown>(): Promise<T> {
-	return apiGet<T>('/models');
+	return apiGet<T>('/models', undefined, { priority: 'low' });
 }
 export function getModel<T = unknown>(id: string): Promise<T> {
 	return apiGet<T>(`/models/${encodeURIComponent(id)}`);
@@ -2472,9 +3750,6 @@ export interface RestoredVersion {
 	notes: DocumentNote[];
 }
 
-export function createPageVersion<T = unknown>(pageId: string, body: Record<string, unknown>): Promise<T> {
-	return apiSend<T>('POST', `/pages/${encodeURIComponent(pageId)}/versions`, body);
-}
 export function listPageVersions<T = unknown>(pageId: string, limit?: number): Promise<T> {
 	return apiGet<T>(`/pages/${encodeURIComponent(pageId)}/versions`, { limit });
 }
@@ -2515,33 +3790,16 @@ export function sendDeviceCopy(
 export function setupLinkPoll<T = unknown>(): Promise<T> {
 	return apiSend<T>('POST', '/setup/link/poll');
 }
-export function setupSubscribeStart<T = unknown>(): Promise<T> {
-	return apiSend<T>('POST', '/setup/subscribe/start');
-}
 export function setupLoginStart<T = unknown>(email: string): Promise<T> {
 	return apiSend<T>('POST', '/setup/login/start', { email });
 }
 
-// ── Sudo (privilege elevation) ───────────────────────────────────────────────
-export function requestSudo<T = unknown>(action: string, actionPayload?: unknown): Promise<T> {
-	return apiSend<T>('POST', '/sudo/request', { action, action_payload: actionPayload });
-}
-export function getSudoStatus<T = unknown>(id: string): Promise<T> {
-	return apiGet<T>(`/sudo/status/${encodeURIComponent(id)}`);
-}
-
 // ── Data lake ────────────────────────────────────────────────────────────────
-export function getLakeSummary<T = unknown>(): Promise<T> {
-	return apiGet<T>('/lake/summary');
-}
 export function getLakeStreams<T = unknown>(): Promise<T> {
 	return apiGet<T>('/lake/streams');
 }
 
 // ── System / telemetry / usage ───────────────────────────────────────────────
-export function getSystemTelemetry<T = unknown>(): Promise<T> {
-	return apiGet<T>('/system/telemetry');
-}
 /** One row of the box-local AI-call log. Metadata only — never content. */
 export interface AiCallRow {
 	id: string;
@@ -2579,7 +3837,7 @@ export function getUsageSummary<T = unknown>(): Promise<T> {
 	return apiGet<T>('/usage/summary');
 }
 export function getSubscription<T = unknown>(fresh = false): Promise<T> {
-	return apiGet<T>('/subscription', fresh ? { fresh: 1 } : undefined);
+	return apiGet<T>('/subscription', fresh ? { fresh: 1 } : undefined, { priority: 'low' });
 }
 
 // ── Narrative identity (wiki) ────────────────────────────────────────────────
@@ -2609,8 +3867,8 @@ export function searchUnsplash<T = unknown>(body: Record<string, unknown>): Prom
 // Publications — pages the owner shared through the door (api::publications)
 // ============================================================================
 
-/** What a link shares: an applet's face or a page. */
-export type ShareProducer = { kind: 'applet' | 'page' | 'chat'; id: string };
+/** What a link shares: a skill's face or a page. */
+export type ShareProducer = { kind: 'skill' | 'page' | 'chat'; id: string };
 
 function producerParams(p: ShareProducer): Record<string, string> {
 	return { [`${p.kind}_id`]: p.id };
@@ -2619,7 +3877,7 @@ function producerParams(p: ShareProducer): Record<string, string> {
 /** One shared link. `link` is null until the door has started, and after revoke. */
 export interface Publication {
 	id: string;
-	producer_kind: 'applet' | 'page' | 'chat';
+	producer_kind: 'skill' | 'page' | 'chat';
 	producer_id: string;
 	title: string;
 	size_bytes: number;
@@ -2642,7 +3900,7 @@ export interface SharedQuery {
 	sample: Record<string, unknown>[];
 }
 
-/** What sharing an applet's page would send, before anything leaves. */
+/** What sharing a skill's page would send, before anything leaves. */
 export interface SharePreview {
 	title: string;
 	/** The page as it will appear, or null when it cannot be shared as it is. */
@@ -2658,7 +3916,7 @@ export interface SharePreview {
 	/** Images not stored in Drive (from another site, or a file that never arrived), left out of the shared copy. */
 	images_left_out: number;
 	/**
-	 * A block page's applets, audio, video and files, which stay on the
+	 * A block page's skills, audio, video and files, which stay on the
 	 * server. Absent from a server older than block pages.
 	 */
 	embeds_left_out?: number;
@@ -2701,4 +3959,253 @@ export function updatePublication(id: string): Promise<Publication> {
 
 export function revokePublication(id: string): Promise<Publication> {
 	return apiSend<Publication>('DELETE', `/publications/${encodeURIComponent(id)}`);
+}
+
+// ── Meet yourself (Setup's close) ────────────────────────────────────────────
+// The setup pass runs once, on the server. Setup asks for it as the person
+// leaves Connections and again at Meet yourself, and the server starts it
+// only the first time. It writes the last two weeks of day pages, computes
+// findings against the person's own history, and suggests projects, in one
+// list (`suggestions.ordinary`; the server's `sensitive` is always empty).
+
+export type SetupPassState = 'not_started' | 'running' | 'done';
+
+/** A day of the last two weeks. Days without enough to write from are left out. */
+export interface SetupMeetDay {
+	/** `YYYY-MM-DD`, the server's local day. */
+	date: string;
+	state: 'waiting' | 'writing' | 'written';
+	title: string | null;
+	abstract: string | null;
+	route: string | null;
+}
+
+export interface SetupFindingChart {
+	kind: 'bars';
+	unit: string;
+	series: { label: string; value: number }[];
+}
+
+/** A finding the server computed in code against the person's own history. */
+export interface SetupFinding {
+	id: string;
+	sentence: string;
+	/** How it was computed, in one line. */
+	method: string;
+	chart: SetupFindingChart | null;
+}
+
+export interface ProjectSuggestionEvidence {
+	text: string;
+	route: string | null;
+}
+
+export interface ProjectSuggestion {
+	id: string;
+	name: string;
+	brief: string;
+	evidence: ProjectSuggestionEvidence[];
+}
+
+export interface SetupMeet {
+	/** `stopped_at_limit`: on the wallet, the pass's own AI spend reached the
+	 *  server's setup limit, and it left the rest of its days to the hourly
+	 *  day writer. `stopped_for_wallet`: the wallet was empty, so the pass
+	 *  stopped and the hourly writer writes the rest once it is topped up. A
+	 *  server older than either leaves it out. */
+	pass: {
+		state: SetupPassState;
+		started_at: string | null;
+		stopped_at_limit?: boolean;
+		stopped_for_wallet?: boolean;
+	};
+	/** Newest first. */
+	days: SetupMeetDay[];
+	findings: SetupFinding[];
+	suggestions: { ordinary: ProjectSuggestion[] };
+	/** The wall's cards your server reads from its own tables, and how far
+	 *  it has read each source. A server older than the wall sends none. */
+	wall?: SetupMeetWall;
+	/** What the compose step wrote, once: the first read, a pull quote,
+	 *  first tasks per suggested project, and the skill's discoveries. A
+	 *  server older than the wall sends none. */
+	compose?: SetupMeetCompose;
+}
+
+export type SetupSourceId = 'messages' | 'calendar' | 'health' | 'places' | 'browser' | 'mail' | 'photos';
+
+export interface SetupMeetWall {
+	coming_up: { title: string; starts_at: string; all_day: boolean; route: string }[];
+	places: { name: string; route: string | null; lat: number; lon: number }[];
+	people: { name: string; route: string }[];
+	/** Favorite photos from any year, newest first. `when` is "Nov 26" this
+	 *  year and the year alone before. A server before favorites from any
+	 *  year sends `caption` only. */
+	photos: SetupMeetPhoto[];
+	/** `progress` 0 to 1, or null when your server can't tell how far along
+	 *  a source is. */
+	sources: { id: SetupSourceId; label: string; state: 'reading' | 'read'; progress: number | null }[];
+	/** Each night of the week beside your usual range (the middle half of
+	 *  the nights before), or null with too few nights. */
+	sleep?: { nights: { date: string; hours: number }[]; usual: { low: number; high: number } | null } | null;
+	/** The week on your calendar: each day's timed events, in minutes from
+	 *  that day's midnight. Null with no timed events in the week. */
+	week?: { date: string; blocks: { start_min: number; end_min: number; title: string; route: string }[] }[] | null;
+	/** The hours of the day you sent messages, 24 shares of the busiest
+	 *  hour (0 to 1). Null with too few to draw. */
+	hours?: number[] | null;
+	/** The people who wrote to you in the week, by name, each with their
+	 *  latest message. */
+	talked?: { name: string; receipt: SetupReceipt }[];
+}
+
+/** A record, as a card shows it beside what rests on it. */
+export interface SetupReceipt {
+	/** "Message · Tue 6:42 pm", "Mail", "Day page · Friday". */
+	label: string;
+	/** The record's own words, cut short; empty when the label says it all. */
+	text: string;
+	route: string;
+}
+
+export interface SetupMeetPhoto {
+	caption: string | null;
+	place?: string | null;
+	when?: string;
+	src: string;
+	route: string;
+}
+
+/** Your longer history: people you have messaged for years, by the year it
+ *  started, and calendar places you go back to, said in words. */
+export interface SetupMeetYears {
+	people: { name: string; route: string; since: number }[];
+	places: { name: string; when: string }[];
+}
+
+export interface SetupTaskProposal {
+	id: string;
+	title: string;
+	from_route: string;
+	from_label: string;
+}
+
+export interface SetupDiscovery {
+	id: string;
+	title: string;
+	line: string;
+	routes: string[];
+}
+
+export interface SetupMeetCompose {
+	state: 'waiting' | 'running' | 'done' | 'skipped';
+	/** "Right now you're …": your life this week, in one sentence. */
+	now_line?: string | null;
+	/** The records that sentence rests on. */
+	now_receipts?: SetupReceipt[];
+	/** "For years: …": what runs through your longer history. */
+	always_line?: string | null;
+	first_read: { title: string; route: string; lede: string } | null;
+	quote: { text: string; route: string; label: string } | null;
+	/** By suggestion id. */
+	tasks: Record<string, SetupTaskProposal[]>;
+	discoveries: SetupDiscovery[];
+	years?: SetupMeetYears;
+}
+
+/** POST /api/setup/pass: start the setup pass. Idempotent. */
+export function startSetupPass(): Promise<{ started_at: string }> {
+	return apiSend('POST', '/setup/pass');
+}
+
+/** GET /api/setup/meet: what the setup pass has found so far. */
+export function getSetupMeet(): Promise<SetupMeet> {
+	return apiGet<SetupMeet>('/setup/meet');
+}
+
+/** Whether Meet yourself has enough to read: at least three of the last
+ *  seven days have enough for a page, and which sources have sent anything
+ *  (the wall's source ids, and `bank`). */
+export interface SetupReadiness {
+	enough_days: boolean;
+	sources: string[];
+}
+
+/** GET /api/setup/readiness: asked before the setup pass starts. */
+export function getSetupReadiness(): Promise<SetupReadiness> {
+	return apiGet<SetupReadiness>('/setup/readiness');
+}
+
+/** GET /api/project-suggestions: the open suggestions the Inbox lists. */
+export function listProjectSuggestions(): Promise<ProjectSuggestion[]> {
+	return apiGet<ProjectSuggestion[]>('/project-suggestions');
+}
+
+/** Make the suggested project, and from Meet yourself the first tasks kept
+ *  for it (`taskIds`, from `SetupMeetCompose.tasks`). */
+export function acceptProjectSuggestion(id: string, taskIds?: string[]): Promise<{ project_id: string; route: string }> {
+	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/accept`, taskIds ? { task_ids: taskIds } : undefined);
+}
+
+/** Set the suggestion aside. */
+/** DELETE /api/project-suggestions/:id — delete it; your server keeps only what stops it coming back. */
+export function deleteProjectSuggestion(id: string): Promise<Record<string, never>> {
+	return apiSend('DELETE', `/project-suggestions/${encodeURIComponent(id)}`);
+}
+
+export function dismissProjectSuggestion(id: string): Promise<Record<string, never>> {
+	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/dismiss`);
+}
+
+/**
+ * Something your server raises for you: a task it would add, which accepting
+ * adds, or a question. It never suggests filing a record in a project or
+ * archiving one.
+ */
+export interface Suggestion {
+	id: string;
+	/** `who` is a question: who a first name several people share means. It is answered with a choice. `description` (from API 20) asks whether to stop adding records like a few you took out of a project. */
+	kind: 'task' | 'who' | 'description';
+	/** The project it is about. A task your server was unsure you asked for has none. */
+	project_id: string | null;
+	project_name: string | null;
+	sentence: string;
+	evidence: { text: string; route: string }[];
+	payload: {
+		title?: string;
+		due_on?: string;
+		route?: string;
+		/** For `who`: the first name asked about. */
+		word?: string;
+		/** For `who`: the people who have it, each with their strongest tie to the person the conversation was with. */
+		options?: { person_id: string; name: string; why: string }[];
+	};
+	/** When it stops mattering, if it does. */
+	until: string | null;
+	created_at: string;
+}
+
+/** GET /api/suggestions: the open suggestions the Inbox lists. */
+export function listSuggestions(): Promise<Suggestion[]> {
+	return apiGet<Suggestion[]>('/suggestions');
+}
+
+/** Answer a `who` question: the person the name means, or null for someone else. */
+export function answerSuggestion(id: string, personId: string | null): Promise<{ person_id: string | null; read_again: number }> {
+	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/answer`, { person_id: personId });
+}
+
+/** Accept: your server does what the suggestion says. */
+export function acceptSuggestion(id: string): Promise<{ kind: Suggestion['kind']; task_id?: string; project_id: string }> {
+	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/accept`);
+}
+
+/** Not now: set the suggestion aside. Your server does not make it again. */
+/** DELETE /api/suggestions/:id — delete it; your server keeps only what stops it coming back. */
+export function deleteSuggestion(id: string): Promise<{ ok: boolean }> {
+	return apiSend('DELETE', `/suggestions/${encodeURIComponent(id)}`);
+}
+
+export function dismissSuggestion(id: string): Promise<{ ok: boolean }> {
+	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/dismiss`);
 }

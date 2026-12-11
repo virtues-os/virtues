@@ -1,7 +1,7 @@
-//! Document text extraction (researcher-plan D1).
+//! Document text extraction (agents/record/researcher.md D1).
 //!
 //! Universal, native-text-only extraction over drive files: every text-bearing
-//! upload is extracted, chunked, and (via the `uploaded_document` ontology)
+//! upload is extracted, chunked, and (via the `uploaded_document` record type)
 //! embedded — the whole drive is corpus. No OCR here; scanned PDFs are marked
 //! `no_text` and become the D5 OCR queue.
 //!
@@ -322,7 +322,7 @@ async fn sweep_orphaned_embeddings(pool: &PgPool) -> Result<()> {
     let dropped: Vec<Option<i64>> = sqlx::query_scalar(
         r#"
         DELETE FROM search_embeddings se
-        WHERE se.ontology = 'uploaded_document'
+        WHERE se.record_type = 'uploaded_document'
           AND NOT EXISTS (
               SELECT 1 FROM extracted_document_chunks c WHERE c.id = se.record_id
           )
@@ -333,17 +333,9 @@ async fn sweep_orphaned_embeddings(pool: &PgPool) -> Result<()> {
     .await
     .map_err(|e| Error::Database(format!("orphan sweep: {e}")))?;
     if !dropped.is_empty() {
-        let dropped_len: i64 = dropped.iter().flatten().sum();
-        sqlx::query(
-            "UPDATE search_index_meta \
-             SET n_docs = GREATEST(n_docs - $1, 0), sum_len = GREATEST(sum_len - $2, 0) \
-             WHERE singleton",
-        )
-        .bind(dropped.len() as i64)
-        .bind(dropped_len)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| Error::Database(format!("orphan sweep stats: {e}")))?;
+        crate::search::evict::subtract_corpus_totals(&mut tx, &dropped)
+            .await
+            .map_err(|e| Error::Database(format!("orphan sweep stats: {e}")))?;
         tracing::info!(count = dropped.len(), "swept orphaned document embeddings");
     }
     tx.commit()

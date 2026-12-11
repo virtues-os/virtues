@@ -1,7 +1,8 @@
 //! `virtues doctor` — the box examined.
 //!
-//! Four ledgers (Inference, Reach, Appliance, Diagnostics) and one verdict.
-//! Appliance is printed only on hardware we shipped. The editorial rules:
+//! Five ledgers (Inference, Reach, Data disk, This Mac, Diagnostics) and one
+//! verdict. Data disk is printed only on a server whose Postgres cluster was
+//! moved to a data disk, and This Mac only on a Mac. The editorial rules:
 //!
 //! 1. **Say each fact once.** The old report printed the global IPv6 three
 //!    times (class line, headline, network line); here every fact has one row.
@@ -29,7 +30,8 @@ pub async fn run() -> i32 {
     print_inference(&crate::inference_report::resolution_report(), &mut issues);
     probe_inference(&mut issues).await;
     print_reach(&mut issues).await;
-    print_appliance(&mut issues);
+    print_data_disk(&mut issues);
+    print_this_mac();
     print_diagnostics();
     issues.verdict()
 }
@@ -44,12 +46,12 @@ pub async fn run() -> i32 {
 /// are going to post a journal tail off the box by default, the tool people
 /// are told to run when they are worried has to say so.
 ///
-/// Unlike Appliance, this prints on every box, DIY included — the beacon
-/// does not care what hardware it is running on.
+/// Unlike Data disk, this prints on every server: the beacon does not care
+/// what hardware it is running on.
 fn print_diagnostics() {
     ui::subsection("Diagnostics");
     if super::diag::enabled() {
-        let host = super::diag::atlas_url()
+        let host = crate::virtues_api::atlas_url()
             .trim_start_matches("https://")
             .trim_start_matches("http://")
             .trim_end_matches('/')
@@ -61,106 +63,86 @@ fn print_diagnostics() {
             "crash report",
             &format!("on — exit status and 50 journal lines to {host}"),
         );
-        ui::kv("turn off", "VIRTUES_DIAG=off in /var/lib/virtues/virtues.env");
+        ui::kv("turn off", &format!("VIRTUES_DIAG=off in {}", crate::box_env::installed_path().display()));
     } else {
         ui::kv("crash report", "off — VIRTUES_DIAG opts out of cloud diagnostics");
     }
     // True in both branches, and the point of saying it: opting out costs
     // you nothing locally.
-    ui::kv("local record", "always — journalctl -u virtues -g box.crashed");
+    ui::kv("local record", &format!("always — {}", crate::service::log_search_command("virtues", "box.crashed")));
 }
 
-/// The Appliance ledger — the physical box, as opposed to the software on it.
+/// What about the Mac itself decides when the server runs, on a server
+/// installed on a Mac. It reads settings and never changes them, and nothing
+/// here is an issue: each is the owner's choice for their own Mac.
 ///
-/// Doctor answered two questions (Inference, Reach) and none of the ones an
-/// appliance owner actually gets stuck on. When someone says "my box is
-/// broken", this is the tool they are told to run, and until now it could not
-/// say whether the data disk was mounted, whether the display was running,
-/// whether the button did anything, or where the database physically lived.
-///
-/// Prints NOTHING on a DIY box. Every row here describes hardware we shipped,
-/// and on somebody's own Linux server each one would be either meaningless or
-/// a false alarm — a state root that is a plain directory is correct there, and
-/// there is no panel and no button to report on.
-fn print_appliance(issues: &mut ui::Issues) {
-    // `install_manifest::appliance()`, not the raw field: a box installed before
-    // that field existed has `None`, which means "no opinion", not "DIY". See
-    // that function for why the difference matters after an upgrade.
-    if !crate::install_manifest::appliance() {
+/// FileVault: with it on, a Mac that restarts after a power cut waits at the
+/// unlock screen, and no LaunchDaemon on the data volume starts until someone
+/// logs in. A planned restart through a macOS update or `fdesetup
+/// authrestart` unlocks once by itself. Doctor says so and never suggests
+/// turning FileVault off.
+fn print_this_mac() {
+    if crate::install_manifest::platform() != crate::install_manifest::Platform::Macos {
         return;
     }
-    let Some(m) = crate::install_manifest::get().as_ref() else {
+    ui::subsection("This Mac");
+    let status = std::process::Command::new("/usr/bin/fdesetup")
+        .arg("status")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    match status.as_deref().and_then(parse_filevault) {
+        Some(true) => ui::kv("FileVault", FILEVAULT_ON),
+        Some(false) => ui::kv("FileVault", "off"),
+        None => ui::kv("FileVault", "unknown (couldn't read fdesetup status)"),
+    }
+}
+
+const FILEVAULT_ON: &str = "on. After a power cut, Virtues starts only once someone logs in on this Mac, \
+     and a macOS update or `sudo fdesetup authrestart` restarts it without that wait.";
+
+/// Whether `fdesetup status` says FileVault is on. Its first line is
+/// `FileVault is On.` or `FileVault is Off.`, and progress lines can follow
+/// while the disk is encrypting or decrypting. The installer's pre-flight
+/// reads it the same way (`platform/macos.rs`).
+fn parse_filevault(s: &str) -> Option<bool> {
+    s.lines().map(str::trim).find_map(|l| {
+        if l.starts_with("FileVault is On") {
+            Some(true)
+        } else if l.starts_with("FileVault is Off") {
+            Some(false)
+        } else {
+            None
+        }
+    })
+}
+
+/// The data disk, on a server whose Postgres cluster was moved onto one.
+///
+/// Prints nothing on an ordinary install, where the state root is a plain
+/// directory and the cluster sits on the distro's own path, both correctly.
+/// The disk is the one failure that looks like health: a server whose data
+/// disk never mounted runs, serves, and quietly writes to the boot disk.
+/// See `crate::data_disk`.
+fn print_data_disk(issues: &mut ui::Issues) {
+    let Some(cluster) = crate::data_disk::relocated_cluster_dir() else {
         return;
     };
-    ui::subsection("Appliance");
-    ui::kv("profile", &m.profile);
-
-    // THE DATA DISK. First row because it is the one failure that looks like
-    // health: a box whose NVMe never mounted runs, serves, and quietly writes
-    // the owner's record to the boot card. See `crate::data_disk`.
+    ui::subsection("Data disk");
     match crate::data_disk::status() {
         crate::data_disk::DataDisk::Mounted => ui::kv("data disk", "mounted"),
         crate::data_disk::DataDisk::OnRoot => ui::kv("data disk", "on the root filesystem"),
         crate::data_disk::DataDisk::Missing => {
             ui::kv("data disk", "MISSING");
             issues.error(
-                "the data disk is not mounted — the record belongs on it, and                  Postgres is configured to refuse to start without it",
-                Some("reseat or replace the NVMe, then: sudo systemctl reboot"),
+                "the data disk is not mounted, and your Postgres data is on it. \
+                 Nothing is lost, but the server can't read it",
+                Some("check that the disk is connected, then: sudo systemctl reboot"),
             );
         }
     }
-
-    // Where the database actually is. A relocated cluster is a symlink into the
-    // data disk; an appliance without one is writing every transaction to the
-    // boot card, which is the thing the layout exists to prevent and is
-    // invisible from every other surface.
-    match crate::cli::deprovision::relocated_cluster_dir() {
-        Some(d) => ui::kv("postgres", &format!("{} (on the data disk)", d.display())),
-        None => {
-            ui::kv("postgres", "on the boot medium");
-            issues.warn(
-                "the Postgres cluster was never moved to the data disk — every                  write lands on the boot card, which wears out under database load",
-                Some("re-run the installer to relocate it"),
-            );
-        }
-    }
-
-    // The panel and the button: the only two interfaces an owner has before a
-    // device is paired, and both fail silently by nature — a dead kiosk is a
-    // black screen, and a button nobody wired is indistinguishable from one
-    // nobody pressed.
-    ui::kv("display", unit_state("virtues-display"));
-    ui::kv(
-        "case button",
-        if std::path::Path::new("/etc/systemd/logind.conf.d/10-virtues-power-key.conf").exists() {
-            "armed (hold 3s to forget devices)"
-        } else {
-            "not armed — logind still owns the power key"
-        },
-    );
-
-    // Only interesting before imaging, but this is where someone looks.
-    let applets = crate::cli::deprovision::authored_applets_dir();
-    if let Ok(n) = std::fs::read_dir(&applets).map(|d| d.flatten().count()) {
-        if n > 0 {
-            ui::kv("authored applets", &format!("{n} (owner-written; not shippable)"));
-        }
-    }
-}
-
-/// `active` / `inactive` / `not installed`, for a unit that may legitimately be
-/// absent — a headless appliance has no display.
-fn unit_state(unit: &str) -> &'static str {
-    if !std::path::Path::new(&format!("/etc/systemd/system/{unit}.service")).exists() {
-        return "not installed";
-    }
-    match std::process::Command::new("systemctl")
-        .args(["is-active", "--quiet", unit])
-        .status()
-    {
-        Ok(s) if s.success() => "active",
-        _ => "installed but not running",
-    }
+    ui::kv("postgres", &format!("{} (on the data disk)", cluster.display()));
 }
 
 /// The Inference ledger. Shared with `virtues warm-models`, which prints it
@@ -200,18 +182,16 @@ pub fn print_inference(r: &ResolutionReport, issues: &mut ui::Issues) {
 /// The liveness half of the Inference ledger: is anything actually SERVING?
 ///
 /// `print_inference` above reports on-disk model artifacts, which is a different
-/// question and was for a long time the only one doctor asked. A box whose NPU
-/// daemon had been crash-looping for ten days still printed two green ticks,
-/// because both context binaries were exactly where the installer had put them.
+/// question and was for a long time the only one doctor asked. A box whose
+/// embedding daemon had been crash-looping for ten days still printed green
+/// ticks, because its model files were exactly where the installer had put them.
 /// Files on disk are necessary and nowhere near sufficient, and a ✓ that can't
 /// tell the difference is worse than no row at all — it is what someone reads
 /// when they go looking for the cause of failing search.
 ///
-/// `/health` is the cheap signal, and it is uniform across both inference
-/// flavors we ship: llama-server returns 200 once the GGUF is loaded, and
-/// `virtues-qnnd` implements the same route by running a real embed through the
-/// Hexagon (`crates/virtues-qnnd/src/http.rs`). Either way 200 means "this
-/// endpoint can answer right now", which is the thing being claimed.
+/// `/health` is the cheap signal: llama-server returns 200 once the GGUF is
+/// loaded, which means "this endpoint can answer right now", the thing being
+/// claimed.
 ///
 /// It is not, however, the *only* signal, and treating it as one was a bug: the
 /// route is llama-server's, not part of the OpenAI shape. Ollama — which the
@@ -249,12 +229,8 @@ async fn probe_inference(issues: &mut ui::Issues) {
 
     // The unit that owns the endpoint differs by profile, and a remedy that
     // names the wrong service is a remedy that wastes someone's evening.
-    let unit = if crate::inference_report::is_dragon_profile() {
-        "virtues-qnnd"
-    } else {
-        "virtues-embed"
-    };
     let base = endpoint("VIRTUES_EMBED_URL", crate::search::embedder::resolve_base_url());
+    let unit = crate::inference_report::serving_unit(&base);
     {
         let health = format!("{base}/health");
         // Distinguish "nothing is listening" from "listening but not ready"
@@ -291,10 +267,29 @@ async fn probe_inference(issues: &mut ui::Issues) {
         // The label stays inside `ui::kv`'s 12-column leader so the value lines
         // up with the rows above it.
         ui::kv("embed live", &format!("{base}  {mark}"));
+        // Not a warning: the owner chose this server. It is here so the
+        // command line shows what Settings → Search shows.
+        let host = crate::search::embedder::url_host(&base);
+        match crate::search::embedder::locality(&base).await {
+            crate::search::embedder::Locality::Local => {
+                ui::kv("embed host", &format!("{host}, on this machine or your network"))
+            }
+            crate::search::embedder::Locality::Public => ui::kv(
+                "embed host",
+                &format!("{host}, outside your network. It receives the text this server indexes"),
+            ),
+            crate::search::embedder::Locality::Unknown => {
+                ui::kv("embed host", &format!("{host}, couldn't be looked up"))
+            }
+        }
         if let Some(what) = finding {
             issues.error(
                 format!("{what} — semantic search is unavailable"),
-                Some(&format!("systemctl status {unit}; journalctl -u {unit} -n 50")),
+                Some(&format!(
+                    "{}; {}",
+                    crate::service::status_command(&unit),
+                    crate::service::log_command(&unit, Some(50))
+                )),
             );
         }
     }
@@ -365,7 +360,7 @@ fn embed_model() -> String {
 /// That is right for the server, which systemd starts with the box
 /// `EnvironmentFile`, and wrong here: `sudo virtues doctor` inherits none of it,
 /// so a box pointed at a remote endpoint would be probed at the loopback
-/// default and reported broken. Fall back to the box env file the way `upgrade`
+/// default and reported broken. Fall back to the box env file the way `update`
 /// already does for its own paths.
 fn endpoint(key: &str, from_process_env: String) -> String {
     if std::env::var(key).is_ok() {
@@ -376,7 +371,39 @@ fn endpoint(key: &str, from_process_env: String) -> String {
         .unwrap_or(from_process_env)
 }
 
-/// The Reach ledger: local network facts, then the iroh legs read from the DB.
+/// The relay as the running server resolved it, from its public health
+/// reading.
+async fn running_relay() -> Result<RunningRelay, Unread> {
+    #[derive(serde::Deserialize)]
+    struct Health {
+        reach: Option<RunningRelay>,
+    }
+    let client = crate::http_client::base_builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|_| Unread::NoAnswer)?;
+    let url = format!("http://127.0.0.1:{}/api/box/health", super::update::service_port());
+    let res = client.get(&url).send().await.map_err(|_| Unread::NoAnswer)?;
+    let health: Health = res.json().await.map_err(|_| Unread::NoAnswer)?;
+    health.reach.ok_or(Unread::OlderServer)
+}
+
+/// Why doctor has no relay reading.
+enum Unread {
+    NoAnswer,
+    /// It answered without the `reach` field: a server binary older than this
+    /// command, still running after an install.
+    OlderServer,
+}
+
+#[derive(serde::Deserialize)]
+struct RunningRelay {
+    relay_url: Option<String>,
+    connected: bool,
+}
+
+/// The Reach ledger: local network facts, the relay the running server
+/// resolved, then the iroh legs read from the DB.
 async fn print_reach(issues: &mut ui::Issues) {
     let net = crate::net_check::compute_net_status();
     ui::subsection("Reach");
@@ -409,7 +436,6 @@ async fn print_reach(issues: &mut ui::Issues) {
         None => crate::relay::ReachReport {
             db_reachable: false,
             endpoint_id: None,
-            relay_url: None,
             allowlisted_devices: None,
         },
     };
@@ -420,7 +446,10 @@ async fn print_reach(issues: &mut ui::Issues) {
         ui::kv("devices", "unknown");
         issues.error(
             "couldn't read the box database — reach state unknown",
-            Some("run as the box user: sudo -u virtues virtues doctor"),
+            Some(&format!(
+                "run as the box user: sudo -u {} virtues doctor",
+                crate::install_manifest::service_user()
+            )),
         );
         return;
     }
@@ -440,17 +469,41 @@ async fn print_reach(issues: &mut ui::Issues) {
             ui::kv("iroh node", "not provisioned");
             issues.warn(
                 "iroh identity not provisioned yet (first boot mints it)",
-                Some("start the service: sudo systemctl start virtues"),
+                Some(&format!("start the service: {}", crate::service::start_command("virtues"))),
             );
         }
     }
-    match &report.relay_url {
-        Some(u) => ui::kv("relay", u),
-        None => {
-            ui::kv("relay", "LAN-only");
+    // The relay comes from the running server, not the database: the stored
+    // config is empty on an unclaimed box, which still uses the built-in
+    // relay, so reading the database reported a working box as LAN-only.
+    let relay = running_relay().await;
+    match &relay {
+        Ok(r) => match (&r.relay_url, r.connected) {
+            (Some(u), true) => ui::kv("relay", &format!("{u}  {}", style("✓ connected").green())),
+            (Some(u), false) => {
+                ui::kv("relay", &format!("{u}  {}", style("⚠ not connected").yellow()));
+                issues.warn(
+                    "the server isn't connected to its relay, so devices away from this network can't reach it",
+                    Some(&format!(
+                        "check the internet connection; {}",
+                        crate::service::log_search_command("virtues", "iroh")
+                    )),
+                );
+            }
+            (None, _) => ui::kv("relay", "off — devices reach this server on its own network only"),
+        },
+        Err(Unread::NoAnswer) => {
+            ui::kv("relay", "unknown");
             issues.warn(
-                "no relay configured — the box is reachable on this network only (unclaimed, or atlas unreachable)",
-                Some("claim the box: virtues pair"),
+                "the server didn't answer on this machine, so its relay state is unknown",
+                Some(&crate::service::status_command("virtues")),
+            );
+        }
+        Err(Unread::OlderServer) => {
+            ui::kv("relay", "unknown — the running server predates this reading");
+            issues.warn(
+                "the running server is older than this command",
+                Some(&format!("restart it: {}", crate::service::restart_command("virtues"))),
             );
         }
     }
@@ -463,16 +516,38 @@ async fn print_reach(issues: &mut ui::Issues) {
             ui::kv("devices", "unknown");
             issues.error(
                 "couldn't read the device allowlist",
-                Some("check the box logs: journalctl -u virtues"),
+                Some(&format!("check the box logs: {}", crate::service::log_command("virtues", Some(200)))),
             );
         }
     }
-    // 0 devices while unclaimed shares a root cause with the relay warning
-    // above, so it only becomes its own finding once the relay leg is fine.
-    if report.allowlisted_devices == Some(0) && report.relay_url.is_some() {
+    // 0 devices while the relay is down shares a root cause with the relay
+    // warning above, so it only becomes its own finding once that leg is fine.
+    if report.allowlisted_devices == Some(0) && relay.as_ref().is_ok_and(|r| r.connected) {
         issues.warn(
             "no devices on the allowlist",
             Some("pair one: virtues device add"),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filevault_state_parses() {
+        assert_eq!(parse_filevault("FileVault is On.\n"), Some(true));
+        assert_eq!(parse_filevault("FileVault is Off.\n"), Some(false));
+        assert_eq!(parse_filevault("FileVault is On.\nEncryption in progress: Percent completed = 41.2\n"), Some(true));
+        assert_eq!(parse_filevault(""), None);
+    }
+
+    /// The line explains the wait and the way past it, and never points at
+    /// turning FileVault off.
+    #[test]
+    fn the_filevault_line_never_suggests_turning_it_off() {
+        let line = FILEVAULT_ON.to_lowercase();
+        assert!(line.contains("authrestart"));
+        assert!(!line.contains("turn off") && !line.contains("disable"));
     }
 }

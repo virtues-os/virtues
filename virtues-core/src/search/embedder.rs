@@ -20,13 +20,6 @@
 //! whatever its owner points it at. Which model produced a vector is *recorded*
 //! (`search_embeddings.model`, from `model_id()`), never assumed.
 //!
-//! **Dragon (NPU)** is the same HTTP path: `virtues-qnnd` serves this exact
-//! contract (`/v1/embeddings` + `/v1/models`) on :18181, backed by the Hexagon
-//! NPU running **gte-small (384-d, native, untruncated)**. The tokenization/
-//! packing intelligence lives in that daemon (`crates/virtues-qnnd`), not here
-//! — the box no longer has a QNN-specific code path, and Dragon gets the same
-//! probe/fingerprint/dim guards as every other endpoint.
-//!
 //! **Sidecar (default DIY/dev)** is the HTTP path below, and the installer's
 //! current GGUF is EmbeddingGemma 2 (Q8_0) — a Gemma-4-lineage bidirectional
 //! encoder, mean-pooled, stored at its native 768-d (truncating to 256 gave up
@@ -49,15 +42,13 @@
 
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-// `SIDECAR_NATIVE_DIM = 768` and `SIDECAR_STORED_DIM = 256` lived here (named
-// `DRAGON_*`, which was doubly wrong — Dragon does not even use this path; it
-// runs the NPU daemon serving gte-small at 384-d).
-//
-// A width is a property of a MODEL. Hardcoding one meant the box could only ever
-// run the model those numbers described. Both are gone: the width is probed at
+mod thermal;
+
+// A width is a property of a MODEL, so none is hardcoded: the width is probed at
 // startup and recorded in `search_index_meta`, and truncation is one opt-in env
 // var (`VIRTUES_EMBED_DIMS`) rather than a constant baked into the binary.
 
@@ -66,20 +57,6 @@ use tokio::sync::Mutex;
 /// mainstream models are 3072-d).
 pub const MAX_INDEXED_DIM: usize = 4000;
 const DEFAULT_URL: &str = "http://127.0.0.1:18181";
-
-/// An explicit width the operator wants vectors stored at, if any.
-///
-/// Set → **truncate to this** (Matryoshka) and store at this width. Unset → store
-/// whatever the model natively emits, which is the only safe default: most models
-/// are not Matryoshka-trained, and lopping dimensions off one that isn't destroys
-/// it.
-///
-/// This is the *whole* of the width configuration. There is no
-/// `SIDECAR_STORED_DIM`, no per-board constant, no "Dragon does 256". A width is
-/// a property of a model, and the model is asked, not assumed.
-pub fn requested_embed_dim() -> Option<usize> {
-    EndpointConfig::current().dims
-}
 
 /// Everything that says which embedding server to use and how to talk to it.
 ///
@@ -271,6 +248,28 @@ pub trait Embedder: Send + Sync {
     fn dimension(&self) -> usize;
 }
 
+/// An embedding request that failed for a reason unrelated to its input: the
+/// server didn't answer, was still loading its model (llama-server answers 503
+/// then), or sent back something unreadable or from a different model. The
+/// same input may well work on the next try, so indexing leaves it for the
+/// next run instead of skipping it for good. Any other failure is the server
+/// turning down that input.
+#[derive(Debug)]
+pub(crate) struct Unavailable(pub(crate) String);
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// Whether `e` is an [`Unavailable`] failure.
+pub(crate) fn is_unavailable(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Unavailable>().is_some()
+}
+
 #[derive(Deserialize)]
 struct EmbeddingsResponse {
     data: Vec<EmbeddingRow>,
@@ -352,13 +351,15 @@ impl HttpEmbedder {
         {
             Ok(r) => r.status(),
             Err(e) => {
+                let unit = crate::inference_report::serving_unit(&base_url);
                 return Err(anyhow!(e)).with_context(|| {
                     format!(
                         "embedding endpoint unreachable at {base_url} — \
                          nothing accepted a connection; \
-                         check: systemctl status virtues-embed"
+                         check: {}",
+                        crate::service::status_command(&unit)
                     )
-                })
+                });
             }
         };
         if !health_status.is_success() {
@@ -512,6 +513,10 @@ impl HttpEmbedder {
     /// POST to `/v1/embeddings` and return NATIVE (untruncated, unvalidated)
     /// vectors in input order. The fingerprint check hashes these raw; the
     /// search path goes through `request` below.
+    ///
+    /// A failure that says nothing about the input (no answer, a server still
+    /// loading its model, a broken response) is [`Unavailable`]. Any other
+    /// error status is the server turning down this input.
     async fn request_native(&self, input: Vec<String>) -> Result<Vec<Vec<f32>>> {
         let n = input.len();
         let resp = self
@@ -520,12 +525,17 @@ impl HttpEmbedder {
             .json(&serde_json::json!({ "input": input, "model": self.model }))
             .send()
             .await
-            .map_err(|e| anyhow!("embed request failed: {e}"))?
-            .error_for_status()
-            .map_err(|e| anyhow!("embed request failed: {e}"))?;
+            .map_err(|e| Unavailable(format!("embed request failed: {e}")))?;
+        let status = resp.status();
+        if matches!(status.as_u16(), 502..=504) {
+            return Err(Unavailable(format!("embed request failed: the server answered {status}")).into());
+        }
+        let resp = resp.error_for_status().map_err(|e| anyhow!("embed request failed: {e}"))?;
 
-        let body: EmbeddingsResponse =
-            resp.json().await.context("parsing /v1/embeddings response")?;
+        let body: EmbeddingsResponse = resp
+            .json()
+            .await
+            .map_err(|e| Unavailable(format!("parsing /v1/embeddings response: {e}")))?;
         if body.data.len() != n {
             return Err(anyhow!(
                 "embedding sidecar returned {} vectors for {n} inputs",
@@ -549,14 +559,14 @@ impl HttpEmbedder {
             // mid-run has been swapped underneath us, and its vectors do not
             // belong in this index.
             if v.len() != self.native_dim {
-                return Err(anyhow!(
+                return Err(anyhow::Error::new(Unavailable(format!(
                     "embedding endpoint returned {}-d vectors but emitted {}-d at startup \
                      — the model behind {} changed. Its vectors live in a different \
                      geometry than everything already indexed; run `virtues reindex`.",
                     v.len(),
                     self.native_dim,
                     self.base_url
-                ));
+                ))));
             }
             // Truncate only when asked to. Matryoshka is a property of the model,
             // not of the box, and lopping dimensions off a model that was not
@@ -594,17 +604,75 @@ impl HttpEmbedder {
     }
 }
 
-/// The embedder callers use — a thin wrapper preserving the public surface
-/// from when this dispatched between an HTTP backend and a native QNN client.
-/// There is now exactly ONE inference path: the HTTP contract. On Dragon the
-/// endpoint behind `VIRTUES_EMBED_URL` is `virtues-qnnd` (gte-small on the
-/// NPU); everywhere else it's llama-server or a BYO endpoint. The box can't
-/// tell the difference, which is the point.
+/// The longest one document request should take.
+///
+/// A search embeds its query on the same server, which answers in order, so a
+/// search waits for the rest of the document request in flight. The sidecar
+/// runs one slot and embeds a request's inputs one after another, so splitting
+/// documents into small requests costs no throughput: measured with
+/// EmbeddingGemma at two threads, 1 and 32 inputs per request both embedded
+/// about 7.3 chunks a second. Dropping a request doesn't cancel it in
+/// llama-server, and a second slot doesn't help, because one request queues
+/// all its inputs ahead of the query. So requests are kept short: in that
+/// measurement a search waited about 2 s (up to 10 s) behind 3 s requests,
+/// and about 0.2 s behind 0.5 s ones.
+///
+/// The indexer runs in its own process, so it can't see a search coming and
+/// step aside; a short request is what bounds the wait.
+const TARGET_REQUEST: std::time::Duration = std::time::Duration::from_millis(500);
+/// The most inputs one request carries, however fast the server is.
+const MAX_REQUEST_INPUTS: usize = 32;
+/// Characters in a process's first request. The indexer runs as a new process
+/// every 15 minutes, so this is where every run starts: the smallest budget, so
+/// the first request is short on a slow board, and a fast machine doubles past
+/// it within a few requests.
+const FIRST_REQUEST_CHARS: usize = MIN_REQUEST_CHARS;
+const MIN_REQUEST_CHARS: usize = 256;
+const MAX_REQUEST_CHARS: usize = MAX_REQUEST_INPUTS * 2048;
+
+/// Where the request starting at `start` ends: inputs up to `budget`
+/// characters, at least one, at most [`MAX_REQUEST_INPUTS`].
+fn request_end(texts: &[String], start: usize, budget: usize) -> usize {
+    let mut end = start + 1;
+    let mut chars = texts[start].len();
+    while end < texts.len() && end - start < MAX_REQUEST_INPUTS && chars + texts[end].len() <= budget {
+        chars += texts[end].len();
+        end += 1;
+    }
+    end
+}
+
+/// The next budget after `chars` characters took `took`: what fits in
+/// [`TARGET_REQUEST`] at that pace, at most double the last budget, so one
+/// quick request of a few short inputs doesn't leap to a long one.
+fn next_request_chars(budget: usize, chars: usize, took: std::time::Duration) -> usize {
+    let fits = if took.is_zero() {
+        usize::MAX
+    } else {
+        (chars as f64 * TARGET_REQUEST.as_secs_f64() / took.as_secs_f64()) as usize
+    };
+    fits.min(budget.saturating_mul(2)).clamp(MIN_REQUEST_CHARS, MAX_REQUEST_CHARS)
+}
+
+/// The embedder callers use. There is exactly one inference path, the HTTP
+/// contract: the endpoint behind `VIRTUES_EMBED_URL` is llama-server or a BYO
+/// server, and the box can't tell the difference.
+///
+/// Document embedding is background work (indexing, a model change, rescoring
+/// days), and it is paced here so that every caller is: each request waits
+/// while the CPU is near its throttle point (`thermal`), and is sized to take
+/// about [`TARGET_REQUEST`]. Query embedding is what a person is waiting on,
+/// and is never paced.
 pub struct LocalEmbedder {
     inner: Arc<HttpEmbedder>,
     /// The stored vector width (= the vector column's dims), resolved from the
     /// endpoint/config at startup.
     stored_dim: usize,
+    /// The character budget for this endpoint's next document request, from
+    /// the last one's pace. Characters, not inputs, because inputs run from a
+    /// few words to 2,048 characters. Per embedder, because during a model
+    /// change one process talks to a fast current server and a slow next one.
+    request_chars: AtomicUsize,
 }
 
 impl LocalEmbedder {
@@ -616,7 +684,7 @@ impl LocalEmbedder {
     pub(crate) async fn connect(cfg: EndpointConfig) -> Result<Self> {
         let http = HttpEmbedder::connect(cfg).await?;
         let stored_dim = http.stored_dim;
-        Ok(Self { inner: Arc::new(http), stored_dim })
+        Ok(Self { inner: Arc::new(http), stored_dim, request_chars: AtomicUsize::new(FIRST_REQUEST_CHARS) })
     }
 
     /// Embed a search **query** (asymmetric — applies the query prompt; empty
@@ -632,12 +700,35 @@ impl LocalEmbedder {
 
     /// Embed a single stored **document/content** string.
     pub async fn embed_async(&self, text: &str) -> Result<Vec<f32>> {
+        thermal::wait_until_cool().await;
         self.inner.embed_async(text).await
     }
 
-    /// Embed a batch of **documents/content**.
+    /// Embed a batch of **documents/content**, in requests sized to take about
+    /// [`TARGET_REQUEST`] each. The vectors come back in input order. A failed
+    /// request fails the call, and halves the size of the next.
     pub async fn embed_batch_async(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
-        self.inner.embed_batch_async(texts).await
+        let mut out = Vec::with_capacity(texts.len());
+        let mut start = 0;
+        while start < texts.len() {
+            thermal::wait_until_cool().await;
+            let budget = self.request_chars.load(Ordering::Relaxed);
+            let end = request_end(&texts, start, budget);
+            let chars: usize = texts[start..end].iter().map(|t| t.len()).sum();
+            let sent = std::time::Instant::now();
+            match self.inner.embed_batch_async(texts[start..end].to_vec()).await {
+                Ok(vectors) => {
+                    self.request_chars.store(next_request_chars(budget, chars, sent.elapsed()), Ordering::Relaxed);
+                    out.extend(vectors);
+                }
+                Err(e) => {
+                    self.request_chars.store((budget / 2).max(MIN_REQUEST_CHARS), Ordering::Relaxed);
+                    return Err(e);
+                }
+            }
+            start = end;
+        }
+        Ok(out)
     }
 
     pub fn dimension(&self) -> usize {
@@ -653,9 +744,7 @@ impl LocalEmbedder {
     /// silently: its vectors land in a different geometry from their neighbours,
     /// cosine between them means nothing, and the index degrades with no error
     /// anywhere. Recording the truth is what makes that detectable — and it is
-    /// what lets a user bring their own model at all. (On Dragon, `virtues-qnnd`
-    /// answers `/v1/models` with `gte-small` — the same stamp the old native
-    /// path wrote, so an existing index stays valid across the consolidation.)
+    /// what lets a user bring their own model at all.
     pub fn model_id(&self) -> String {
         self.inner.model_id()
     }
@@ -793,3 +882,124 @@ async fn matches_index(pool: &sqlx::PgPool, e: &LocalEmbedder) -> Result<()> {
     super::indexer::check_index_geometry(pool, &e.model_id(), e.dimension() as i32).await
 }
 
+/// Where an embedding server sits relative to the owner's network. Your server
+/// sends it the text of everything it indexes, so a public one means that text
+/// leaves your network (Settings → Search, `virtues doctor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Locality {
+    /// Every address the host resolves to is on this machine, the LAN or a VPN.
+    Local,
+    /// At least one address is public.
+    Public,
+    /// The host couldn't be looked up, so there is no answer either way.
+    Unknown,
+}
+
+/// The host of an `http(s)://host[:port][/path]` URL, port stripped, with any
+/// IPv6 brackets kept. For display.
+pub fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    match authority.rfind(']') {
+        Some(end) => &authority[..=end],
+        None => authority.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or(authority, |(h, _)| h),
+    }
+}
+
+/// Classify an embedding server's URL by looking its host up now, since DNS can
+/// change after setup. Loopback, RFC 1918, link-local, CGNAT (Tailscale) and
+/// IPv6 unique-local and link-local count as local. The installer keeps its own
+/// copy of this rule (`mode::confirm_destination`), since it can't depend on
+/// this crate: change one, change both.
+pub async fn locality(url: &str) -> Locality {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    // A port is whatever follows the last ':' outside an IPv6 literal's
+    // brackets: `[::1]:8080` has one, `[::1]` and `host` don't.
+    let has_port = match authority.rfind(']') {
+        Some(end) => authority[end..].contains(':'),
+        None => authority.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()),
+    };
+    let lookup = if has_port { authority.to_string() } else { format!("{authority}:80") };
+    let Ok(addrs) = tokio::net::lookup_host(&lookup).await else {
+        return Locality::Unknown;
+    };
+    let addrs: Vec<std::net::IpAddr> = addrs.map(|s| s.ip()).collect();
+    let local = |ip: &std::net::IpAddr| match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        // Loopback, unique-local (fc00::/7) and link-local (fe80::/10).
+        std::net::IpAddr::V6(v6) => {
+            let s0 = v6.segments()[0];
+            v6.is_loopback() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+        }
+    };
+    if addrs.is_empty() {
+        Locality::Unknown
+    } else if addrs.iter().all(local) {
+        Locality::Local
+    } else {
+        Locality::Public
+    }
+}
+
+#[cfg(test)]
+mod locality_tests {
+    use super::{locality, url_host, Locality};
+
+    #[test]
+    fn url_host_strips_scheme_port_and_path() {
+        assert_eq!(url_host("https://embed.example.com:8443/v1"), "embed.example.com");
+        assert_eq!(url_host("http://127.0.0.1:18181"), "127.0.0.1");
+        assert_eq!(url_host("http://[fd7a::1]:8080"), "[fd7a::1]");
+        assert_eq!(url_host("http://nas.local"), "nas.local");
+    }
+
+    // IP literals resolve without DNS, so these never touch the network.
+    #[tokio::test]
+    async fn literals_are_classified() {
+        assert_eq!(locality("http://127.0.0.1:18181").await, Locality::Local);
+        assert_eq!(locality("http://192.168.1.20:8080").await, Locality::Local);
+        assert_eq!(locality("http://100.101.102.103").await, Locality::Local);
+        assert_eq!(locality("http://[fd7a::1]:8080").await, Locality::Local);
+        assert_eq!(locality("https://203.0.113.7").await, Locality::Public);
+        assert_eq!(locality("https://[2001:db8::1]:443").await, Locality::Public);
+    }
+}
+
+#[cfg(test)]
+mod pacing_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn texts(lens: &[usize]) -> Vec<String> {
+        lens.iter().map(|n| "a".repeat(*n)).collect()
+    }
+
+    #[test]
+    fn a_request_takes_inputs_up_to_its_budget_and_always_one() {
+        let t = texts(&[300, 300, 300, 300, 2048, 10]);
+        assert_eq!(request_end(&t, 0, 1024), 3, "three 300-char inputs fit in 1024");
+        assert_eq!(request_end(&t, 4, 1024), 5, "an input over budget still goes, alone");
+        let many = texts(&[1; 100]);
+        assert_eq!(request_end(&many, 0, usize::MAX), MAX_REQUEST_INPUTS);
+    }
+
+    #[test]
+    fn the_budget_follows_the_pace_and_grows_at_most_double() {
+        // A Dragon at two threads: about 300 chars a second, so a request of
+        // TARGET_REQUEST carries 150 characters, and the floor raises that.
+        assert_eq!(next_request_chars(1024, 900, TARGET_REQUEST * 6), MIN_REQUEST_CHARS);
+        // A board three times faster: 900 chars a second.
+        assert_eq!(next_request_chars(1024, 900, TARGET_REQUEST * 2), 450);
+        // A fast machine doubles each request rather than leaping.
+        assert_eq!(next_request_chars(1024, 1000, Duration::from_millis(20)), 2048);
+        assert_eq!(next_request_chars(MAX_REQUEST_CHARS, 1000, Duration::from_millis(1)), MAX_REQUEST_CHARS);
+        // Very slow, or a single long input: never below the floor.
+        assert_eq!(next_request_chars(1024, 2048, Duration::from_secs(60)), MIN_REQUEST_CHARS);
+        assert_eq!(next_request_chars(1024, 10, Duration::ZERO), 2048);
+    }
+}

@@ -13,7 +13,7 @@ use super::executor::{self, ExecutorConfig, ToolExecutionError, ToolExecutionRes
 use super::protocol::{AgentEvent, DelegatedUsage, ErrorCode, FinishReason, StepReason};
 use super::stream::{self, LlmConfig, LlmStreamResult, StepOptions, StreamError, ToolCall};
 use super::{caps, guard, TurnBudget};
-use crate::tools::{ToolContext, ToolExecutor};
+use crate::tools::{ToolContext, ToolExecutor, ToolResult};
 
 /// What one turn has done so far: the step it is on, what it has spent, and
 /// what its tools have been allowed and refused.
@@ -25,16 +25,27 @@ pub(super) struct TurnState {
     repeat_guard: guard::RepeatGuard,
     /// Calls spent against each capped tool — see `caps`.
     tool_caps: caps::ToolCaps,
+    /// The names of the tools this turn offers. The model can name any tool
+    /// in a call, and the executor runs whatever it is handed, so a call to
+    /// a tool the turn did not offer is refused here. Without this a run's
+    /// tool list (a skill's `allowed-tools`, the skill allowlist) only
+    /// decided what the model was shown.
+    offered: std::collections::HashSet<String>,
 }
 
 impl TurnState {
-    pub fn new(budget: &TurnBudget) -> Self {
+    /// `tools` is the turn's tool list, in the shape the model is sent.
+    pub fn new(budget: &TurnBudget, tools: &[Value]) -> Self {
         Self {
             step: 0,
             started: Instant::now(),
             spent_micros: 0,
             repeat_guard: guard::RepeatGuard::new(),
             tool_caps: caps::ToolCaps::new(budget.tool_caps),
+            offered: tools
+                .iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+                .collect(),
         }
     }
 
@@ -128,6 +139,8 @@ impl TurnState {
         executor_config: &ExecutorConfig,
     ) -> Vec<ToolExecutionResult> {
         tracing::info!(count = calls.len(), "Executing tool calls");
+        let (calls, not_offered): (Vec<ToolCall>, Vec<ToolCall>) =
+            calls.into_iter().partition(|c| self.offered.contains(&c.name));
         let (within_caps, over_caps) = self.tool_caps.admit(calls);
         let (admitted, refused) = self.repeat_guard.admit(&within_caps);
         let mut results =
@@ -135,6 +148,17 @@ impl TurnState {
         results.extend(refused);
         self.repeat_guard.record(&within_caps, &results);
         results.extend(over_caps);
+        results.extend(not_offered.into_iter().map(|call| {
+            tracing::warn!(tool_name = %call.name, "refused a call to a tool this turn did not offer");
+            ToolExecutionResult {
+                result: Ok(ToolResult::error(format!(
+                    "There is no {} tool in this conversation. Use one of the tools you were given.",
+                    call.name
+                ))),
+                tool_call_id: call.id,
+                tool_name: call.name,
+            }
+        }));
         results
     }
 }
@@ -200,12 +224,14 @@ pub(super) fn stopped(call: &ToolCall) -> ToolExecutionResult {
 }
 
 /// Whether a tool result asks the person to act (binding a page, allowing a
-/// sudo write) before the turn can go on.
+/// deletion) before the turn can go on.
 pub(super) fn needs_user(result: &ToolExecutionResult) -> bool {
     result.result.as_ref().is_ok_and(|r| {
         let flag = |k: &str| r.data.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-        // `awaiting_owner`: a sudo write waiting for Allow (`tools::sudo_gate`).
-        flag("needs_binding") || flag("awaiting_owner")
+        // `awaiting_owner`: a deletion waiting for Allow (`tools::delete_data`).
+        // `ends_turn`: next steps (`show` choices), whose answer is the
+        // owner's next message. A step after it only repeats the reply.
+        flag("needs_binding") || flag("awaiting_owner") || flag("ends_turn")
     })
 }
 
@@ -301,6 +327,7 @@ pub(super) fn append_next_step(
     tool_results: &[ToolExecutionResult],
     vision: Option<bool>,
     steps_remaining: u32,
+    cites: &mut super::citations::Citations,
 ) {
     messages.push(executor::build_assistant_tool_message(
         &result.content,
@@ -311,7 +338,7 @@ pub(super) fn append_next_step(
     for tool_result in tool_results {
         messages.push(executor::build_tool_result_message(
             &tool_result.tool_call_id,
-            &tool_result.to_llm_content(),
+            &tool_result.to_llm_content_cited(cites),
         ));
     }
 
@@ -365,7 +392,7 @@ pub(super) fn append_next_step(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::{ToolAttachment, ToolResult};
+    use crate::tools::ToolAttachment;
     use serde_json::json;
 
     #[test]
@@ -391,7 +418,7 @@ mod tests {
     #[test]
     fn spend_reaching_the_cost_budget_makes_the_next_step_the_last() {
         let budget = TurnBudget { max_cost_micros: Some(1_000), ..Default::default() };
-        let mut turn = TurnState::new(&budget);
+        let mut turn = TurnState::new(&budget, &offer());
         turn.step = 1;
         assert_eq!(turn.last_step(20, &budget), None);
         turn.record_usage(&usage(Some(600)), "m", None, super::super::cache_watch::sign("m", &[], &[]));
@@ -409,7 +436,7 @@ mod tests {
     #[test]
     fn what_a_tool_spends_for_the_turn_counts_toward_its_cost_budget() {
         let budget = TurnBudget { max_cost_micros: Some(1_000), ..Default::default() };
-        let mut turn = TurnState::new(&budget);
+        let mut turn = TurnState::new(&budget, &offer());
         turn.step = 1;
         turn.record_tool_spend(&[spent("a", 600), done("b", vec![])]);
         assert_eq!(turn.last_step(20, &budget), None);
@@ -423,7 +450,7 @@ mod tests {
             max_wall_clock: Some(std::time::Duration::ZERO),
             ..Default::default()
         };
-        let mut turn = TurnState::new(&budget);
+        let mut turn = TurnState::new(&budget, &offer());
         turn.step = 1;
         assert_eq!(turn.last_step(20, &budget), Some(FinishReason::BudgetExceeded));
         // No budget: only the ceiling.
@@ -474,6 +501,7 @@ mod tests {
             result: Ok(ToolResult::success(data)),
         };
         assert!(needs_user(&with(json!({"needs_binding": true}))));
+        assert!(needs_user(&with(json!({"kind": "choices", "ends_turn": true}))));
         assert!(!needs_user(&with(json!({"needs_binding": false}))));
         assert!(!needs_user(&with(json!(["needs_binding"]))));
     }
@@ -489,6 +517,38 @@ mod tests {
         }
     }
 
+    /// A tool list naming the tools these tests call.
+    fn offer() -> Vec<Value> {
+        ["sql_query", "web_search", "browse"]
+            .iter()
+            .map(|n| json!({ "type": "function", "function": { "name": n } }))
+            .collect()
+    }
+
+    /// The model can name a tool the turn never offered, and the executor
+    /// would run it. A skill whose `allowed-tools` leaves out `sql_write`
+    /// must not get it by asking.
+    #[tokio::test]
+    async fn a_call_to_a_tool_the_turn_did_not_offer_is_refused() {
+        let budget = TurnBudget::default();
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        let exec = ToolExecutor::new(pool);
+        let mut turn = TurnState::new(&budget, &offer());
+        let rs = turn
+            .run_tools(
+                &exec,
+                vec![broken("a", "sql_write", "X"), broken("b", "sql_query", "X")],
+                &ToolContext::default(),
+                &ExecutorConfig::default(),
+            )
+            .await;
+        let by_id = |id: &str| rs.iter().find(|r| r.tool_call_id == id).unwrap().to_llm_content();
+        assert!(by_id("a").contains("There is no sql_write tool"), "{}", by_id("a"));
+        assert!(by_id("b").contains("not valid JSON"), "an offered tool still runs: {}", by_id("b"));
+    }
+
     #[tokio::test]
     async fn run_tools_orders_ran_then_refused_then_over_cap_and_records_refusals() {
         static CAPS: &[(&str, u32)] = &[("web_search", 1)];
@@ -499,7 +559,7 @@ mod tests {
         let exec = ToolExecutor::new(pool);
         let ctx = ToolContext::default();
         let cfg = ExecutorConfig::default();
-        let mut turn = TurnState::new(&budget);
+        let mut turn = TurnState::new(&budget, &offer());
         let ids = |rs: &[ToolExecutionResult]| rs.iter().map(|r| r.tool_call_id.clone()).collect::<Vec<_>>();
 
         // Consecutive failures of sql_query: 1.
@@ -608,6 +668,7 @@ mod tests {
             &[done("1", vec![]), done("2", vec![])],
             Some(true),
             10,
+            &mut crate::agent::citations::Citations::default(),
         );
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0]["role"], "assistant");
@@ -620,7 +681,7 @@ mod tests {
     #[test]
     fn media_is_attached_when_the_model_reads_images() {
         let mut messages = vec![];
-        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![png()])], Some(true), 10);
+        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![png()])], Some(true), 10, &mut crate::agent::citations::Citations::default());
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[2]["role"], "user");
         assert!(messages[2]["content"].is_array(), "{}", messages[2]);
@@ -629,7 +690,7 @@ mod tests {
     #[test]
     fn media_is_named_not_attached_when_the_model_cannot_read_it() {
         let mut messages = vec![];
-        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![png()])], Some(false), 10);
+        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![png()])], Some(false), 10, &mut crate::agent::citations::Citations::default());
         assert_eq!(messages.len(), 3);
         let note = messages[2]["content"].as_str().unwrap();
         assert!(note.starts_with("[System: the tool returned 1 file(s)"), "{note}");
@@ -639,7 +700,7 @@ mod tests {
     #[test]
     fn media_is_named_not_attached_when_vision_is_unknown() {
         let mut messages = vec![];
-        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![png()])], None, 10);
+        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![png()])], None, 10, &mut crate::agent::citations::Citations::default());
         let note = messages[2]["content"].as_str().unwrap();
         assert!(note.contains("image support for m is unknown on this box"), "{note}");
     }
@@ -652,7 +713,7 @@ mod tests {
             result: Err(crate::agent::ToolExecutionError::Timeout(std::time::Duration::from_secs(30))),
         };
         let mut messages = vec![];
-        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[failed], None, 10);
+        append_next_step(&mut messages, "m", &step(vec![call("1")]), &[failed], None, 10, &mut crate::agent::citations::Citations::default());
         assert_eq!(messages.len(), 2);
     }
 
@@ -660,7 +721,7 @@ mod tests {
     fn the_steps_warning_runs_from_three_to_two() {
         let warned = |remaining| {
             let mut messages = vec![];
-            append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![])], Some(true), remaining);
+            append_next_step(&mut messages, "m", &step(vec![call("1")]), &[done("1", vec![])], Some(true), remaining, &mut crate::agent::citations::Citations::default());
             messages.last().unwrap()["content"].as_str().map(str::to_string)
         };
         assert_eq!(

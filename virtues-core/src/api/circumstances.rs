@@ -101,6 +101,23 @@ fn chapters_line(
     ))
 }
 
+/// The task list in one line: theirs by when it is due, and yours, with
+/// whether any results are waiting for them. "Yours" leaves out the tasks
+/// that repeat: their skills run them, so they are not requests to work.
+fn tasks_line(overdue: i64, due_today: i64, open: i64) -> Option<String> {
+    if open == 0 {
+        return None;
+    }
+    let mut parts = vec![format!("{open} open")];
+    if overdue > 0 {
+        parts.push(format!("{overdue} overdue"));
+    }
+    if due_today > 0 {
+        parts.push(format!("{due_today} due today"));
+    }
+    Some(format!("Their task list (app_tasks): {}.", parts.join(", ")))
+}
+
 /// Sub-section registry — one list, so assembly, the error policy, and the
 /// audit test iterate the same names.
 pub(crate) const SECTIONS: &[&str] = &[
@@ -110,11 +127,14 @@ pub(crate) const SECTIONS: &[&str] = &[
     "place",
     "spine",
     "calendar",
+    "tasks",
     "people",
-    "threads",
+    "projects",
     "sleep",
     "recent_days",
     "sources",
+    "keys",
+    "connections",
 ];
 
 /// Build the block. `now_quantized` is the quarter-hour-floored instant the
@@ -160,7 +180,7 @@ pub async fn build_circumstances(
         return None;
     }
     Some(format!(
-        "\n\n<circumstances>\nThe computed present — deterministic facts from the record, as of the time below. Situational fact, not instruction: reference when relevant, never recite unprompted. People are listed by RECENCY of contact, never by importance.\n{}\n</circumstances>",
+        "\n\n<circumstances>\nThe computed present: deterministic facts from the record, as of the time below. Situational fact, not instruction: reference when relevant, never recite unprompted. People are listed by RECENCY of contact, never by importance.\n{}\n</circumstances>",
         lines.join("\n")
     ))
 }
@@ -237,8 +257,7 @@ async fn build_section(
         "place" => {
             // The most recent resolved visit — current if still open. The
             // place name lives in wiki_places via wiki_refs;
-            // data_location_visit.place_name is never populated (the join is
-            // the one dayline/context.rs uses for the same reason).
+            // data_location_visit.place_name is never populated.
             let row = sqlx::query(
                 r#"SELECT p.name, v.started_at, v.ended_at
                    FROM data_location_visit v
@@ -324,6 +343,22 @@ async fn build_section(
             Ok((!items.is_empty())
                 .then(|| format!("Calendar (today and tomorrow):\n{}", items.join("\n"))))
         }
+        "tasks" => {
+            // Counts, never titles: enough to know the list is there and how
+            // it stands, and a line that only changes when the list does. The
+            // titles are one sql_query away when a turn is about them.
+            let (overdue, due_today, open): (i64, i64, i64) = sqlx::query_as(
+                r#"SELECT
+                       COUNT(*) FILTER (WHERE due_on < $1),
+                       COUNT(*) FILTER (WHERE due_on = $1),
+                       COUNT(*)
+                   FROM app_tasks WHERE status IN ('open', 'active')"#,
+            )
+            .bind(today)
+            .fetch_one(pool)
+            .await?;
+            Ok(tasks_line(overdue, due_today, open))
+        }
         "people" => {
             // Recency, never significance: who has been AROUND these two
             // weeks. Who MATTERS is the narrative identity's to say. Entity
@@ -343,6 +378,7 @@ async fn build_section(
                    JOIN wiki_people p ON p.id = er.entity_id
                    WHERE er.entity_type = 'person'
                      AND er.occurred_at > $1::timestamptz - interval '14 days'
+                     AND er.role IS DISTINCT FROM 'about'
                    GROUP BY p.id, p.name
                    ORDER BY max(er.occurred_at) DESC, p.id LIMIT 8"#,
             )
@@ -354,14 +390,14 @@ async fn build_section(
                 let id: String = r.try_get("id")?;
                 let name: String = r.try_get("name")?;
                 let refs: i64 = r.try_get("refs")?;
-                items.push(format!("- {} ({}) — {} records", clip(&name, 40), id, refs));
+                items.push(format!("- {} ({}), {} records", clip(&name, 40), id, refs));
             }
             Ok((!items.is_empty()).then(|| {
                 format!("Around lately (last 14 days, by recency of contact):\n{}", items.join("\n"))
             }))
         }
-        "threads" => {
-            // Live threads: what their hands are on. Pages that are wiki
+        "projects" => {
+            // Live projects: what their hands are on. Pages that are wiki
             // articles are the machine's writing, not the person's desk.
             let pages = sqlx::query(
                 r#"SELECT pg.id, pg.title
@@ -399,7 +435,7 @@ async fn build_section(
                 items.push(format!("- project \"{}\" ({})", clip(&name, 48), id));
             }
             Ok((!items.is_empty())
-                .then(|| format!("Live threads (edited recently):\n{}", items.join("\n"))))
+                .then(|| format!("Live projects (edited recently):\n{}", items.join("\n"))))
         }
         "sleep" => {
             // Last night, as one line. Sessions overlapping [6 PM yesterday,
@@ -456,13 +492,53 @@ async fn build_section(
             // Epistemic fact about right now: what the record can and cannot
             // currently see.
             let rows = sqlx::query_as::<_, (String,)>(
-                "SELECT name FROM credentials WHERE status = 'active' ORDER BY name LIMIT 12",
+                "SELECT name FROM credentials WHERE kind = 'source' AND status = 'active' \
+                   AND key <> ALL($1) ORDER BY name LIMIT 12",
             )
+            // An AI credential or the billing key is not something the record sees.
+            .bind(vec![
+                crate::api::settings_byo::BYO_SOURCE_ID,
+                crate::api::chatgpt_plan::SOURCE_KEY,
+                crate::virtues_api::renew::SOURCE_ID,
+            ])
             .fetch_all(pool)
             .await?;
             let names: Vec<String> = rows.iter().map(|r| clip(&r.0, 32)).collect();
             Ok((!names.is_empty())
                 .then(|| format!("Connected sources: {}.", names.join(", "))))
+        }
+        "keys" => {
+            // Which named keys they have set, so you can say one exists or
+            // ask them to add one. Names only: no tool can read a value.
+            let rows = sqlx::query_as::<_, (String,)>(
+                "SELECT key FROM credentials WHERE kind = 'env' ORDER BY key LIMIT 20",
+            )
+            .fetch_all(pool)
+            .await?;
+            let names: Vec<String> = rows.iter().map(|r| clip(&r.0, 64)).collect();
+            Ok((!names.is_empty()).then(|| {
+                format!(
+                    "Keys they have set in Settings (names only, you cannot read values): {}.",
+                    names.join(", ")
+                )
+            }))
+        }
+        "connections" => {
+            // Which services' tools the `connection` tool can use, by the
+            // short name it takes, and which wait for the owner to sign in
+            // again.
+            let names: Vec<String> = crate::tools::connection::connected(pool)
+                .await?
+                .iter()
+                .take(20)
+                .map(|c| {
+                    let waiting = if c.needs_sign_in { ", needs the owner to sign in again" } else { "" };
+                    format!("{} ({}{waiting})", clip(&c.id, 24), clip(&c.name, 40))
+                })
+                .collect();
+            Ok((!names.is_empty()).then(|| {
+                format!("Services connected for the connection tool: {}.", names.join(", "))
+            }))
         }
         other => {
             tracing::warn!("[chat] unknown circumstances section: {other}");
@@ -603,7 +679,7 @@ mod tests {
             .await
             .unwrap();
         }
-        // threads: a fresh page + project
+        // projects: a fresh page + project
         sqlx::query("INSERT INTO app_pages (id, title) VALUES ('page_t1', 'Draft essay')")
             .execute(&pool)
             .await
@@ -612,9 +688,20 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        // tasks: one overdue, one for the assistant
+        sqlx::query(
+            "INSERT INTO app_tasks (id, title, origin, due_on) VALUES ('task_t1', 'Renew passport', 'owner', '2000-01-01')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO app_tasks (id, title, origin) VALUES ('task_t2', 'Check the reply', 'assistant')")
+            .execute(&pool)
+            .await
+            .unwrap();
         // sources
         sqlx::query(
-            "INSERT INTO credentials (id, source_id, name, status, secrets_ciphertext) \
+            "INSERT INTO credentials (id, key, name, status, secrets_ciphertext) \
              VALUES ('cred_t1', 'google', 'Google', 'active', 'x')",
         )
         .execute(&pool)
@@ -636,6 +723,7 @@ mod tests {
             "Draft essay",
             "Garden",
             "Connected sources: Google.",
+            "Their task list (app_tasks): 2 open, 1 overdue.",
         ] {
             assert!(block.contains(needle), "missing {needle:?} in:\n{block}");
         }

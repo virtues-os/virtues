@@ -1,6 +1,6 @@
 //! atlas - identity + funding for Virtues (linked prepaid model).
 //!
-//! Atlas owns the Stripe customer side. At link/claim it mints the box's
+//! Atlas owns the Stripe customer side. At link it mints the box's
 //! device `api_key` and registers it with virtues-api against an opaque
 //! `account_id`; on subscription renewal (`invoice.paid`) and top-up it credits
 //! that account's wallet via virtues-api `/internal/credit`. It never sees
@@ -18,6 +18,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 mod config;
 mod db;
 mod email;
+mod retention;
 mod routes;
 mod stripe_api;
 mod virtues_api_client;
@@ -29,9 +30,11 @@ async fn main() -> Result<()> {
     // 0.23 (used by reqwest + tokio-rustls + hyper-rustls) requires the
     // provider to be installed before any TLS work. Mirrors what
     // virtues-core's main.rs does for the same reason.
-    rustls::crypto::ring::default_provider()
+    // ring plus the hybrid post-quantum group (X25519MLKEM768), offered first
+    // on every outbound connection; a host without it answers with X25519.
+    virtues_pqkx::provider()
         .install_default()
-        .expect("install rustls ring CryptoProvider");
+        .expect("install rustls CryptoProvider");
 
     dotenvy::dotenv().ok();
 
@@ -48,6 +51,9 @@ async fn main() -> Result<()> {
     tracing::info!("atlas starting on port {}", cfg.port);
 
     let pool = db::connect_and_migrate(&cfg.database_url).await?;
+
+    // Deletes expired sign-in, link and rate-limit rows and old crash reports, hourly.
+    retention::spawn(pool.clone());
 
     let virtues_api = virtues_api_client::VirtuesApiClient::new(
         cfg.virtues_api_url.clone(),
@@ -70,21 +76,11 @@ async fn main() -> Result<()> {
         public_url: cfg.public_url.clone(),
         credit: routes::CreditPolicy {
             renewal_micros: cfg.renewal_micros,
+            card_fee_basis_points: cfg.card_fee_basis_points,
+            card_fee_fixed_micros: cfg.card_fee_fixed_micros,
             auto_topup_micros: cfg.auto_topup_micros,
             topup_min_micros: cfg.topup_min_micros,
             topup_max_micros: cfg.topup_max_micros,
-        },
-        preorder: routes::PreorderPolicy {
-            amount_cents: cfg.preorder_deposit_amount_cents,
-            currency: cfg.preorder_deposit_currency.clone(),
-            product_name: cfg.preorder_product_name.clone(),
-            product_image: cfg.preorder_product_image.clone(),
-            price_id: cfg.preorder_deposit_price_id.clone(),
-            success_url: cfg.preorder_success_url.clone(),
-            cancel_url: cfg.preorder_cancel_url.clone(),
-            allowed_countries: cfg.preorder_allowed_countries.clone(),
-            email_from: cfg.preorder_email_from.clone(),
-            email_reply_to: cfg.preorder_email_reply_to.clone(),
         },
         relay: routes::RelayPolicy {
             relay_url: cfg.relay_url.clone(),

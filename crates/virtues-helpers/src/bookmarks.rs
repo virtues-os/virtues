@@ -1,9 +1,9 @@
 //! Bookmark normalization and writes for `data_content_bookmark`.
 //!
 //! Shared by every producer — the mac_ingest browser-bookmark transform, the
-//! github_stars_sync applet, and core's `POST /api/bookmarks` — so the row
-//! shape, identity rules, and tombstone semantics live in exactly one place
-//! (agents/record/bookmarks.md).
+//! github_stars_sync, x_bookmarks_sync and instagram_saves_sync skills, and
+//! core's `POST /api/bookmarks` — so the row shape, identity rules, and
+//! tombstone semantics live in exactly one place (agents/record/bookmarks.md).
 //!
 //! Two sync models write here, and they differ on deletion:
 //!
@@ -51,7 +51,7 @@ pub struct BookmarkRow {
     pub thumbnail_url: Option<String>,
     /// The source's own creation moment (date_added, starred_at). Producers
     /// must NOT fall back to the wall clock for records they can't place in
-    /// time — see the dedup-key poisoning note in mac_ingest/transform.rs.
+    /// time — see the dedup-key poisoning note in skills/mac-ingest/src/transform.rs.
     pub timestamp: DateTime<Utc>,
     pub source_stream_id: String,
     pub source_table: String,

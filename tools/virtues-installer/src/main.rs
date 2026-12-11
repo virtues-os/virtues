@@ -4,11 +4,11 @@
 //!
 //!   curl virtues.com/sh | sh        ← Caddy 302 → bootstrap.sh
 //!         ↓
-//!   bootstrap.sh                     ← tiny bash: detects arch, fetches us
+//!   bootstrap.sh                     ← tiny POSIX sh: detects OS + arch, fetches us
 //!         ↓
 //!   virtues-installer                ← this binary: real TUI install flow
 //!         ↓
-//!   virtues init                     ← chain-exec at the end
+//!   virtues pair --no-wait           ← the pairing code, printed at the end
 //!
 //! Why a binary instead of bash:
 //!
@@ -18,11 +18,14 @@
 //!     download) that stream live throughput instead of "spinning ⠋".
 //!   - Themed copy in brand voice without escape-character gymnastics.
 //!   - Real types + error handling instead of `set -euo pipefail` prayer.
-//!   - Reusable: the same binary backs `virtues upgrade` later.
+//!   - Reusable: the same binary backs `virtues update` later.
 //!
 //! Everything that mutates the host (apt install, systemctl, createdb)
 //! is a shell-out to the underlying CLI. We're an orchestration layer,
 //! not a re-implementation of apt.
+//!
+//! `flow.rs` takes the same steps on every platform; `platform/` holds what
+//! each operating system does for them (Linux and macOS).
 
 mod accel;
 mod brand;
@@ -31,14 +34,16 @@ mod download;
 mod flow;
 mod install;
 mod mode;
+mod platform;
 mod preflight;
-mod qairt;
 mod steps;
 mod storage;
 mod ui;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use clap::Parser;
+
+use platform::{linux::Linux, macos::MacOs};
 
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
@@ -47,38 +52,49 @@ struct Cli {
     version: Option<String>,
     #[arg(long)]
     dry_run: bool,
-    #[arg(long)]
+    /// Accepted and ignored. The install ends with a pairing code and no
+    /// longer runs `virtues init`, and scripts written before that pass it.
+    #[arg(long, hide = true)]
+    #[allow(dead_code)]
     no_init: bool,
-
-    /// Provision this machine as a Virtues appliance rather than someone's
-    /// general-purpose Linux server.
-    ///
-    /// The DIY installer is a guest on a machine the owner uses for other
-    /// things, so it changes as little as possible. An appliance is the
-    /// opposite: the box exists only to be Virtues, its only interface is the
-    /// attached display, and anything else competing for the screen or the
-    /// boot is a defect. So this turns off the desktop session, stops the boot
-    /// blocking on a network the box does not have yet, and installs the
-    /// display kiosk.
-    ///
-    /// Implied on our own hardware; the flag exists for building an appliance
-    /// image on a board we haven't taught the detector about yet.
+    /// This machine is a dedicated server: also turn on automatic security
+    /// updates, open the firewall for devices on the network, and set a
+    /// UTF-8 system locale (Linux). Without it the install prints each as
+    /// advice and leaves the system's settings as they are.
     #[arg(long)]
     appliance: bool,
+    /// Install from the release assets in this folder, under the names the
+    /// release gives them, instead of downloading them.
+    #[arg(long, value_name = "DIR")]
+    artifacts: Option<std::path::PathBuf>,
+    /// For an install the Virtues app starts on this Mac: no prompts, LOGIN
+    /// joins the console group, and the last stdout line is
+    /// `VIRTUES_PAIR <json>` with a pairing code.
+    #[arg(long, value_name = "LOGIN")]
+    from_app: Option<String>,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Install the ring CryptoProvider as the process-wide default. Without
-    // this, `reqwest::Client::new()` panics on first use because rustls
-    // 0.23 (transitively via reqwest's rustls-tls-no-provider feature)
-    // requires the provider to be installed before any TLS work. Mirrors
-    // the fix in virtues-core and atlas main.rs.
-    rustls::crypto::ring::default_provider()
+    // Install the process-wide rustls provider: ring, with the post-quantum
+    // hybrid (X25519MLKEM768) offered first. Without one, `reqwest::Client`
+    // panics on first use, because reqwest is built rustls-tls-no-provider.
+    // virtues-core, virtues-api and atlas install the same provider.
+    virtues_pqkx::provider()
         .install_default()
-        .expect("install rustls ring CryptoProvider");
+        .expect("install rustls CryptoProvider");
 
     let cli = Cli::parse();
+
+    if cli.from_app.is_some() && std::env::consts::OS != "macos" {
+        ui::die("Only the Mac app starts an install with --from-app, and this isn't a Mac. Nothing was changed.");
+    }
+    if let Some(dir) = cli.artifacts.as_deref().filter(|d| !d.is_dir()) {
+        ui::die(&format!(
+            "--artifacts names {}, which isn't a folder. Nothing was changed.",
+            dir.display()
+        ));
+    }
 
     if !nix_check_root() {
         ui::die("virtues-installer must run as root. Re-run with sudo.");
@@ -86,13 +102,21 @@ async fn main() -> Result<()> {
 
     brand::print_header();
 
-    let outcome = flow::run(flow::Config {
+    let config = flow::Config {
         version: cli.version,
         dry_run: cli.dry_run,
-        no_init: cli.no_init,
         appliance: cli.appliance,
-    })
-    .await;
+        artifacts: cli.artifacts,
+        from_app: cli.from_app,
+    };
+    let outcome = match std::env::consts::OS {
+        "linux" => flow::run::<Linux>(config).await,
+        "macos" => flow::run::<MacOs>(config).await,
+        other => Err(anyhow!(
+            "Virtues installs on Linux and on Macs with Apple silicon, and this machine runs {other}. \
+             Nothing was changed."
+        )),
+    };
 
     match outcome {
         Ok(_) => Ok(()),

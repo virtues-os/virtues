@@ -1,13 +1,33 @@
+<script lang="ts" module>
+	import type MarkdownView from "$lib/components/Markdown.svelte";
+
+	/**
+	 * The reply renderer (streamdown, and the marked it brings) loads beside
+	 * the chat rather than with the app's first paint. The home page shows no
+	 * reply, and a reopened chat waits a round trip for its transcript, by
+	 * which time this file has arrived from the device's cache. Kept here, so
+	 * a second chat view draws it at once. A failed load from a replaced
+	 * build reloads the page (hooks.client.ts, `vite:preloadError`).
+	 */
+	let markdownView: typeof MarkdownView | null = null;
+	const markdownLoad = import("$lib/components/Markdown.svelte").then((m) => (markdownView = m.default));
+</script>
+
 <script lang="ts">
 	import type { Tab } from "$lib/tabs/types";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { notifyTrashed, routeIfOpen } from "$lib/utils/toasts";
 	import { toast } from "svelte-sonner";
+	import Background from "$lib/components/Background.svelte";
+	import { portal } from "$lib/actions/portal";
+	import { background } from "$lib/stores/background.svelte";
 	import ChatInput from "$lib/components/ChatInput.svelte";
+	import { voice } from "$lib/voice/voice.svelte";
+	import LiveMode from "$lib/components/voice/LiveMode.svelte";
+	import VoiceTranscript from "$lib/components/voice/VoiceTranscript.svelte";
 	import MediaLightbox from "$lib/components/MediaLightbox.svelte";
-	import ShareSheet from "$lib/components/applets/ShareSheet.svelte";
+	import ShareSheet from "$lib/components/skills/ShareSheet.svelte";
 	import { getInitializationPromise } from "$lib/stores/models.svelte";
-	import Markdown from "$lib/components/Markdown.svelte";
 	import StoppedNotice from "$lib/components/StoppedNotice.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 
@@ -26,18 +46,18 @@
 		type MessageMeta,
 		toUiMessage as toUiMessageWith,
 		deduplicateMessages,
-		isSettledLine,
-		introductionsRecorded,
-		eyebrowsFor,
-		railTurns,
+		railTurnsCache,
+		type RailTurn,
 		splitTurn,
 		stopReason,
 		turnMovedPast,
 	} from "$lib/components/chat/state/transcript";
 	import { AttachmentsController } from "$lib/components/chat/state/attachments.svelte";
 	import { ModelChoiceController } from "$lib/components/chat/state/modelChoice.svelte";
-	import { OpeningRevealController } from "$lib/components/chat/state/openingReveal.svelte";
+	import { loadModelChoices, modelMenuItems } from "$lib/components/chat/modelMenu";
+	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { ToolSideEffects, isFullReplace } from "$lib/components/chat/state/toolSideEffects";
+	import { showBuiltSite } from "$lib/skills/sites.svelte";
 	import { toolErrorDetail, toolErrorSummary } from "$lib/components/chat/state/toolError";
 	import { observeComposerReserve } from "$lib/components/chat/state/composerReserve";
 	import { holdReadingPosition } from "$lib/components/chat/state/holdReadingPosition";
@@ -54,28 +74,16 @@
 		findWriteItUpOutput,
 	} from "$lib/components/chat/interview/interview";
 	import Composing from "$lib/components/chat/Composing.svelte";
-	import ConversationRail from "$lib/components/chat/ConversationRail.svelte";
+	import Rail, { topOfElement } from "$lib/components/Rail.svelte";
 	import RestingMark from "$lib/components/chat/RestingMark.svelte";
-	// Getting started — the room after the founder's letter. Same shape as
-	// the interview: the id decides everything, the top of the room is
-	// synthetic and rebuilt from derived state, the cards do the work.
-	import {
-		GS_INTERVIEW_OPENING_ID,
-		SKIP_COMMAND,
-		isGettingStartedChat,
-		applyInterviewOpening as applyRoomInterviewOpening,
-	} from "$lib/components/chat/getting-started/getting-started";
-	import RoomControls from "$lib/components/chat/getting-started/RoomControls.svelte";
-	import GettingStartedDoor from "$lib/components/chat/getting-started/GettingStartedDoor.svelte";
-	import RoomCover from "$lib/components/chat/getting-started/RoomCover.svelte";
-	import StepEyebrow from "$lib/components/chat/getting-started/StepEyebrow.svelte";
-	import IntroductionsRecorded from "$lib/components/chat/getting-started/IntroductionsRecorded.svelte";
-	import GraduatedDoors from "$lib/components/chat/getting-started/GraduatedDoors.svelte";
-	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
+	import HomeHero from "$lib/components/chat/home/HomeHero.svelte";
+	import HomeQuickNav from "$lib/components/chat/home/HomeQuickNav.svelte";
+	import HomeTiles from "$lib/components/chat/home/HomeTiles.svelte";
+	import { takeIntro } from "$lib/components/chat/home/homeIntro";
+	import HomeNotes from "$lib/components/chat/home/HomeNotes.svelte";
+	import { MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
 	import ChapterLifelineLive from "$lib/components/chat/interview/ChapterLifelineLive.svelte";
-	import { CitationPanel } from "$lib/components/citations";
 	import { buildCitationContextFromParts } from "$lib/citations";
-	import type { Citation, CitationContext } from "$lib/types/Citation";
 	import UserMessage from "$lib/components/UserMessage.svelte";
 	import ThinkingBlock from "$lib/components/ThinkingBlock.svelte";
 	import { toolStatus } from "$lib/components/chat/state/toolPresentation";
@@ -83,25 +91,28 @@
 	import TurnFigures from "$lib/components/chat/TurnFigures.svelte";
 	import SubagentPanel from "$lib/components/SubagentPanel.svelte";
 	import { onMount, onDestroy, tick, untrack } from "svelte";
+	import { saveScroll, savedScroll } from "$lib/tabs/scrollMemory";
 	import { SvelteSet } from "svelte/reactivity";
-	import { goto } from "$app/navigation";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$lib/utils/transitions";
+	import { reducedMotion } from "$lib/stores/motion.svelte";
+	import { lightUp } from "$lib/utils/lit";
 	import { cubicInOut } from "svelte/easing";
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
-	import ProjectChip from "$lib/components/ProjectChip.svelte";
-	import { openProject, projectChipMenuItems, projectMenuItems, targetForTab } from "$lib/utils/projectActions";
+	import TextAction from "$lib/components/TextAction.svelte";
+	import { fileIntoProject, projectChipMenuItems, projectMenuItems, targetForTab } from "$lib/utils/projectActions";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { pendingPrompt } from "$lib/stores/pendingPrompt.svelte";
 	import {
 		deleteChat,
 		getChat,
-		getChatUsage,
 		getAssistantProfile,
 		setChatTitle,
+		declineProjectSuggestion,
 		cancelChat,
+		createPage,
 	} from "$lib/api/client";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import type { Chat } from "@ai-sdk/svelte";
@@ -116,22 +127,33 @@
 	import PageBindingInline from "$lib/components/chat/PageBindingInline.svelte";
 	import ChapterLifeline from "$lib/components/chat/interview/ChapterLifeline.svelte";
 	import PageEditResult from "$lib/components/chat/PageEditResult.svelte";
-	import EditDiffCard from "$lib/components/chat/EditDiffCard.svelte";
 	import InterviewClosedCard from "$lib/components/chat/interview/InterviewClosedCard.svelte";
 	import { setupStateStore } from "$lib/stores/setupState.svelte";
-	import CodeInterpreterCard from "$lib/components/chat/CodeInterpreterCard.svelte";
+	import TaskCard from "$lib/components/chat/TaskCard.svelte";
+	import ConnectionReceiptCard from "$lib/components/chat/ConnectionReceiptCard.svelte";
 	import Show from "$lib/components/chat/show/Show.svelte";
-	import AppletProposalCard from '$lib/components/chat/AppletProposalCard.svelte';
+	import ReplyFoot from "$lib/components/chat/ReplyFoot.svelte";
+	import { canTryAgain, nextSteps, replyMarkdown } from "$lib/components/chat/state/replyFoot";
+	import SkillProposalCard from '$lib/components/chat/SkillProposalCard.svelte';
 	import CompactionCheckpoint from "$lib/components/chat/CompactionCheckpoint.svelte";
-	import ContextViewPanel from "$lib/components/chat/ContextViewPanel.svelte";
 	import MessageFile from "$lib/components/chat/MessageFile.svelte";
 	import ComposerTray from "$lib/components/chat/ComposerTray.svelte";
 	import { ChatError } from "$lib/components/chat";
-	import { availableModes, type AgentModeId } from "$lib/config/agentModes";
-	import LocalModelCard from "$lib/components/chat/local/LocalModelCard.svelte";
-	import LocalStatsLine from "$lib/components/chat/local/LocalStatsLine.svelte";
-	import { localModel } from "$lib/stores/localModel.svelte";
+	import { skills } from "$lib/stores/skillMenu.svelte";
+	import { type SkillSummary } from "$lib/api/client";
 	import { chatUsage } from "$lib/stores/chatUsage.svelte";
+	import { projectCrumb, projectsCrumb } from "$lib/tabs/crumbs";
+	import { paneActions } from "$lib/stores/paneActions.svelte";
+	import { untitled, renameRef } from "$lib/refs/identity.svelte";
+	import ProjectChip from "$lib/components/ProjectChip.svelte";
+	import EssayTitle, { type CarryFrom } from "$lib/components/chat/EssayTitle.svelte";
+	import { shortcuts } from "$lib/shortcuts/registry.svelte";
+	import { REVEAL_MESSAGE, type RevealMessageDetail } from "$lib/components/chat/about/InThisChat.svelte";
+	import { dropZone, hasFiles } from "$lib/actions/dropZone";
+
+	// The reply renderer, once it has loaded (see the module script above).
+	let Markdown = $state.raw(markdownView);
+	if (!markdownView) void markdownLoad.then((view) => (Markdown = view), (error) => console.error("[ChatView] reply renderer failed to load", error));
 
 	// Props
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
@@ -186,6 +208,31 @@
 	// What the picker shows, what goes on the wire, and the capability gate
 	// that judges the staged attachments against it (see state/modelChoice).
 	const models = new ModelChoiceController(() => attachments.items);
+	loadModelChoices();
+	// The composer grows upward as text wraps, and home's headline stays
+	// above it by rising the same amount.
+	let composerCardHeight = $state(0);
+
+	/**
+	 * What a new chat adds to the composer's + menu: the model for this chat,
+	 * and whether it is temporary. Both are choices about a chat that has not
+	 * started, so a chat with messages adds nothing.
+	 */
+	function composerMenu(): ContextMenuItem[] {
+		// A saved chat can be empty too; only a chat not yet started has these choices.
+		if (!isEmpty || inInterview || !isNewChat(tab.route)) return [];
+		return [
+			...(isGhost ? [] : modelMenuItems(models)),
+			{
+				id: "temporary",
+				label: "Temporary chat",
+				icon: "mynaui:incognito",
+				role: "menuitemcheckbox",
+				checked: isGhost,
+				action: toggleGhost,
+			},
+		];
+	}
 
 	// Through the same door as the error card's Try again: the turn that
 	// failed may still be running on the box, and a bare regenerate would
@@ -222,10 +269,6 @@
 		return toUiMessageWith(msg, messageMetadata);
 	}
 
-	// Citation panel state
-	let citationPanelOpen = $state(false);
-	let selectedCitation = $state<Citation | null>(null);
-
 	// The Project (room) this chat lives in — at most one. Its id is sent with
 	// each message: the agent's active-project context, and on a chat's first
 	// message the server files it there.
@@ -260,7 +303,7 @@
 	// know which chat that is. "Unsent" is the route, not the session list: a
 	// new chat sits at `/` until its first message, while an old chat can be
 	// missing from the list and still be saved.
-	const unsent = $derived(!extractConversationId(tab.route) && !isGhost && !isGettingStartedChat(conversationId));
+	const unsent = $derived(!extractConversationId(tab.route) && !isGhost);
 	$effect(() => {
 		projectStore.noteUnsentChat(tab.id, unsent ? conversationId : null);
 	});
@@ -281,11 +324,64 @@
 	// picker; filing happens from "Move to project".
 	const chatProject = $derived(chatProjectId ? projectStore.byId(chatProjectId) : undefined);
 
-	function openChatProject() {
-		if (chatProject) openProject(chatProject);
+	// A project your server suggests for a chat in none. The title call picks
+	// it; filing the chat anywhere or saying no ends it.
+	let suggestedProjectId = $state<string | null>(null);
+	const suggestedProject = $derived(
+		!chatProject && suggestedProjectId ? projectStore.byId(suggestedProjectId) : undefined,
+	);
+
+	async function acceptSuggestion() {
+		if (!suggestedProject) return;
+		const project = suggestedProject;
+		suggestedProjectId = null;
+		await fileIntoProject(project, `/chat/${conversationId}`);
 	}
 
+	async function declineSuggestion() {
+		const id = conversationId;
+		suggestedProjectId = null;
+		try {
+			await declineProjectSuggestion(id);
+		} catch (e) {
+			console.error("[ChatView] declining the project suggestion failed:", e);
+		}
+	}
+
+	// A chat filed in a project is a page under it: the toolbar's name opens
+	// Projects / the project / this chat. The tab already says the chat's own
+	// name, so the path stops at the project.
+	$effect(() => {
+		if (!chatProject || isGhost || mobileLayout.isMobile) return;
+		return paneActions.setCrumbs(tab.id, {
+			glyph: "projects",
+			crumbs: [projectsCrumb(), projectCrumb(chatProject.id, chatProject.name || untitled("project"))],
+			withoutPage: true,
+		});
+	});
+
 	/** The project's own menu, from the chip: right-click here, a tap on the phone's bar. */
+	/** The essay layout's "Add to project": the project list from the chat menu's filing item. */
+	/** The project open in another pane, which is the likeliest home for this chat. */
+	const projectBeside = $derived.by(() => {
+		for (const pane of windowShellStore.panes) {
+			const open = pane.tabs.find((t) => t.id === pane.activeTabId);
+			const id = open && open.id !== tab.id ? open.route.match(/^\/project\/([^/?#]+)/)?.[1] : undefined;
+			if (id) return projectStore.byId(id);
+		}
+		return undefined;
+	});
+	function openAddToProject(e: MouseEvent) {
+		const target = targetForTab(tab);
+		const items = projectMenuItems(target, { recommended: suggestedProject ?? projectBeside })[0]?.submenu ?? [];
+		if (!items.length) return;
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		contextMenu.show({ x: rect.left, y: rect.bottom }, items, {
+			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+			placement: "bottom-start",
+		});
+	}
+
 	function showProjectChipMenu(e: MouseEvent) {
 		e.preventDefault();
 		const target = targetForTab(tab);
@@ -297,18 +393,6 @@
 		});
 	}
 
-	// Open citation panel with selected citation
-	function openCitationPanel(citation: Citation) {
-		selectedCitation = citation;
-		citationPanelOpen = true;
-	}
-
-	// Close citation panel
-	function closeCitationPanel() {
-		citationPanelOpen = false;
-		selectedCitation = null;
-	}
-
 	/**
 	 * Handle permission allow for AI edit.
 	 * Adds permission then regenerates the AI's last response (which had permission_needed).
@@ -317,22 +401,6 @@
 	async function handlePermissionAllow(entityId: string, entityType: string, title: string) {
 		// Await ensures the backend has the permission before the retry.
 		await grantEditPermission(entityId, entityType, title);
-
-		// A sudo command or a publish: the turn paused on it, and everything before it in
-		// the turn stands. Regenerating would throw that away and ask the model
-		// to find the command again; instead it is told to run the one allowed.
-		// Sent straight to the SDK, not through the composer, whose draft and
-		// staged files are the person's and stay where they are.
-		if (entityType === "command" || entityType === "publish") {
-			if (chat.status === "ready") {
-				danglingTurn = false;
-				await chat.sendMessage({
-					text: entityType === "publish" ? "Allowed. Publish exactly that." : "Allowed. Run exactly that command."
-				});
-				setTimeout(turnWritten, 2000);
-			}
-			return;
-		}
 
 		// Regenerate = remove last assistant message + re-request
 		if (chat.status === 'ready') {
@@ -344,17 +412,20 @@
 		}
 	}
 
-	// The two tool results that reach outside the transcript — create_page
-	// opens a page beside the chat, edit_page animates one (see
-	// state/toolSideEffects for why both seed before they act).
+	// The tool results that reach outside the transcript (see
+	// state/toolSideEffects for why each seeds before it acts).
 	const tools = new ToolSideEffects();
 
 	// The tool results that act outside the transcript: auto-open a page
-	// create_page made, and run the presence animation for an edit_page. Only
+	// create_page made or a site skill setup made, and run the presence
+	// animation for an edit_page. Only
 	// for calls made during this session, not when reopening old chats — so
 	// nothing runs during the initial load (see state/toolSideEffects).
 	$effect(() => {
 		if (!chat?.messages || isLoading) return;
+		for (const site of tools.collectNewSites(chat.messages)) {
+			showBuiltSite(site.skillId, site.name);
+		}
 		for (const page of tools.collectNewPages(chat.messages)) {
 			openCreatedPage(page.pageId, page.title);
 		}
@@ -365,56 +436,10 @@
 	// the backend sends a transient data-narrative-document part, because tool
 	// parts land in the messages array mutably where no effect observes them.)
 
-	// Context usage state
-	interface ContextUsageState {
-		percentage: number;
-		tokens: number;
-		window: number;
-		status: "healthy" | "warning" | "critical";
-	}
-	let contextUsage = $state<ContextUsageState | undefined>(undefined);
-
-	// A turn in this chat has been saved: read its usage here, and tell the
-	// context view (another tab) to read it too.
+	// A turn in this chat has been saved: tell the context view (another
+	// tab) to read its usage again.
 	function turnWritten() {
-		refreshContextUsage();
 		if (conversationId) chatUsage.turnWritten(conversationId);
-	}
-
-	// Fetch context usage from API
-	async function refreshContextUsage() {
-		if (!conversationId || isNewChat(tab.route)) return;
-
-		try {
-			const data = await getChatUsage<{
-				usage_percentage: number;
-				total_tokens: number;
-				context_window: number;
-			}>(conversationId);
-			const status: "healthy" | "warning" | "critical" =
-				data.usage_percentage >= 85
-					? "critical"
-					: data.usage_percentage >= 70
-						? "warning"
-						: "healthy";
-
-			contextUsage = {
-				percentage: data.usage_percentage,
-				tokens: data.total_tokens,
-				window: data.context_window,
-				status,
-			};
-
-		} catch {
-			// Non-critical, continue without usage data
-		}
-	}
-
-
-	// Handle context indicator click - open context tab in split view
-	function handleContextClick() {
-		const currentPane = windowShellStore.findTabPane(tab.id);
-		windowShellStore.openChatContext(conversationId, currentPane);
 	}
 
 	/**
@@ -427,7 +452,7 @@
 	async function loadTranscript(id: string, signal?: AbortSignal): Promise<boolean> {
 		const data = await getChat<{
 			messages?: any[];
-			conversation?: { project_id?: string | null };
+			conversation?: { project_id?: string | null; suggested_project_id?: string | null };
 		}>(id, signal);
 		if (signal?.aborted) return false;
 		// A reply still arriving on this instance is newer than the stored
@@ -441,22 +466,25 @@
 		if (data.conversation && data.conversation.project_id !== undefined) {
 			chatSessions.noteProject(id, data.conversation.project_id ?? null);
 		}
+		suggestedProjectId = data.conversation?.suggested_project_id ?? null;
+		// A reload of the chat on screen keeps what the reader had drawn.
+		const drawnBefore = undrawnFor === id ? uniqueMessages.length - undrawn : 0;
 		chat.messages = deduplicateMessages(data.messages || []).map(
 			toUiMessage,
 		) as unknown as typeof chat.messages;
+		// The interview opens at its start, so it is drawn whole.
+		const whole = id === INTERVIEW_CHAT_ID;
+		undrawnCount = whole ? 0 : Math.max(0, chat.messages.length - Math.max(DRAWN_AT_FIRST, drawnBefore));
+		undrawnFor = id;
+		drawnAt = performance.now();
 		return true;
 	}
 
-	/** Re-read the stored transcript. Used after a compaction, and after the
-	 *  getting-started room speaks (its lines are appended server-side, so
-	 *  the thread has to be re-read to show them). */
+	/** Re-read the stored transcript. Used after a compaction. */
 	async function reloadMessages() {
 		if (!conversationId) return;
 		try {
 			await loadTranscript(conversationId);
-			// Re-reading drops the interview's opening, which is shown rather
-			// than stored; put it back where it belongs.
-			applyRoomInterviewOpening(chat, conversationId, gettingStarted.state);
 		} catch {
 			// Non-critical refresh — leave the current messages in place on failure.
 		}
@@ -518,6 +546,33 @@
 				markDanglingIfUnanswered();
 			});
 	}
+
+	// A voice session's turn runs on the box (`POST /api/voice/ask`), out of
+	// this view's sight. As it begins, read the transcript for your request
+	// and follow the reply as it streams; as it ends, read the reply again.
+	$effect(() => {
+		const turn = voice.turn;
+		if (!turn || turn.chatId !== conversationId) return;
+		untrack(() => {
+			// A spoken turn in a new chat gives it its id, as a typed one does,
+			// so the small live view can find this tab again.
+			void promoteNewChatRoute();
+			void reloadMessages().then(() => {
+				if (!turn.ended) resumeIfDangling();
+			});
+		});
+	});
+
+	// When live mode closes, the thread comes back at its newest turn: the
+	// spoken turns landed while the thread was hidden.
+	let voiceWasLive = false;
+	$effect(() => {
+		const live = voice.activeIn(conversationId);
+		if (voiceWasLive && !live) {
+			untrack(() => void reloadMessages().then(() => tick()).then(() => scrollToBottom("smooth")));
+		}
+		voiceWasLive = live;
+	});
 
 	// A turn the box started and never finished, with nothing left to rejoin.
 	//
@@ -605,16 +660,12 @@
 	// Chat instance - fetched from shared store to survive remounts
 	let chat = $state<Chat>(null!);
 	let currentChatConversationId = $state<string | null>(null);
-	/** This view is showing the getting-started room. */
-	const inRoom = $derived(isGettingStartedChat(currentChatConversationId));
-	// The interview's chrome (no thinking block, the resident companion)
-	// applies in the old standalone room and in the getting-started room
-	// while the interview is underway there.
-	// Setup and the interview are both rooms where the machine's workings are
-	// not the subject: no thinking block, no tool names.
-	const inInterview = $derived(
-		currentChatConversationId === INTERVIEW_CHAT_ID || inRoom,
-	);
+	// The interview is a room where the machine's workings are not the
+	// subject: no thinking block, no tool names.
+	const inInterview = $derived(currentChatConversationId === INTERVIEW_CHAT_ID);
+	// Every chat is set as an essay (replies in the article serif under the
+	// chat's name); the interview keeps its own chrome.
+	const essay = $derived(!inInterview);
 
 	// Get or create chat instance for the current conversationId
 	function ensureChatInstance() {
@@ -622,11 +673,12 @@
 			// Release old instance if we had one
 			if (currentChatConversationId) {
 				chatInstances.release(currentChatConversationId);
-				// A mode belongs to the chat it was chosen in. Sudo above all
-				// must not follow the view into the next conversation.
-				selectedAgentMode = 'chat';
+				// A skill belongs to the chat it was picked in. Admin above
+				// all must not follow the view into the next conversation.
+				composerSkill = null;
+				turnSkill = null;
 			}
-			// Get or create new instance with model, space, active page, persona, and agent mode getters
+			// Get or create new instance with model, space, active page, and agent mode getters
 			chat = chatInstances.getOrCreate({
 				conversationId,
 				getModel: () => models.idForWire(),
@@ -634,11 +686,9 @@
 				// context block and the server keeps the binding fresh.
 				getProjectId: () => chatProjectId,
 				getActivePageContext: activePageContext,
-				getPersona: () => selectedPersona,
-				getAgentMode: () => selectedAgentMode,
+				getAgentMode: () => turnSkill ?? 'chat',
 				getChatMode: () => chatMode,
 				getTemporary: () => isGhost,
-				getThink: () => localThink,
 			});
 			// The draft this conversation left behind, if the composer is empty.
 			if (!isGhost && !input) {
@@ -673,6 +723,7 @@
 		// temporary chat is open, which never leaves /chat — is a fresh
 		// conversation even though the route string did not change.
 		const renavigatedToNew = route === previousTabRoute && isNewChat(route) && historyIndex !== previousHistoryIndex;
+		const leftIndex = previousHistoryIndex;
 		previousHistoryIndex = historyIndex;
 		if (route === previousTabRoute && !renavigatedToNew) return;
 		const routeConversationId = extractConversationId(route);
@@ -683,6 +734,9 @@
 			previousTabRoute = route;
 			return;
 		}
+
+		// Leaving a place in this tab's history: remember where you were, for Back.
+		rememberScroll(previousTabRoute, leftIndex);
 
 		// Cancel any in-flight load from the previous conversation.
 		tabSwitchAbortController?.abort();
@@ -724,8 +778,9 @@
 		chat.messages = [];
 		messageMetadata = new Map();
 		liveReplies.clear();
-		contextUsage = undefined;
 		titleDone = false;
+		titleRetried = false;
+		suggestedProjectId = null;
 		isAwaitingResponse = false;
 		turnPhase.reset();
 		isGhost = isTemporaryRoute(route);
@@ -734,6 +789,8 @@
 		input = "";
 		attachments.items = [];
 		attachments.dragActive = false;
+		// A model picked for a new chat is for that chat alone.
+		models.backToDefault();
 		// Reset page create tracking (for auto-open)
 		tools.reset();
 
@@ -754,12 +811,11 @@
 			if (!(await loadTranscript(id, signal))) return;
 			resumeIfDangling();
 			applyInterviewOpening(chat, id);
-			applyRoomInterviewOpening(chat, id, gettingStarted.state);
 			// The picker is deliberately left alone on a tab switch: a chat is
 			// not pinned to the model that last answered it, so it holds the
 			// person's pick across chats, and an unpicked picker keeps showing
 			// the slot default.
-			await Promise.all([refreshContextUsage(), editAllowListStore.init(id)]);
+			await editAllowListStore.init(id);
 		} catch (error) {
 			// Aborts are expected: the tab switched again mid-load.
 			if (error instanceof Error && error.name === "AbortError") return;
@@ -767,10 +823,9 @@
 		} finally {
 			if (!signal.aborted) {
 				isLoading = false;
-				// Scroll to bottom after loading existing chat — but the
-				// getting-started room opens on its cover.
+				// Scroll to bottom after loading existing chat.
 				setTimeout(() => {
-					if (!openAtStart()) scrollToBottom("instant");
+					if (!restoreScroll()) openAtNewest();
 				}, 10);
 			}
 		}
@@ -821,6 +876,8 @@
 		untrack(() => reportRunning(running ? id : null));
 	});
 	onDestroy(() => reportRunning(null));
+	// The tab moved on to something that is not a chat (a page, a person).
+	onDestroy(() => rememberScroll(previousTabRoute, previousHistoryIndex));
 
 	// Seen: this chat is on screen, loaded, and not mid-reply. Re-runs when a
 	// reply finishes, so an answer watched as it arrived is never unread.
@@ -839,8 +896,6 @@
 
 	// Load conversation data on mount
 	onMount(() => {
-		// Whether this box offers local mode, asked once per session.
-		void localModel.load();
 		// (The project list used to be fetched here for the breadcrumb's name
 		// and accent. The app layout already loads it, and nothing in this view
 		// renders a project's name any more.)
@@ -855,14 +910,11 @@
 			projectStore.setDraft(conversationId, seededProject);
 		}
 		(async () => {
-			// Stage 1: Models must load first (other code depends on model list)
-			await getInitializationPromise();
-
-			// Stage 2: Profile fetches + conversation load in parallel (independent)
-			const tabConversationId = extractConversationId(tab.route);
-
+			// The profile's model pin needs no model list, so it is asked for
+			// while the models load rather than after: a round trip saved, and
+			// at launch it shares the request the theme and background make
+			// (the client shares a GET already in flight).
 			let profileDefaultModelId: string | undefined;
-			let profileDefaultPersona: string | undefined;
 
 			const profilePromise = (async () => {
 				try {
@@ -870,15 +922,19 @@
 						standard_model_id?: string;
 						/** The same pin, from a box older than the Standard rename. */
 						chat_model_id?: string;
-						persona?: string;
 					}>();
 					profileDefaultModelId =
 						profile.standard_model_id ?? profile.chat_model_id;
-					profileDefaultPersona = profile.persona;
 				} catch (error) {
 					console.error("Failed to load assistant profile:", error);
 				}
 			})();
+
+			// Models must load before the conversation (other code depends on
+			// the model list).
+			await getInitializationPromise();
+
+			const tabConversationId = extractConversationId(tab.route);
 
 			const conversationPromise = tabConversationId ? (async () => {
 				try {
@@ -894,7 +950,6 @@
 			// After the load, not inside it: a failed fetch must still leave
 			// the interview speaking rather than showing a blank room.
 			applyInterviewOpening(chat, tabConversationId);
-			applyRoomInterviewOpening(chat, tabConversationId, gettingStarted.state);
 
 			// What the picker SHOWS, for every chat old or new: the owner's
 			// standing preference, else the Virtues default. Deliberately not
@@ -905,21 +960,14 @@
 
 			// Stage 3: Post-load tasks (depend on conversation being loaded)
 			if (tabConversationId) {
-				await Promise.all([
-					refreshContextUsage(),
-					editAllowListStore.init(tabConversationId),
-				]);
+				await editAllowListStore.init(tabConversationId);
 			} else {
-				// New chat - set defaults from profile
 				editAllowListStore.setChatId(conversationId, isGhost);
-				if (profileDefaultPersona) {
-					selectedPersona = profileDefaultPersona;
-				}
 			}
 
 			isLoading = false;
 			setTimeout(() => {
-				if (!openAtStart()) scrollToBottom("instant");
+				if (!restoreScroll()) openAtNewest();
 				enableTransitions = true;
 			}, 50);
 
@@ -936,6 +984,19 @@
 		};
 	});
 
+	// An ask that reuses this new chat's tab after it mounted (asking from
+	// Home or ⌘K while an empty new chat is on screen) is claimed here. The
+	// mount above claims it first when the ask opened this view.
+	$effect(() => {
+		void pendingPrompt.asks;
+		if (!active || isLoading || !isNewChat(tab.route)) return;
+		const text = untrack(() => pendingPrompt.take());
+		if (!text) return;
+		const seeded = untrack(() => pendingPrompt.takeProject());
+		if (seeded) untrack(() => projectStore.setDraft(conversationId, seeded));
+		untrack(() => handleChatSubmit(text));
+	});
+
 	// Release chat instance on destroy
 	onDestroy(() => {
 		if (currentChatConversationId) {
@@ -945,6 +1006,105 @@
 
 	// Deduplicated messages for rendering
 	const uniqueMessages = $derived(chat?.messages ? deduplicateMessages(chat.messages) : []);
+
+	/**
+	 * Each user message's place among the user messages (its `exchange-N`
+	 * anchor), and the last message's id, worked out once per render. Each row
+	 * used to count the user messages before it, which is quadratic in the
+	 * chat's length, on every streamed token.
+	 */
+	const exchangeIndexById = $derived.by(() => {
+		const index = new Map<string, number>();
+		let n = 0;
+		for (const m of uniqueMessages) if (m.role === "user") index.set(m.id, n++);
+		return index;
+	});
+	const lastMessageId = $derived(uniqueMessages[uniqueMessages.length - 1]?.id);
+
+	/**
+	 * A long chat draws only its latest messages, and earlier ones as you
+	 * scroll up to them. Each drawn reply holds about seventy of Svelte's
+	 * block records, nearly all from rendering its markdown, so a 300-message
+	 * chat held tens of megabytes for messages nobody was looking at. Every
+	 * message is still loaded; this is how many of the oldest are not drawn.
+	 * Set when a transcript loads; a message that arrives later is always
+	 * drawn, so nothing above the reader moves when a turn ends.
+	 */
+	const DRAWN_AT_FIRST = 60;
+	const DRAWN_MORE = 60;
+	let undrawnCount = $state(0);
+	/** The chat `undrawnCount` was set for: a view reused for another chat draws all of that one. */
+	let undrawnFor: string | null = $state(null);
+	/** When the transcript was put on screen: the top edge waits out the first scroll to the bottom. */
+	let drawnAt = 0;
+	const undrawn = $derived(undrawnFor !== null && undrawnFor === conversationId ? undrawnCount : 0);
+	const drawnMessages = $derived(undrawn > 0 ? uniqueMessages.slice(undrawn) : uniqueMessages);
+	/** The drawn messages' ids. The rail numbers turns across the whole chat, as the rows' `exchange-N` ids do, and lists the drawn ones. */
+	const drawnIds = $derived(new Set(drawnMessages.map((m) => m.id)));
+	/** Until when the top edge holds off: a reveal scrolls past it, and drawing then would fight that scroll. */
+	let edgeQuietUntil = 0;
+	/** The top of the transcript, which draws earlier messages when it comes into view. */
+	let earlierEdge: HTMLElement | null = $state(null);
+	let drawingEarlier = false;
+
+	/**
+	 * Draw up to `count` more of the earlier messages, holding the reader where
+	 * they are: the first message drawn before stays at the same place on
+	 * screen. Corrected for a few frames where the browser does not anchor
+	 * scrolling itself (WebKit before `overflow-anchor`), since rows drawn
+	 * above would otherwise push the reader down.
+	 */
+	async function drawEarlier(count = DRAWN_MORE, until?: string) {
+		// A reveal waits for a draw already under way; the top edge just
+		// skips, since the draw under way moves it out of view anyway.
+		for (let i = 0; until && drawingEarlier && i < 30; i++) await new Promise((r) => requestAnimationFrame(r));
+		if (undrawn === 0 || drawingEarlier) return;
+		const scroller = scrollContainer;
+		const firstId = drawnMessages[0]?.id;
+		const first = firstId ? scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(firstId)}"]`) : null;
+		// Where the first drawn row sits in the content, which a scroll does
+		// not change: holding it there corrects only for what is drawn above
+		// it, and never undoes the reader's own scrolling. Only where the
+		// browser does not anchor scrolling itself (WebKit): Chromium and
+		// Firefox already keep the row in place, and correcting there too
+		// moved the reader by everything drawn.
+		const anchorsItself = typeof CSS !== "undefined" && CSS.supports("overflow-anchor", "auto");
+		const inContent = (el: HTMLElement) =>
+			el.getBoundingClientRect().top - scroller!.getBoundingClientRect().top + scroller!.scrollTop;
+		let at = first && scroller ? inContent(first) : undefined;
+		drawingEarlier = true;
+		const target = until ? uniqueMessages.findIndex((m) => m.id === until) : -1;
+		undrawnCount = target >= 0 ? Math.max(0, Math.min(undrawn - count, target - 4)) : Math.max(0, undrawn - count);
+		await tick();
+		if (scroller && first && at !== undefined && !until && !anchorsItself) {
+			for (let i = 0; i < 4; i++) {
+				const now = inContent(first);
+				if (Math.abs(now - at) >= 1) scroller.scrollTop += now - at;
+				at = now;
+				await new Promise((r) => requestAnimationFrame(r));
+			}
+		}
+		drawingEarlier = false;
+	}
+
+	// The top of a long transcript draws the messages before it as it comes
+	// into view, a little early, so scrolling up does not stop at an edge.
+	$effect(() => {
+		const edge = earlierEdge;
+		const scroller = scrollContainer;
+		if (!edge || !scroller || undrawn === 0) return;
+		const seen = new IntersectionObserver(
+			(entries) => {
+				// Not while the chat is first scrolled to its newest message: the
+				// view starts at the top, so the edge is in view for a moment.
+				if (performance.now() - drawnAt < 1000 || performance.now() < edgeQuietUntil) return;
+				if (entries.some((e) => e.isIntersecting)) void drawEarlier();
+			},
+			{ root: scroller, rootMargin: "800px 0px 0px 0px" },
+		);
+		seen.observe(edge);
+		return () => seen.disconnect();
+	});
 
 	/** How long each stored reply's turn worked, from the span the box
 	 *  records with the row (`startedAt`/`endedAt`), for the thinking line of
@@ -958,34 +1118,27 @@
 		}
 		return out;
 	});
-	/** The interview's opening plate is in this thread — mid-thread here,
-	 *  not first as in the old standalone room — so the container must not
-	 *  clip paint at its edge. Without this the plate lost both ends. */
-	const roomHoldsPlate = $derived(uniqueMessages.some((m) => m.id === GS_INTERVIEW_OPENING_ID));
 
 	// ── the rail ───────────────────────────────────────────────────────────
-	// The owner's turns as an index down the left gutter. Not in the two
-	// authored rooms: the interview and getting-started are a walk with their
-	// own choreography, and a table of contents over a walk is furniture
-	// arguing with the floor.
+	// The owner's turns as an index down the left gutter. Not in the
+	// interview, which is a walk with its own order; a table of contents
+	// over it adds nothing.
 	/** The pane's width, which decides whether there is a gutter to put it in. */
 	let pageWidth = $state(0);
-	const railTurnList = $derived(
-		mobileLayout.isMobile ||
-			inRoom ||
-			currentChatConversationId === INTERVIEW_CHAT_ID
-			? []
-			: railTurns(uniqueMessages),
-	);
+	// Read on every streamed token, so it goes through a cache that reads
+	// only the message that grew and keeps the same list while nothing shown
+	// changed (railTurnsCache). A hidden kept chat draws no rail.
+	const railOf = railTurnsCache();
+	const NO_TURNS: RailTurn[] = [];
+	let railShown: { all: RailTurn[]; drawn: Set<string>; out: RailTurn[] } | null = null;
+	const railTurnList = $derived.by(() => {
+		if (!active || mobileLayout.isMobile || currentChatConversationId === INTERVIEW_CHAT_ID) return NO_TURNS;
+		const all = railOf(uniqueMessages);
+		if (railShown && railShown.all === all && railShown.drawn === drawnIds) return railShown.out;
+		railShown = { all, drawn: drawnIds, out: all.filter((turn) => drawnIds.has(turn.id)) };
+		return railShown.out;
+	});
 
-	/** The one line per step that carries its number — keyed by message id. */
-	const eyebrowFor = $derived(
-		eyebrowsFor(uniqueMessages as { id: string; subject?: string }[]),
-	);
-
-
-	// Which message's Copy just fired, so the tick can replace the icon briefly.
-	let copiedMessageId = $state<string | null>(null);
 
 	function messageText(message: any): string {
 		return (message.parts ?? [])
@@ -994,33 +1147,19 @@
 			.join("");
 	}
 
-	async function copyMessage(message: any) {
-		const text = messageText(message).trim();
-		if (!text) return;
-		try {
-			await navigator.clipboard.writeText(text);
-			copiedMessageId = message.id;
-			setTimeout(() => {
-				if (copiedMessageId === message.id) copiedMessageId = null;
-			}, 1500);
-		} catch {
-			/* clipboard unavailable (insecure origin, denied) — say nothing */
-		}
-	}
-
-	// Get the last assistant message
-	const lastAssistantMessage = $derived.by(() => {
-		for (let i = uniqueMessages.length - 1; i >= 0; i--) {
-			if (uniqueMessages[i].role === "assistant") {
-				return uniqueMessages[i];
-			}
-		}
-		return null;
-	});
-
 	// Local input state
 	let input = $state("");
 	let inputFocused = $state(false);
+	// What is typed after an open `@` in the composer, for the chat sky.
+	let mentionQuery = $state<string | null>(null);
+
+	/** Mention something from the chat sky in this chat's composer, the way
+	 *  a dropped tab is mentioned (ChatInput takes MENTION_DROP_EVENT). */
+	function mentionInComposer(url: string, label: string) {
+		composerEl
+			?.querySelector(`[${MENTION_DROP_ATTR}]`)
+			?.dispatchEvent(new CustomEvent(MENTION_DROP_EVENT, { detail: { url, label, at: null } }));
+	}
 	// The hidden figure: "∴" or "therefore" sent into an empty chat opens the
 	// three-body orbit instead of sending. Loaded only when asked for.
 	let threeBodyOpen = $state(false);
@@ -1061,18 +1200,22 @@
 	// chat again. Reset per chat; the server decides from who wrote the
 	// title, so asking once after opening an old chat costs a no-op call.
 	let titleDone = $state(false);
+	let titleRetried = false;
 	let refreshDataTimeout: ReturnType<typeof setTimeout> | null = null;
 
-	// Agent mode and persona selection state - used for tool filtering on backend
-	let selectedAgentMode = $state<AgentModeId>('chat');
-	// Local mode's "Think first" switch, sent with each local turn.
-	let localThink = $state(false);
-	const isLocal = $derived(selectedAgentMode === 'local');
+	// The skill chip in the composer, and the skill the last sent message
+	// ran as. The chip stays until it is taken off, and each message it rides
+	// starts with its `/name`, which runs that turn as the skill. Approving a
+	// tool or regenerating answers the same turn, so they keep it.
+	let composerSkill = $state<SkillSummary | null>(null);
+	let turnSkill = $state<string | null>(null);
 
-	function changeMode(mode: AgentModeId) {
-		selectedAgentMode = mode;
+	async function skillOf(text: string): Promise<string | null> {
+		const m = /^\/([a-z][a-z0-9-]{1,39})(?=\s|$)/.exec(text);
+		if (!m) return null;
+		if (!skills.loaded) await skills.load();
+		return skills.names.has(m[1]) ? m[1] : null;
 	}
-	let selectedPersona = $state<string>('default');
 
 	// Retrieval scope. 'scoped' (grounded in a project's items only) still
 	// exists on the wire and in the retriever — what's gone is the pill above
@@ -1092,6 +1235,32 @@
 	// Also gate on isLoading to prevent flashing "new chat" while fetching an existing conversation
 	let isEmpty = $derived(uniqueMessages.length === 0 && !isLoading);
 
+	// TODO(2026-11-25): the owner asked to hide the tiles and the notes line on
+	// home for now. Show them again by setting this to true, or delete them.
+	const SHOW_HOME_WIDGETS: boolean = false;
+	/** Home is showing: the day's headline and the composer, on the painting. */
+	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
+	// The shell reads this instead of looking for `.home` with `:has()`.
+	$effect(() => {
+		const id = tab.id;
+		homeShown.set(id, active && showsHome);
+		return () => homeShown.set(id, false);
+	});
+	/**
+	 * The first home after the app opens comes in piece by piece (`.intro`
+	 * below, timings in the styles). The class comes off once the pieces
+	 * have landed, so a home shown again later appears the ordinary way.
+	 */
+	let intro = $state(false);
+	$effect(() => {
+		if (!showsHome || !takeIntro()) return;
+		intro = true;
+		const done = setTimeout(() => (intro = false), 1360);
+		return () => {
+			clearTimeout(done);
+			intro = false;
+		};
+	});
 	// The interview's close. Three witnesses, any one suffices: the tool
 	// result in this session (the transient data part — see chatInstances),
 	// a write_it_up part in the loaded transcript (a reload after the close),
@@ -1099,71 +1268,6 @@
 	// transcript's tool part didn't survive). Once closed, the composer
 	// retires: the drafter runs once, so a message typed here now would reach
 	// nothing — the page is where corrections go.
-	// The getting-started room re-renders its top whenever the derived
-	// state changes (a source lands, the interview closes elsewhere, a skip).
-	// `untrack` on the transcript: the rebuild assigns it, and reading it
-	// tracked would re-run this effect on its own write.
-	$effect(() => {
-		const state = gettingStarted.state;
-		const convId = currentChatConversationId;
-		if (!inRoom) return;
-		// Never while a turn is streaming: the transcript is the SDK's to
-		// write then. Reading `status` here re-runs this once it settles.
-		if (chat.status !== "ready") return;
-		untrack(() => applyRoomInterviewOpening(chat, convId, state));
-	});
-	$effect(() => {
-		if (inRoom) gettingStarted.start();
-	});
-
-	/** A turn just settled in the room, so ask the box where the walk stands.
-	 *
-	 *  The server narrates the coda the moment the assistant's turn is on
-	 *  disk (see api/chat.rs), but the CLIENT only learns a step moved on the
-	 *  store's 30-second poll — so the ending sat unread while the person
-	 *  typed their next message over the top of it. Asking on `ready` closes
-	 *  that window: the answer moves the walk signature, and the effect below
-	 *  re-reads the thread with the new lines in it. */
-	let lastTurnStatus: string | null = null;
-	$effect(() => {
-		const status = chat.status;
-		const wasStreaming = lastTurnStatus === "streaming" || lastTurnStatus === "submitted";
-		lastTurnStatus = status;
-		if (!inRoom) return;
-		if (status !== "ready" || !wasStreaming) return;
-		untrack(() => void gettingStarted.refresh());
-	});
-
-	// The getting-started interview's opening, revealed as a turn arrives
-	// (see state/openingReveal).
-	const reveal = new OpeningRevealController(() => chat?.messages ?? []);
-	$effect(() => {
-		if (!gettingStarted.revealOpening) return;
-		if (!reveal.hasOpening()) return;
-		gettingStarted.revealOpening = false;
-		untrack(() => reveal.start());
-	});
-	onDestroy(() => reveal.stop());
-
-	/** The room speaks server-side, so when its state moves the thread has
-	 *  new lines in it. Re-read on any change of the walk — the step
-	 *  statuses and the interview's start are the whole of it. */
-	let lastWalk: string | null = null;
-	$effect(() => {
-		const st = gettingStarted.state;
-		if (!inRoom || !st) return;
-		const walk =
-			st.steps.map((x) => `${x.id}:${x.status}`).join("|") + `|${st.interview_started_at ?? ""}`;
-		if (lastWalk === null) {
-			lastWalk = walk;
-			return;
-		}
-		if (lastWalk === walk) return;
-		lastWalk = walk;
-		if (chat.status !== "ready") return;
-		untrack(() => void reloadMessages());
-	});
-
 	const interviewClosedPart = $derived(
 		currentChatConversationId === INTERVIEW_CHAT_ID ? findWriteItUpOutput(uniqueMessages) : null,
 	);
@@ -1182,10 +1286,28 @@
 	// sidebar. It is no longer DRAWN here: a title fixed to the top-left of the
 	// pane restated what the tab above it already said, and doubled as a rename
 	// affordance nobody looked for. Renaming lives where the name is shown —
-	// right-click the tab, or the sidebar row.
+	// double-click it in the page bar, right-click the tab, or the sidebar row.
 	const chatTitle = $derived(
 		chatSessions.sessions.find((s) => s.conversation_id === conversationId)?.title ?? "",
 	);
+	const chatStartedAt = $derived(
+		chatSessions.sessions.find((s) => s.conversation_id === conversationId)?.first_message_at || undefined,
+	);
+	// The essay title must not repeat this (EssayTitle).
+	const firstUserText = $derived.by(() => {
+		const first = uniqueMessages.find((m) => m.role === "user");
+		return first ? first.parts.filter((p: any) => p.type === "text").map((p: any) => p.text).join("") : "";
+	});
+	// Home's headline, measured as you send the first message, so the essay
+	// title can fly from it. Cleared when the flight ends.
+	let carryFrom = $state<CarryFrom | null>(null);
+	function measureHomeHeadline() {
+		if (!isEmpty || !essay || isGhost) return;
+		const h = scrollContainer?.closest(".page-container")?.querySelector<HTMLElement>(".init-hero .headline");
+		if (!h) return;
+		const r = h.getBoundingClientRect();
+		carryFrom = { left: r.left, top: r.top, fontSize: parseFloat(getComputedStyle(h).fontSize) };
+	}
 
 	// Adopt the stored title into the tab label.
 	//
@@ -1198,8 +1320,8 @@
 	//
 	// Placeholders only — a label the user has renamed by hand must not be
 	// overwritten by the server's copy.
-	// Compared lowercased: openers spell it "New chat" and the registry
-	// "New Chat", and an exact match left every tab opened the first way
+	// Compared lowercased: openers have spelled it both "New chat" and
+	// "New Chat", and an exact match left every tab opened the other way
 	// wearing the placeholder for good.
 	const PLACEHOLDER_LABELS = new Set(["chat", "new chat", "temporary chat"]);
 	$effect(() => {
@@ -1220,14 +1342,7 @@
 	});
 
 	// A real, saved chat the user can act on (not the empty new-chat state, not a ghost).
-	// Getting started has no menu: it cannot be deleted or renamed, and its
-	// header holds one control, the door.
-	const canManageChat = $derived(!isEmpty && !isGhost && !inRoom);
-	// The menu shows on every chat, a temporary one included: it is the one
-	// fixed control in the corner, and on an empty chat it holds the choices
-	// that only make sense before the first message — the project, and
-	// whether the chat is kept at all.
-	const showChatMenu = $derived(!inRoom);
+	const canManageChat = $derived(!isEmpty && !isGhost);
 
 	// The Share modal (api::publications): the conversation's words, read-only.
 	let sharing = $state(false);
@@ -1251,35 +1366,77 @@
 		}
 	}
 
-	function openChatMenu(e: MouseEvent) {
-		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const pinned = !!windowShellStore.findTab((t) => t.id === tab.id)?.tab.pinned;
-		const items: ContextMenuItem[] = [];
-		if (contextUsage && extractConversationId(tab.route)) {
-			const n = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
-			items.push({
-				id: "context",
-				label: `Context ${Math.round(contextUsage.percentage)}%`,
-				description: `${n.format(contextUsage.tokens)} of ${n.format(contextUsage.window)} tokens`,
-				icon: "ri:donut-chart-line",
-				iconColor:
-					contextUsage.status === "critical"
-						? "var(--color-error)"
-						: contextUsage.status === "warning"
-							? "var(--color-warning)"
-							: undefined,
-				dividerAfter: true,
-				action: handleContextClick,
+	// On the desktop the chat's menu is a view action: its ⋮ sits at the end
+	// of the page's action toolbar, where every view's actions go, rather
+	// than in the corner of the conversation beside its first message.
+	$effect(() => {
+		if (mobileLayout.isMobile) return paneActions.set(tab.id, []);
+		return paneActions.set(tab.id, [
+			{ id: "chat-options", label: "Chat options", icon: "mynaui:dots-vertical", run: openChatMenu },
+		]);
+	});
+
+	// The About page asks the chat to show where something appears.
+	$effect(() => {
+		if (!active || isContextView) return;
+		const onReveal = (e: Event) => {
+			const { chatId, messageId } = (e as CustomEvent<RevealMessageDetail>).detail;
+			if (chatId === conversationId && revealMessage(messageId)) e.preventDefault();
+		};
+		window.addEventListener(REVEAL_MESSAGE, onReveal);
+		return () => window.removeEventListener(REVEAL_MESSAGE, onReveal);
+	});
+
+	/** Scroll a message into view and tint it briefly. False when it is not on screen. */
+	function revealMessage(messageId: string): boolean {
+		const find = () => scrollContainer?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+		// Loaded but not drawn yet: draw back to it, then show it once. If it
+		// is still not there, nothing more is tried.
+		if (undrawn > 0 && uniqueMessages.slice(0, undrawn).some((m) => m.id === messageId)) {
+			edgeQuietUntil = performance.now() + 1500;
+			void drawEarlier(0, messageId).then(() => {
+				const drawn = find();
+				if (drawn) showRevealed(drawn);
 			});
+			return true;
 		}
+		const el = find();
+		if (!el) return false;
+		edgeQuietUntil = performance.now() + 1500;
+		showRevealed(el);
+		return true;
+	}
+
+	function showRevealed(el: HTMLElement) {
+		// Under reduced motion the jump is instant; the wash stays, since it
+		// says which message you came for.
+		el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+		lightUp(el);
+	}
+
+	function openChatMenu(e?: MouseEvent) {
+		const button = e?.currentTarget as HTMLElement | null | undefined;
+		const rect = button?.getBoundingClientRect() ?? new DOMRect(window.innerWidth - 48, 8, 28, 28);
+		const items: ContextMenuItem[] = [];
 		// Offered only while it can still be true: a turn that has been sent
 		// cannot be taken back out of storage.
+		// On the phone, home's background is changed from here; the desktop has
+		// its corner button.
+		if (isEmpty && !isGhost && mobileLayout.isMobile) {
+			items.push({
+				id: "background",
+				label: "Change background",
+				icon: "mynaui:image",
+				action: () => {
+					mobileLayout.backgroundOpen = true;
+				},
+			});
+		}
 		if (isEmpty) {
 			items.push({
 				id: "temporary",
 				label: "Temporary chat",
-				description: "Not saved, not remembered",
-				icon: "ri:ghost-line",
+				icon: "mynaui:incognito",
 				checked: isGhost,
 				dividerAfter: true,
 				action: toggleGhost,
@@ -1295,23 +1452,17 @@
 				id: "share",
 				label: "Share chat…",
 				description: "A read-only link to the conversation",
-				icon: "ri:share-forward-line",
+				icon: "mynaui:share",
 				action: () => {
 					sharing = true;
 				},
 			});
 		}
-		items.push({
-			id: "pin",
-			label: pinned ? "Unpin tab" : "Pin tab",
-			icon: pinned ? "ri:unpin-line" : "ri:pushpin-line",
-			action: () => windowShellStore.togglePin(tab.id),
-		});
 		if (canManageChat) {
 			items.push({
 				id: "delete",
 				label: "Delete chat",
-				icon: "ri:delete-bin-line",
+				icon: "mynaui:trash",
 				variant: "destructive",
 				dividerBefore: true,
 				action: deleteThisChat,
@@ -1335,13 +1486,17 @@
 		// summary of it in the sidebar — this chat had renamed itself after
 		// the person's own childhood. The server refuses this too (the id
 		// decides, never the client); this only saves the round trip.
-		if (conversationId === INTERVIEW_CHAT_ID || isGettingStartedChat(conversationId)) {
+		if (conversationId === INTERVIEW_CHAT_ID) {
 			titleDone = true;
 			return;
 		}
 
 		try {
-			const data = await setChatTitle<{ title?: string; done?: boolean }>({
+			const data = await setChatTitle<{
+				title?: string;
+				done?: boolean;
+				suggested_project_id?: string | null;
+			}>({
 				chatId: conversationId,
 				messages: chat.messages.map((m) => ({
 					role: m.role,
@@ -1353,6 +1508,7 @@
 			// kept, and `done` once it will never write another. A server that
 			// predates `done` generated on every ask, so its answer stops us.
 			titleDone = data.done ?? true;
+			if (data.suggested_project_id) suggestedProjectId = data.suggested_project_id;
 			if (data.title) {
 				windowShellStore.updateTab(tab.id, { label: data.title });
 				// Optimistically seed the shared session store so the header
@@ -1361,7 +1517,16 @@
 				chatSessions.applyTitle(conversationId, data.title);
 			}
 		} catch (error) {
-			// Title generation is non-critical
+			// Non-critical, but a chat left with its first message as its name
+			// stays that way, since the next ask only comes with the next send.
+			// One retry, for this chat only.
+			if (!titleRetried) {
+				titleRetried = true;
+				const id = conversationId;
+				setTimeout(() => {
+					if (conversationId === id) void generateTitle();
+				}, 4000);
+			}
 		}
 	}
 
@@ -1399,20 +1564,25 @@
 	});
 	onDestroy(() => releaseHold?.());
 
-	/**
-	 * Where a room opens. A chat opens at its newest message; the
-	 * getting-started room opens at the TOP, on the cover — the painting is
-	 * the first thing in it and the first thing anyone should see, and on a
-	 * short window the walk's own length was starting it half scrolled off.
-	 * Only on load: once the person is in the conversation, new turns pull
-	 * the view down as they do anywhere else.
-	 */
-	function openAtStart(behavior: ScrollBehavior = "instant") {
-		if (inRoom) {
-			scrollContainer?.scrollTo({ top: 0, behavior });
+	/** Save the scroll of the place this view is leaving in the tab's history. */
+	function rememberScroll(route: string, historyIndex: number) {
+		if (scrollContainer && route) saveScroll(tab.id, historyIndex, route, scrollContainer.scrollTop);
+	}
+
+	/** Back or Forward to a place seen before: open where you were. */
+	function restoreScroll(): boolean {
+		const top = savedScroll(tab.id, tab.historyIndex, tab.route);
+		const scroller = scrollContainer;
+		if (top === undefined || !scroller) return false;
+		// The place was saved against the chat as it was drawn then; draw it
+		// whole so the same offset lands on the same words.
+		if (undrawn > 0) {
+			undrawnCount = 0;
+			void tick().then(() => scroller.scrollTo({ top, behavior: "instant" }));
 			return true;
 		}
-		return false;
+		scroller.scrollTo({ top, behavior: "instant" });
+		return true;
 	}
 
 	/**
@@ -1440,11 +1610,38 @@
 		};
 	});
 
+	/**
+	 * Open on the newest message and stay there while the first rows draw.
+	 * Rows can grow just after the first frame (highlighted code, images,
+	 * fonts), and WebKit does not hold the bottom when they do, so the end
+	 * can slide below the fold. For about a third of a second, or until the
+	 * reader scrolls, wheels, touches or types, it is put back at the bottom.
+	 */
+	function openAtNewest() {
+		const scroller = scrollContainer;
+		if (!scroller) return;
+		scrollToBottom("instant");
+		let moved = false;
+		const stop = () => (moved = true);
+		const events = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+		for (const e of events) scroller.addEventListener(e, stop, { passive: true, once: true });
+		let frames = 0;
+		const hold = () => {
+			if (moved || ++frames > 20) {
+				for (const e of events) scroller.removeEventListener(e, stop);
+				return;
+			}
+			if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 2) scroller.scrollTop = scroller.scrollHeight;
+			requestAnimationFrame(hold);
+		};
+		requestAnimationFrame(hold);
+	}
+
 	function scrollToBottom(behavior: ScrollBehavior = "smooth") {
 		if (scrollContainer) {
 			scrollContainer.scrollTo({
 				top: scrollContainer.scrollHeight,
-				behavior,
+				behavior: reducedMotion() ? "auto" : behavior
 			});
 		}
 	}
@@ -1536,17 +1733,7 @@
 
 	async function handleChatSubmit(value: string) {
 		let messageToSend = value.trim();
-
-		// The one slash command, and it does exactly what the door does: leave.
-		// It used to also skip connect_ai, which was the key out of a locked
-		// app; nothing is locked now, so the room keeps its place and you come
-		// back to it from the sidebar. Deterministic and client-side; the model
-		// never sees it. Any other slash text sends.
-		if (messageToSend === SKIP_COMMAND) {
-			input = "";
-			void goto("/chat");
-			return;
-		}
+		if (messageToSend) measureHomeHeadline();
 
 		if (isEmpty && /^(∴|therefore)$/i.test(messageToSend)) {
 			input = "";
@@ -1559,6 +1746,8 @@
 		if (models.capabilityIssue) return;
 
 		if (!messageToSend && attachments.count === 0) return;
+
+		turnSkill = await skillOf(messageToSend);
 
 		// After an error the SDK sits in "error" until something clears it,
 		// and nothing did: Send greyed out, Enter queued the text into a chip
@@ -1668,7 +1857,7 @@
 	}
 
 	/**
-	 * A reply button from a `show` call: its words go as the owner's next
+	 * A reply button from a `show` or `offer_skill` call: its words go as the owner's next
 	 * message. Not through the composer, whose draft and staged files are the
 	 * person's and stay where they are.
 	 */
@@ -1676,6 +1865,9 @@
 		// The same recovery the composer makes: the next message clears an error.
 		if (chat.status === "error") chat.clearError();
 		if (chat.status !== "ready" || turnPhase.working) return false;
+		// An `offer_skill` button sends `/name …`, which runs the turn as
+		// that skill, as typing it would.
+		turnSkill = await skillOf(text);
 		danglingTurn = false;
 		chatInstances.clearSubagents(conversationId);
 		isAwaitingResponse = true;
@@ -1699,11 +1891,29 @@
 		}
 	}
 
-	/** The rows a `show` figure was drawn from, in the citation panel. */
-	function openToolRows(context: CitationContext, ref: string) {
-		const callId = ref.match(/^\/chat\/[^/]+\/tool\/([^/?#]+)$/)?.[1];
-		const citation = callId ? context.byToolCallId.get(callId) : undefined;
-		if (citation) openCitationPanel(citation);
+	/**
+	 * Keep a reply as a page of its own, named after the chat, and open it
+	 * as a page the assistant made opens: beside the chat in split view,
+	 * otherwise in a new tab.
+	 */
+	async function saveReplyAsPage(markdown: string) {
+		try {
+			const page = await createPage(chatTitle || "From a chat", markdown);
+			windowShellStore.openRouteInSplitOrActive(`/page/${page.id}`);
+		} catch (error) {
+			console.error("[ChatView] could not save the reply as a page:", error);
+			toast.error("Your server couldn't save the page. Try again in a moment.");
+		}
+	}
+
+	/**
+	 * Ask for the newest reply again. Offered only for a reply whose tools
+	 * all read (state/replyFoot.ts), because the turn runs again in full.
+	 */
+	function tryReplyAgain() {
+		if (chat.status !== "ready" || turnPhase.working) return;
+		danglingTurn = false;
+		void chat.regenerate();
 	}
 
 	// Track C: drain the queue when the assistant goes idle.
@@ -1728,6 +1938,8 @@
 	function toggleGhost() {
 		if (!isEmpty) return;
 		isGhost = !isGhost;
+		// A temporary chat has no Model row, so it does not keep a pick.
+		if (isGhost) models.backToDefault();
 		// The allow list has to know: a ghost's grants stay in the box's memory
 		// and never become rows.
 		if (conversationId) editAllowListStore.setChatId(conversationId, isGhost);
@@ -1740,9 +1952,9 @@
 		previousTabRoute = route;
 		windowShellStore.updateTab(tab.id, {
 			route,
-			icon: isGhost ? "ri:ghost-line" : "ri:chat-1-line",
-			...(PLACEHOLDER_LABELS.has(tab.label) && {
-				label: isGhost ? "Temporary Chat" : "New Chat",
+			icon: isGhost ? "mynaui:incognito" : "atlas:chats",
+			...(PLACEHOLDER_LABELS.has(tab.label.toLowerCase()) && {
+				label: isGhost ? "Temporary chat" : untitled("chat"),
 			}),
 		});
 	}
@@ -1759,10 +1971,20 @@
 			toggleGhost,
 			project: isGhost ? null : (chatProject ?? null),
 			showProjectMenu: showProjectChipMenu,
+			showChatMenu: openChatMenu,
 		});
 		return () => mobileLayout.setChatChrome(null);
 	});
 </script>
+
+<!-- The project your server suggests for a chat in none: under the title in
+     the essay layout, above the first message otherwise. -->
+{#snippet projectSuggestion(name: string)}
+	<span class="suggestion-words">Add to <span class="suggestion-name">{name || untitled("project")}</span>?</span>
+	<button type="button" class="suggestion-button suggestion-yes" onclick={acceptSuggestion}>Add</button>
+	<button type="button" class="suggestion-button" onclick={declineSuggestion}>No</button>
+	<button type="button" class="suggestion-button" onclick={openAddToProject}>Other project</button>
+{/snippet}
 
 {#if conversationId && canManageChat}
 	<ShareSheet
@@ -1784,76 +2006,30 @@
 {#if !chat}
 	<!-- wait for chat to initialize -->
 {:else if isContextView}
-	<ContextViewPanel {conversationId} {active} onCompacted={reloadMessages} />
+	{#await import("$lib/components/chat/ContextViewPanel.svelte") then { default: ContextViewPanel }}
+		<ContextViewPanel {conversationId} {active} onCompacted={reloadMessages} />
+	{/await}
 {:else}
 	<div
 		class="chat-root"
 		role="presentation"
-		ondragover={(e) => {
-			if (e.dataTransfer?.types.includes("Files")) {
-				e.preventDefault();
-				attachments.dragActive = true;
-			}
-		}}
-		ondragleave={(e) => {
-			// Only clear when leaving the root, not when crossing child boundaries.
-			if (!e.relatedTarget || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) {
-				attachments.dragActive = false;
-			}
-		}}
-		ondrop={(e) => {
-			attachments.dragActive = false;
-			// The composer is a CodeMirror editor INSIDE this root, and it
-			// handles drops on itself (calling preventDefault + onAttach).
-			// Returning true from a CodeMirror dom event handler does not stop
-			// DOM propagation, so that drop still bubbles here — and until
-			// 2026-09-17 this added the same files a second time. Cleared
-			// dragActive first, because the sticky part of the overlay is not
-			// optional: no dragleave fires on the element that took the drop.
-			if (e.defaultPrevented) return;
-			e.preventDefault();
-			if (e.dataTransfer?.files?.length) attachments.add(Array.from(e.dataTransfer.files));
+		use:dropZone={{
+			accepts: hasFiles,
+			onActive: (active) => (attachments.dragActive = active),
+			// The composer is a ProseMirror editor inside this root
+			// (lib/document/composer.ts), and it attaches files dropped on
+			// itself and cancels the drop. The drop still bubbles here, and
+			// dropZone skips a drop that was already cancelled, so the files
+			// are added once.
+			onDrop: (e) => {
+				if (e.dataTransfer?.files?.length) attachments.add(Array.from(e.dataTransfer.files));
+			},
 		}}
 	>
 		<div class="chat-container">
 			<!-- Main chat area -->
 			<div class="chat-area" class:ghost={isGhost}>
-				{#if chatProject && !isGhost && !mobileLayout.isMobile && !inRoom}
-					<div class="chat-topbar-left">
-						<ProjectChip
-							project={chatProject}
-							title={`Open ${chatProject.name}`}
-							onclick={openChatProject}
-							oncontextmenu={showProjectChipMenu}
-						/>
-					</div>
-				{/if}
-				<!-- Top-right chrome: the chat menu (context usage and the temporary
-				     switch live in it) -->
-				<div class="chat-topbar-right">
-					{#if inRoom}
-						<!-- One door. A glyph through the walk, and a word
-						     ("Stop for now") once the interview is underway,
-						     which is the one beat with no controls of its own.
-						     Nothing else lives up here — progress is numbered in
-						     the thread, on the axis the eye is already reading
-						     along. -->
-						<GettingStartedDoor />
-					{/if}
-					{#if showChatMenu}
-						<button
-							type="button"
-							class="chat-menu-btn"
-							onclick={openChatMenu}
-							aria-haspopup="menu"
-							aria-label="Chat options"
-							title="Chat options"
-						>
-							<Icon icon="ri:more-2-fill" width="16" />
-						</button>
-					{/if}
-				</div>
-				<div class="page-container" class:is-empty={isEmpty} bind:clientWidth={pageWidth}>
+				<div class="page-container" class:is-empty={isEmpty} class:home={showsHome} class:intro class:essay class:carrying={carryFrom !== null} style:--composer-card-height={isEmpty && composerCardHeight ? `${composerCardHeight}px` : null} bind:clientWidth={pageWidth}>
 					<!-- Messages area -->
 					<div
 						bind:this={scrollContainer}
@@ -1862,29 +2038,51 @@
 					>
 						<div
 							class="messages-container"
-							class:bleeds={uniqueMessages[0]?.id === INTERVIEW_OPENING_ID ||
-								roomHoldsPlate ||
-								inRoom}
-							class:room={inRoom}
+							class:bleeds={uniqueMessages[0]?.id === INTERVIEW_OPENING_ID}
 						>
-							{#if inRoom && uniqueMessages.length > 0}
-								<!-- The frontispiece, at the measure of the words.
-								     It ran the full width of the pane as an oil
-								     painting and made the room read as two products
-								     stacked. -->
-								<RoomCover />
+							{#if essay && !isGhost && uniqueMessages.length > 0}
+								<!-- The essay layout's head: the chat's name as the page's
+								     one title, and a details line under it. -->
+								<header class="essay-head">
+									{#key conversationId}
+										<EssayTitle
+											title={chatTitle}
+											firstMessage={firstUserText}
+											startedAt={chatStartedAt}
+											from={carryFrom}
+											oncarried={() => (carryFrom = null)}
+											onrename={(t) => void renameRef(`/chat/${conversationId}`, t)}
+										/>
+									{/key}
+									<p class="essay-details">
+										{#if chatProject}
+											<span>Project:</span>
+											<ProjectChip
+												project={chatProject}
+												title={`${chatProject.name}: project options`}
+												onclick={showProjectChipMenu}
+												oncontextmenu={showProjectChipMenu}
+											/>
+										{:else if suggestedProject}
+											{@render projectSuggestion(suggestedProject.name)}
+										{:else}
+											<button type="button" class="essay-add-project" onclick={openAddToProject}>
+												<Icon icon="mynaui:plus" width="14" />Add to project
+											</button>
+										{/if}
+									</p>
+								</header>
 							{/if}
-							{#if isLocal && uniqueMessages.length > 0}
-								<LocalModelCard bind:think={localThink} />
+							{#if undrawn > 0}
+								<div class="earlier-edge" bind:this={earlierEdge}>
+									<button type="button" class="earlier-button" onclick={() => void drawEarlier()}>
+										Show earlier messages
+									</button>
+								</div>
 							{/if}
-							{#each uniqueMessages as message, messageIndex (message.id)}
+							{#each drawnMessages as message (message.id)}
 								{@const isUserMessage = message.role === "user"}
-								{@const exchangeIndex = isUserMessage
-									? uniqueMessages
-											.slice(0, messageIndex)
-											.filter((m) => m.role === "user")
-											.length
-									: -1}
+								{@const exchangeIndex = isUserMessage ? (exchangeIndexById.get(message.id) ?? -1) : -1}
 								<div
 									class="flex {isUserMessage
 										? 'justify-end'
@@ -1895,12 +2093,11 @@
 								>
 									<div
 										class="message-wrapper"
-										class:bleeds={message.id === INTERVIEW_OPENING_ID || message.id === GS_INTERVIEW_OPENING_ID}
-										class:settled={isSettledLine(message)}
+										class:bleeds={message.id === INTERVIEW_OPENING_ID}
+										class:prose--essay={message.role === "assistant" && essay}
 										class:user-has-attachment={isUserMessage &&
 											message.parts.some((p: any) => p.type === "file")}
 										data-message-id={message.id}
-										data-subject={message.subject}
 										data-role={message.role}
 										data-agent-id={messageMetadata.get(
 											message.id,
@@ -1922,15 +2119,15 @@
 												buildCitationContextFromParts(
 													message.parts,
 												)}
-											{@const isLastMessage =
-												message.id ===
-												uniqueMessages[
-													uniqueMessages.length - 1
-												]?.id}
+											{@const isLastMessage = message.id === lastMessageId}
 											{@const isStreaming = turnPhase.working && isLastMessage}
 											<!-- Narration, tool calls and reasoning go to the thinking
 											     block; the reply starts at bodyFromIndex (see splitTurn). -->
-											{@const turn = splitTurn(message.parts, isStreaming)}
+											<!-- A hidden kept chat reads its reply untracked, so a
+											     reply streaming behind another tab does not split
+											     the turn and re-render its markdown on every token.
+											     Shown again, `active` changes and both catch up. -->
+											{@const turn = active ? splitTurn(message.parts, isStreaming) : untrack(() => splitTurn(message.parts, isStreaming))}
 
 											{@const subagents =
 												isLastMessage
@@ -1954,7 +2151,6 @@
 													toolCalls={turn.toolParts}
 													reasoningContent={turn.reasoning}
 													narration={turn.narration}
-													intent={turn.intent}
 													browseStep={isStreaming
 														? chatInstances.getBrowseStep(conversationId)
 														: undefined}
@@ -1963,17 +2159,13 @@
 														0}
 													land={!stopReason(messageMetadata.get(message.id)) &&
 														!chat.error}
-													agentMode={selectedAgentMode}
+													agentMode={turnSkill ?? 'chat'}
 												/>
 											{/if}
 											<TurnFigures parts={message.parts} />
 
-											{#if eyebrowFor.has(message.id)}
-												<StepEyebrow stepId={eyebrowFor.get(message.id)!} />
-											{/if}
 											{#each message.parts as part, partIndex (part.type === "text" ? `text-${partIndex}` : (part as any).toolCallId || `part-${partIndex}`)}
 												{#if part.type === "text" && part.text.trim() && partIndex >= turn.bodyFromIndex}
-													{@const shown = reveal.revealed(message.id, part.text)}
 													<!-- No `text-base`. Size and leading are `--md-body-*`,
 													     which resolve to the same 1rem/1.5 Tailwind was
 													     setting - one declaration, so a change to the
@@ -1981,14 +2173,16 @@
 													<div
 														class="text-foreground assistant-response"
 													>
-														<Markdown
-															content={shown.content}
-															isStreaming={isStreaming || shown.arriving}
-															animate={isStreaming || shown.arriving || liveReplies.has(message.id)}
-															citations={citationContext}
-															onCitationClick={openCitationPanel}
-														/>
-														{#if (message.id === INTERVIEW_OPENING_ID && partIndex === 0) || (message.id === GS_INTERVIEW_OPENING_ID && reveal.plateReady)}
+														{#if Markdown}
+															<Markdown
+																content={part.text}
+																{isStreaming}
+																animate={isStreaming || liveReplies.has(message.id)}
+																citations={citationContext}
+																refVariant={essay ? "quiet" : "link"}
+															/>
+														{/if}
+														{#if message.id === INTERVIEW_OPENING_ID && partIndex === 0}
 															<!-- Right under the heading, wider than the column:
 															     one fictional life on one wire, α toward Ω. The
 															     table that follows lists the same chapters. -->
@@ -1997,8 +2191,10 @@
 													</div>
 											{:else if part.type === "file"}
 												<MessageFile part={part as any} onOpenImage={openLightbox} />
+											{:else if (part as any).type === "voice"}
+												<VoiceTranscript lines={(part as any).lines ?? []} />
 											{:else if part.type.startsWith("tool-") && (part as any).state === "output-available" && (part as any).output?.permission_needed}
-												<!-- Any gated tool (run_action, delete_action, …) awaiting the user's "I allow" -->
+												<!-- Any gated tool (a skill run or delete, sql_write, …) awaiting the user's "I allow" -->
 												{@const output = (part as any).output}
 												<PageBindingInline
 													entityId={output.entity_id}
@@ -2009,30 +2205,6 @@
 													onAllow={handlePermissionAllow}
 													onDeny={() => {}}
 												/>
-											{:else if part.type === "tool-record_introductions"}
-												<!-- Nothing here: the receipt goes under the whole
-												     turn, not wherever in it the model reached for
-												     the tool. See after this loop. -->
-											{:else if part.type === "tool-write_it_up" && inRoom && (part as any).state === "output-available" && (part as any).output?.document_page_id}
-												<!-- In the getting-started room the interview closes inline
-												     and the thread goes on: the two doors, here — and the
-												     plate with them. The close ANSWERS THE OPENING, which
-												     was a lifeline of a fictional life at the top of the
-												     interview; this is the same drawing made of their own
-												     chapters, and it only reads as an answer if it sits at
-												     the moment of the close. It stood above the composer
-												     until 2026-09-16, where it was permanent furniture and
-												     every later message pushed in above it. -->
-												{@const out = (part as any).output}
-												<InterviewClosedCard
-													pageId={out.document_page_id}
-													chaptersWritten={out.chapters_written ?? 0}
-													alreadyExisted={out.document_already_existed ?? false}
-													chaptersError={out.chapters_error ?? null}
-												/>
-												{#if !out.chapters_error}
-													<ChapterLifelineLive />
-												{/if}
 											{:else if part.type === "tool-write_it_up"}
 												<!-- Nothing inline: the standing card in place of the composer
 												     holds the two doors (it used to render here as well, so the
@@ -2064,36 +2236,38 @@
 													/>
 												{:else if output?.edit}
 													{@const editPageId = output.edit.page_id}
-													<EditDiffCard
-														status={output.applied ? 'applied' : 'failed'}
-														pageId={editPageId}
-														find={output.edit.find || ''}
-														replace={output.edit.replace || ''}
-														isFullReplace={isFullReplace(output.edit)}
-														onViewPage={editPageId ? () => {
-															// View the edited page WITHOUT creating a split: beside the
-															// chat only when already in split view, else a new tab here.
-															windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`);
-														} : undefined}
-													/>
+													{#await import("$lib/components/chat/EditDiffCard.svelte") then { default: EditDiffCard }}
+														<EditDiffCard
+															status={output.applied ? 'applied' : 'failed'}
+															pageId={editPageId}
+															find={output.edit.find || ''}
+															replace={output.edit.replace || ''}
+															isFullReplace={isFullReplace(output.edit)}
+															onViewPage={editPageId ? () => {
+																// View the edited page WITHOUT creating a split: beside the
+																// chat only when already in split view, else a new tab here.
+																windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`);
+															} : undefined}
+														/>
+													{/await}
 												{/if}
-											{:else if part.type === "tool-setup_applet" && (part as any).state === "output-available"}
+											{:else if part.type === "tool-skill" && (part as any).input?.action === "setup" && (part as any).state === "output-available"}
 											{@const out = (part as any).output}
-											{#if out?.applet_id && out?.status !== "check_failed"}
-												<!-- The gate, in the conversation. An applet that crosses a
-												     boundary is created disabled and the model cannot enable
-												     it; that invariant stands. What changes is that approving
-												     no longer means walking to another page to find a toggle. -->
-												<AppletProposalCard
-													appletId={out.applet_id}
+											{@const madeId = out?.skill_id}
+											{#if madeId && out?.status !== "check_failed"}
+												<!-- The receipt for a skill the assistant made or
+												     changed, with a way to turn it off. -->
+												<SkillProposalCard
+													skillId={madeId}
 													name={out.name}
 													description={out.description}
 													schedule={out.schedule}
 													capabilities={out.capabilities ?? []}
 													estimatedCostPerDay={out.estimated_cost_per_day}
-													gated={out.gated}
+													enabled={out.enabled !== false}
 													lifecycle={out.lifecycle}
 													updated={out.status === "updated"}
+													hasView={out.has_view ?? null}
 												/>
 											{/if}
 											{:else if part.type === "tool-show" && (part as any).state !== "output-error"}
@@ -2101,20 +2275,80 @@
 												     one falls through to the error branch below. -->
 												<Show
 													part={part as any}
-													active={isLastMessage && !isStreaming}
 													working={isStreaming}
-													onChoose={sendChoice}
-													onOpenRows={(ref) => openToolRows(citationContext, ref)}
+													onOpenRows={(ref) => windowShellStore.openRouteBeside(ref, (part as any).output?.title || "Query")}
 												/>
+											{:else if part.type === "tool-offer_skill" && (part as any).state === "output-available" && (part as any).output?.message}
+												<!-- A skill chat suggests: one button, which sends the
+												     skill's `/name` and the request as your next message. -->
+												{@const offerOut = (part as any).output}
+												{#await import("$lib/components/chat/SkillOfferCard.svelte") then { default: SkillOfferCard }}
+													<SkillOfferCard
+														title={offerOut.title}
+														context={offerOut.context}
+														button={offerOut.button}
+														active={isLastMessage && !isStreaming}
+														onChoose={() => sendChoice(offerOut.message)}
+													/>
+												{/await}
 											{:else if part.type === "tool-code_interpreter"}
 												{@const toolPart = part as any}
 												{@const status = toolStatus(toolPart, isStreaming)}
 												{@const isError = status === "failed" || status === "unfinished"}
-												<CodeInterpreterCard
-													status={status === "running" ? 'running' : isError ? 'error' : 'success'}
-													code={toolPart.input?.code || ''}
-													output={toolPart.output ?? (isError ? { error: status === "unfinished" ? "This didn't finish." : toolPart.errorText } : undefined)}
+												{#await import("$lib/components/chat/CodeInterpreterCard.svelte") then { default: CodeInterpreterCard }}
+													<CodeInterpreterCard
+														status={status === "running" ? 'running' : isError ? 'error' : 'success'}
+														code={toolPart.input?.code || ''}
+														output={toolPart.output ?? (isError ? { error: status === "unfinished" ? "This didn't finish." : toolPart.errorText } : undefined)}
+													/>
+												{/await}
+											{:else if part.type === "tool-send_imessage" && ((part as any).state === "output-available" || ((part as any).state === "input-available" && isStreaming))}
+												{@const sent = part as any}
+												{@const out = sent.state === "output-available" ? sent.output : undefined}
+												<!-- The message itself, once the model has written it. A
+												     failed send falls through to the error branch below. -->
+												{#await import("$lib/components/chat/SentMessageCard.svelte") then { default: SentMessageCard }}
+													<SentMessageCard
+														outboxId={out?.outbox_id}
+														initial={out
+															? {
+																	state: out.state,
+																	recipient: out.to,
+																	person_id: out.person_id,
+																	handle: out.handle,
+																	body: out.text,
+																	send_at: out.send_at,
+																	attachments: out.attachments ?? [],
+																}
+															: undefined}
+														scheduled={out?.scheduled ?? false}
+														to={out?.to ?? sent.input?.to ?? ""}
+														text={out?.text ?? sent.input?.text ?? ""}
+														onOpenPerson={(id) => windowShellStore.openRouteInSplitOrActive(`/person/${id}`)}
+													/>
+												{/await}
+											{:else if part.type === "tool-delete_data" && (part as any).state === "output-available" && (part as any).output?.awaiting_owner && (part as any).output?.deletion_id}
+												{@const out = (part as any).output}
+												<!-- A deletion the assistant proposed: what it covers, and
+												     the Delete that only you can press. A later call that
+												     only checks on one leaves nothing here. Loaded when a
+												     reply holds one, so the chat home doesn't carry it
+												     before its first paint. -->
+												{#await import("$lib/components/chat/DeletionCard.svelte") then { default: DeletionCard }}
+													<DeletionCard deletionId={out.deletion_id} summary={out.summary ?? ""} />
+												{/await}
+											{:else if (part.type === "tool-create_task" || part.type === "tool-update_task") && (part as any).state === "output-available"}
+												{@const out = (part as any).output}
+												<!-- The tasks themselves, with working checkboxes. A failed
+												     call falls through to the error branch below. -->
+												<TaskCard
+													tasks={out?.tasks ?? (out?.task ? [out.task] : [])}
+													verb={part.type === "tool-create_task" ? "added" : "updated"}
 												/>
+											{:else if part.type === "tool-connection" && (part as any).state === "output-available" && (part as any).output?.receipts?.length}
+												<!-- What changed in a connected service, one card per write.
+												     Reads leave nothing here; they are in the thinking block. -->
+												<ConnectionReceiptCard receipts={(part as any).output.receipts} />
 											{:else if part.type === "tool-generate_image"}
 												{@const gen = part as any}
 												{#if gen.state === "output-available" && gen.output?.url}
@@ -2134,7 +2368,7 @@
 													</div>
 												{:else}
 													<div class="generating-image">
-														<Icon icon="ri:image-add-line" width="16" />
+														<Icon icon="mynaui:image" width="16" />
 														<span>Generating image…</span>
 													</div>
 												{/if}
@@ -2153,7 +2387,7 @@
 													<div
 														class="tool-error mb-3 text-sm text-error p-3 bg-error-subtle rounded-lg"
 													>
-														<span class="font-medium">Your assistant couldn't finish</span>
+														<span class="font-normal">Your assistant couldn't finish</span>
 														{(part as any).toolName ?? part.type.slice("tool-".length)}.
 														Ask it to try again, or narrow what you asked for.{#if errorText}
 															{toolErrorSummary(errorText)}{/if}
@@ -2166,72 +2400,28 @@
 													</div>
 												{/if}
 											{/each}
-											{#if introductionsRecorded(message)}
-												<!-- Under the words, always: the model may call the
-												     tool before it writes its sentence, and a receipt
-												     printed above the sentence it belongs to is what
-												     made this read backwards. -->
-												<IntroductionsRecorded fields={introductionsRecorded(message)} />
-											{/if}
-											{#if message.subject === "gs:graduated"}
-												<!-- The room's last line names what now exists; these
-												     are the way in to each thing it named. Under the
-												     sentence, never instead of it. -->
-												<GraduatedDoors />
-											{/if}
 											{@const stop = stopReason(messageMetadata.get(message.id))}
 											{#if stop}
 												<StoppedNotice reason={stop} />
 											{/if}
-											{#if chatInstances.getLocalStats(conversationId, message.id)}
-												<LocalStatsLine stats={chatInstances.getLocalStats(conversationId, message.id)!} />
+											<!-- The newest reply, once it has finished: its next
+											     steps and what you can do with it. The interview
+											     shows none of the assistant's workings, so not there. -->
+											{#if isLastMessage && !turnPhase.working && !inInterview && !chat.error}
+												{@const replyText = replyMarkdown(message.parts)}
+												{@const next = nextSteps(message.parts)}
+												{#if replyText || next}
+													<ReplyFoot
+														steps={next?.options}
+														question={next?.question}
+														text={replyText}
+														onStep={sendChoice}
+														onSavePage={replyText ? () => saveReplyAsPage(replyText) : undefined}
+														onTryAgain={canTryAgain(message.parts) ? tryReplyAgain : undefined}
+													/>
+												{/if}
 											{/if}
 
-											<!-- What to do with an answer once it exists.
-											     `chat.regenerate()` was reachable ONLY through the
-											     error card, so an answer that is wrong but did not
-											     FAIL had no re-roll at all, and copying one meant
-											     dragging a selection across rendered markdown.
-											     Only on a finished turn — controls under a
-											     sentence still being written invite a click that
-											     races the stream. Re-roll is offered on the last
-											     answer alone, because regenerating an earlier one
-											     would silently discard every turn after it, which
-											     is an edit-and-branch feature and not this. -->
-											{#if chat.status === "ready" && messageText(message).trim()}
-												<div class="message-actions">
-													<button
-														type="button"
-														class="message-action"
-														aria-label="Copy this reply"
-														title="Copy"
-														onclick={() => copyMessage(message)}
-													>
-														<Icon
-															icon={copiedMessageId === message.id
-																? "ri:check-line"
-																: "ri:file-copy-line"}
-															width="14"
-														/>
-													</button>
-													<!-- Not in the rooms: their last line is the room's own
-													     narration, and a re-roll there re-asks a step. -->
-													{#if message.id === lastAssistantMessage?.id && !isGhost && !inInterview}
-														<button
-															type="button"
-															class="message-action"
-															aria-label="Ask for another answer"
-															title="Try another answer"
-															onclick={() => {
-																danglingTurn = false;
-																void chat.regenerate();
-															}}
-														>
-															<Icon icon="ri:refresh-line" width="14" />
-														</button>
-													{/if}
-												</div>
-											{/if}
 										{:else}
 											{@const fileParts = message.parts.filter((p: any) => p.type === "file")}
 											{#if fileParts.length > 0}
@@ -2245,6 +2435,11 @@
 												.filter((p: any) => p.type === "text")
 												.map((p: any) => p.text)
 												.join("")}
+											<!-- A spoken request: what led up to it, collapsed, above your words. -->
+											{@const spokenPart = message.parts.find((p: any) => p.type === "voice") as any}
+											{#if spokenPart?.lines?.length}
+												<VoiceTranscript lines={spokenPart.lines} align="end" />
+											{/if}
 											{#if userText.trim()}
 												<UserMessage text={userText} />
 											{/if}
@@ -2254,12 +2449,6 @@
 							{/each}
 
 
-							{#if inRoom}
-								<!-- The step's controls, right under what the room
-								     just said: pinned above the composer they sat a
-								     screen away from it on a short thread. -->
-								<RoomControls />
-							{/if}
 							{#if currentChatConversationId === INTERVIEW_CHAT_ID}
 								{#if interviewClosed}
 									<!-- The close answers the opening: the same plate, drawn from
@@ -2275,25 +2464,19 @@
 								{:else}
 									<RestingMark />
 								{/if}
-							{:else if inInterview}
-								{#if reveal.chars || turnPhase.working}
-									<Composing label="Composing a reply" />
-								{:else}
-									<RestingMark />
-								{/if}
 							{:else if turnPhase.awaitingReply}
 								<!-- The turn before its reply exists: from Send until the
 								     box's first event, which can be seconds while it
 								     compacts. The block inside the reply takes over from
 								     the same clock, so the count does not restart. -->
 								<div class="flex justify-start">
-									<div class="message-wrapper" data-role="assistant">
+									<div class="message-wrapper" class:prose--essay={essay} data-role="assistant">
 										<ThinkingBlock
 											isThinking={true}
 											startedAt={turnPhase.startedAt}
 											stalled={turnPhase.stalled}
 											toolCalls={[]}
-											agentMode={selectedAgentMode}
+											agentMode={turnSkill ?? 'chat'}
 										/>
 									</div>
 								</div>
@@ -2337,7 +2520,12 @@
 					     once the pane is wide enough to have a gutter — below that the
 					     column takes the whole pane and the rail would sit on the words. -->
 					{#if !isEmpty && pageWidth >= 1000}
-						<ConversationRail turns={railTurnList} {scrollContainer} />
+						<Rail
+							items={railTurnList}
+							scroller={scrollContainer}
+							topOf={(turn, scroller) => topOfElement(scroller, turn.anchor)}
+							label="Turns in this chat"
+						/>
 					{/if}
 
 					{#if isEmpty && threeBodyOpen}
@@ -2345,40 +2533,77 @@
 							<ThreeBody onClose={() => (threeBodyOpen = false)} />
 						{/await}
 					{:else if isEmpty && !isGhost && attachments.count === 0}
-						<!-- The opening image: the mark assembling itself in the space
-						     a conversation will fill. Both layouts left this expanse
-						     blank — the phone docks the composer to the bottom, the
-						     desktop floats it at center, and either way a new chat
-						     opened onto nothing at all (VIR-313). Positioned off the
-						     midpoint, so it sits above the composer in both. It yields to
-						     staged attachments: the row of chips grows upward from the
-						     composer and would otherwise collide with the word, and once
-						     someone has dropped a file the blank canvas has done its job.
-						     Decorative, so hidden from the tree and transparent to
-						     touches. -->
-						<div class="init-hero" aria-hidden="true" out:fade={{ duration: 200 }}>
-							<svg class="init-mark" viewBox="0 0 12 10.5" width="19.87" height="17.39" fill="currentColor">
-								<circle class="init-dot init-dot-1" cx="6" cy="2.4" r="1.5" />
-								<circle class="init-dot init-dot-2" cx="2.6" cy="8.1" r="1.5" />
-								<circle class="init-dot init-dot-3" cx="9.4" cy="8.1" r="1.5" />
-							</svg>
-							<span class="init-word">Virtues</span>
+						<!-- Home: the day as a headline and the composer, on the painting
+						     (the tiles and notes line are hidden, SHOW_HOME_WIDGETS). On a
+						     computer the painting is the window's and the pane draws no
+						     paper while home shows; the phone has no window behind the
+						     page, so home draws it here. It yields to staged
+						     attachments, whose chips grow upward from the composer. -->
+						{#if mobileLayout.isMobile}
+							<div class="home-scene" aria-hidden="true" transition:fade={{ duration: 500 }}>
+								<Background position="70% 100%" />
+							</div>
+							<!-- The same painting under the keyboard. The view ends at
+							     the top of the keys, and iOS clips everything inside it
+							     there, fixed or not, so the keyboard's rounded corners
+							     and its see-through glass showed the bare page. This
+							     copy hangs from <body> and shows only the part the keys
+							     cover. On <body> it would also lie over the menu, so it
+							     leaves while the menu is open: search there opens the
+							     keyboard over the menu, not over home. -->
+							{#if !mobileLayout.drawerOpen}
+								<div class="home-scene under-keys" aria-hidden="true" use:portal transition:fade={{ duration: 500 }}>
+									<Background position="70% 100%" />
+								</div>
+							{/if}
+						{/if}
+						<!-- A site of yours as the background fills the pane behind
+						     home and takes clicks wherever home has nothing of its
+						     own. It loads once home shows, and again with the theme,
+						     which the site reads when it opens. -->
+						{#if background.shown.kind === "site"}
+							{@const site = background.shown}
+							<div class="home-site" transition:fade={{ duration: 500 }}>
+								{#await import("$lib/components/skills/FaceFrame.svelte") then { default: FaceFrame }}
+									{#key `${site.skillId}:${background.appearance}`}
+										<FaceFrame skillId={site.skillId} fill />
+									{/key}
+								{/await}
+							</div>
+						{/if}
+						<div class="init-hero" out:fade={{ duration: 200 }}>
+							<HomeHero />
 						</div>
+						{#if !mobileLayout.isMobile && !inInterview}
+							<div class="home-nav" out:fade={{ duration: 200 }}>
+								<HomeQuickNav />
+							</div>
+						{/if}
+						{#if SHOW_HOME_WIDGETS}
+							<div class="home-tiles-wrap" out:fade={{ duration: 200 }}>
+								<HomeTiles currentChatId={conversationId}>
+									{#snippet lead()}
+										<HomeNotes />
+									{/snippet}
+								</HomeTiles>
+							</div>
+						{/if}
+						<!-- Loaded once home shows, so the control and its popover
+						     stay out of the chat home's first paint. -->
+						{#await import("$lib/components/backgrounds/BackgroundControl.svelte") then { default: BackgroundControl }}
+							<BackgroundControl />
+						{/await}
 					{/if}
 
-					{#if isEmpty && isLocal}
-						<div class="local-hero" in:fade={{ duration: 300 }}>
-							<LocalModelCard bind:think={localThink} />
-						</div>
-					{:else if isEmpty && isGhost}
+					{#if isEmpty && isGhost}
 						<div
 							class="ghost-hero"
 							in:fade={{ duration: 300 }}
 							out:fly={{ y: -14, duration: 300, easing: cubicInOut }}
 						>
-							<Icon icon="ri:ghost-line" width="22" class="ghost-hero-glyph" />
-							<h1 class="ghost-hero-title">Temporary Chat</h1>
-							<p class="ghost-hero-note">Not saved, not remembered. Closing the tab ends it.</p>
+							<Icon icon="mynaui:incognito" width="22" class="ghost-hero-glyph" />
+							<h1 class="ghost-hero-title">Temporary chat</h1>
+							<p class="ghost-hero-note">This chat isn't saved, and your assistant won't remember it. Closing the tab ends it.</p>
 						</div>
 					{/if}
 
@@ -2405,13 +2630,13 @@
 								{#if turnPhase.working}
 									<span class="jump-dots" aria-hidden="true"><i></i><i></i><i></i></span>
 								{:else}
-									<Icon icon="ri:arrow-down-line" width="16" />
+									<Icon icon="mynaui:arrow-down" width="16" />
 								{/if}
 							</button>
 						{/if}
 						{#if isGhost && !isEmpty}
 							<div class="ghost-caption" in:fade={{ duration: 300 }}>
-								<Icon icon="ri:ghost-line" width="12" />
+								<Icon icon="mynaui:incognito" width="12" />
 								<span>Temporary chat · not saved</span>
 							</div>
 						{/if}
@@ -2433,20 +2658,6 @@
 								alreadyExisted={interviewClosedPart?.document_already_existed ?? false}
 								chaptersError={interviewClosedPart?.chapters_error ?? null}
 							/>
-						{:else if inRoom && !gettingStarted.aiConnected}
-							<!-- No model yet. The composer STAYS and says why it
-							     cannot be used: the app is no longer closed off, so
-							     the thing that genuinely does not work has to
-							     explain itself where it is, rather than the whole
-							     surface disappearing around it. -->
-							<ChatInput
-								bind:value={input}
-								disabled={true}
-								sendDisabled={true}
-								maxWidth="max-w-3xl"
-								placeholder="Connect AI above to write here"
-								onSubmit={() => {}}
-							/>
 						{:else}
 						<ChatInput
 							allowEmptySubmit={attachments.count > 0}
@@ -2454,15 +2665,20 @@
 							bind:value={input}
 							bind:focused={inputFocused}
 							disabled={false}
-							sendDisabled={turnPhase.working || (isLocal && !localModel.status.ready)}
+							sendDisabled={turnPhase.working}
 							isStreaming={turnPhase.working}
-							maxWidth="max-w-3xl"
-							placeholder={isLocal ? "Ask the local model" : isGhost ? "Ask Virtues (temporary)" : "Ask Virtues"}
+							maxWidth="max-w-full"
+							inline={!isEmpty || !mobileLayout.isMobile}
+							centered={isEmpty}
+							glass={showsHome}
+							placeholder={isGhost ? "Ask anything. This chat isn't saved" : undefined}
 							onSubmit={(text) => handleChatSubmit(text)}
 							onStop={() => handleChatStop()}
-							agentMode={selectedAgentMode}
-							onModeChange={changeMode}
-							modes={availableModes({ localSupported: localModel.status.supported })}
+							bind:skill={composerSkill}
+							bind:mentionQuery
+							bind:cardHeight={composerCardHeight}
+							plusItems={composerMenu}
+							voiceChatId={isGhost || inInterview ? undefined : conversationId}
 						/>
 						{/if}
 
@@ -2470,13 +2686,10 @@
 				</div>
 			</div>
 		</div>
+		{#if !isGhost && !inInterview}
+			<LiveMode chatId={conversationId} title={chatTitle} shown={active} />
+		{/if}
 	</div>
-
-	<CitationPanel
-		citation={selectedCitation}
-		open={citationPanelOpen}
-		onClose={closeCitationPanel}
-	/>
 {/if}
 
 <style>
@@ -2501,127 +2714,12 @@
 		overflow: hidden;
 	}
 
-	/* `.chat-topbar` and its title/input rules lived here. The pane no longer
-	   prints the chat's name at all — the tab above it does, and one name per
-	   thing is the rule. `.chat-topbar-right` (context ring, ghost toggle, ⋮)
-	   stays; it holds controls, not a label. */
-
-	.chat-topbar-right {
-		position: absolute;
-		top: 8px;
-		right: 12px;
-		z-index: 6;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-
-	/* The project this chat lives in: a label that is also the way back.
-	   Quiet until approached, and held to the top-left corner so it never
-	   competes with the thread for the measure. */
-	.chat-topbar-left {
-		position: absolute;
-		top: 8px;
-		left: 12px;
-		z-index: 6;
-		max-width: 40%;
-	}
-
-
-
-	/* 28px of visible chip, 44pt of reachable square — the chip is deliberately
-	   small and floats over the transcript, so the target grows around it
-	   rather than under it. */
-	@media (max-width: 768px), (pointer: coarse) {
-		/* (The composer's phone padding lives in the docked-composer block at
-		   the end of these styles — it must follow the base rules to win the
-		   cascade.) */
-
-		.chat-menu-btn {
-			position: relative;
-		}
-
-		.chat-menu-btn::after {
-			content: "";
-			position: absolute;
-			top: 50%;
-			left: 50%;
-			width: 44px;
-			height: 44px;
-			transform: translate(-50%, -50%);
-		}
-	}
-
-	.chat-menu-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border-radius: 9px;
-		color: var(--color-foreground-subtle);
-		background: color-mix(in srgb, var(--color-surface) 72%, transparent);
-		backdrop-filter: blur(8px);
-		-webkit-backdrop-filter: blur(8px);
-		transition:
-			color 0.15s ease,
-			background-color 0.15s ease;
-		cursor: pointer;
-	}
-
-	.chat-menu-btn:hover {
-		color: var(--color-foreground);
-		background: var(--hover-bg);
-	}
-
-	.chat-topbar-right > :global(*) {
-		animation: topbar-pop-in 260ms cubic-bezier(0.34, 1.4, 0.64, 1) backwards;
-	}
-
-	@keyframes topbar-pop-in {
-		from {
-			opacity: 0;
-			transform: scale(0.7);
-		}
-		to {
-			opacity: 1;
-			transform: scale(1);
-		}
-	}
-
 	/* A temporary chat is the ordinary page with one thing changed: the
-	   composer flips to the theme's ink, so the mode is a material change
-	   under your fingers rather than a room dressed up as another place.
-	   Done by remapping the pill's tokens — everything inside (placeholder,
-	   buttons, the model pill) follows on its own. The originals are
-	   captured one scope up because a custom property cannot swap with
-	   itself in place. */
-	.chat-area.ghost {
-		--ghost-pill-bg: var(--color-foreground);
-		--ghost-pill-ink: var(--color-surface);
-	}
-	.chat-area.ghost :global(.chat-input-wrapper.bg-surface) {
-		/* Both token families: the Tailwind theme tokens (--foreground, used
-		   by text-foreground et al.) and the component tokens (--color-*). */
-		--surface: var(--ghost-pill-bg);
-		--foreground: var(--ghost-pill-ink);
-		--color-surface: var(--ghost-pill-bg);
-		--color-foreground: var(--ghost-pill-ink);
-		--color-foreground-muted: color-mix(in srgb, var(--ghost-pill-ink) 65%, transparent);
-		--color-foreground-subtle: color-mix(in srgb, var(--ghost-pill-ink) 45%, transparent);
-		--color-border-strong: transparent;
-		--color-border: color-mix(in srgb, var(--ghost-pill-ink) 18%, transparent);
-		--hover-bg: color-mix(in srgb, var(--ghost-pill-ink) 12%, transparent);
-		background: var(--ghost-pill-bg);
-		color: var(--ghost-pill-ink);
-	}
-
-	/* The send control flips with the pill: ink circle, pill-colored glyph —
-	   otherwise `.btn-primary` (secondary bg, surface ink) lands dark-on-dark
-	   inside the inverted pill. */
-	.chat-area.ghost :global(.chat-input-wrapper .btn-primary) {
-		background-color: var(--ghost-pill-ink);
-		color: var(--ghost-pill-bg);
+	   composer's outline is dashed. Dashed is the shell's word for "not
+	   kept" (what is done is solid, what has not happened is dashed), and it
+	   leaves the pill the same weight as every other composer. */
+	.chat-area.ghost :global(.chat-input-wrapper) {
+		border-style: dashed;
 	}
 
 	/* Once the title has gone, the caption over the composer is what still
@@ -2638,9 +2736,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.chat-topbar-right > :global(*) {
-			animation: none;
-		}
 		.chat-input-wrapper.transitions-enabled,
 		.chat-layout {
 			transition: opacity 0.2s ease;
@@ -2651,7 +2746,8 @@
 		position: absolute;
 		left: 0;
 		right: 0;
-		bottom: calc(50% + 52px);
+		/* 28px above the composer's card, and rising with it as text wraps. */
+		bottom: calc(50% + 5px + var(--composer-card-height, 45px) + var(--home-lift));
 		z-index: 2;
 		display: flex;
 		flex-direction: column;
@@ -2660,26 +2756,6 @@
 		text-align: center;
 		padding: 0 1.5rem;
 		pointer-events: none;
-	}
-
-	/* The local card sits where the ghost title does, above the centered
-	   composer, at the measure of the words. It holds a button and a switch,
-	   so it takes clicks, and it scrolls within itself on a short pane. */
-	.local-hero {
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: calc(50% + 52px);
-		z-index: 2;
-		display: flex;
-		justify-content: center;
-		padding: 0 16px;
-		max-height: calc(50% - 64px);
-		overflow-y: auto;
-	}
-	.local-hero > :global(*) {
-		width: 100%;
-		max-width: 40em;
 	}
 
 	.ghost-hero-title {
@@ -2699,80 +2775,129 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	/* ── The phone's opening image ──
-	   The ∴ mark and wordmark, seated in the upper half of the empty room —
-	   above center so the (bottom-docked) composer and rising keyboard never
-	   crowd it. Mark and word sit on one line, the mark a touch under the
-	   word's size so the two read as one lockup. The entrance is the mark
-	   ASSEMBLING: three dots settle into the trivet one by one, then the
-	   word surfaces beside them. All
-	   keyframes are from-only with `backwards` fill — an explicit `to` with
-	   a fill-mode is what once pinned a disabled button solid ink (see the
-	   airlock's rise animation for the same rule). */
+	/* ── The sky on an empty chat ──
+	   Seated above center, so the phone's bottom-docked composer and rising
+	   keyboard never crowd it. What it draws is ChatSky's, which takes its own
+	   pointer events back for hover. */
 	.init-hero {
 		position: absolute;
 		left: 0;
 		right: 0;
-		bottom: calc(50% + 72px);
+		/* 18px above the composer's card, whose foot is 23px under the
+		   middle (see .chat-input-wrapper.is-empty). */
+		bottom: calc(50% - 5px + var(--composer-card-height, 45px) + var(--home-lift));
 		z-index: 2;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 0.5rem;
 		pointer-events: none;
 		color: var(--color-foreground);
 	}
 
-	.init-mark {
-		overflow: visible;
+	/* The row of places. Its links are 36px tall, so their words sit where
+	   a 12px gap under the composer puts them. */
+	.home-nav {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: calc(50% + 32px - var(--home-lift));
+		z-index: 2;
+		display: flex;
+		justify-content: center;
+		pointer-events: none;
 	}
 
-	.init-word {
-		/* The masthead's register, verbatim: serif, never bold, hairline
-		   stroke for logo presence at text weight. */
-		font-family: var(--font-serif);
-		font-size: 1.375rem;
-		font-weight: 400;
-		letter-spacing: 0.03em;
-		-webkit-text-stroke: 0.2px currentColor;
+	/* ── Home ──
+	   The headline, the centered composer and the tiles under it, on the
+	   painting: the window's on a computer (routes/(app)/+layout.svelte),
+	   this one along the bottom of the page on the phone. */
+	.home-scene {
+		--strip-height: 33%;
+		--strip-mask: var(--window-scene-mask);
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		pointer-events: none;
 	}
 
+	/* A site of yours as the background: under the headline and tiles
+	   (z-index 2) and the composer (10), which pass clicks through their
+	   empty space to it. */
+	.home-site {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+	}
+
+	/* The intro, about 0.95 s in all: the headline comes in as its letters
+	   close up (130 to 600 ms), the composer rises 8 px (510 to 765), then
+	   the row with the notes line and the switch, and the tiles 50 ms apart. `translate`
+	   rather than `transform`, so it never fights the composer's glide or a
+	   tile's hover. With reduced motion nothing here plays. */
 	@media (prefers-reduced-motion: no-preference) {
-		.init-dot {
-			animation: init-dot-settle 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-			transform-origin: center;
-			transform-box: fill-box;
+		.page-container.intro .init-hero :global(.headline) {
+			animation: intro-headline 470ms var(--ease-premium) 130ms backwards;
 		}
-		.init-dot-1 {
-			animation-delay: 0.15s;
+
+		.page-container.intro .chat-input-wrapper.is-empty {
+			animation: intro-rise 255ms var(--ease-premium) 510ms backwards;
 		}
-		.init-dot-2 {
-			animation-delay: 0.32s;
+
+		.page-container.intro .home-nav {
+			animation: intro-rise 220ms var(--ease-premium) 595ms backwards;
 		}
-		.init-dot-3 {
-			animation-delay: 0.49s;
+
+		.page-container.intro .home-tiles-wrap :global(.tiles-head) {
+			animation: intro-rise 220ms var(--ease-premium) 595ms backwards;
 		}
-		.init-word {
-			animation: init-word-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.75s backwards;
+
+		.page-container.intro .home-tiles-wrap :global(.layout > :not(.cards)),
+		.page-container.intro .home-tiles-wrap :global(.cards > :nth-child(1)) {
+			animation: intro-rise 290ms var(--ease-premium) 680ms backwards;
+		}
+
+		.page-container.intro .home-tiles-wrap :global(.cards > :nth-child(2)) {
+			animation: intro-rise 290ms var(--ease-premium) 730ms backwards;
+		}
+
+		.page-container.intro .home-tiles-wrap :global(.cards > :nth-child(3)) {
+			animation: intro-rise 290ms var(--ease-premium) 780ms backwards;
 		}
 	}
 
-	@keyframes init-dot-settle {
+	@keyframes intro-headline {
 		from {
 			opacity: 0;
-			transform: scale(0.3) translateY(3px);
+			letter-spacing: 0.12em;
 		}
 	}
 
-	@keyframes init-word-rise {
+	@keyframes intro-rise {
 		from {
 			opacity: 0;
-			transform: translateY(8px);
+			translate: 0 8px;
 		}
 	}
 
+	.home-tiles-wrap {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: calc(50% + 72px - var(--home-lift));
+		z-index: 2;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 18px;
+		pointer-events: none;
+	}
 
+	/* Home is placed from the middle of the pane: the composer centered on
+	   it and the headline above. The group rises by this much to sit a
+	   little above the middle. With SHOW_HOME_WIDGETS on, the tiles below
+	   need about 104px. */
 	.page-container {
+		--home-lift: 40px;
 		height: 100%;
 		position: relative;
 	}
@@ -2805,11 +2930,16 @@
 		pointer-events: auto;
 	}
 
+	/* The reading measure is the TEXT column, 42rem (672px): about 85
+	   characters of 16px Avenir a line, and the same column a page's text
+	   takes, so switching between a chat and a page leaves the left edge
+	   where it was. The 1.5rem side gutter sits outside it, so a narrow pane
+	   loses gutter before it loses measure. The composer below matches. */
 	.messages-container {
-		max-width: 48rem;
+		max-width: calc(var(--reading-measure) + 2 * var(--reading-gutter));
 		margin: 0 auto;
 		width: 100%;
-		padding: 1.5rem 2rem 10rem 2rem;
+		padding: 1.5rem var(--reading-gutter) 10rem var(--reading-gutter);
 		/* The docked composer's measured height (set by the observer in the
 		   script) plus a breath of room, never less than the resting reserve.
 		   The composer overlays the scroller rather than pushing it, so this is
@@ -2841,17 +2971,15 @@
 		right: 0;
 		margin: 0 auto;
 		width: 100%;
-		max-width: 48rem;
-		padding: 0 2rem 2rem 2rem;
+		max-width: calc(var(--reading-measure) + 2 * var(--reading-gutter));
+		padding: 0 var(--reading-gutter) 2rem var(--reading-gutter);
 		/* The composer's resting inset off the window edge. It sat at 78px,
 		   a leftover of "1rem plus the floating tab bar's reserve" kept after
 		   the bar went; on a desktop window that read as the composer
 		   floating a hand's width above the bottom (Adam, 2026-09-14). The
 		   phone override below sets its own. */
 		padding-bottom: 1.5rem;
-		background-color: var(--color-surface);
-		background-image: var(--background-image);
-		background-blend-mode: multiply;
+		background-color: var(--color-page);
 		box-sizing: border-box;
 		z-index: 10;
 		/* Docked resting state. The empty state centers itself relative to this same
@@ -2872,7 +3000,7 @@
 		place-items: center;
 		width: 2.25rem;
 		height: 2.25rem;
-		border-radius: 999px;
+		border-radius: var(--radius-full);
 		border: 1px solid var(--color-border);
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground-muted);
@@ -2900,7 +3028,7 @@
 	.jump-dots i {
 		width: 0.3125rem;
 		height: 0.3125rem;
-		border-radius: 999px;
+		border-radius: var(--radius-full);
 		background: var(--color-primary);
 		opacity: 0.45;
 	}
@@ -2936,11 +3064,6 @@
 		translate: 0 1px;
 	}
 
-	.jump-to-end:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
-	}
-
 	/* Track E1 — in-message media */
 	.msg-attachments {
 		display: flex;
@@ -2961,21 +3084,30 @@
 		margin: 0.5rem 0;
 		padding: 0.5rem 0.75rem;
 		border: 1px solid var(--color-border-subtle);
-		border-radius: 0.625rem;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface-elevated);
 		font-size: 0.8125rem;
 		color: var(--color-foreground-muted);
 	}
 
-	/* Accent ring + gentle lift on the actual composer box while dragging. */
+	/* While files are over the chat, the composer box takes a ring in the drop
+	   tint and a small lift, because it is where they will land. The ring comes
+	   on at hover-in, and ChatInput's own transition takes it off at hover-out.
+	   Under reduced motion it changes at once and has no lift. */
 	.chat-input-wrapper.drag-active :global(.chat-input-container .chat-input-wrapper) {
 		border-color: var(--color-primary);
+		/* design-ok: the drop ring is drawn as a spread shadow so it adds no layout, and the lift marks the landing spot. */
 		box-shadow:
-			0 0 0 3px color-mix(in srgb, var(--color-primary) 22%, transparent),
+			0 0 0 3px var(--drop-tint),
 			0 10px 28px -14px color-mix(in srgb, var(--color-primary) 50%, transparent);
-		transition:
-			border-color 0.15s ease,
-			box-shadow 0.15s ease;
+		transition-duration: var(--motion-hover-in);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.chat-input-wrapper.drag-active :global(.chat-input-container .chat-input-wrapper) {
+			/* design-ok: the same drop ring as above, without the lift. */
+			box-shadow: 0 0 0 3px var(--drop-tint);
+		}
 	}
 
 	.chat-input-wrapper.transitions-enabled {
@@ -2988,14 +3120,25 @@
 	}
 
 	.chat-input-wrapper.is-empty {
-		/* Centered relative to the same bottom anchor: bottom edge to mid-container,
-		   then nudged down half its own height → exact vertical center, any height. */
-		bottom: 50%;
-		transform: translateY(50%);
+		/* The bottom edge is fixed below the middle by half the one-row
+		   composer's height (45px) plus the wrapper's own padding under it,
+		   so a resting composer is centered. Anything that
+		   grows it, the @ and / menus or a second line, opens upward and the
+		   message box stays put. Centering on its own height moved the box
+		   down by half of whatever opened. The hero and the tiles are placed
+		   from the same middle. */
+		bottom: calc(50% - 48px + var(--home-lift));
+		transform: translateY(0);
 		/* Nothing to mask when centered — let the background (incl. ghost field)
 		   show through instead of a solid surface block around the composer. */
 		background-color: transparent;
 		background-image: none;
+		/* Its padding under the card reaches over the top of the row of
+		   places, so the box itself takes no pointer and its contents do. */
+		pointer-events: none;
+	}
+	.chat-input-wrapper.is-empty > :global(*) {
+		pointer-events: auto;
 	}
 
 	/* Phones dock the composer PERMANENTLY — no centered empty state, no
@@ -3004,16 +3147,73 @@
 	   it via --keyboard-inset). This block sits after the base rules on
 	   purpose: it ties them on specificity, and cascade order is what lets it
 	   win — an earlier version lived above them and silently lost. */
+	/* The phone shell's bar floats over the view (MobileShell), so the
+	   transcript starts below it. Home's day headline sits at the top left
+	   under that bar, where a saved chat has its title. Home's painting
+	   takes the lower part of the screen and fades up into the page, so the
+	   headline sits on plain page. It ends a little under the composer,
+	   fading out there too, so the town at the painting's foot sits just
+	   above the composer and the door bar rests on plain page. */
 	@media (max-width: 768px), (pointer: coarse) {
+		/* The composer is docked here, so nothing is under it to stand beside. */
+		.home-nav {
+			display: none;
+		}
+		/* The painting is pinned to the screen, so the keyboard covers it
+		   and does not move it. Its foot is the door bar's height
+		   (--shell-dock-height, the same whether or not the bar shows) and
+		   40px more above the bottom edge. The height uses 100vh, which the
+		   keyboard does not change in the phone's web view, and not 100%,
+		   because a dragged drawer transforms the view, which then becomes
+		   the containing block. */
+		.home-scene {
+			--scene-height: calc((100vh - env(safe-area-inset-top)) * 0.48);
+			--scene-foot: calc(var(--shell-dock-height, 0px) + 40px);
+			position: fixed;
+			top: auto;
+			bottom: var(--scene-foot);
+			height: var(--scene-height);
+			-webkit-mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+			mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+		}
+		/* The copy on <body> lies over the whole shell, so it is cut down
+		   to the band the keys cover, from the top of the keyboard down.
+		   The band follows --keyboard-inset as it animates, and is empty
+		   while the keyboard is closed. */
+		.home-scene.under-keys {
+			z-index: 1;
+			clip-path: inset(
+				max(0px, calc(var(--scene-height) + var(--scene-foot) - var(--keyboard-inset, 0px))) 0 0 0
+			);
+		}
+		.messages-container {
+			padding-top: calc(1.5rem + var(--shell-bar-inset, 0px));
+		}
+		.init-hero {
+			top: calc(var(--shell-bar-inset, 0px) + 20px);
+			bottom: auto;
+			justify-content: flex-start;
+			padding: 0 24px;
+		}
+	}
+
+	@media (max-width: 768px), (pointer: coarse) {
+		/* 16px from the screen edge, the margin the door bar shares. */
+		.chat-input-wrapper {
+			padding-left: 16px;
+			padding-right: 16px;
+		}
 		.chat-input-wrapper,
 		.chat-input-wrapper.is-empty {
 			bottom: 0;
 			transform: translateY(0);
-			/* Snug above the keys: the home-indicator gap collapses as the
-			   keyboard inset grows, so the pill hugs the keyboard when it's up
-			   and clears the indicator when it's not. */
-			padding-bottom: calc(
-				1rem + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px)
+			/* Above the door bar while it shows (--shell-dock-inset, from
+			   MobileShell). The bar leaves with the keyboard up, and then the
+			   pill is snug above the keys: the home-indicator gap collapses
+			   as the keyboard inset grows. */
+			padding-bottom: max(
+				var(--shell-dock-inset, 0px),
+				calc(1rem + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px))
 			);
 		}
 	}
@@ -3030,71 +3230,42 @@
 		contain: layout paint;
 	}
 
+	/* No `content-visibility: auto` on rows. WebKit does not hold the reading
+	   position when a skipped row takes its real height, so scrolling up a long
+	   chat in the apps jumped by a few hundred pixels at every row. The drawn
+	   window (DRAWN_AT_FIRST) keeps the rows few instead. */
+
+	/* The top of a long transcript, while earlier messages are not drawn. */
+	.earlier-edge {
+		display: flex;
+		justify-content: center;
+		padding: 0.75rem 0 1.25rem;
+	}
+
+	.earlier-button {
+		font-size: 0.8125rem;
+		color: var(--color-foreground-muted);
+		padding: 0.25rem 0.75rem;
+		border-radius: var(--radius-md);
+		transition: color 150ms ease, background-color 150ms ease;
+	}
+
+	.earlier-button:hover {
+		color: var(--color-foreground);
+		background-color: var(--color-surface-overlay);
+	}
+
 	.message-wrapper.bleeds {
 		contain: layout;
 	}
 
-	/* ── The room's rhythm ──
-	   The getting-started room is one voice writing down the page, not two
-	   people taking turns: its lines are separate assistant messages only
-	   because the server appends them one at a time. At the default turn
-	   spacing they drift 3rem apart (a paragraph's trailing margin, the
-	   wrapper's padding twice, and the list's gap, none of which collapse
-	   through `contain`) while the paragraphs INSIDE one message sit 1rem
-	   apart — so the page reads as pulled apart. Here the gap is the only
-	   spacing left, set to the paragraph's own rhythm. A user turn keeps its
-	   bubble, which separates itself. */
-	.messages-container.room {
-		gap: 1rem;
-	}
-	.messages-container.room .message-wrapper:not([data-role="user"]) {
-		padding: 0;
-	}
-	/* `.markdown > .streamdown-content > <blocks>` — Streamdown nests its
-	   output one level, so the original `.markdown > :last-child` matched
-	   that wrapper and never the last paragraph. The trailing margin stayed,
-	   and the room's lines sat 2rem apart while paragraphs inside a line sat
-	   at 1rem — the very thing this rule was written to fix. */
-	.messages-container.room .message-wrapper:not([data-role="user"]) :global(.markdown > * > :last-child) {
-		margin-bottom: 0;
-	}
-
-	/* ── The standfirst ──
-	   The welcome's opening line is the most important sentence in the
-	   product and was set as body copy, indistinguishable from the admin
-	   paragraph beneath it. It carries the page's one voice change: the
-	   book's serif, a size up, with air under it. Everything else in the
-	   room stays body. */
-	/* Descendant, not child: Streamdown nests its output one level inside
-	   `.markdown`, so `>` never matched. */
-	.messages-container.room .message-wrapper[data-subject="gs:welcome"] :global(.markdown p:first-of-type) {
-		font-family: var(--md-heading-major-family, var(--font-serif));
-		font-size: 1.3125rem;
-		line-height: 1.5;
-		margin-bottom: 1.25rem;
-	}
-
-	/* `.settled` is still set on every line the room speaks about a step that
-	   is already done — the hook is kept, the check that hung in the margin is
-	   not. It read as a UI artifact stuck onto prose, in a green nothing else
-	   in the room uses, and it broke the column's left edge. */
-
-	.message-wrapper :global(h1),
-	.message-wrapper :global(h2),
-	.message-wrapper :global(h3),
-	.message-wrapper :global(h4) {
-		margin-top: 0;
-	}
-
-	/* User message card styling — hugs its content (left-aligned). Radius mirrors
-	   the composer's language: big enough that a one-line bubble caps into a pill
-	   (radius ≥ half its height) to match the input, but still leaves flat sides
-	   once the text wraps, so 2+ lines read as a clean rounded rect, not a lozenge. */
+	/* User message card styling — hugs its content (left-aligned). A tinted
+	   fill with no outline: the turn reads as yours by its ground alone, and
+	   sits lighter beside the answer. */
 	.message-wrapper[data-role="user"] {
-		background: var(--color-surface-elevated);
-		border: 1px solid var(--color-border);
-		border-radius: 1.5rem;
-		padding: 10px 16px;
+		background: var(--fill-bg);
+		border-radius: var(--radius-xl);
+		padding: 8px 14px;
 		width: fit-content;
 		max-width: 80%;
 	}
@@ -3132,43 +3303,138 @@
 		text-decoration: underline;
 	}
 
-	/* Quiet until the answer is hovered — an answer should read as prose, not
-	   as a toolbar with text above it. Always visible on a touch screen, where
-	   there is no hover to reveal them. */
-	.message-actions {
-		display: flex;
-		gap: 0.125rem;
-		margin-top: 0.375rem;
-		opacity: 0;
-		transition: opacity 0.12s ease;
-	}
 
-	.message-wrapper:hover .message-actions,
-	.message-actions:focus-within {
-		opacity: 1;
-	}
 
-	@media (hover: none) {
-		.message-actions {
-			opacity: 1;
-		}
+	/* ── Essay layout (every chat but the interview) ──
+	   The reply is set like the Labs essay pages: the article serif at the
+	   article's size (17px at Medium), which Settings, Text size moves for
+	   chat replies, pages and the wiki together (stores/pageDisplay.svelte.ts),
+	   the chat's name as one title with a details line, and figures,
+	   tables and page cards in the card-in-card frame. Your turns keep their
+	   bubble, in the serif. Only type and frames change here; the column,
+	   rail and composer stay where they are. */
+	.page-container.essay {
+		--md-body-family: var(--md-article-family);
+		--md-body-size: var(--md-article-size);
+		--md-body-lh: var(--md-article-lh);
 	}
-
-	.message-action {
+	.page-container.essay .essay-head {
+		display: grid;
+		gap: 0.5rem;
+		padding: 2rem 0 1.25rem;
+	}
+	/* While the essay title flies up from home's headline, the headline
+	   itself is gone, so the words are never on screen twice. */
+	.page-container.essay.carrying :global(.init-hero) {
+		visibility: hidden;
+	}
+	.page-container.essay .essay-add-project {
 		display: inline-flex;
 		align-items: center;
-		justify-content: center;
-		padding: 0.25rem;
-		border: none;
+		gap: 0.25rem;
+		height: 28px;
+		margin-left: -8px;
+		padding: 0 12px 0 8px;
+		border: 0;
+		border-radius: var(--radius-lg);
 		background: none;
-		border-radius: 6px;
-		color: var(--foreground-subtle);
+		font: inherit;
+		color: var(--color-foreground-muted);
 		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium), color var(--motion-hover-out) var(--ease-premium);
 	}
-
-	.message-action:hover {
-		color: var(--foreground);
-		background: var(--surface-elevated);
+	.page-container.essay .essay-add-project:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
 	}
-
+	/* The project suggestion sits in the essay head's details line, which
+	   sets its size and color. */
+	.suggestion-words {
+		margin-right: 0.25rem;
+	}
+	.suggestion-name {
+		color: var(--color-foreground);
+	}
+	.suggestion-button {
+		display: inline-flex;
+		align-items: center;
+		height: 28px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-lg);
+		background: none;
+		font: inherit;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium), color var(--motion-hover-out) var(--ease-premium);
+	}
+	.suggestion-button:hover {
+		background: var(--color-surface-overlay);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+	.suggestion-yes {
+		color: var(--color-foreground);
+		background: var(--color-surface-overlay);
+	}
+	.page-container.essay .essay-details {
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.375rem;
+		font-size: 0.875rem;
+		color: var(--color-foreground-muted);
+	}
+	/* A reply's bold and its tables are prose.css's, under `.prose--essay`,
+	   which the reply's wrapper carries in this layout. */
+	/* Your turn reads in the same serif and size as the reply, in its bubble,
+	   so a name you mention is the same size as the reply's mention of it.
+	   The size follows Settings, Text size. */
+	.page-container.essay .message-wrapper[data-role="user"] :global(.user-message-content) {
+		font-family: var(--font-serif);
+		font-size: var(--md-article-size);
+		line-height: 1.45;
+	}
+	/* The created page card closes the turn, under the answer, so the page
+	   is not announced at the top and again in the reply's first line. */
+	.page-container.essay .message-wrapper[data-role="assistant"] {
+		display: flex;
+		flex-direction: column;
+		padding-top: 1rem;
+	}
+	.page-container.essay .message-wrapper[data-role="assistant"] > :global(.page-edit-result) {
+		order: 1;
+	}
+	/* The created and edited page cards take the same card-in-card frame as
+	   the figures, with the page's name in the serif. The frame is a hairline
+	   and a second hairline 6px out (an outline), since the grammar draws a
+	   card with lines, never a shadow. */
+	.page-container.essay .message-wrapper[data-role="assistant"] :global(.page-edit-result) {
+		background: var(--color-surface);
+		border-radius: var(--radius-xl);
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--color-border-subtle);
+		outline: 1px solid var(--color-border-subtle);
+		outline-offset: 6px;
+		margin: 1.75rem 8px 1.25rem;
+	}
+	.page-container.essay .message-wrapper[data-role="assistant"] :global(.page-edit-result .result-title) {
+		font-family: var(--font-serif);
+		font-size: 1.0625rem;
+		color: var(--color-foreground);
+	}
+	.page-container.essay .message-wrapper[data-role="assistant"] :global(.page-edit-result .result-label) {
+		color: var(--color-foreground-muted);
+	}
+	.page-container.essay .message-wrapper[data-role="assistant"] :global(> .show) {
+		background: var(--color-surface);
+		border-radius: var(--radius-xl);
+		padding: 1rem 1.125rem 0.75rem;
+		border: 1px solid var(--color-border-subtle);
+		outline: 1px solid var(--color-border-subtle);
+		outline-offset: 6px;
+		margin: 0.75rem 8px 1.25rem;
+	}
 </style>

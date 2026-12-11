@@ -18,6 +18,12 @@ export interface StreamStatus {
 	collecting: boolean;
 }
 
+/** The photo favorites collector's status. */
+export interface PhotosStatus extends StreamStatus {
+	/** Limited access: the collector sees only the photos picked in the iOS sheet. */
+	limited: boolean;
+}
+
 /** Whether the Health sheet has been shown — the most HealthKit will say.
  * `requested` says nothing about what the person allowed. */
 export type HealthPermission = "requested" | "not_requested" | "unknown" | "unavailable";
@@ -57,8 +63,15 @@ export interface AudioStatus {
 	/** The recorder is capturing right now. */
 	recording: boolean;
 	notify: boolean;
-	/** Chunks shipped metadata-only because they measured silent. */
-	silentDropped?: number;
+	/** Listening for "Hey Virtues". Absent on a native build that predates it. */
+	wakePhrase?: boolean;
+	/** A wake opens a live voice session. Absent on a native build that predates it. */
+	wakeTalkBack?: boolean;
+	/** The version of the greetings stored on the phone. Absent when none are. */
+	greetingsVersion?: string;
+	/** Seconds the phone has spent listening since local midnight: the mic
+	 * was open and nothing was written. Absent on a build that predates it. */
+	listeningSeconds?: number;
 	/** Quiet-hours window, minutes since local midnight; -1 or absent = off.
 	 * The legacy pair — a native build with `schedule` mirrors it. */
 	quietStart?: number;
@@ -81,7 +94,7 @@ export interface AudioStatus {
 	overrideUntil?: number;
 }
 
-export type StreamKey = "location" | "health" | "cycle" | "calendar" | "contacts" | "finance" | "audio";
+export type StreamKey = "location" | "health" | "cycle" | "calendar" | "contacts" | "photos" | "finance" | "audio";
 
 /** Minutes since midnight → a short local time, "10:00 PM". */
 export function fmtClock(m: number): string {

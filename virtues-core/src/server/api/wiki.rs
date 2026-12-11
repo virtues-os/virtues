@@ -23,12 +23,20 @@ pub fn routes() -> Router<AppState> {
         .route("/api/timeline/day/:date", get(timeline_get_day_handler))
         // The Timeline: one local day whole, and which days have a record
         .route("/api/timeline/days/:date", get(timeline_day_handler))
-        .route("/api/timeline/recorded", get(timeline_recorded_handler))
+        // The chat sky: one local day as moments, for the empty new chat
+        .route("/api/sky/day/:date", get(sky_day_handler))
+        .route("/api/sky/week/:date", get(sky_week_handler))
+        // The Inbox's Calendar: every entry still on, for one week
+        .route("/api/calendar/week/:date", get(calendar_week_handler))
+        .route("/api/sky/moment/:date", get(sky_moment_handler))
+        .route("/api/sky/context/:date", get(sky_context_handler))
+        // "Help Virtues out": the places the map can't name, and their answers
+        .route("/api/timeline/places/review", get(place_review_handler))
+        .route("/api/timeline/places/:id/answer", post(place_answer_handler))
         // Today streams — location/calendar/audio spans, pre-synthesis (homepage)
         .route("/api/today/:date/streams", get(today_streams_handler))
-        // Home-page loops — weather · upcoming calendar · unnamed-place backlog
+        // Home-page loops — weather · unnamed-place backlog
         .route("/api/weather/current", get(weather_now_handler))
-        .route("/api/calendar/upcoming", get(calendar_upcoming_handler))
         .route("/api/places/unnamed", get(unnamed_places_handler))
         // Entities API - Places
         .route(
@@ -41,18 +49,6 @@ pub fn routes() -> Router<AppState> {
                 .put(update_place_handler)
                 .delete(delete_place_handler),
         )
-        // Fold this place into another; the named places close enough to be it
-        .route("/api/entities/places/:id/merge", post(merge_place_handler))
-        .route("/api/entities/places/:id/nearby", get(nearby_places_handler))
-        .route(
-            "/api/assistant/memories",
-            get(list_assistant_memories_handler),
-        )
-        .route(
-            "/api/assistant/memories/:id",
-            put(edit_assistant_memory_handler)
-                .delete(retire_assistant_memory_handler),
-        )
         .route(
             "/api/wiki/notes/:subject_type/:subject_id",
             get(list_notes_handler).post(create_note_handler),
@@ -62,20 +58,8 @@ pub fn routes() -> Router<AppState> {
             put(resolve_note_handler),
         )
         .route(
-            "/api/wiki/notes-open-count",
-            get(open_notes_count_handler),
-        )
-        .route(
             "/api/wiki/lifeline",
             get(lifeline_handler),
-        )
-        .route(
-            "/api/wiki/lifeline/clock",
-            get(lifeline_clock_handler),
-        )
-        .route(
-            "/api/wiki/lifeline/feed",
-            get(lifeline_feed_handler),
         )
         .route(
             "/api/wiki/history",
@@ -199,20 +183,7 @@ pub fn routes() -> Router<AppState> {
         )
         // Wiki - Paint this day: a picture of a place the page names
         .route("/api/wiki/day/:date/picture", post(wiki_paint_day_handler))
-        .route(
-            "/api/wiki/stories",
-            get(wiki_list_stories_handler).post(wiki_create_story_handler),
-        )
-        .route(
-            "/api/wiki/story/:id",
-            get(wiki_get_story_handler)
-                .put(wiki_update_story_handler)
-                .delete(wiki_delete_story_handler),
-        )
-        .route(
-            "/api/wiki/story/:id/article",
-            post(wiki_start_story_article_handler),
-        )
+        .route("/api/wiki/day/:date/picture/subjects", get(wiki_day_picture_subjects_handler))
         .route(
             "/api/wiki/chapter/:id",
             put(wiki_update_chapter_handler)
@@ -233,16 +204,11 @@ pub fn routes() -> Router<AppState> {
             "/api/wiki/day/:date/events",
             get(wiki_get_day_events_handler),
         )
-        .route("/api/wiki/events", post(wiki_create_event_handler))
-        .route(
-            "/api/wiki/events/:id",
-            put(wiki_update_event_handler).delete(wiki_delete_event_handler),
-        )
         .route(
             "/api/wiki/day/:day_id/auto-events",
             delete(wiki_delete_auto_events_handler),
         )
-        // Wiki - Day Sources (ontology data)
+        // Wiki - Day Sources (records)
         .route(
             "/api/wiki/day/:date/sources",
             get(wiki_get_day_sources_handler),
@@ -267,7 +233,7 @@ pub fn routes() -> Router<AppState> {
             "/api/wiki/day/:date/measures",
             get(wiki_get_day_measures_handler),
         )
-        // Wiki - Day Streams (dynamic ontology queries)
+        // Wiki - Day Streams (dynamic record type queries)
         .route(
             "/api/wiki/day/:date/streams",
             get(wiki_get_day_streams_handler),
@@ -304,26 +270,6 @@ pub async fn get_place_handler(
 pub struct MergePlaceRequest {
     /// The place (or person) that survives; the one in the path is folded into it.
     pub into: String,
-}
-
-/// Fold the place in the path into `into`.
-pub async fn merge_place_handler(
-    State(state): State<AppState>,
-    Path(place_id): Path<String>,
-    Json(req): Json<MergePlaceRequest>,
-) -> Response {
-    match crate::api::entities::merge_places(state.db.pool(), &req.into, &place_id).await {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "id": req.into }))).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-/// The named places near this one, as "Same as…?" choices.
-pub async fn nearby_places_handler(
-    State(state): State<AppState>,
-    Path(place_id): Path<String>,
-) -> Response {
-    api_response(crate::api::entities::nearby_named_places(state.db.pool(), &place_id).await)
 }
 
 /// Update an existing place
@@ -398,13 +344,6 @@ pub struct LifelineQuery {
     /// Comma-separated `lane:measure_id` pairs — what each lane should plot
     /// instead of a row count. Unknown pairs fall back to the default.
     pub measures: Option<String>,
-    /// Feed paging.
-    pub limit: Option<i64>,
-    pub offset: Option<i64>,
-    /// IANA zone the day-clock's hours are read in. One zone for the whole
-    /// raster, so travel shows as a dislocation rather than being normalised
-    /// away. Unknown names fall back to UTC.
-    pub tz: Option<String>,
 }
 
 /// Per-lane density over a window — the lifeline's only data source.
@@ -454,92 +393,6 @@ pub async fn lifeline_handler(
     )
 }
 
-/// Time-of-day against date — the lifeline's primary band.
-pub async fn lifeline_clock_handler(
-    State(state): State<AppState>,
-    Query(q): Query<LifelineQuery>,
-) -> Response {
-    let (span_from, span_to) = match crate::api::lifeline::corpus_span(state.db.pool()).await {
-        Ok(s) => s,
-        Err(e) => return error_response(e),
-    };
-    let parse = |s: Option<String>, fallback: chrono::DateTime<chrono::Utc>| {
-        s.and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-            .map(|d| d.with_timezone(&chrono::Utc))
-            .unwrap_or(fallback)
-    };
-    api_response(
-        crate::api::lifeline::get_clock(
-            state.db.pool(),
-            parse(q.from, span_from),
-            parse(q.to, span_to),
-            q.buckets.unwrap_or(720),
-            q.tz.as_deref().unwrap_or("UTC"),
-        )
-        .await,
-    )
-}
-
-/// The records inside a window — what a selection actually contains.
-pub async fn lifeline_feed_handler(
-    State(state): State<AppState>,
-    Query(q): Query<LifelineQuery>,
-) -> Response {
-    let (span_from, span_to) = match crate::api::lifeline::corpus_span(state.db.pool()).await {
-        Ok(s) => s,
-        Err(e) => return error_response(e),
-    };
-    let parse = |s: Option<String>, fallback: chrono::DateTime<chrono::Utc>| {
-        s.and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-            .map(|d| d.with_timezone(&chrono::Utc))
-            .unwrap_or(fallback)
-    };
-    let lanes = q.lanes.map(|s| {
-        s.split(',')
-            .map(|x| x.trim().to_string())
-            .filter(|x| !x.is_empty())
-            .collect::<Vec<_>>()
-    });
-    api_response(
-        crate::api::lifeline::get_feed(
-            state.db.pool(),
-            parse(q.from, span_from),
-            parse(q.to, span_to),
-            lanes,
-            q.limit.unwrap_or(50),
-            q.offset.unwrap_or(0),
-        )
-        .await,
-    )
-}
-
-/// Notes on a subject.
-/// GET /api/assistant/memories — the live memories, lane-grouped.
-pub async fn list_assistant_memories_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::assistant_memories::list_memories(state.db.pool()).await)
-}
-
-/// PUT /api/assistant/memories/:id — the person rewrites one in their words.
-pub async fn edit_assistant_memory_handler(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-    Json(req): Json<crate::api::assistant_memories::EditMemoryRequest>,
-) -> Response {
-    api_response(crate::api::assistant_memories::edit_memory(state.db.pool(), id, &req.body).await)
-}
-
-/// DELETE /api/assistant/memories/:id — soft-retire with provenance.
-pub async fn retire_assistant_memory_handler(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> Response {
-    api_response(
-        crate::api::assistant_memories::retire_memory(state.db.pool(), id)
-            .await
-            .map(|_| serde_json::json!({ "retired": true })),
-    )
-}
-
 pub async fn list_notes_handler(
     State(state): State<AppState>,
     Path((subject_type, subject_id)): Path<(String, String)>,
@@ -559,15 +412,6 @@ pub async fn list_notes_handler(
 #[derive(serde::Deserialize)]
 pub struct NotesQuery {
     pub include_resolved: Option<bool>,
-}
-
-/// Open notes across the whole record — the Overview's what-changed count.
-pub async fn open_notes_count_handler(State(state): State<AppState>) -> Response {
-    api_response(
-        crate::api::wiki_notes::count_open_total(state.db.pool())
-            .await
-            .map(|n| serde_json::json!({ "open": n })),
-    )
 }
 
 #[derive(serde::Deserialize)]
@@ -609,7 +453,16 @@ pub async fn resolve_note_handler(
     Json(b): Json<ResolveNoteBody>,
 ) -> Response {
     match crate::api::wiki_notes::resolve_note(state.db.pool(), id, &b.resolution).await {
-        Ok(()) => success_message("Note closed"),
+        Ok(()) => {
+            // An accepted note asks for the article again. The request is kept
+            // on the article, so a start that fails leaves it to the night.
+            if b.resolution == "accepted" {
+                if let Err(e) = start_maintainer(&state).await {
+                    tracing::warn!(error = %e, "the wiki maintainer did not start for an accepted note");
+                }
+            }
+            success_message("Note closed")
+        }
         Err(e) => error_response(e),
     }
 }
@@ -654,19 +507,6 @@ pub async fn subject_backlinks_handler(
     )
 }
 
-/// Write a subject's article, now, because someone asked for it.
-///
-/// A plain handler rather than a trip through the applet runner. The applet
-/// path looked available — `entity_article` declares a `manual` trigger — but
-/// it ships `default_enabled = false` and `prepare_run` refuses disabled
-/// applets, so the button would 404 on a fresh box; its singleton concurrency
-/// gate turns a second click into a `skipped` run, which is wrong for
-/// per-subject work; and its entry point takes no target, so there is no way to
-/// say *this one*. The applet stays the cron host; this is the door.
-///
-/// Synchronous on purpose: it is one model call the user is waiting for, and
-/// returning 202 would mean polling `app_applet_runs` to find out whether your
-/// own click worked.
 /// GET one subject's article row — the join, not the prose. The frontend
 /// uses `page_id` to open the article in the page editor.
 pub async fn get_article_handler(
@@ -681,18 +521,35 @@ pub async fn get_article_handler(
     }
 }
 
+/// POST: ask for a subject's first article. The Write button on a person,
+/// place or organization page.
+///
+/// The request is kept (`wiki_maintainer::request_first_article`) and the
+/// `wiki-maintainer` skill starts at once, so the article is written by the
+/// same writer, through the same door, as every other article. It appears in
+/// about a minute; the page asks for the article until it does. A run already
+/// going takes the request when it ends (`skill_runner::run_asked`), so a
+/// click is never dropped as a skipped run.
 pub async fn write_article_handler(
     State(state): State<AppState>,
     Path((subject_type, subject_id)): Path<(String, String)>,
 ) -> Response {
-    api_response(
-        crate::api::entity_article_gen::write_entity_article_now(
-            state.db.pool(),
-            &subject_type,
-            &subject_id,
-        )
-        .await,
-    )
+    let pool = state.db.pool();
+    if let Err(e) = crate::api::wiki_maintainer::request_first_article(pool, &subject_type, &subject_id).await {
+        return error_response(e);
+    }
+    match start_maintainer(&state).await {
+        Ok(()) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "requested": true }))).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// Start the wiki maintainer for a request just kept. A run already going
+/// takes the request when it ends (`skill_runner::run_asked`), so a request
+/// is never dropped as a skipped run.
+pub(crate) async fn start_maintainer(state: &AppState) -> crate::error::Result<()> {
+    let deps = crate::skill_runner::RunnerDeps { db: state.db.pool().clone(), yjs: state.yjs_state.clone() };
+    crate::skill_runner::run_asked(&deps, crate::api::wiki_maintainer::SKILL_ID).await
 }
 
 /// The owner's own page: their name, their document, and the apparatus.
@@ -701,55 +558,6 @@ pub async fn write_article_handler(
 /// own wiki — nothing else ever created one.
 pub async fn wiki_me_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::me::get_me(state.db.pool()).await)
-}
-
-/// The stories: subjects the person named because they mattered.
-pub async fn wiki_list_stories_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::stories::list_stories(state.db.pool()).await)
-}
-
-pub async fn wiki_get_story_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Response {
-    api_response(crate::api::stories::get_story(state.db.pool(), &id).await)
-}
-
-/// Start a story. Only the person may: the editor's constitution forbids it
-/// from creating a subject, because naming one is a claim about what mattered.
-pub async fn wiki_create_story_handler(
-    State(state): State<AppState>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("");
-    api_response(crate::api::stories::create_story(state.db.pool(), title).await)
-}
-
-pub async fn wiki_update_story_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(fields): Json<crate::api::stories::StoryFields>,
-) -> Response {
-    api_response(crate::api::stories::update_story(state.db.pool(), &id, &fields).await)
-}
-
-pub async fn wiki_delete_story_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Response {
-    match crate::api::stories::delete_story(state.db.pool(), &id).await {
-        Ok(()) => success_message("Removed"),
-        Err(e) => error_response(e),
-    }
-}
-
-/// Give a story a page. Seeded with THEIR words, not a machine draft — a story
-/// has nothing beneath it to draft from, and the editor fills it by searching.
-pub async fn wiki_start_story_article_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Response {
-    api_response(crate::api::stories::start_article(state.db.pool(), &id).await)
 }
 
 /// Edit a chapter. There has never been a way to change one.
@@ -837,8 +645,8 @@ pub async fn revert_article_handler(
             "version_number is required".to_string(),
         ));
     };
-    use crate::api::wiki_editor::RevertOutcome;
-    match crate::api::wiki_editor::revert_article(
+    use crate::api::wiki_maintainer::RevertOutcome;
+    match crate::api::wiki_maintainer::revert_article(
         state.db.pool(),
         &state.yjs_state,
         &subject_type,
@@ -886,9 +694,9 @@ pub async fn set_article_maintenance_handler(
     .await
     {
         Ok(()) => success_message(match mode {
-            "always" => "The record will revisit this whenever anything changes",
-            "never" => "The record will leave this article alone",
-            _ => "The record will keep this up to date",
+            "always" => "The wiki editor will revisit this whenever anything changes",
+            "never" => "The wiki editor will leave this article alone",
+            _ => "The wiki editor will keep this up to date",
         }),
         Err(e) => error_response(e),
     }
@@ -1213,42 +1021,46 @@ pub async fn wiki_rewrite_day_handler(
         .into_response()
 }
 
-/// Paint this day: a picture of one place the day's page names, set into the
-/// page at the end of its section (`api::day_picture`).
+/// Paint this day: the day's cover, painted from its page and set into the
+/// page after the Abstract (`api::day_picture`). A page that has a cover is
+/// painted again and the new one takes its place.
 ///
-/// `style` is `oil`, `watercolor`, `pencil` or `gouache`; without one, the
-/// owner's choice, and oil when they chose none. Answers when it is done,
+/// `pick` paints one of
+/// the subjects `GET .../picture/subjects` offered, and `ask` a subject the
+/// owner typed; without either, your server paints the first of the day's
+/// subjects that passes its checks. Answers when it is done,
 /// which takes about twenty seconds: `{painted: true}`, or `{painted: false,
-/// reason}` with `nothing_to_paint`, `busy` (another writer holds the day),
-/// `billing` or `failed`. The painting runs in a task of its own, so a client
+/// reason}` with `nothing_to_paint`, `not_paintable` (an asked subject names
+/// a person), `busy` (another writer holds the day), `billing` or `failed`. The painting runs in a task of its own, so a client
 /// that stops waiting does not stop it between the paid image and the page.
 pub async fn wiki_paint_day_handler(
     State(state): State<AppState>,
     Path(date): Path<String>,
     body: Option<Json<serde_json::Value>>,
 ) -> Response {
-    use crate::api::day_picture::{self, PaintOutcome, Style};
+    use crate::api::day_picture::{self, Choice, PaintOutcome, Pick};
 
     let Ok(date) = date.parse::<chrono::NaiveDate>() else {
         return error_response(Error::InvalidInput(format!("Invalid date format: {date}")));
     };
     let pool = state.db.pool().clone();
-    let asked = body
-        .as_ref()
-        .and_then(|Json(b)| b.get("style"))
-        .and_then(|v| v.as_str())
-        .and_then(Style::parse);
-    let style = match asked {
-        Some(style) => style,
-        None => match day_picture::chosen_style(&pool).await {
-            Ok(chosen) => chosen.unwrap_or(Style::Oil),
-            Err(e) => return error_response(e),
-        },
+    let field = |key: &str| body.as_ref().and_then(|Json(b)| b.get(key)).filter(|v| !v.is_null()).cloned();
+    let choice = if let Some(pick) = field("pick") {
+        match serde_json::from_value::<Pick>(pick) {
+            Ok(pick) => Choice::Offered(pick),
+            Err(e) => return error_response(Error::InvalidInput(format!("pick does not read: {e}"))),
+        }
+    } else if let Some(ask) = field("ask") {
+        match ask.as_str().map(str::trim).filter(|a| !a.is_empty()) {
+            Some(words) => Choice::Asked(words.to_string()),
+            None => return error_response(Error::InvalidInput("ask is empty".into())),
+        }
+    } else {
+        Choice::Scout
     };
-
     let yjs = state.yjs_state.clone();
     let drive = state.drive_config.clone();
-    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, style).await })
+    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, true, choice).await })
         .await
         .unwrap_or_else(|e| PaintOutcome::Failed(format!("the painting stopped: {e}")));
     Json(match outcome.reason() {
@@ -1256,6 +1068,20 @@ pub async fn wiki_paint_day_handler(
         Some(reason) => serde_json::json!({ "painted": false, "reason": reason }),
     })
     .into_response()
+}
+
+/// Other subjects the day's cover could be painted as: up to three of the
+/// subjects the day's scout kept, each with the first line of its label
+/// (`⟦veiled⟧` as the page veils it) and the pick to send back as `pick` to
+/// paint it. No model call.
+pub async fn wiki_day_picture_subjects_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
+    let Ok(date) = date.parse::<chrono::NaiveDate>() else {
+        return error_response(Error::InvalidInput(format!("Invalid date format: {date}")));
+    };
+    match crate::api::day_picture::other_subjects(state.db.pool(), &state.yjs_state, date).await {
+        Ok(offers) => Json(serde_json::json!({ "subjects": offers })).into_response(),
+        Err(e) => error_response(e),
+    }
 }
 
 /// List days in a date range
@@ -1366,37 +1192,6 @@ pub async fn wiki_get_day_events_handler(
     }
 }
 
-/// Create a temporal event
-pub async fn wiki_create_event_handler(
-    State(state): State<AppState>,
-    Json(request): Json<crate::api::wiki_events::CreateTemporalEventRequest>,
-) -> Response {
-    match crate::api::wiki_events::create_temporal_event(state.db.pool(), request).await {
-        Ok(event) => (StatusCode::CREATED, Json(event)).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-/// Update a temporal event
-pub async fn wiki_update_event_handler(
-    State(state): State<AppState>,
-    Path(event_id): Path<String>,
-    Json(request): Json<crate::api::wiki_events::UpdateTemporalEventRequest>,
-) -> Response {
-    api_response(crate::api::wiki_events::update_temporal_event(state.db.pool(), event_id, request).await)
-}
-
-/// Delete a temporal event
-pub async fn wiki_delete_event_handler(
-    State(state): State<AppState>,
-    Path(event_id): Path<String>,
-) -> Response {
-    match crate::api::wiki_events::delete_temporal_event(state.db.pool(), event_id).await {
-        Ok(_) => success_message("Event deleted"),
-        Err(e) => error_response(e),
-    }
-}
-
 /// Delete all auto-generated events for a day (regeneration support)
 pub async fn wiki_delete_auto_events_handler(
     State(state): State<AppState>,
@@ -1421,20 +1216,78 @@ pub async fn timeline_day_handler(State(state): State<AppState>, Path(date): Pat
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct TimelineDaysQuery {
-    pub from: chrono::NaiveDate,
-    pub to: chrono::NaiveDate,
+/// One local day (`YYYY-MM-DD`) as the chat sky draws it: stays, calendar,
+/// workouts and the night it woke from, with the weather when it is today.
+pub async fn sky_day_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
+    match date.parse::<chrono::NaiveDate>() {
+        Ok(d) => api_response(crate::api::sky::get_day(state.db.pool(), d).await),
+        Err(_) => error_response(Error::InvalidInput(format!("Invalid date format: {}", date))),
+    }
 }
 
-/// The days in `from`..=`to` (`YYYY-MM-DD`, at most 62) with a location fix or
-/// a recorded conversation: the Timeline month's dots.
-pub async fn timeline_recorded_handler(State(state): State<AppState>, Query(q): Query<TimelineDaysQuery>) -> Response {
-    let span = (q.to - q.from).num_days();
-    if !(0..62).contains(&span) {
-        return error_response(Error::InvalidInput("to must be on or after from, at most 62 days on".into()));
+#[derive(Debug, Deserialize)]
+pub struct SkyMomentQuery {
+    /// The moment's id in the day (`event:…`, `visit:…`).
+    pub id: String,
+}
+
+/// One moment of a local day and what happened inside it.
+pub async fn sky_moment_handler(
+    State(state): State<AppState>,
+    Path(date): Path<String>,
+    Query(q): Query<SkyMomentQuery>,
+) -> Response {
+    match date.parse::<chrono::NaiveDate>() {
+        Ok(d) => api_response(crate::api::sky::get_moment(state.db.pool(), d, &q.id).await),
+        Err(_) => error_response(Error::InvalidInput(format!("Invalid date format: {}", date))),
     }
-    api_response(crate::api::timeline::recorded_days(state.db.pool(), q.from, q.to).await)
+}
+
+/// The projects, pages and chats a local day's moments belong to.
+pub async fn sky_context_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
+    match date.parse::<chrono::NaiveDate>() {
+        Ok(d) => api_response(crate::api::sky::get_context(state.db.pool(), d).await),
+        Err(_) => error_response(Error::InvalidInput(format!("Invalid date format: {}", date))),
+    }
+}
+
+/// The Monday-to-Sunday week holding a local day (`YYYY-MM-DD`), each day as
+/// the chat sky draws it.
+pub async fn sky_week_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
+    match date.parse::<chrono::NaiveDate>() {
+        Ok(d) => api_response(crate::api::sky::get_week(state.db.pool(), d).await),
+        Err(_) => error_response(Error::InvalidInput(format!("Invalid date format: {}", date))),
+    }
+}
+
+/// The Monday-to-Sunday week holding a day: every calendar entry still on,
+/// all-day ones included, by local day.
+pub async fn calendar_week_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
+    match date.parse::<chrono::NaiveDate>() {
+        Ok(d) => api_response(crate::api::calendar::get_week(state.db.pool(), d).await),
+        Err(_) => error_response(Error::InvalidInput(format!("Invalid date format: {}", date))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlaceReviewQuery {
+    /// "Name more places": the next place past the limit.
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// The place questions to show now, or with `?more=true` the next one past the limit.
+pub async fn place_review_handler(State(state): State<AppState>, Query(q): Query<PlaceReviewQuery>) -> Response {
+    api_response(crate::api::place_review::review(state.db.pool(), q.more).await)
+}
+
+/// One answer about a place, written to its `wiki_places` row.
+pub async fn place_answer_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(a): Json<crate::api::place_review::Answer>,
+) -> Response {
+    api_response(crate::api::place_review::answer(state.db.pool(), &id, &a).await)
 }
 
 /// Get timeline location chunks for a day (movement map)
@@ -1489,14 +1342,6 @@ pub async fn weather_now_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::home::get_current_weather(state.db.pool()).await)
 }
 
-/// The next few calendar events (holidays/birthdays filtered).
-pub async fn calendar_upcoming_handler(
-    State(state): State<AppState>,
-    Query(q): Query<LimitQuery>,
-) -> Response {
-    api_response(crate::api::home::get_calendar_upcoming(state.db.pool(), q.limit.unwrap_or(5)).await)
-}
-
 /// Places visited but never named — the home "name this place" ask.
 pub async fn unnamed_places_handler(
     State(state): State<AppState>,
@@ -1505,7 +1350,7 @@ pub async fn unnamed_places_handler(
     api_response(crate::api::home::get_unnamed_places(state.db.pool(), q.limit.unwrap_or(3)).await)
 }
 
-/// Get data sources (ontology records) for a day
+/// Get data sources (records) for a day
 pub async fn wiki_get_day_sources_handler(
     State(state): State<AppState>,
     Path(date): Path<String>,
@@ -1584,7 +1429,7 @@ pub async fn wiki_get_similar_days_handler(
     }
 }
 
-/// Get all ontology data streams for a day (dynamic query across all ontologies)
+/// Get all data streams for a day (dynamic query across all record types)
 pub async fn wiki_get_day_streams_handler(
     State(state): State<AppState>,
     Path(date): Path<String>,

@@ -1,65 +1,75 @@
 ---
-title: What Virtues is
-description: Virtues is a server that holds the data of your life under your own roof, and the software that turns it into a readable record.
-updated: 2026-09-15
+title: Overview
+description: Virtues is a server you run at home, on a Linux machine or a Mac with Apple silicon that stays on, storing the data of your life on your own disk and turning it into a readable record.
+updated: 2026-12-08
 ---
-
-Virtues is a server you run at home. It pulls in what you already generate,
-keeps it in one database on your own disk, and turns it into a record you can
-read. It runs on your own Linux machine today, or on a server we build.
-
-Two ways in. If we built your server, pair a device:
-[Reaching your server](/docs/operate/reach). If it is your own machine, read
-[what to run it on](/docs/setup/requirements), set up
+To start, read [what to run it on](/docs/setup/requirements), set up
 [inference](/docs/inference), then run the [installer](/docs/setup/install).
-The two paths meet at pairing and share everything after it.
 
 ## What it does
 
-**It writes your days.** After a day ends, the server rebuilds it from
-evidence, visits, movement, messages, purchases, sleep, into a timeline, then
-writes the account. A plan with no trace behind it becomes an honest _unknown_,
-not a confident memory.
+**It writes up your days.** After a day ends, the server rebuilds it from
+evidence (visits, movement, messages, purchases, sleep) into a timeline, then
+writes an account of it. A plan with no evidence behind it is marked
+_unknown_ instead of being written up as something that happened.
 
 **It keeps a wiki of the people and places in them.** The Sarah in your
-calendar, contacts, and messages resolves to one person with a page of her own.
+calendar, contacts and messages resolves to one person with her own page.
 
-**It answers from your data.** The assistant has read-only SQL over your
-tables, search over the record, and a sandbox. It answers from what happened,
-not from a profile.
+**It answers questions from your data.** The assistant has read-only SQL over
+your tables, search over the record, and a sandbox. Its answers come from what
+is in your record.
 
-Each day is written after it ends, so the first page worth reading arrives
-tomorrow. `virtues status` shows what is flowing in the meantime.
+Each day is written after it ends. At the end of Setup, your server also
+writes the last week from what your devices and sources have sent. `virtues status` shows what is
+coming in.
 
 ## What leaves the server
 
 Your record stays on your disk, and so does the model that makes it
-searchable: the installer refuses to point it at anything but a local
+searchable: the installer refuses to point that model at anything but a local
 address. Two things go out. The model that writes your days and answers your
-questions receives the relevant part of your record for each request, through
-our gateway, which meters the cost, keeps nothing, and routes only to provider
-endpoints under a zero-retention agreement. A voice recording goes out as
-audio, since transcription happens at the model. Point the writing slot at a
-model on your own hardware and both stop.
+questions receives the relevant part of your record for each request. A
+question in chat carries the conversation so far, a short account your server
+writes of your circumstances (the time, where you are, today's calendar,
+recent people, last night's sleep), your narrative identity, the subjects
+you've asked it to avoid, and any records the model asks your server's search
+for. That traffic goes through our gateway, which meters the cost, keeps
+nothing, and asks every model provider for zero data retention, except for
+models marked as not zero retention. A voice recording goes out as audio,
+because the model does the transcription. If you point the writing slot at a
+model on your own hardware, neither of these leaves your network.
 
-Nothing comes in. The server opens no inbound port, your devices reach it by
-key on a list only the server keeps, and we are not on that list. The relay
-carries sealed bytes it cannot read. [Reaching your server](/docs/operate/reach)
-shows the paths. The
+Apart from your record, Setup asks one optional question on its first page:
+what brings you to Virtues. If you pick one of its five answers and your
+server is linked to an account, your server sends that one answer to our account
+service, which keeps it with your account so we can learn who Virtues helps.
+Skip the question, or clear the answer in Settings, and nothing is kept.
+
+The Mac app checks GitHub for a newer version of itself. It first checks 5
+seconds after it opens, before it is paired with a server, and then every 6
+hours. The request carries nothing about you or your server. When a newer
+version is listed, the app downloads it from GitHub, about 41 MB, and uses it
+after it next restarts. If its window has been hidden for two hours, the app
+restarts on its own to use it.
+
+Nothing comes in. The server opens no inbound port. Your devices reach it by
+key, the server keeps the list of allowed keys, and we are not on that list.
+The relay forwards encrypted bytes it cannot read.
+[Reaching your server](/docs/operate/reach) describes the connection paths. The
 [privacy boundary](https://github.com/virtues-os/virtues/blob/main/agents/build/privacy-boundary.md)
-is the full account, including exactly what each kind of request sends.
+covers everything in detail, including what each kind of request sends.
 
 ## How to read this manual
 
 These pages are written alongside the software and describe what ships. Pages
-marked _soon_ in the sidebar are planned. If a page says the server does
-something, it does.
+marked _soon_ in the sidebar are planned and not written yet.
 
 Every page is plain markdown: append `.md` to any docs URL for the source, and
-[`/llms.txt`](/llms.txt) indexes them all for anything reading on your behalf.
-The manual publishes from the released branch, so what you read is what a
-server actually runs.
+[`/llms.txt`](/llms.txt) indexes them all for any tool reading on your behalf.
+The manual publishes from the release branch, so it describes the version
+servers actually run.
 
-The engineering record, design decisions, audits, and measured findings, lives
-in the [repository](https://github.com/virtues-os/virtues). The
-[Library](/library) holds the essays. Neither is this manual.
+Design decisions, audits and measured findings are in the
+[repository](https://github.com/virtues-os/virtues). Essays are in the
+[Library](/library). Neither is part of this manual.

@@ -1,8 +1,8 @@
 //! The assembly seam for the system prompt.
 //!
 //! One ordered list of named blocks, rendered in list order — the registry
-//! the formula doc (docs/narrative-identity.md, "Its place in the system
-//! prompt") builds toward. Slice 1 made the seam (byte-identical wrap of the
+//! the formula doc (agents/build/narrative-identity.md, "Its place in the
+//! system prompt") builds toward. Slice 1 made the seam (byte-identical wrap of the
 //! old push_str chain); slice 2 made the first formula moves: rules render
 //! LAST (constraint recency), and the precedence ladder is stated as text the
 //! model can cite. <circumstances>, <coverage> and the cache breakpoint are
@@ -33,14 +33,11 @@ use futures::future::BoxFuture;
 /// Who authors a block's content. Rendered into nothing today; the
 /// precedence preamble renders from this once the reorder slice lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Author {
-    /// Us — the product's own voice (persona, tool guidance).
+    /// Us — the product's own voice (character, tool guidance).
     System,
     /// The person — authored, ratified words (narrative identity, rules).
     User,
-    /// The machine's accumulated notes (memory).
-    Machine,
     /// Deterministic computation over the record (clock, user context).
     Computed,
     /// The UI's live state (open project, open page).
@@ -49,7 +46,6 @@ pub enum Author {
 
 /// Declarative blocks describe; imperative blocks bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Mood {
     Declarative,
     Imperative,
@@ -59,13 +55,12 @@ pub enum Mood {
 /// slice lands, registry order must be non-decreasing in cadence (stable
 /// prefix first), with the one deliberate exception of rules-last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[allow(dead_code)]
 pub enum Cadence {
-    /// Never changes for a given box (persona, tool guidance).
+    /// Never changes for a given box (character, tool guidance).
     Static,
     /// Months–years (narrative identity, rules).
     Slow,
-    /// Changes within a session but not per turn (memory, project, and the
+    /// Changes within a session but not per turn (the project, and the
     /// present, held per chat).
     Session,
     /// Changes every turn (the open page's live content).
@@ -74,19 +69,15 @@ pub enum Cadence {
 
 /// One named section of the prompt.
 pub struct BlockMeta {
-    /// The XML tag (and audit key). For the fused head block — base + persona
+    /// The XML tag (and audit key). For the fused head block — base + character
     /// + narrative identity + tools, still one string from
     /// `build_personalized_prompt` — this is `"base"` until the reorder slice
     /// splits it.
     pub tag: &'static str,
-    #[allow(dead_code)]
     pub author: Author,
-    #[allow(dead_code)]
     pub mood: Mood,
     /// Precedence rung: higher outranks lower when sections conflict.
-    #[allow(dead_code)]
     pub rung: u8,
-    #[allow(dead_code)]
     pub cadence: Cadence,
 }
 
@@ -233,7 +224,7 @@ where
 /// cite the ranking instead of inferring it. Keep in sync with the registry's
 /// `rung` values — the reorder slice's audit test asserts both exist.
 pub fn precedence_line() -> &'static str {
-    "\n\n<precedence>\nWhen sections of this prompt conflict: <rules> outrank everything and are absolute; <narrative_identity> outranks the machine's own <memory>; both outrank house guidance; <circumstances> is situational fact, not instruction. Declarative sections describe — only <rules> command.\n</precedence>"
+    "\n\n<precedence>\nWhen sections of this prompt conflict, <rules> come first, then <narrative_identity>, then every other section. Of the sections drawn from the owner's record, only <rules> contains instructions. <narrative_identity> and <circumstances> are information, and <circumstances> describes the current situation.\n</precedence>"
 }
 
 #[cfg(test)]

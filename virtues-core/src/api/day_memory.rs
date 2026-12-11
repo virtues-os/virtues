@@ -30,7 +30,7 @@ pub fn plain(md: &str) -> String {
     let links = regex::Regex::new(r"\[((?:\\.|[^\]\\])+)\]\(/[a-z]+/[^)]+\)").expect("static regex");
     let s = footnotes.replace_all(md, "");
     let s = links.replace_all(&s, "$1");
-    crate::api::wiki_editor::unescape(&s)
+    crate::api::wiki_maintainer::unescape(&s)
         .replace(['⟦', '⟧'], "")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -142,7 +142,7 @@ pub async fn for_writer(
     skip: &[NaiveDate],
 ) -> Result<String> {
     /// The people whose history is pulled. A day's record names everyone in
-    /// every group thread it touched; past the first few, their earlier days
+    /// every group conversation it touched; past the first few, their earlier days
     /// are other people's news.
     const PEOPLE: i64 = 6;
     /// Earlier days per person: enough to carry a story across a gap, few
@@ -151,10 +151,11 @@ pub async fn for_writer(
     const RECENT_DAYS: i64 = 14;
     const ABSTRACT_CHARS: usize = 420;
 
-    // Most records in the day first: who the day was most with.
+    // Most records in the day first: who the day was most with. A
+    // conversation about someone is not time with them.
     let ranked: Vec<String> = sqlx::query_scalar(
         "SELECT entity_id FROM wiki_refs \
-         WHERE entity_type = 'person' AND entity_id = ANY($1) \
+         WHERE entity_type = 'person' AND entity_id = ANY($1) AND role IS DISTINCT FROM 'about' \
            AND occurred_at >= $2::timestamptz AND occurred_at < $3::timestamptz \
          GROUP BY entity_id ORDER BY count(*) DESC, entity_id LIMIT $4",
     )

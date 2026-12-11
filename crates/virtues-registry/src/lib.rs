@@ -1,35 +1,30 @@
-//! Virtues Registry - Shared static configuration data
+//! Definitions compiled into the code and shared by virtues-core, the skills
+//! and virtues-api. None of it is stored in the database; callers read the
+//! constants directly.
 //!
-//! This crate is the single source of truth for all static configuration:
-//! - Models (LLM providers and their capabilities)
-//! - Tools (built-in capabilities like web_search, query_ontology)
-//! - Ontologies (normalized data schemas)
+//! - `models`: the model slots and the default model for each. Which models
+//!   exist, and what they cost, comes from the gateway.
+//! - `tools`: the chat's built-in tools, such as `web_search`,
+//!   `semantic_search` and `sql_query`.
+//! - `record_types`: the `data_*` table schemas.
+//! - `sql_catalog`: the description of those tables that the model reads.
+//! - `chart_marks`: the marks `show` can draw and the purposes they serve.
+//! - `assistant`: the assistant profile's defaults.
 //!
-//! Source/stream catalog data lives in `actions/` (TOML manifests reconciled
-//! into the `app_applets` table), not here.
-//!
-//! # Design Principles
-//!
-//! 1. **Registry = Static Data**: All data is compile-time constants
-//! 2. **Not in the database**: These are compile-time constants, read directly from functions
-//! 3. **Shared**: Used by Core, virtues-api, and other services
-//!
-//! # Tool Types
-//!
-//! There are two types of tools:
-//! - **Built-in tools** (this registry): web_search, query_ontology, semantic_search
+//! The source catalog is not here. It is `skills/sources.toml`, which the
+//! server reads at startup together with the skill folders
+//! (`skill_templates` in virtues-core).
 
 pub mod assistant;
+pub mod chart_marks;
 pub mod models;
-pub mod ontologies;
-pub mod skills;
+pub mod record_types;
 pub mod sql_catalog;
 pub mod tools;
 
 // Re-export main types for convenience
 pub use assistant::{assistant_profile_defaults, AssistantProfileDefaults, DEFAULT_THEME};
 pub use models::{default_model_for_slot, required_model_ids, ModelSlot, ReasoningFacts};
-pub use ontologies::{registered_ontologies, EmbeddingConfig, OntologyDescriptor};
+pub use record_types::{registered_record_types, EmbeddingConfig, RecordType};
 pub use sql_catalog::{get_table_metadata, TableMetadata};
-pub use skills::{default_skills, skill_named, Skill};
 pub use tools::{default_tools, ToolConfig};

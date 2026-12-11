@@ -29,7 +29,7 @@
 //! The sweep every listing must carry — `deleted_at IS NULL` — is spelled out
 //! in: `chats::list_chats` / `get_chat`, `pages::{list_pages, get_page,
 //! get_backlinks, search_entities}`, `projects::{list_projects, get_project,
-//! add_project_item}`, `circumstances` (threads), `day_summary`'s dossier, and the registry's `embed_where` / `extra_where`
+//! add_project_item}`, `circumstances` (projects), `day_summary`'s dossier, and the registry's `embed_where` / `extra_where`
 //! for `app_chat` and `app_page`. `sqlx::query` is untyped: a listing that
 //! forgets the predicate shows deleted rows and nothing warns.
 
@@ -47,6 +47,7 @@ pub const TRASH_RETENTION_DAYS: i64 = 30;
 pub enum TrashKind {
     Chat,
     Page,
+    #[serde(rename = "project")]
     Project,
 }
 
@@ -70,10 +71,10 @@ impl TrashKind {
         }
     }
 
-    /// The `search_embeddings.ontology` names a record of this kind can be
+    /// The `search_embeddings.record_type` names a record of this kind can be
     /// indexed under. A page is `app_page` or `wiki_article` by its `kind`;
     /// clearing both is cheaper than asking. Projects are not embedded.
-    fn ontologies(self) -> &'static [&'static str] {
+    fn record_types(self) -> &'static [&'static str] {
         match self {
             Self::Chat => &["app_chat"],
             Self::Page => &["app_page", "wiki_article"],
@@ -151,8 +152,31 @@ pub async fn trash(pool: &PgPool, kind: TrashKind, id: &str) -> Result<()> {
     if stamped.is_none() {
         return Err(Error::NotFound(format!("{kind:?} not found: {id}")));
     }
+    if matches!(kind, TrashKind::Page) {
+        mark_day_page_removed(pool, id, true).await?;
+    }
 
     drop_embeddings(pool, kind, id).await
+}
+
+/// Record on the day that its page was removed, or put back.
+///
+/// A day's page is written by the server, so trashing one needs a marker the
+/// day writer reads: `wiki_days.page_removed_at`. It outlives the page (the
+/// purge leaves it), and while it is set `day_summary::narrate_day` writes
+/// nothing for the day. A page that is not a day's page matches no row.
+async fn mark_day_page_removed(pool: &PgPool, page_id: &str, removed: bool) -> Result<()> {
+    sqlx::query(
+        "UPDATE wiki_days d SET page_removed_at = CASE WHEN $2 THEN now() END \
+         FROM wiki_articles a \
+         WHERE a.page_id = $1 AND a.subject_type = 'day' AND a.subject_id = d.id",
+    )
+    .bind(page_id)
+    .bind(removed)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to mark the day of page {page_id}: {e}")))?;
+    Ok(())
 }
 
 /// Bring a trashed row back. The index refills itself: the indexer sees no
@@ -169,6 +193,9 @@ pub async fn restore(pool: &PgPool, kind: TrashKind, id: &str) -> Result<()> {
 
     if restored.is_none() {
         return Err(Error::NotFound(format!("{kind:?} is not in the trash: {id}")));
+    }
+    if matches!(kind, TrashKind::Page) {
+        mark_day_page_removed(pool, id, false).await?;
     }
     Ok(())
 }
@@ -267,40 +294,19 @@ pub async fn purge_expired(pool: &PgPool) -> Result<u64> {
     Ok(n)
 }
 
-/// Clear a record's rows from `search_embeddings`, keeping the BM25 corpus
-/// stats honest (mirrors `extraction::sweep_orphaned_embeddings`).
+/// Clear a record's rows from the search index (`search::evict`).
 async fn drop_embeddings(pool: &PgPool, kind: TrashKind, id: &str) -> Result<()> {
-    let ontologies = kind.ontologies();
-    if ontologies.is_empty() {
+    let record_types = kind.record_types();
+    if record_types.is_empty() {
         return Ok(());
     }
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| Error::Database(format!("drop embeddings tx: {e}")))?;
-    let dropped: Vec<Option<i64>> = sqlx::query_scalar(
-        "DELETE FROM search_embeddings \
-         WHERE ontology = ANY($1) AND record_id = $2 \
-         RETURNING bm25_len",
-    )
-    .bind(ontologies)
-    .bind(id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| Error::Database(format!("drop embeddings: {e}")))?;
-    if !dropped.is_empty() {
-        let dropped_len: i64 = dropped.iter().flatten().sum();
-        sqlx::query(
-            "UPDATE search_index_meta \
-             SET n_docs = GREATEST(n_docs - $1, 0), sum_len = GREATEST(sum_len - $2, 0) \
-             WHERE singleton",
-        )
-        .bind(dropped.len() as i64)
-        .bind(dropped_len)
-        .execute(&mut *tx)
+    crate::search::evict::evict_records(&mut tx, record_types, &[id.to_string()])
         .await
-        .map_err(|e| Error::Database(format!("drop embeddings stats: {e}")))?;
-    }
+        .map_err(|e| Error::Database(format!("drop embeddings: {e}")))?;
     tx.commit()
         .await
         .map_err(|e| Error::Database(format!("drop embeddings commit: {e}")))

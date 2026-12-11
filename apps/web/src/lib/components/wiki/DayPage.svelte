@@ -1,14 +1,20 @@
 <!--
 	DayPage.svelte
 
-	One day, two views of it (agents/plan/day-article-plan.md):
-	- Article: the date, the year and the weather under it, the Abstract and
-	  your numbers, and the body with its margin (DayArticleBody), then the
-	  days on either side.
-	- Data: the evidence: the day line, the places, the event timeline, and
-	  every record of the day. A sentence's source opens Data on its record.
-	Write a note writes in the margin about the whole day (nothing reads day
-	notes yet); Edit opens the article page. The ⋯ menu holds the rest.
+	One day (agents/plan/day-article-plan.md): the date, the year and the
+	weather under it, then the story in a reading column centered in the
+	page, with its margin to the right (DayArticleBody). When your server
+	has painted the day, its cover is a band across the top of the page with
+	its caption on it; the days on either side show theirs small. Under the story is
+	the day from midnight to midnight (DayHours) with the way on to every
+	record, then the days on either side.
+
+	The records are a second view of the same page: the places, the event
+	timeline, and every record of the day in one table. "See all records"
+	opens it, and so does a sentence's source, on its own record; Back
+	returns to the story.
+
+	The ⋯ menu holds the day's actions.
 	Rewrite this page, there on a past day with a page, asks your server to
 	write the page again from the day's record; it keeps the current page in
 	History, asks before replacing changes you made, and says how it went in
@@ -16,7 +22,13 @@
 -->
 
 <script lang="ts">
+	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import { subjectHref } from "$lib/wiki/links";
+	import { units } from "$lib/stores/units.svelte";
+	import { formatTemperature } from "$lib/utils/units";
+	import { fade } from "$lib/utils/transitions";
+	import { lightUp } from "$lib/utils/lit";
 	import { browser } from "$app/environment";
 	import { tick, untrack } from "svelte";
 	import type { DayEvent } from "$lib/wiki/types";
@@ -28,40 +40,47 @@
 		getDayByDate,
 		getSimilarDays,
 		listNotes,
-		createNote,
 		resolveNote,
 		type WikiNote,
 		type SimilarDayApi,
 		getArticle,
 		getDayRewrite,
 		rewriteDay,
+		writeDayAgain,
+		getDayWriteAgain,
 		paintDay,
-		type DayPictureStyle,
+		dayPictureSubjects,
+		type DayPicturePick,
+		type DayPictureSubject,
 		revertArticle,
 		type DayRewriteStatus,
 		type RevertOutcome,
 		type DayFactsApi,
 		type DaySourceApi,
 		type TimelineDayLocationChunk,
+		type TimelineDayView,
 		type WikiDayApi,
 	} from "$lib/wiki/api";
 	import { apiToDayEvent } from "$lib/wiki/converters";
-	import { getOntologyName } from "$lib/wiki/ontology";
+	import { getRecordTypeName } from "$lib/wiki/recordTypes";
 	import { getLocalDateSlug, parseDateSlug } from "$lib/utils/dateUtils";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import EventTimeline from "./EventTimeline.svelte";
-	import DaylineChart from "./DaylineChart.svelte";
 	import DayPlaces from "./DayPlaces.svelte";
 	import DayDatePicker from "./DayDatePicker.svelte";
 	import UniversalDataGrid, { type Column } from "$lib/components/datagrid/UniversalDataGrid.svelte";
 	import DayArticleBody from "./DayArticleBody.svelte";
-	import DayNumbers from "./DayNumbers.svelte";
-	import DayInline from "./DayInline.svelte";
-	import { ApiError, getRecord, getAssistantProfile, updateUiPreferences } from "$lib/api/client";
+	import DaySources from "./DaySources.svelte";
+	import DayCover from "./DayCover.svelte";
+	import DayHours from "./DayHours.svelte";
+	import { dayRoute } from "$lib/wiki/dayRoute";
+	import { ApiError, getRecord, getAssistantProfile, updateUiPreferences, restoreTrashed } from "$lib/api/client";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
+	import { pagesStore } from "$lib/stores/pages.svelte";
+	import { toast } from "svelte-sonner";
 	import { messageBody, nearTurns } from "$lib/wiki/recordWords";
-	import type { NoteAnchor } from "$lib/wiki/dayNotes";
 	import DayGloss from "./DayGloss.svelte";
 	import { parseDayArticle, abstractOf, veilMarks } from "$lib/wiki/dayArticle";
 	import {
@@ -88,12 +107,15 @@
 		type StartRefusal,
 	} from "$lib/wiki/dayRewrite";
 	import { veiled } from "$lib/actions/veil";
+	import { backendUrl } from "$lib/config/backend";
 	import { veil } from "$lib/stores/veil.svelte";
 	import { Popover } from "$lib/floating";
 
 	import Button from "$lib/components/Button.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import MenuItem from "$lib/components/MenuItem.svelte";
+	import WikiCrumbs from "./WikiCrumbs.svelte";
+	import { usePageActions } from "$lib/stores/paneActions.svelte";
 
 	interface Props {
 		/** The wire shape. See PersonPage for why the converter is gone. */
@@ -102,6 +124,9 @@
 
 	let { page }: Props = $props();
 
+	// The day's bar and its article share one width, the page's.
+	const width = usePageWidth(() => "medium");
+
 	// `page.date` is an ISO day string. Read it as a LOCAL date — `new Date`
 	// on a bare `YYYY-MM-DD` is UTC midnight, which is the previous day for
 	// everyone west of Greenwich, and this one feeds the chart's axis.
@@ -109,6 +134,39 @@
 	/** The title: "Saturday, March 14". The year sits on the line under it. */
 	const titleLabel = $derived(
 		date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }),
+	);
+	/** The short path ends "Mar 14, 2026"; the title has the weekday. */
+	const crumbLabel = $derived(
+		date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+	);
+
+	// On the desktop the day bar's controls are the action toolbar's, with
+	// the days on either side after them.
+	const dayToolbar = usePageActions(() => toolbarControls, { phone: true });
+	/**
+	 * Whether the page is drawn under the desktop's page bar. On a phone the
+	 * day's controls go to the top bar too, but the page keeps its phone
+	 * layout, with the cover under the bar.
+	 */
+	const underPageBar = $derived(dayToolbar.inToolbar && !mobileLayout.isMobile);
+	/**
+	 * On a phone the top bar holds the day's controls and Back, so the page
+	 * draws no bar and no path of its own.
+	 */
+	const onPhoneBar = $derived(dayToolbar.inToolbar && mobileLayout.isMobile);
+
+	/**
+	 * Below Wiki. On the desktop the path climbs through the year, a page of
+	 * its own, to the day's title. A month has no page, so it is left out.
+	 * Outside a tab the line is shorter.
+	 */
+	const crumbPath = $derived(
+		underPageBar
+			? [
+					{ label: String(date.getFullYear()), route: `/year/year_${date.getFullYear()}` },
+					{ label: titleLabel },
+				]
+			: [{ label: "Days", route: "/wiki/days" }, { label: crumbLabel }],
 	);
 
 	// Shared hover state for chart ↔ timeline sync
@@ -143,7 +201,8 @@
 	function navigateToDay(date: Date) {
 		const slug = getLocalDateSlug(date);
 		if (slug === currentDateSlug) return;
-		windowShellStore.openTabFromRoute(`/day/day_${slug}`);
+		// Stepping through days moves this tab, kept or not.
+		windowShellStore.navigate(`/day/day_${slug}`);
 	}
 
 	let scrollContainerEl = $state<HTMLElement | null>(null);
@@ -176,9 +235,14 @@
 		[],
 	);
 
+	/** The day line's map, read from the same answer as the Places section. */
+	let movementView = $state<TimelineDayView | null>(null);
+	const dayMap = $derived(dayRoute(movementView, page.start_timezone));
+
 	const loadMovement = makeLoader(
 		(slug) => getDayTimeline(slug),
 		(view) => {
+			movementView = view;
 			movementStops = view
 				? view.chunks.filter(
 						(c): c is TimelineDayLocationChunk =>
@@ -228,7 +292,7 @@
 	});
 
 	// ─────────────────────────────────────────────────────────────────────────
-	// Data Sources (ontology records for the day)
+	// Data Sources (records for the day)
 	// ─────────────────────────────────────────────────────────────────────────
 	let dataSources = $state<DaySourceApi[]>([]);
 	let sourcesLoading = $state(false);
@@ -262,7 +326,7 @@
 		{
 			key: "timestamp",
 			label: "Time",
-			icon: "ri:time-line",
+			icon: "mynaui:clock-circle",
 			width: "5.5rem",
 			minWidth: "5.5rem",
 			getValue: (item) => {
@@ -277,10 +341,10 @@
 		},
 		{
 			key: "source_type",
-			label: "Ontology",
+			label: "Record type",
 			width: "10rem",
 			minWidth: "7rem",
-			getValue: (item) => getOntologyName(item.source_type),
+			getValue: (item) => getRecordTypeName(item.source_type),
 		},
 		{
 			key: "label",
@@ -294,9 +358,9 @@
 		},
 	];
 
-	// Filter chips: one per ontology present that day. Continuous streams
+	// Filter chips: one per record type present that day. Continuous streams
 	// (heart rate, steps, HRV) are high-frequency, so they default OFF — the
-	// person toggles them on, or filters discrete ontologies off, per chip.
+	// person toggles them on, or filters discrete record types off, per chip.
 	type SourceTypeChip = {
 		type: string;
 		/** Every raw source_type this chip covers (they share one label). */
@@ -306,7 +370,7 @@
 		continuous: boolean;
 	};
 
-	// Keyed by DISPLAY name, not raw source_type: some ontologies carry a
+	// Keyed by DISPLAY name, not raw source_type: some record types carry a
 	// sub-discriminator in source_type ("message:imessage" + "message:sms",
 	// "email" + "email_sent") that collapses to one label — keying on the raw
 	// type rendered two identical "Messages" chips. Each chip carries the set
@@ -314,7 +378,7 @@
 	const sourceTypeChips = $derived.by<SourceTypeChip[]>(() => {
 		const map = new Map<string, SourceTypeChip>();
 		for (const s of dataSources) {
-			const name = getOntologyName(s.source_type);
+			const name = getRecordTypeName(s.source_type);
 			const existing = map.get(name);
 			if (existing) {
 				existing.count++;
@@ -333,7 +397,7 @@
 		return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
 	});
 
-	// Which ontology types are currently shown. Re-defaults whenever the day's
+	// Which record types are currently shown. Re-defaults whenever the day's
 	// sources change: discrete on, continuous off.
 	let activeSourceTypes = $state<Set<string>>(new Set());
 	$effect(() => {
@@ -382,8 +446,8 @@
 	// ─────────────────────────────────────────────────────────────────────────
 	// The day's prose (read-only here)
 	// ─────────────────────────────────────────────────────────────────────────
-	// READ-ONLY here. The day's prose lives on its article page, and `Edit`
-	// (openDayArticle, below) opens that page in the real editor.
+	// READ-ONLY here. The day's prose lives on its article page, which the
+	// page editor opens.
 	//
 	// Don't add an inline editor that writes the page's `content`. Once a page
 	// has been opened, its live Yjs document wins, and a plain content write
@@ -401,13 +465,170 @@
 		summaryText = (page.article ?? "") || "";
 	});
 
-	// The day article IS a page: Edit opens the page editor. The nightly writes
-	// a day's page once, and never over changes you made or over a page you've
-	// opened. After that, Rewrite this page writes it again when you ask, and
-	// asks before replacing changes you made.
-	async function openDayArticle() {
-		const a = await getArticle("day", page.id);
-		if (a?.page_id) windowShellStore.openTabFromRoute(`/page/${a.page_id}`);
+	// ── Remove this day's page ───────────────────────────────────────────────
+	// Removing takes the written page out of the day and sends it to Recently
+	// deleted; the day's records stay. Your server marks the day, so it does
+	// not write the page again until you ask. The line that says so stands
+	// where the page was.
+	type Removal =
+		| { kind: "none" }
+		| { kind: "removed"; at: string; pageId: string | null; failed?: "put_back" | "start" | "write" | "not_enough" }
+		| { kind: "writing" };
+	const removalOf = (d: WikiDayApi): Removal =>
+		d.page_removed_at ? { kind: "removed", at: d.page_removed_at, pageId: d.removed_page_id ?? null } : { kind: "none" };
+	let removal = $state.raw<Removal>(removalOf(page));
+	let removalBusy = $state(false);
+	/** Bumped when the day changes, so an answer for another day is dropped. */
+	let removalSeq = 0;
+	let writeAgainTimer: ReturnType<typeof setTimeout> | null = null;
+
+	/** The day `removal` describes. The same day handed over again keeps what was said about it. */
+	let removalDay = page.date;
+
+	$effect(() => {
+		const next = removalOf(page);
+		if (page.date === removalDay) {
+			// Read again while it is on screen: keep why a write did not
+			// land, and keep saying a write is running.
+			untrack(() => {
+				if (removal.kind === "writing" && next.kind === "removed") return;
+				removal = next.kind === "removed" && removal.kind === "removed" ? { ...next, failed: removal.failed } : next;
+			});
+			return;
+		}
+		removalDay = page.date;
+		removal = next;
+		removalSeq++;
+		removalBusy = false;
+		if (writeAgainTimer) clearTimeout(writeAgainTimer);
+		writeAgainTimer = null;
+	});
+	$effect(() => () => {
+		if (writeAgainTimer) clearTimeout(writeAgainTimer);
+	});
+
+	const removedOn = $derived(
+		removal.kind === "removed"
+			? new Date(removal.at).toLocaleDateString("en-US", { month: "long", day: "numeric" })
+			: "",
+	);
+
+	async function removeDayPage() {
+		if (removalBusy) return;
+		const seq = removalSeq;
+		const ok = await confirmAction({
+			title: `Remove the page for ${date.toLocaleDateString("en-US", { month: "long", day: "numeric" })}?`,
+			body: "Your server deletes the written account of this day and won't write it again unless you ask. The records from that day stay.",
+			confirmLabel: "Remove page",
+			danger: true,
+		});
+		if (!ok || seq !== removalSeq) return;
+		removalBusy = true;
+		try {
+			const a = await getArticle("day", page.id);
+			if (!a?.page_id) throw new Error("This day has no page");
+			await pagesStore.removePage(a.page_id);
+			if (seq !== removalSeq) return;
+			summaryText = "";
+			rewriteHasPage = false;
+			removal = { kind: "removed", at: new Date().toISOString(), pageId: a.page_id };
+		} catch (e) {
+			toast.error("Your server couldn't remove this day's page", {
+				description: e instanceof Error ? e.message : "Nothing changed. Try again",
+			});
+		} finally {
+			if (seq === removalSeq) removalBusy = false;
+		}
+	}
+
+	/** Put it back: the page comes out of Recently deleted as it was. */
+	async function putDayPageBack() {
+		const line = removal;
+		if (line.kind !== "removed" || !line.pageId || removalBusy) return;
+		const seq = removalSeq;
+		removalBusy = true;
+		try {
+			await restoreTrashed("page", line.pageId);
+			const r = await fetchArticle(currentDateSlug);
+			if (seq !== removalSeq) return;
+			if (r.article) summaryText = r.article;
+			removal = { kind: "none" };
+			void askRewrite(currentDateSlug);
+		} catch {
+			if (seq === removalSeq) removal = { ...line, failed: "put_back" };
+		} finally {
+			if (seq === removalSeq) removalBusy = false;
+		}
+	}
+
+	/** How often your server is asked how the writing is going. */
+	const WRITE_AGAIN_POLL_MS = 10_000;
+
+	/**
+	 * Ask how the day's Write it again is going, and again while it runs.
+	 * When it ends, the day is read again: its new page, or the removal as
+	 * it was, with why nothing was written.
+	 */
+	async function followWriteAgain(slug: string, seq: number) {
+		writeAgainTimer = null;
+		if (seq !== removalSeq) return;
+		const status = await getDayWriteAgain(slug).catch(() => null);
+		if (seq !== removalSeq) return;
+		if (!status || status.state === "running") {
+			if (status) removal = { kind: "writing" };
+			writeAgainTimer = setTimeout(() => void followWriteAgain(slug, seq), WRITE_AGAIN_POLL_MS);
+			return;
+		}
+		if (removal.kind !== "writing") return;
+		const d = await getDayByDate(slug).catch(() => null);
+		if (seq !== removalSeq) return;
+		if (d?.article) {
+			summaryText = d.article;
+			removal = { kind: "none" };
+			void askRewrite(slug);
+		} else if (d) {
+			const after = removalOf(d);
+			removal =
+				after.kind === "removed"
+					? { ...after, failed: status.state === "ended" && status.code === "not_enough" ? "not_enough" : "write" }
+					: after;
+		}
+	}
+
+	// A day opened while your server is still writing its page says so.
+	$effect(() => {
+		if (!page.page_removed_at) return;
+		const slug = page.date;
+		const seq = untrack(() => removalSeq);
+		void getDayWriteAgain(slug)
+			.then((status) => {
+				if (seq !== removalSeq || status.state !== "running") return;
+				removal = { kind: "writing" };
+				void followWriteAgain(slug, seq);
+			})
+			.catch(() => {});
+	});
+
+	/** Write it again: your server writes a new page for the day from its records. */
+	async function writeDayPageAgain() {
+		const line = removal;
+		if (line.kind !== "removed" || removalBusy) return;
+		const seq = removalSeq;
+		const slug = currentDateSlug;
+		removalBusy = true;
+		try {
+			await writeDayAgain(slug);
+		} catch {
+			if (seq === removalSeq) {
+				removal = { ...line, failed: "start" };
+				removalBusy = false;
+			}
+			return;
+		}
+		if (seq !== removalSeq) return;
+		removalBusy = false;
+		removal = { kind: "writing" };
+		writeAgainTimer = setTimeout(() => void followWriteAgain(slug, seq), WRITE_AGAIN_POLL_MS);
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
@@ -424,10 +645,10 @@
 	const hasAnyContent = $derived(showAutobiography || showTimeline || hasLocationData || showSources);
 
 	// ─────────────────────────────────────────────────────────────────────────
-	// Article | Data
+	// The story, and the records behind it
 	// ─────────────────────────────────────────────────────────────────────────
 	let view = $state<"article" | "record">("article");
-	/** The record a citation opened Data on, `table:id`. */
+	/** The record a citation opened the records on, `table:id`. */
 	let citedRef = $state<string | null>(null);
 
 	/** Where the citation came from: the sentence's paragraph block and index. */
@@ -440,19 +661,11 @@
 		scrollContainerEl?.scrollTo({ top: 0 });
 	}
 
-	/** The same day on the map, in the one Timeline tab: brought forward and
-	 *  moved to this day when it is open, else opened on it. */
-	function openInTimeline() {
-		const route = `/timeline/${currentDateSlug}`;
-		const open = windowShellStore.findTab((t) => t.type === "timeline");
-		if (open) {
-			windowShellStore.setActiveTab(open.tab.id);
-			windowShellStore.updateTab(open.tab.id, { route });
-		} else windowShellStore.openTabFromRoute(route, { label: "Timeline" });
-	}
+	let hours: { focusRecords: () => void } | null = $state(null);
 
 	function showRecord() {
 		view = "record";
+		scrollContainerEl?.scrollTo({ top: 0 });
 	}
 
 	/** Back to the article, and to the sentence the citation came from. */
@@ -462,8 +675,12 @@
 		view = "article";
 		citedRef = null;
 		citedAt = null;
-		if (!ref) return;
 		await tick();
+		if (!ref) {
+			// From "See all records": back at the link, with focus on it.
+			hours?.focusRecords();
+			return;
+		}
 		// The sentence that was clicked, by its place; several sentences in
 		// one scene often cite the same recording, so the ref alone is not
 		// enough. A table or photo has no place, so it goes by its ref.
@@ -472,10 +689,7 @@
 			scrollContainerEl?.querySelector<HTMLElement>(`[data-refs~="${CSS.escape(ref)}"]`);
 		if (!sentence) return;
 		sentence.scrollIntoView({ block: "center" });
-		sentence.classList.remove("flash");
-		void sentence.offsetWidth;
-		sentence.classList.add("flash");
-		setTimeout(() => sentence.classList.remove("flash"), 1700);
+		lightUp(sentence);
 		// Focus goes to the sentence's keyboard control, the next element.
 		(sentence.nextElementSibling as HTMLElement | null)?.focus({ preventScroll: true });
 	}
@@ -534,28 +748,85 @@
 	 * Abstract that opens on anything but a plain word (a link, a veiled
 	 * passage, emphasis) keeps its drop cap and has no lead word.
 	 */
+	/** The cover's caption, and the place in it the veil hides. */
+	const coverCaption = $derived(veilMarks(parsed.cover?.caption ?? "", "text"));
+	/** The cover whose file would not load: the page is drawn without it. */
+	let coverFailed = $state<string | null>(null);
+	/** The cover's menu: open, the other subjects it offers for the day it was opened on, and what you typed. */
+	let coverMenuOpen = $state(false);
+	let offered = $state<{ day: string; subjects: DayPictureSubject[] | null; failed: boolean } | null>(null);
+	let asked = $state("");
+
+	/** Ask your server for other subjects once per day; the menu shows them when they come. */
+	function loadSubjects() {
+		const day = currentDateSlug;
+		if (offered?.day === day && (offered.subjects || !offered.failed)) return;
+		offered = { day, subjects: null, failed: false };
+		dayPictureSubjects(day)
+			.then((subjects) => {
+				if (offered?.day === day) offered = { day, subjects, failed: false };
+			})
+			.catch(() => {
+				if (offered?.day === day) offered = { day, subjects: [], failed: true };
+			});
+	}
+
+	function paintAs(choice: { pick?: DayPicturePick; ask?: string }, close: () => void) {
+		close();
+		asked = "";
+		offered = null;
+		void paintThisDay(choice);
+	}
+
+	/** The page has its cover: it sits above the title, inside the story's lead. */
+	const covered = $derived(view === "article" && showAutobiography && !!parsed.cover?.src && coverFailed !== parsed.cover.src);
+	/** Under the desktop's action toolbar the cover runs edge to edge from the pane's top, and the toolbar lies over it. */
+	const fullCover = $derived(covered && underPageBar);
+
 	const abstractLead = $derived.by(() => {
 		const m = /^([\p{L}\p{N}][\p{L}\p{N}'’-]*)(.*)$/su.exec(parsed.abstract);
 		return { word: m?.[1] ?? "", ...veilMarks(m ? m[2] : parsed.abstract) };
 	});
 
 	// ─────────────────────────────────────────────────────────────────────────
-	// The day's facts, your numbers, your notes, and the days on either side
+	// The day's facts, your notes, and the days on either side
 	// ─────────────────────────────────────────────────────────────────────────
-	/** The weather and the recorded stretches; the margin marks its silences from the latter. */
+	/** The day's weather. */
 	let facts = $state<DayFactsApi | null>(null);
 	const loadFacts = makeLoader((slug) => getDayFacts(slug), (r) => (facts = r));
 	$effect(() => {
 		if (browser && page?.date) loadFacts(currentDateSlug);
 	});
 
-	const fahrenheit = (c: number) => Math.round((c * 9) / 5 + 32);
-	/** "73° / 51°" under the title; left out, never "no data", when the day has none. */
+	/** "73° / 51°" under the title, in the owner's units (Settings · Profile);
+	 *  left out, never "no data", when the day has none. */
 	const weather = $derived(
 		facts?.temperature_high_c != null && facts?.temperature_low_c != null
-			? `${fahrenheit(facts.temperature_high_c)}° / ${fahrenheit(facts.temperature_low_c)}°`
+			? `${formatTemperature(facts.temperature_high_c, units.current)} / ${formatTemperature(facts.temperature_low_c, units.current)}`
 			: null,
 	);
+
+	/**
+	 * How much of what your server collects reached this day: the kinds of
+	 * record with something on the day, out of the kinds it had been
+	 * collecting in the month before. It says why a page is thin, so it names
+	 * what is missing. Null until the facts load, and on a server that does
+	 * not send them.
+	 */
+	const completeness = $derived.by(() => {
+		const kinds = facts?.sources;
+		if (!kinds?.length) return null;
+		const names = (present: boolean) => [...new Set(kinds.filter((k) => k.present === present).map((k) => getRecordTypeName(k.source_type)))];
+		const [here, missing] = [names(true), names(false).filter((n) => !names(true).includes(n))];
+		const total = here.length + missing.length;
+		if (!total) return null;
+		const share = here.length / total;
+		const words = missing.length
+			? `${here.length} of the ${total} kinds of record your server collects have something from this day. Nothing from: ${missing.join(", ")}.`
+			: `All ${total} kinds of record your server collects have something from this day.`;
+		const lede = `${here.length} of the ${total} kinds of record your server collects have something from this day.`;
+		return { share, percent: Math.round(share * 100), words, lede, missing };
+	});
 
 	function shiftSlug(slug: string, days: number): string {
 		const d = new Date(`${slug}T12:00:00`);
@@ -563,13 +834,14 @@
 		return getLocalDateSlug(d);
 	}
 
-	type Neighbor = { slug: string; date: Date; abstract: string };
+	type Neighbor = { slug: string; date: Date; abstract: string; cover: string | null };
 	let prevDay = $state<Neighbor | null>(null);
 	let nextDay = $state<Neighbor | null>(null);
 
 	async function neighbor(slug: string): Promise<Neighbor> {
 		const d = await getDayByDate(slug).catch(() => null);
-		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article) };
+		const cover = d?.article ? parseDayArticle(d.article).cover : null;
+		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article), cover: cover?.src ? backendUrl(cover.src) : null };
 	}
 
 	const loadNeighbors = makeLoader(
@@ -593,38 +865,18 @@
 		if (browser && page?.date) loadSimilar(currentDateSlug);
 	});
 
-	/** Your pinned numbers (`lane:id`), the same on every day: undefined while
-	 *  loading, null before you've chosen any, [] when you chose none. */
-	let pins = $state<string[] | null | undefined>(undefined);
-	let pinsFailed = $state(false);
-	/** How your days' pictures are made, the same on every day: oil until you choose. */
-	let pictures = $state<DayPictureStyle | "off">("oil");
+	/** Whether your server paints a cover for each day: on until you turn it off. */
+	let covers = $state(true);
 	$effect(() => {
 		if (!browser) return;
 		getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>()
 			.then((p) => {
-				const saved = p?.ui_preferences?.day_measures;
-				pins = Array.isArray(saved) ? saved.filter((k): k is string => typeof k === "string") : null;
-				const style = p?.ui_preferences?.day_pictures;
-				pictures = PICTURE_CHOICES.some((c) => c.value === style) ? (style as DayPictureStyle | "off") : "oil";
+				// Only "off" is off. The name of a style an earlier release offered leaves covers on.
+				covers = p?.ui_preferences?.day_pictures !== "off";
 			})
-			// Unreadable: show the starters; a later save reads the profile again.
-			.catch(() => (pins = null));
+			// Unreadable: covers stay on, and a later choice saves over it.
+			.catch(() => {});
 	});
-
-	/** Saves run one after another, so the last change you made is the one kept. */
-	let pinSave: Promise<void> = Promise.resolve();
-	function savePins(next: string[]) {
-		const prev = pins;
-		pins = next;
-		pinsFailed = false;
-		pinSave = pinSave
-			.then(() => updateUiPreferences({ day_measures: next }))
-			.catch(() => {
-				pins = prev;
-				pinsFailed = true;
-			});
-	}
 
 	/** Your open notes on this day, drawn in the margin. */
 	let dayNotes = $state<WikiNote[]>([]);
@@ -632,12 +884,6 @@
 	$effect(() => {
 		if (browser && page?.id) loadNotes(currentDateSlug);
 	});
-
-	async function writeNote(body: string, anchor: NoteAnchor | null): Promise<WikiNote> {
-		const n = await createNote("day", page.id, body, { anchor: anchor ?? undefined });
-		dayNotes = [n, ...dayNotes];
-		return n;
-	}
 
 	/** Removing waits a few seconds, with an Undo, before the note is dismissed. */
 	const UNDO_MS = 5000;
@@ -669,8 +915,6 @@
 		removeTimers.delete(id);
 		removing = removing.filter((x) => x !== id);
 	}
-
-	let body: { writeAboutDay: () => void } | null = $state(null);
 
 	/** No hover and a coarse pointer: a phone or tablet, where "hold V" means nothing. */
 	const touchOnly = browser && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
@@ -944,6 +1188,11 @@
 		windowShellStore.openTabFromRoute("/wiki/history");
 	}
 
+	/** The Wiki's front: people, places, organizations and things. The phone's Wiki door opens a day, so the day links to it. */
+	function browseWiki() {
+		windowShellStore.openTabFromRoute("/wiki", { label: "Wiki" });
+	}
+
 	// ─────────────────────────────────────────────────────────────────────────
 	// The ⋯ menu
 	// ─────────────────────────────────────────────────────────────────────────
@@ -958,7 +1207,7 @@
 
 	async function copyLink() {
 		try {
-			await navigator.clipboard.writeText(`${window.location.origin}${subjectHref(`day_${currentDateSlug}`)}`);
+			await copyText(`${window.location.origin}${subjectHref(`day_${currentDateSlug}`)}`);
 			linkCopy = "copied";
 		} catch {
 			// No clipboard: an insecure origin (a box over plain http) or a refused permission.
@@ -966,17 +1215,14 @@
 		}
 	}
 
-	// Paint this day, and how your days' pictures are made (api/day_picture.rs).
-	/** The choices, in the menu's order; "off" is no pictures. */
-	const PICTURE_CHOICES: { value: DayPictureStyle | "off"; label: string }[] = [
-		{ value: "oil", label: "Oil" },
-		{ value: "watercolor", label: "Watercolor" },
-		{ value: "pencil", label: "Pencil" },
-		{ value: "gouache", label: "Gouache" },
-		{ value: "off", label: "Off" },
+	// Paint this day, and whether your days have covers (api/day_picture.rs).
+	const COVER_CHOICES: { value: boolean; label: string }[] = [
+		{ value: true, label: "On" },
+		{ value: false, label: "Off" },
 	];
 	const PAINT_COPY: Record<string, string> = {
-		nothing_to_paint: "Nothing on this page is a place your server can paint without guessing.",
+		nothing_to_paint: "Your server found nothing on this page to paint, so the page hasn't changed.",
+		not_paintable: "Your server doesn't paint people, so the picture hasn't changed. Try a thing or a place from the day.",
 		busy: "Your server is writing this day's page right now. Try painting it in a few minutes.",
 		billing: "Billing stopped your server before it could paint this day, so the page hasn't changed. Check Billing, then try again.",
 		failed: "Your server couldn't paint this day, so the page hasn't changed. Try again later.",
@@ -990,16 +1236,23 @@
 	let paintLine = $state<{ day: string; text: string } | null>(null);
 	/** A server older than the picture route answers 404; the item stays gone until the page reloads. */
 	let paintMissing = $state(false);
-	const canPaint = $derived(canRewrite && pictures !== "off" && !paintMissing);
+	const canPaint = $derived(canRewrite && covers && !paintMissing);
+	/** The cover's own menu paints again whatever the Covers choice: you asked from the picture itself. */
+	const canRepaint = $derived(canRewrite && !paintMissing);
 
-	/** Paint this day in your style; a picture that lands brings the page as your server has it now. */
-	async function paintThisDay() {
-		if (paintingDay || pictures === "off") return;
+	/**
+	 * Paint this day. Without a choice your server paints the first of the
+	 * day's subjects that passes its checks; from
+	 * the cover's menu, `choice` is another subject it offered or one you
+	 * typed. A picture that lands brings the page as your server has it now.
+	 */
+	async function paintThisDay(choice?: { pick?: DayPicturePick; ask?: string }) {
+		if (paintingDay || (!covers && !choice)) return;
 		const slug = currentDateSlug;
 		paintingDay = slug;
 		paintLine = null;
 		try {
-			const r = await paintDay(slug, pictures);
+			const r = await paintDay(slug, choice);
 			if (r.painted) {
 				const a = await fetchArticle(slug);
 				if (a.slug === currentDateSlug && a.article) summaryText = a.article;
@@ -1018,15 +1271,16 @@
 		}
 	}
 
-	/** Saved on the same queue as your numbers, so neither save overwrites the other. */
-	function choosePictures(next: DayPictureStyle | "off") {
-		const prev = pictures;
+	/** Saves run one after another, so the last choice you made is the one kept. */
+	let pictureSave: Promise<void> = Promise.resolve();
+	function chooseCovers(next: boolean) {
+		const prev = covers;
 		if (next === prev) return;
-		pictures = next;
-		pinSave = pinSave
-			.then(() => updateUiPreferences({ day_pictures: next }))
+		covers = next;
+		pictureSave = pictureSave
+			.then(() => updateUiPreferences({ day_pictures: next ? "on" : "off" }))
 			.catch(() => {
-				pictures = prev;
+				covers = prev;
 			});
 	}
 
@@ -1058,132 +1312,239 @@
 
 </script>
 
+{#snippet backToStory()}
+	{@const to = citedRef ? "the sentence" : "the day"}
+	<button type="button" class="bar-action back" aria-label="Back to {to}" onclick={backToArticle}>← Back<span class="bar-more">{` to ${to}`}</span></button>
+{/snippet}
+
+{#snippet dayControls()}
+	<IconButton
+		icon={veil.on ? "mynaui:eye-off" : "mynaui:eye"}
+		label={veil.on ? "Show names and sensitive passages" : "Hide names and sensitive passages"}
+		pressed={veil.on}
+		shortcut={veil.on && !touchOnly ? "Hold V to peek" : undefined}
+		onclick={() => veil.toggle()}
+	/>
+	<div class="day-more">
+		<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
+			{#snippet trigger({ toggle })}
+				<IconButton icon="mynaui:dots" label="More" haspopup="menu" expanded={menuOpen} onclick={toggle} />
+			{/snippet}
+			{#snippet children({ close })}
+				<div class="day-menu" role="menu" aria-label="More" use:menuKeys>
+					{#if canRewrite}
+						<MenuItem
+							label={rewriteSending || rewriteRunning ? "Writing this page…" : "Rewrite this page…"}
+							loading={rewriteSending || rewriteRunning}
+							onclick={() => {
+								close();
+								void rewritePage();
+							}}
+						/>
+					{/if}
+					{#if canPaint}
+						<MenuItem
+							label={painting ? "Painting…" : "Paint this day"}
+							loading={painting}
+							disabled={(paintingDay !== null && !painting) || rewriteRunning}
+							onclick={() => {
+								close();
+								void paintThisDay();
+							}}
+						/>
+					{/if}
+					<MenuItem
+						label="History"
+						onclick={() => {
+							close();
+							openHistory();
+						}}
+					/>
+					<MenuItem
+						label={linkCopy === "copied" ? "Link copied" : linkCopy === "failed" ? "Couldn't copy the link" : "Copy link"}
+						onclick={copyLink}
+					/>
+					{#if showAutobiography && currentDateSlug < todaySlug}
+						<MenuItem
+							label="Remove this day's page…"
+							destructive
+							disabled={removalBusy || rewriteSending || rewriteRunning}
+							onclick={() => {
+								close();
+								void removeDayPage();
+							}}
+						/>
+					{/if}
+					<div class="menu-rule" role="separator"></div>
+					<div class="menu-pictures" role="group" aria-label="Covers">
+						<span class="menu-label" aria-hidden="true">Covers</span>
+						<div class="picture-choices">
+							{#each COVER_CHOICES as choice (choice.label)}
+								<button
+									type="button"
+									role="menuitemradio"
+									aria-checked={covers === choice.value}
+									class="picture-choice"
+									class:on={covers === choice.value}
+									onclick={() => chooseCovers(choice.value)}>{choice.label}</button
+								>
+							{/each}
+						</div>
+						<span class="menu-hint">A cover for each day, painted from its page</span>
+					</div>
+				</div>
+			{/snippet}
+		</Popover>
+	</div>
+{/snippet}
+
+{#snippet heading()}
+	<header class="day-header">
+		<h1 class="day-title" data-page-heading>
+			<DayDatePicker
+				pageDate={date}
+				{currentDateSlug}
+				{todaySlug}
+				onNavigateDay={navigateToDay}
+				title={relativeDateLabel() ?? "Go to another day"}
+			>
+				{#snippet label()}{titleLabel}{/snippet}
+			</DayDatePicker>
+		</h1>
+		<p class="dateline">
+			<span>{date.getFullYear()}</span>
+			{#if weather}<span in:fade><span class="dot" aria-hidden="true">·</span><span title="High and low, from a weather model">{weather}</span></span>{/if}
+			{#if completeness && currentDateSlug < todaySlug}
+				<span in:fade
+					><span class="dot" aria-hidden="true">·</span><DaySources
+						percent={completeness.percent}
+						words={completeness.words}
+						lede={completeness.lede}
+						here={sourceTypeChips.map((c) => ({ name: c.name, count: c.count }))}
+						missing={completeness.missing}
+					/></span
+				>
+			{/if}
+			{#if mobileLayout.isMobile}
+				<button type="button" class="browse" aria-label="Browse your wiki" onclick={browseWiki}>Browse</button>
+			{/if}
+		</p>
+	</header>
+{/snippet}
+
+{#snippet cardMenu({ close }: { close: () => void })}
+	<div class="day-menu card-menu" role="menu" aria-label="Picture options" use:menuKeys>
+		<span class="menu-label paint-as">Paint it as</span>
+		{#if !offered?.subjects}
+			<span class="menu-hint paint-as" role="status">Finding other subjects from this day…</span>
+		{:else}
+			{#each offered.subjects as subject (subject.label)}
+				{@const label = veilMarks(subject.label, "text")}
+				<button
+					type="button"
+					role="menuitem"
+					class="subject"
+					disabled={paintingDay !== null || rewriteRunning}
+					onclick={() => paintAs({ pick: subject.pick }, close)}
+					><span use:veiled={{ hiding: veil.hiding, phrases: label.phrases }}>{label.markdown}</span></button
+				>
+			{:else}
+				<span class="menu-hint paint-as">{offered.failed ? "Your server couldn't suggest other subjects. Try again later." : "Your server found no other subject on this page."}</span>
+			{/each}
+		{/if}
+		<form
+			class="ask"
+			onsubmit={(e) => {
+				e.preventDefault();
+				if (asked.trim()) paintAs({ ask: asked.trim() }, close);
+			}}
+		>
+			<input
+				class="ask-field"
+				type="text"
+				bind:value={asked}
+				maxlength="80"
+				placeholder="Something else from the day"
+				aria-label="Paint it as something else"
+				onkeydown={(e) => e.stopPropagation()}
+			/>
+			<button type="submit" class="picture-choice" disabled={!asked.trim() || paintingDay !== null || rewriteRunning}>Paint</button>
+		</form>
+		<div class="menu-rule" role="separator"></div>
+		<MenuItem
+			label="Paint it again"
+			disabled={paintingDay !== null || rewriteRunning}
+			onclick={() => paintAs({}, close)}
+		/>
+		<span class="menu-hint paint-as">Each painting takes about twenty seconds.</span>
+	</div>
+{/snippet}
+
+{#snippet dayCover(full = false)}
+	{#if parsed.cover?.src}
+		{@const src = parsed.cover.src}
+		<DayCover
+			src={backendUrl(src)}
+			{full}
+			caption={coverCaption}
+			veiling={veil.hiding}
+			hidden={veil.hiding && coverCaption.phrases.length > 0}
+			onerror={() => (coverFailed = src)}
+			menu={canRepaint ? cardMenu : undefined}
+			onmenu={loadSubjects}
+			bind:menuOpen={coverMenuOpen}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet toolbarControls()}
+	{#if view === "record"}
+		{@render backToStory()}
+	{/if}
+	{@render dayControls()}
+	<span class="day-steps">
+		<IconButton
+			icon="mynaui:chevron-left"
+			label={prevDay ? `Previous day, ${neighborLabel(prevDay)}` : "Previous day"}
+			disabled={!prevDay}
+			onclick={() => prevDay && navigateToDay(prevDay.date)}
+		/>
+		<IconButton
+			icon="mynaui:chevron-right"
+			label={nextDay ? `Next day, ${neighborLabel(nextDay)}` : "Next day"}
+			disabled={!nextDay}
+			onclick={() => nextDay && navigateToDay(nextDay.date)}
+		/>
+	</span>
+{/snippet}
+
 {#snippet personGloss({ name, url }: { name: string; url: string })}<DayGloss {name} {url} date={currentDateSlug} onday={(slug) => navigateToDay(parseDateSlug(slug))} />{/snippet}
 
-<div class="day-page-outer">
+<div class="day-page-outer" class:day-full-col={width.width === "full"} style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "42.75rem"}>
 	<div class="day-page-layout">
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
-			<div class="day-bar" role="toolbar" aria-label="Day">
-				{#if view === "record" && citedRef}
-					<button type="button" class="bar-action back" aria-label="Back to the sentence" onclick={backToArticle}>← Back<span class="bar-more">{" to the sentence"}</span></button>
-				{/if}
-				<span class="bar-gap"></span>
-				<div class="segmented" role="group" aria-label="View">
-					<button type="button" class="seg" class:active={view === "article"} aria-pressed={view === "article"} onclick={backToArticle}>Article</button>
-					<button type="button" class="seg" class:active={view === "record"} aria-pressed={view === "record"} onclick={showRecord}>Data</button>
+			{#if underPageBar}
+				<WikiCrumbs path={crumbPath} overCover={fullCover} />
+				{#if fullCover}<div class="cover-bleed">{@render dayCover(true)}</div>{/if}
+			{:else if !onPhoneBar}
+				<div class="day-bar" role="toolbar" aria-label="Day">
+					{#if view === "record"}
+						{@render backToStory()}
+					{:else}
+						<WikiCrumbs path={crumbPath} />
+					{/if}
+					<span class="bar-gap"></span>
+					{#if !dayToolbar.inToolbar}{@render dayControls()}{/if}
 				</div>
-				{#if view === "article" && currentDateSlug <= todaySlug}
-					<button type="button" class="bar-action" title="Write in the margin about the whole day" onclick={() => body?.writeAboutDay()}>Write a note</button>
-				{/if}
-				{#if showAutobiography}
-					<button
-						type="button"
-						class="bar-action"
-						disabled={rewriteRunning}
-						title={rewriteRunning ? "Your server is writing this page again." : undefined}
-						onclick={openDayArticle}
-					>Edit</button>
-				{/if}
-				<div class="day-more">
-					<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
-						{#snippet trigger({ toggle })}
-							<IconButton icon="ri:more-fill" label="More" haspopup="menu" expanded={menuOpen} onclick={toggle} />
-						{/snippet}
-						{#snippet children({ close })}
-							<div class="day-menu" role="menu" aria-label="More" use:menuKeys>
-								{#if canRewrite}
-									<MenuItem
-										label={rewriteSending || rewriteRunning ? "Writing this page…" : "Rewrite this page…"}
-										loading={rewriteSending || rewriteRunning}
-										onclick={() => {
-											close();
-											void rewritePage();
-										}}
-									/>
-								{/if}
-								{#if canPaint}
-									<MenuItem
-										label={painting ? "Painting…" : "Paint this day"}
-										loading={painting}
-										disabled={(paintingDay !== null && !painting) || rewriteRunning}
-										onclick={() => {
-											close();
-											void paintThisDay();
-										}}
-									/>
-								{/if}
-								<MenuItem
-									label="History"
-									onclick={() => {
-										close();
-										openHistory();
-									}}
-								/>
-								<MenuItem
-									label="Open in Timeline"
-									onclick={() => {
-										close();
-										openInTimeline();
-									}}
-								/>
-								<MenuItem
-									label={linkCopy === "copied" ? "Link copied" : linkCopy === "failed" ? "Couldn't copy the link" : "Copy link"}
-									onclick={copyLink}
-								/>
-								<div class="menu-rule" role="separator"></div>
-								<MenuItem
-									label={veil.on ? "Show names" : "Hide names"}
-									shortcut={veil.on && !touchOnly ? "Hold V" : undefined}
-									onclick={() => {
-										close();
-										veil.toggle();
-									}}
-								/>
-								<div class="menu-rule" role="separator"></div>
-								<div class="menu-pictures" role="group" aria-label="Pictures">
-									<span class="menu-label" aria-hidden="true">Pictures</span>
-									<div class="picture-choices">
-										{#each PICTURE_CHOICES as choice (choice.value)}
-											<button
-												type="button"
-												role="menuitemradio"
-												aria-checked={pictures === choice.value}
-												class="picture-choice"
-												class:on={pictures === choice.value}
-												onclick={() => choosePictures(choice.value)}>{choice.label}</button
-											>
-										{/each}
-									</div>
-									<span class="menu-hint">About one a week, of a place from your pages</span>
-								</div>
-							</div>
-						{/snippet}
-					</Popover>
-				</div>
-			</div>
+			{/if}
 
-			<div class="day-content">
-				<header class="day-header">
-					<h1 class="day-title">
-						<DayDatePicker
-							pageDate={date}
-							{currentDateSlug}
-							{todaySlug}
-							onNavigateDay={navigateToDay}
-							title={relativeDateLabel() ?? "Go to another day"}
-						>
-							{#snippet label()}{titleLabel}{/snippet}
-						</DayDatePicker>
-					</h1>
-					<p class="dateline">
-						<span>{date.getFullYear()}</span>
-						{#if weather}<span class="dot" aria-hidden="true">·</span><span title="High and low, from a weather model">{weather}</span>{/if}
-					</p>
-				</header>
+			<div class="day-content" class:reading={view === "article"}>
+				{#if !covered}{@render heading()}{/if}
 
 				{#if view === "article"}
 					{#if showAutobiography}
 						{#snippet lead()}
+							{#if covered}{#if !fullCover}{@render dayCover()}{/if}{@render heading()}{/if}
 							<div role="status">
 								{#if rewriteLine.kind === "running"}
 									<p class="rewrite-line">Your server is writing this day's page again. You can keep reading, or leave and come back.</p>
@@ -1214,24 +1575,17 @@
 									<p class="rewrite-line">{paintLine.text}</p>
 								{/if}
 							</div>
-							{#if parsed.abstract}
-								<div class="day-abstract" use:veiled={{ hiding: veil.hiding, phrases: abstractLead.phrases }}>
-									<div class="markdown markdown--article"><p class="abstract">{#if abstractLead.word}<strong class="lead-word">{abstractLead.word}</strong>{/if}<DayInline markdown={abstractLead.markdown} person={personGloss} /></p></div>
-								</div>
-							{/if}
-							<DayNumbers date={currentDateSlug} {pins} onchange={savePins} saveFailed={pinsFailed} />
 						{/snippet}
 						<DayArticleBody
-							bind:this={body}
 							blocks={parsed.blocks}
 							{lead}
+							keepLead={covered}
+							abstract={parsed.abstract ? abstractLead : null}
 							date={currentDateSlug}
 							timezone={page.start_timezone}
-							coverage={facts?.coverage ?? null}
 							notes={dayNotes}
 							oncite={openCitation}
 							person={personGloss}
-							onwrite={writeNote}
 							onremove={removeNote}
 							onundo={undoRemove}
 							{removing}
@@ -1239,17 +1593,12 @@
 						/>
 					{:else}
 						{#if currentDateSlug <= todaySlug}
-							<!-- No page yet, but the day still has your numbers and your notes. -->
-							{#snippet numbersLead()}<DayNumbers date={currentDateSlug} {pins} onchange={savePins} saveFailed={pinsFailed} />{/snippet}
+							<!-- No page yet, but the day still has your notes. -->
 							<DayArticleBody
-								bind:this={body}
 								blocks={[]}
-								lead={numbersLead}
 								date={currentDateSlug}
 								timezone={page.start_timezone}
-								coverage={facts?.coverage ?? null}
 								notes={dayNotes}
-								onwrite={writeNote}
 								onremove={removeNote}
 								onundo={undoRemove}
 								{removing}
@@ -1261,16 +1610,43 @@
 								<p class="empty-state-text">This day hasn't happened yet.</p>
 							{:else if currentDateSlug === todaySlug}
 								<p class="empty-state-text">Your day is still in progress. Your server writes its page after it ends.</p>
+							{:else if removal.kind === "writing"}
+								<p class="empty-state-text" role="status">Your server is writing this day's page. It takes a few minutes. You can leave and come back.</p>
+							{:else if removal.kind === "removed"}
+								<p class="empty-state-text" role="status">
+									You removed this day's page on {removedOn}.
+									{#if removal.pageId}<TextAction inline loading={removalBusy} onclick={putDayPageBack}>Put it back</TextAction> or <TextAction inline disabled={removalBusy} onclick={writeDayPageAgain}>write it again</TextAction>.{:else}<TextAction inline disabled={removalBusy} onclick={writeDayPageAgain}>Write it again</TextAction>{/if}
+								</p>
+								{#if removal.failed === "put_back"}
+									<p class="empty-state-text">Your server couldn't put the page back. Try again, or restore it from Recently deleted.</p>
+								{:else if removal.failed === "start"}
+									<p class="empty-state-text">Your server couldn't start writing this day's page. Try again later.</p>
+								{:else if removal.failed === "not_enough"}
+									<p class="empty-state-text">Your server has too little from this day to write a page, so nothing changed.</p>
+								{:else if removal.failed === "write"}
+									<p class="empty-state-text">Your server couldn't write this day's page, so nothing changed. Try again later.</p>
+								{/if}
 							{:else}
 								<p class="empty-state-text">This day has no page yet.</p>
 							{/if}
 						</div>
 					{/if}
 
+					<DayHours
+						bind:this={hours}
+						events={dayEvents}
+						date={currentDateSlug}
+						timezone={page.start_timezone}
+						kinds={sourceTypeChips.map((c) => ({ name: c.name, count: c.count }))}
+						route={dayMap}
+						onrecords={showRecord}
+					/>
+
 					{#if prevDay || nextDay}
-						<nav class="adjacent" aria-label="Adjacent days">
+						<nav class="adjacent" aria-label="Adjacent days" in:fade>
 							{#if prevDay}
-								<button type="button" class="adjacent-day" onclick={() => navigateToDay(prevDay!.date)}>
+								<button type="button" class="adjacent-day" class:pictured={!!prevDay.cover} onclick={() => navigateToDay(prevDay!.date)}>
+									{#if prevDay.cover}<span class="adjacent-cover"><DayCover small src={prevDay.cover} hidden={veil.hiding} /></span>{/if}
 									<span class="adjacent-when">← {neighborLabel(prevDay)}</span>
 									{#if prevDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{prevDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1278,7 +1654,8 @@
 								<span></span>
 							{/if}
 							{#if nextDay}
-								<button type="button" class="adjacent-day adjacent-next" onclick={() => navigateToDay(nextDay!.date)}>
+								<button type="button" class="adjacent-day adjacent-next" class:pictured={!!nextDay.cover} onclick={() => navigateToDay(nextDay!.date)}>
+									{#if nextDay.cover}<span class="adjacent-cover"><DayCover small src={nextDay.cover} hidden={veil.hiding} /></span>{/if}
 									<span class="adjacent-when">{neighborLabel(nextDay)} →</span>
 									{#if nextDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{nextDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1287,7 +1664,7 @@
 					{/if}
 
 					{#if similar.length}
-						<section class="similar" aria-label="Similar days">
+						<section class="similar" aria-label="Similar days" in:fade>
 							<h2 class="similar-title">Similar days</h2>
 							{#each similar as d (d.date)}
 								<button type="button" class="similar-row" onclick={() => navigateToDay(parseDateSlug(d.date))}>
@@ -1304,7 +1681,7 @@
 							{#if citedRow}
 								<p class="cited-row">
 									<span class="cited-time">{new Date(citedRow.timestamp).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: rowTz })}</span>
-									<span>{getOntologyName(citedRow.source_type)}</span>
+									<span>{getRecordTypeName(citedRow.source_type)}</span>
 									<span class="cited-label">{citedRow.label}</span>
 								</p>
 								{#if citedRow.preview}<p class="cited-preview">{citedRow.preview}</p>{/if}
@@ -1322,11 +1699,6 @@
 						</section>
 					{/if}
 
-					<section class="section" id="dayline">
-						<h2 class="section-title">The day line</h2>
-						<DaylineChart events={dayEvents} timezone={page.start_timezone} pageDate={date} dayDateSlug={currentDateSlug} />
-					</section>
-
 					{#if hasLocationData}
 						<section class="section" id="places">
 							<h2 class="section-title">Places</h2>
@@ -1340,7 +1712,7 @@
 								<div class="section-header-row">
 									<h2 class="section-title">Event timeline</h2>
 									<div class="section-actions">
-										<Button variant="ghost" size="sm" onclick={() => timelineRef?.toggleAll()}>
+										<Button variant="ghost" onclick={() => timelineRef?.toggleAll()}>
 											{timelineRef?.allExpanded ? "Collapse all" : "Expand all"}
 										</Button>
 									</div>
@@ -1350,10 +1722,10 @@
 						{/if}
 
 						<!-- Every record of the day, in one chronological table -->
-						<section class="section" id="ontologies">
-							<h2 class="section-title">Data ontologies</h2>
+						<section class="section" id="record-types">
+							<h2 class="section-title">Record types</h2>
 							{#if sourceTypeChips.length > 0}
-								<div class="source-filters" role="group" aria-label="Filter data points by ontology">
+								<div class="source-filters" role="group" aria-label="Filter data points by record type">
 									{#each sourceTypeChips as chip (chip.name)}
 										<button
 											type="button"
@@ -1374,7 +1746,7 @@
 									columns={sourceColumns}
 									entityType="day-sources"
 									loading={sourcesLoading}
-									emptyIcon="ri:database-2-line"
+									emptyIcon="mynaui:database"
 									emptyMessage={sourcesEmptyMessage}
 									loadingMessage="Loading sources..."
 									searchPlaceholder="Filter sources..."
@@ -1389,7 +1761,7 @@
 							{:else if currentDateSlug === todaySlug}
 								<p class="empty-state-text">Your day is still in progress.</p>
 							{:else}
-								<p class="empty-state-text">Your record holds nothing from this day.</p>
+								<p class="empty-state-text">Your server has no data from this day.</p>
 							{/if}
 						</div>
 					{/if}
@@ -1400,25 +1772,31 @@
 </div>
 
 <style>
-	/* ── the toolbar: Article | Data, Write a note, Edit, and ⋯ for the rest.
-	   Four controls fit a phone's width; anything more goes in the menu. ── */
+	/* ── the toolbar: the breadcrumb (or Back) on the left, then the day's
+	   controls and ⋯ for the rest. ── */
 	.day-bar {
 		display: flex;
 		align-items: center;
 		gap: 1.125rem;
-		max-width: 53.5rem;
+		max-width: var(--page-width);
 		height: 3.25rem;
 		margin: 0 auto;
 		font-family: var(--font-sans);
 		font-size: 0.8125rem;
 	}
 
+	/* In the action toolbar, after the day's controls: the days either side. */
+	.day-steps {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+
 	.bar-gap {
 		flex: 1;
 	}
 
-	.bar-action,
-	.seg {
+	.bar-action {
 		white-space: nowrap;
 	}
 
@@ -1438,34 +1816,6 @@
 	.bar-action:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
-	}
-
-	.segmented {
-		display: flex;
-		padding: 2px;
-		background: var(--color-surface-elevated);
-		border-radius: 6px;
-	}
-
-	.seg {
-		padding: 0.25rem 0.75rem;
-		border: 1px solid transparent;
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		font: inherit;
-		border-radius: 6px;
-		cursor: pointer;
-	}
-
-	.seg:hover {
-		color: var(--color-foreground);
-	}
-
-	/* White on the page, edged by a hairline: no shadows in the pane. */
-	.seg.active {
-		background: var(--color-surface);
-		color: var(--color-foreground);
-		border-color: var(--color-border);
 	}
 
 	.day-more {
@@ -1509,7 +1859,7 @@
 	.picture-choice {
 		padding: 4px 8px;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--color-foreground);
 		font: inherit;
@@ -1524,11 +1874,6 @@
 	.picture-choice.on {
 		border-color: var(--color-foreground-muted);
 		background: var(--active-bg);
-	}
-
-	.picture-choice:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
 	}
 
 	/* A phone: every action stays, with the words that don't fit cut short. */
@@ -1553,54 +1898,33 @@
 		color: var(--color-foreground-subtle);
 	}
 
+	/* The weather arrives as one item holding its dot, so the dot is spaced
+	   from the weather as the items are from each other. */
+	.dateline > span {
+		display: inline-flex;
+		gap: 0.45rem;
+	}
+
 	.dateline .dot {
 		color: var(--color-foreground-disabled);
 	}
 
-	/* ── the Abstract: body size, its first letter a two-line drop cap and the
-	   rest of its first word the one semibold on the page ── */
-	.day-abstract {
-		max-width: 40rem;
-		margin-bottom: 1.4rem;
-	}
-
-	.abstract {
-		margin: 0;
-	}
-
-	/* No color of its own: the cap inherits from the element holding the
-	   letter, so a veiled phrase's transparent ink hides it too. */
-	.abstract::first-letter {
-		-webkit-initial-letter: 2;
-		initial-letter: 2;
-		/* A cap sitting tight against the lines it spans reads as crowded;
-		   this is a little more than a word space at body size. */
-		margin-right: 0.35rem;
-		font-family: var(--font-serif);
-		font-weight: 400;
-	}
-
-	@supports not ((initial-letter: 2) or (-webkit-initial-letter: 2)) {
-		.abstract::first-letter {
-			float: left;
-			font-size: 3.55em;
-			line-height: 0.8;
-			padding: 0.07em 0.35rem 0 0;
-		}
-	}
-
-	/* The semibold cut is its own family (app.css), so no other bold serif
-	   can reach it. A letter the cut lacks falls to the regular, never a
-	   synthesized bold. */
-	.lead-word {
-		font-family: var(--font-serif-lead);
-		font-weight: 600;
-		font-synthesis-weight: none;
+	/* The phone's way to the Wiki's front, at the end of the dateline. The
+	   padding makes the target about 42px tall, and the negative margins
+	   give that height back to the line. */
+	.browse {
+		margin: -12px 0 -12px auto;
+		padding: 12px 0 12px 16px;
+		border: none;
+		background: none;
+		font: inherit;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
 	}
 
 	/* ── Rewrite this page: its news, above the Abstract ── */
 	.rewrite-line {
-		max-width: 40rem;
 		margin: 0 0 1rem;
 		font-family: var(--font-sans);
 		font-size: 0.875rem;
@@ -1612,17 +1936,18 @@
 	.adjacent {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 2rem;
-		max-width: 40rem;
-		margin-top: 3rem;
-		padding-top: 1.4rem;
+		gap: 3rem;
+		max-width: var(--day-col);
+		margin-top: 4rem;
+		padding-top: 2rem;
 		border-top: 1px solid var(--color-border);
 	}
 
 	.adjacent-day {
 		display: flex;
 		flex-direction: column;
-		gap: 0.3rem;
+		justify-content: center;
+		gap: 0.5rem;
 		border: none;
 		background: none;
 		padding: 0;
@@ -1634,21 +1959,57 @@
 		text-align: right;
 	}
 
+	/* A neighbor that has its cover shows it small beside its words: on the
+	   outer side, so the two days' words meet in the middle. */
+	.adjacent-day.pictured {
+		display: grid;
+		grid-template-columns: 6rem minmax(0, 1fr);
+		column-gap: 1.25rem;
+		row-gap: 0.5rem;
+		/* The words sit level with the middle of the cover. */
+		align-content: center;
+	}
+
+	.adjacent-next.pictured {
+		grid-template-columns: minmax(0, 1fr) 6rem;
+	}
+
+	.adjacent-cover {
+		grid-column: 1;
+		grid-row: 1 / span 2;
+		align-self: center;
+	}
+
+	.adjacent-next .adjacent-cover {
+		grid-column: 2;
+	}
+
+	.adjacent-day.pictured > span:not(.adjacent-cover) {
+		grid-column: 2;
+	}
+
+	.adjacent-next.pictured > span:not(.adjacent-cover) {
+		grid-column: 1;
+	}
+
 	.adjacent-when,
 	.adjacent-none {
 		font-family: var(--font-sans);
 		font-size: 0.8125rem;
+		line-height: 1.25rem;
 		color: var(--color-foreground-subtle);
 	}
 
+	/* Two lines, so the words stay shorter than the card beside them. */
 	.adjacent-abstract {
 		font-family: var(--font-serif);
-		font-size: 1rem;
-		line-height: 1.45;
+		font-size: 0.9375rem;
+		line-height: 1.5;
+		text-wrap: pretty;
 		color: var(--color-foreground-muted);
 		display: -webkit-box;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
@@ -1674,7 +2035,7 @@
 
 	/* ── Similar days ── */
 	.similar {
-		max-width: 40rem;
+		max-width: var(--day-col);
 		margin-top: 2.5rem;
 	}
 
@@ -1724,7 +2085,7 @@
 	/* ── Record, arrived at from a citation ── */
 	.cited {
 		background: var(--color-surface-elevated);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		padding: 0.875rem 1rem;
 		margin-bottom: 1.5rem;
 	}
@@ -1772,7 +2133,10 @@
 		overflow: hidden;
 	}
 
+	/* The container the story's layout asks about (DayArticleBody): the pane,
+	   not the window, since a pane can be half the window. */
 	.day-article {
+		container: day / inline-size;
 		flex: 1;
 		min-width: 0;
 		overflow-y: auto;
@@ -1781,27 +2145,94 @@
 		padding: 0.5rem 2rem 2rem;
 	}
 
+	/* The cover under the action toolbar runs past the article's padding to
+	   the pane's edges. */
+	.cover-bleed {
+		margin: -0.5rem -2rem 0;
+	}
+
 	.day-article::-webkit-scrollbar {
 		display: none;
 	}
 
 
+	.card-menu {
+		width: 17rem;
+	}
+
+	.paint-as {
+		padding: 4px 8px;
+	}
+
+	.subject {
+		padding: 4px 8px;
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-foreground);
+		font: inherit;
+		font-size: 14px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.subject:hover:not(:disabled) {
+		background: var(--hover-bg);
+	}
+
+	.subject:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+
+	.ask {
+		display: flex;
+		gap: 4px;
+		padding: 4px 8px;
+	}
+
+	.ask-field {
+		flex: 1;
+		min-width: 0;
+		padding: 4px 8px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-foreground);
+		font: inherit;
+		font-family: var(--font-sans);
+		font-size: 13px;
+	}
+
 	.day-content {
-		max-width: 53.5rem;
+		max-width: var(--page-width);
 		width: 100%;
 		margin: 0 auto;
 		padding-top: 1rem;
 		padding-bottom: 4rem;
 	}
 
+	/* The story: a reading column (`--day-col`) centered in the page, at any
+	   width. The margin hangs to its right where there is room for it, and
+	   drops under each block where there is not (DayArticleBody). */
+	.day-content.reading {
+		max-width: none;
+		padding-left: max(0px, (100% - var(--day-col)) / 2);
+	}
+
+	.day-content.reading > :global(.day-hours),
+	.day-content.reading > .empty-state {
+		max-width: var(--day-col);
+	}
+
 	.day-header {
-		max-width: 40rem;
+		max-width: var(--day-col);
 		margin: 0.25rem 0 1.6rem;
 	}
 
 	.day-title {
 		font-family: var(--font-serif);
-		font-size: 2.75rem;
+		font-size: var(--text-title);
 		font-weight: 400;
 		color: var(--color-foreground);
 		margin: 0 0 0.4rem;
@@ -1876,7 +2307,7 @@
 		}
 	}
 
-	/* Ontology filter chips */
+	/* Record type filter chips */
 	.source-filters {
 		display: flex;
 		flex-wrap: wrap;
@@ -1890,7 +2321,7 @@
 		gap: 0.375rem;
 		padding: 0.25rem 0.625rem;
 		font-size: 0.75rem;
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 1.4;
 		border: 1px solid color-mix(in srgb, var(--color-foreground) 12%, transparent);
 		border-radius: var(--radius-full);
@@ -1899,10 +2330,10 @@
 		cursor: pointer;
 		opacity: 0.6;
 		transition:
-			opacity 0.12s ease,
-			background 0.12s ease,
-			border-color 0.12s ease,
-			color 0.12s ease;
+			opacity var(--motion-exit) ease,
+			background var(--motion-exit) ease,
+			border-color var(--motion-exit) ease,
+			color var(--motion-exit) ease;
 	}
 
 	.source-chip:hover {
@@ -1931,13 +2362,10 @@
 		.day-article {
 			padding: 1rem;
 		}
+
 	}
 
-	@media (max-width: 560px) {
-		.day-title {
-			font-size: 2.25rem;
-		}
-	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.source-chip {
 			transition: none;

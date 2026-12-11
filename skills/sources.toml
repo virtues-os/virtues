@@ -1,0 +1,212 @@
+# Source catalog.
+#
+# This file holds only `[[source]]` rows: the providers you can connect, one
+# tile per source on the Sources page. Skills are defined separately, one
+# folder per skill with its own SKILL.md. At startup virtues-core's
+# `skill_templates::reconcile_templates` reads both and upserts one
+# `app_skills` row per skill folder (or per credential, for a skill with a
+# `source`).
+
+[[source]]
+id = "ios"
+display_name = "iPhone"
+icon = "ri:smartphone-line"
+description = "Health, places, audio, calendar and contacts from your phone."
+auth = { kind = "self_issued_bearer" }
+# Read-the-code pointer, not an install path: the app arrives through the App
+# Store and updates itself. See agents/record/sources-packages.md (P1).
+repo = "https://github.com/virtues-os/virtues"
+repo_ref = "apps/web/src-tauri"
+
+[[source]]
+id = "mac"
+display_name = "Mac"
+icon = "ri:macbook-line"
+description = "Messages, apps and browsing from your Mac."
+auth = { kind = "self_issued_bearer" }
+# The collector daemon that reads this Mac. Same caveat as iOS — it ships as a
+# signed binary and updates itself; this is so you can read what it does.
+repo = "https://github.com/virtues-os/virtues"
+repo_ref = "apps/mac-source"
+
+[[source]]
+id = "google"
+display_name = "Google"
+icon = "ri:google-fill"
+description = "Your mail and calendar."
+auth = { kind = "via_proxy", start_path = "/google/start" }
+
+# Signed in only through virtues-api, which reaches Microsoft through a
+# verified app we do not run yet (`api::vendor_api`). The sign-in asks to read
+# mail and calendars only. There is no direct sign-in, so `start_path` is
+# never sent to the OAuth proxy.
+#
+# Hidden because the sign-in cannot work yet: Truto's Production environment
+# does not have its `outlook` integration installed.
+# TODO(2026-11-30): offer Outlook again once a real sign-in works. Remove
+# `hidden` here and `NOT_IN_SETUP` in StepMore.svelte, and put Outlook back
+# in docs/setup/sources.md (the commit that added this line took it out).
+[[source]]
+id = "outlook"
+display_name = "Outlook"
+icon = "ri:mail-line"
+description = "Your mail and calendar."
+auth = { kind = "via_proxy", start_path = "/outlook/start" }
+hidden = true
+
+[[source]]
+id = "notion"
+display_name = "Notion"
+icon = "ri:notion-fill"
+description = "Your pages and databases."
+auth = { kind = "via_proxy", start_path = "/notion/start" }
+
+[[source]]
+id = "strava"
+display_name = "Strava"
+icon = "ri:run-line"
+description = "Your runs, rides and swims."
+auth = { kind = "via_proxy", start_path = "/strava/start" }
+
+[[source]]
+id = "plaid"
+display_name = "Banks"
+icon = "ri:bank-card-line"
+description = "Spending, balances and investments, through Plaid."
+auth = { kind = "via_proxy", start_path = "/plaid/start" }
+# Plaid bills a monthly fee per linked bank until it is removed, so a box
+# whose subscription has lapsed for 30 days lets its banks go.
+release_on_lapse = true
+
+# PAT, not OAuth: the GitHub OAuth proxy app is dead, and a fine-grained token
+# with read-only scopes is the better fit for a personal appliance anyway.
+[[source]]
+id = "github"
+display_name = "GitHub"
+icon = "ri:github-fill"
+description = "The repositories you star."
+auth = { kind = "api_key", fields = ["token"] }
+
+# Meeting tools, each with a key the person makes in the tool. A meeting is
+# one row in the transcript record beside the iPhone's audio
+# (`transcript::MEETING_TABLE`). Fathom's key also reads meetings shared with
+# the person's team, so the sync keeps only meetings they recorded or were
+# invited to, by their email.
+[[source]]
+id = "fathom"
+display_name = "Fathom"
+icon = "ri:chat-voice-line"
+description = "Your meetings, with transcripts, summaries and action items."
+auth = { kind = "api_key", fields = ["api_key", "email"] }
+
+[[source]]
+id = "fireflies"
+display_name = "Fireflies.ai"
+icon = "ri:chat-voice-line"
+description = "Your meetings, with transcripts, summaries and action items."
+auth = { kind = "api_key", fields = ["api_key"] }
+
+# Granola offers API keys on its Business and Enterprise plans only.
+[[source]]
+id = "granola"
+display_name = "Granola"
+icon = "ri:chat-voice-line"
+description = "Your meeting notes and transcripts."
+auth = { kind = "api_key", fields = ["api_key"] }
+
+# X's official API (GET /2/users/:id/bookmarks), signed in through the OAuth
+# proxy with Virtues' own X app. X bills each post read to that app's credits,
+# so the sync reads at most 500 posts a run (the first sync's 500 most recent);
+# the endpoint itself returns only the 800 most recent bookmarks.
+[[source]]
+id = "x"
+display_name = "X"
+icon = "ri:twitter-x-fill"
+description = "The posts you bookmark."
+auth = { kind = "via_proxy", start_path = "/x/start" }
+
+# Signed in with Google's own client through the OAuth proxy, as a sign-in of
+# its own: the Google source's mail and calendar sign-in never asks for
+# YouTube, and this one asks only to read YouTube (`youtube.readonly`).
+[[source]]
+id = "youtube"
+display_name = "YouTube"
+icon = "ri:tv-2-line"
+description = "The videos you like."
+auth = { kind = "via_proxy", start_path = "/youtube/start" }
+# Hidden because the sign-in cannot work yet: the Google Cloud project does
+# not list `youtube.readonly` or the `/youtube/callback` redirect, and
+# virtues-api in production has no `youtube` provider.
+# TODO(2026-12-06): offer YouTube once a real sign-in works. Remove `hidden`,
+# and add YouTube to docs/setup/sources.md.
+hidden = true
+
+# Session cookies: Instagram has no read API for your own saved posts,
+# so this replays the same authenticated call the web app makes for its Saved
+# feed. The whole cookie jar is the credential — the login `sessionid`, the
+# `csrftoken` (echoed in the `x-csrftoken` header), plus the device cookies the
+# server checks. A spike proved the box replays it (200 from the box's own IP);
+# whether `x-ig-www-claim` is also required is unresolved. Only `cookies` is
+# asked for — the connect form makes every field required, and that header is
+# painful to find by hand. If it proves necessary, the collector harvest (which
+# sees the live request) supplies it as an optional `www_claim` secret the
+# skill already reads. Each saved post's image is copied into Drive (its CDN
+# URL expires), so the image pass can read it (agents/record/bookmarks.md).
+[[source]]
+id = "instagram"
+display_name = "Instagram"
+icon = "ri:instagram-line"
+description = "The posts you save."
+auth = { kind = "api_key", fields = ["cookies"] }
+# The whole jar is the credential, so a login hands over every instagram.com
+# cookie once the two that mean "logged in" exist.
+login = { url = "https://www.instagram.com/accounts/login/", cookies = ["sessionid", "csrftoken"], jar_field = "cookies" }
+
+# One-time import (NOT a living/cron'd source): the user uploads an export file
+# which is parsed box-side and ingested once. Claude and ChatGPT only: Gemini's
+# Takeout export has not been checked against a real file. Modeled as a source so it gets a
+# catalog tile + uniform dedup; its action is manual-trigger only (no cron).
+[[source]]
+id = "chat_import"
+display_name = "Past chats"
+icon = "ri:chat-history-line"
+description = "From a Claude or ChatGPT export."
+auth = { kind = "api_key", fields = [] }
+
+# Data downloads, brought in like Past chats: the owner requests the file from
+# the service and uploads it (`server::api::imports`). Spotify can also add
+# recent plays between downloads through an app the owner makes at Spotify
+# (`virtues_helpers::auth::own_app`), which makes a `spotify` credential that
+# `spotify-recent-sync` reads. Declared api_key with
+# no fields for the same reason as Past chats; the app opens the import card
+# for these ids.
+[[source]]
+id = "spotify"
+display_name = "Spotify"
+icon = "ri:music-2-line"
+description = "Everything you've played, from a data download, and what you play next."
+auth = { kind = "api_key", fields = [] }
+
+[[source]]
+id = "amazon"
+display_name = "Amazon"
+icon = "ri:shopping-bag-line"
+description = "Your orders, from an Amazon data download."
+auth = { kind = "api_key", fields = [] }
+
+[[source]]
+id = "discord"
+display_name = "Discord"
+icon = "ri:discord-line"
+description = "The messages you sent, from a Discord data download."
+auth = { kind = "api_key", fields = [] }
+
+# A workspace export, which only the workspace's admins can make. Slack's
+# directory turns away apps that keep a copy of messages, and its API is too
+# slow for one outside the directory, so an export is the way in.
+[[source]]
+id = "slack"
+display_name = "Slack"
+icon = "ri:slack-line"
+description = "The conversations you're in, from a workspace export."
+auth = { kind = "api_key", fields = [] }

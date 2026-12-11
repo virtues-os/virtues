@@ -33,11 +33,13 @@
 //! }
 //! ```
 
-pub mod applet_runner;
+pub mod skill_runner;
 pub(crate) mod cache_watch;
+pub mod citations;
 pub mod caps;
 pub mod executor;
 pub mod guard;
+pub mod headless;
 pub mod subagent;
 pub mod prompt;
 pub mod prompt_blocks;
@@ -147,6 +149,13 @@ impl AgentLoop {
         }
     }
 
+    /// Say what the loop's model calls are for. A run with nobody watching
+    /// is `Purpose::System`, which never starts an auto top-up.
+    pub fn with_purpose(mut self, purpose: crate::virtues_api::client::Purpose) -> Self {
+        self.llm_config.client = self.llm_config.client.with_purpose(purpose);
+        self
+    }
+
     /// Cap what one turn may spend. See `TurnBudget`.
     pub fn with_budget(mut self, budget: TurnBudget) -> Self {
         self.budget = budget;
@@ -183,11 +192,17 @@ impl AgentLoop {
 
         Box::pin(stream! {
             let mut messages = initial_messages;
-            let mut turn = turn::TurnState::new(&budget);
+            // The routes replayed history shows, and the handles this turn's
+            // tool results get; every link the model writes is checked here.
+            let mut cites = citations::Citations::from_messages(&messages);
+            let mut turn = turn::TurnState::new(&budget, &tools);
             // How this turn ends. Assigned at each break; reported once, below.
             let finish: FinishReason;
 
-            let byo = crate::api::settings_byo::byo_is_active(&pool).await;
+            // Off the gateway: the owner's own endpoint or their ChatGPT
+            // plan. Neither takes the gateway's fields.
+            let byo = crate::api::chatgpt_plan::route_for(&pool, None).await
+                != crate::api::ai_calls::Route::Wallet;
             // The model does not change mid-turn, so neither do these.
             let facts = crate::api::model_catalog::reasoning_facts(&model);
             let gateway_options = turn::gateway_options(facts.as_ref(), byo);
@@ -250,14 +265,28 @@ impl AgentLoop {
                 // stands. The gateway may still read the provider's reply to
                 // its end and bill it, which this box never sees.
                 let mut cancelled_mid_stream = false;
+                let mut links = citations::LinkRewriter::default();
                 while let Some(event) = events.recv().await {
-                    yield event;
+                    match event {
+                        AgentEvent::TextDelta { content } => {
+                            let out = links.push(&content, &cites);
+                            if !out.is_empty() {
+                                yield AgentEvent::text(out);
+                            }
+                        }
+                        other => yield other,
+                    }
                     if cancelled(&cancel_token) {
                         tracing::info!(step, "Stop pressed mid-stream — dropping the provider call");
                         stream_handle.abort();
                         cancelled_mid_stream = true;
                         break;
                     }
+                }
+                // Text still held as a possible link when the step ended.
+                let rest = links.finish();
+                if !rest.is_empty() {
+                    yield AgentEvent::text(rest);
                 }
                 if cancelled_mid_stream {
                     // No error event: the person asked for this ending.
@@ -347,6 +376,7 @@ impl AgentLoop {
                     &tool_results,
                     crate::api::model_catalog::supports_vision(&model),
                     config.max_steps.saturating_sub(step),
+                    &mut cites,
                 );
             }
 

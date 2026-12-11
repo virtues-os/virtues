@@ -239,7 +239,7 @@
 						aria-label="Clear input"
 					>
 						<Icon
-							icon="ri:close-circle-line"
+							icon="mynaui:x-circle"
 							width="14"
 							height="14"
 						/>
@@ -299,7 +299,7 @@
 						!hasError &&
 						!isSaving}
 				>
-					<Icon icon="ri:alert-line" width="14" height="14"
+					<Icon icon="mynaui:danger-triangle" width="14" height="14"
 					/>
 				</div>
 
@@ -309,7 +309,7 @@
 					class:visible={isSaving || loading}
 				>
 					<Icon
-						icon="ri:loader-4-line"
+						icon="mynaui:spinner"
 						width="14"
 						height="14"
 						class="spinner"
@@ -326,7 +326,7 @@
 						!loading &&
 						!warning}
 				>
-					<Icon icon="ri:check-line" width="14" height="14"
+					<Icon icon="mynaui:check" width="14" height="14"
 					/>
 				</div>
 
@@ -335,7 +335,7 @@
 					class="icon icon-error"
 					class:visible={hasError && !isFocused}
 				>
-					<Icon icon="ri:close-line" width="14" height="14"
+					<Icon icon="mynaui:x" width="14" height="14"
 					/>
 				</div>
 			</div>
@@ -375,7 +375,7 @@
 	.input-label {
 		font-family: var(--font-sans);
 		font-size: 14px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		display: flex;
 		align-items: center;
@@ -407,22 +407,33 @@
 	   =================================== */
 	.input-wrapper {
 		position: relative;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 	}
 
+	/* A control's height (design.md, "Controls"): 34px, and 44px with 16px
+	   text on a touch screen, where iOS zooms the page into any field set
+	   smaller than 16px. */
 	.input-field {
 		width: 100%;
-		padding: 10px 14px;
+		height: var(--control-h);
+		padding: 0 12px;
 		font-family: var(--font-sans);
-		font-size: 15px;
+		font-size: var(--text-label);
 		color: var(--color-foreground);
 		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
+		border: 1px solid var(--color-border-field);
+		border-radius: var(--radius-lg);
 		outline: none;
 		transition: border-color 0.25s ease;
 		position: relative;
 		z-index: 1;
+	}
+
+	@media (pointer: coarse) {
+		.input-field {
+			height: var(--control-touch-h);
+			font-size: 16px;
+		}
 	}
 
 	/* Remove number input spinners */
@@ -469,7 +480,7 @@
 			.error
 		):not(.warning)
 		.input-field {
-		border-color: var(--color-border-strong);
+		border-color: color-mix(in srgb, var(--color-border-field) 70%, var(--color-foreground));
 	}
 
 	/* Focus state */
@@ -481,7 +492,7 @@
 	.input-wrapper.delight.saved:not(.focused):not(.error) .input-field {
 		border-color: color-mix(
 			in srgb,
-			var(--color-border-strong) 70%,
+			var(--color-border-field) 70%,
 			var(--color-success) 30%
 		);
 	}
@@ -490,7 +501,7 @@
 	.input-wrapper.warning:not(.focused):not(.error) .input-field {
 		border-color: color-mix(
 			in srgb,
-			var(--color-border-strong) 70%,
+			var(--color-border-field) 70%,
 			var(--color-warning) 30%
 		);
 	}
@@ -499,7 +510,7 @@
 	.input-wrapper.error:not(.focused) .input-field {
 		border-color: color-mix(
 			in srgb,
-			var(--color-border-strong) 50%,
+			var(--color-border-field) 50%,
 			var(--color-error) 50%
 		);
 		animation: shake 0.4s ease-out;
@@ -515,7 +526,7 @@
 	.input-wrapper.error.focused .input-field {
 		border-color: color-mix(
 			in srgb,
-			var(--color-border-strong) 50%,
+			var(--color-border-field) 50%,
 			var(--color-error) 50%
 		);
 	}
@@ -553,8 +564,8 @@
 		pointer-events: none;
 		z-index: 2;
 		transition:
-			opacity 0.3s ease,
-			transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+			opacity var(--motion-layout) ease,
+			transform var(--motion-layout) cubic-bezier(0.16, 1, 0.3, 1);
 	}
 
 	.placeholder.hidden {
@@ -584,7 +595,7 @@
 		transform: scale(0.6);
 		transition:
 			opacity 0.25s ease,
-			transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+			transform var(--motion-layout) cubic-bezier(0.34, 1.56, 0.64, 1);
 	}
 
 	.icon.visible {
@@ -600,8 +611,8 @@
 		padding: 0;
 		color: var(--color-foreground-subtle);
 		transition:
-			color 0.2s ease,
-			opacity 0.2s ease;
+			color var(--motion-hover-out) ease,
+			opacity var(--motion-hover-out) ease;
 	}
 
 	.icon-clear:hover {
@@ -661,16 +672,7 @@
 	}
 
 	.spinner {
-		animation: spin 1s linear infinite;
-	}
-
-	@keyframes spin {
-		from {
-			transform: rotate(0deg);
-		}
-		to {
-			transform: rotate(360deg);
-		}
+		animation: virtues-spin 1s linear infinite;
 	}
 
 	/* Saved check */
@@ -697,7 +699,7 @@
 	.focus-ring {
 		position: absolute;
 		inset: 0;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		box-shadow: 0 0 0 2px
 			color-mix(in srgb, var(--color-primary) 25%, transparent);
 		opacity: 0;
@@ -713,7 +715,7 @@
 	/* ===================================
 	   REDUCED MOTION
 	   =================================== */
-	/* Keep the information, drop the travel (design-grammar §7). The shake is
+	/* Keep the information, drop the travel (design.md, "Motion"). The shake is
 	   the one thing here that moves the reader rather than the ink, and until
 	   today it could only be fired by a rejected auto-save — now `error` is a
 	   prop, so any caller's validation can shake the page of a reader who asked

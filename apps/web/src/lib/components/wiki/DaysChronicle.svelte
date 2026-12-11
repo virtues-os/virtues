@@ -12,9 +12,14 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import { getLocalDateSlug } from '$lib/utils/dateUtils';
 	import { listDayActivity, listDays, type DayActivityApi } from '$lib/wiki/api';
 	import { ledeSentence } from '$lib/wiki/lede';
+	import { veilMarks } from '$lib/wiki/dayArticle';
+	import { veiled } from '$lib/actions/veil';
+	import { veil } from '$lib/stores/veil.svelte';
+	import { prefetchOnHover } from '$lib/tabs/prefetch';
 
 	interface Props {
 		onOpenDay: (slug: string) => void;
@@ -26,6 +31,8 @@
 		slug: string;
 		dayLabel: string; // "Mon 28"
 		lede: string | null;
+		/** The lede's ⟦ ⟧-marked phrases, hidden while the veil is on. */
+		phrases: string[];
 		narrated: boolean;
 		eventCount: number;
 	}
@@ -42,14 +49,23 @@
 	let loading = $state(true);
 	let months = $state<MonthGroup[]>([]);
 
-	onMount(async () => {
+	let failed = $state(false);
+
+	onMount(load);
+
+	async function load() {
+		loading = true;
+		failed = false;
 		try {
 			const end = new Date();
 			const listStart = new Date();
 			listStart.setDate(listStart.getDate() - CHRONICLE_DAYS);
 
 			const [activity, days] = await Promise.all([
-				listDayActivity(getLocalDateSlug(listStart), getLocalDateSlug(end)),
+				// The counts only decorate the list: without them the days still show.
+				listDayActivity(getLocalDateSlug(listStart), getLocalDateSlug(end)).catch(
+					() => [] as DayActivityApi[]
+				),
 				listDays(getLocalDateSlug(listStart), getLocalDateSlug(end)),
 			]);
 
@@ -77,13 +93,15 @@
 				}
 				const narrated = day.article != null && day.article !== '';
 				if (narrated) group.narratedCount += 1;
+				const marked = veilMarks(ledeSentence(day.article) ?? '');
 				group.days.push({
 					slug: day.date,
 					dayLabel: date.toLocaleDateString('en-US', {
 						weekday: 'short',
 						day: 'numeric',
 					}),
-					lede: ledeSentence(day.article),
+					lede: marked.markdown || null,
+					phrases: marked.phrases,
 					narrated,
 					eventCount: countByDate.get(day.date)?.event_count ?? 0,
 				});
@@ -91,15 +109,18 @@
 			months = [...grouped.values()];
 		} catch (e) {
 			console.error('Failed to load chronicle:', e);
+			failed = true;
 		} finally {
 			loading = false;
 		}
-	});
+	}
 </script>
 
 <div class="chronicle">
 	{#if loading}
 		<p class="quiet">Loading the record…</p>
+	{:else if failed}
+		<p class="quiet">Your server couldn't load your days. <TextAction inline onclick={load}>Try again</TextAction></p>
 	{:else if months.length === 0}
 		<p class="quiet">
 			No days on record yet. Entries appear here as your sources come in.
@@ -117,10 +138,13 @@
 				<ol class="days">
 					{#each month.days as day (day.slug)}
 						<li>
-							<button class="day" onclick={() => onOpenDay(day.slug)}>
+							<button class="day" onclick={() => onOpenDay(day.slug)} {@attach prefetchOnHover(`/day/day_${day.slug}`)}>
 								<span class="day-date">{day.dayLabel}</span>
 								{#if day.lede}
-									<span class="day-lede">{day.lede}</span>
+									<span
+										class="day-lede"
+										use:veiled={{ hiding: veil.hiding, phrases: day.phrases }}>{day.lede}</span
+									>
 								{:else}
 									<span class="day-stub">Unwritten</span>
 								{/if}
@@ -163,7 +187,7 @@
 
 	/* The 500 here was the only thing separating a month from the days under it,
 	   and it never rendered: the serif ships one cut, so the request resolved back
-	   to the regular silently (agents/build/typography.md). At 18px the heading
+	   to the regular silently (agents/build/design.md, "Type"). At 18px the heading
 	   sat 3px above a 15px serif lede — barely a rank at all. Taken up to the
 	   scale's section-title size instead, which is where the markdown tokens
 	   already put an h2 (and --md-h2-weight is 400 for this same reason). */
@@ -215,7 +239,7 @@
 		letter-spacing: 0.02em;
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
-		transition: color 0.12s ease;
+		transition: color var(--motion-exit) ease;
 	}
 
 	.day-lede {

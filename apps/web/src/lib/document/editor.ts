@@ -6,31 +6,54 @@
  * (decorations, carets, node views) or acts on the person's input; none
  * rewrites what it is given. That is why `TrailingNode` is absent: its
  * `appendTransaction` adds a paragraph after a page ending in a table, an
- * image or an applet, once per client that opens it, a write nobody made. A
+ * image or a skill, once per client that opens it, a write nobody made. A
  * click below the last block adds that paragraph as the person's own edit,
  * and the gap cursor lets typing land after a final table.
  */
 
 import { Editor, Extension, type AnyExtension } from '@tiptap/core';
-import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration';
+import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import UniqueID from '@tiptap/extension-unique-id';
 import { ListKeymap } from '@tiptap/extension-list';
-import { Dropcursor, Gapcursor, Placeholder } from '@tiptap/extensions';
+import { Gapcursor, Placeholder } from '@tiptap/extensions';
 import type { Node as PmNode, Slice } from '@tiptap/pm/model';
 import { Plugin, TextSelection, type EditorState, type NodeSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
+import { yUndoPluginKey, ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import type { AiIntent } from '$lib/ai/inlineComplete';
-import { contract, contractExtensions, idTypes, newId, type Extras } from './schema';
-import { BlockEdges, BlockMoves, HeadingBackspace, TodoKeys, pageInputRules } from './commands';
+import { contract, idTypes, newId, type Extras } from './schema';
+import { pageExtensions } from './page-bases';
+import {
+	BlockEdges,
+	BlockMoves,
+	HeadingBackspace,
+	IndentKeys,
+	ListBackspace,
+	ShortcutBackspace,
+	TodoKeys,
+	pageInputRules,
+} from './commands';
 import { TableKeys } from './tables';
 import { localUser, renderCaret, renderSelection } from './presence';
+import { drawnCaret } from './caret';
 import { pageNodeViews } from './views';
 import { clipboardText } from './markdown';
 import { ProposalsPasted, ProposalsRead, TypingOutsideDeletions } from './suggestions';
 import { KeptThroughOthersEdits } from './anchor';
+import { DragHandle, type DragHandleOptions } from './drag-handle';
+import { dropLine } from './drop-line';
+import { scrollerOf } from './outline';
+import { assertYKeys, isChangeOrigin } from './ykeys';
+
+// The composer path checks the binding's keys by string; prove they match.
+// `PluginKey.key` is ProseMirror's internal name for the string.
+assertYKeys({
+	sync: (ySyncPluginKey as unknown as { key: string }).key,
+	undo: (yUndoPluginKey as unknown as { key: string }).key
+});
 
 /** What the editor binds to: a `TreeDocument`, or anything with its document and caret channel. */
 export interface EditorBinding {
@@ -53,6 +76,8 @@ export interface PageEditorOptions {
 	/** The node views; the page's own by default. */
 	extras?: Extras;
 	spellcheck?: boolean;
+	/** The menu a click on a heading's level mark opens (Flat headings); none by default. */
+	headingMenu?: DragHandleOptions['headingMenu'];
 }
 
 /**
@@ -71,7 +96,7 @@ export interface TreeAiDriver {
  * Where a click below the last block puts the caret: at the end of the
  * page's last text, followed down through the containers that end the page
  * (a list, a quote, a callout) to the deepest last block. When that is a
- * widget (an image, an applet, a rule) or a table, its text is no end to
+ * widget (an image, a skill, a rule) or a table, its text is no end to
  * type at, and a new paragraph goes after it, in the container it ends, or
  * at the top level if that container holds none there. Never a selection of
  * the widget, which the next key would replace.
@@ -95,11 +120,32 @@ export function endOfPage(doc: PmNode): { text: number } | { paragraphAt: number
 	}
 }
 
+/** Put the caret at the end of the page for a click below its last block; false for a click elsewhere. */
+function clickedBelowEnd(view: EditorView, event: MouseEvent): boolean {
+	if (!view.editable || event.button !== 0) return false;
+	const last = view.dom.lastElementChild;
+	if (!last || event.clientY <= last.getBoundingClientRect().bottom) return false;
+	const end = endOfPage(view.state.doc);
+	const tr = view.state.tr;
+	if ('text' in end) {
+		tr.setSelection(TextSelection.create(tr.doc, end.text));
+	} else {
+		tr.insert(end.paragraphAt, view.state.schema.nodes.paragraph.create());
+		tr.setSelection(TextSelection.create(tr.doc, end.paragraphAt + 1));
+	}
+	view.dispatch(tr.scrollIntoView());
+	view.focus();
+	event.preventDefault();
+	return true;
+}
+
 /**
  * A click below the last block puts the caret at the end of the page
  * (`endOfPage`): in its last text, else in a new paragraph after the widget
  * or table that ends it. The paragraph is the person's own edit, so it is
- * theirs to undo.
+ * theirs to undo. Below the editor's own box too, in the blank page under
+ * it (the scroller's padding, the rest of a short page): a click on the
+ * layout around the editor, never on a control or the scrollbar.
  */
 const ClickBelowEnd = Extension.create({
 	name: 'clickBelowEnd',
@@ -108,24 +154,21 @@ const ClickBelowEnd = Extension.create({
 			new Plugin({
 				props: {
 					handleDOMEvents: {
-						mousedown(view, event) {
-							if (!view.editable || event.button !== 0) return false;
-							const last = view.dom.lastElementChild;
-							if (!last || event.clientY <= last.getBoundingClientRect().bottom) return false;
-							const end = endOfPage(view.state.doc);
-							const tr = view.state.tr;
-							if ('text' in end) {
-								tr.setSelection(TextSelection.create(tr.doc, end.text));
-							} else {
-								tr.insert(end.paragraphAt, view.state.schema.nodes.paragraph.create());
-								tr.setSelection(TextSelection.create(tr.doc, end.paragraphAt + 1));
-							}
-							view.dispatch(tr.scrollIntoView());
-							view.focus();
-							event.preventDefault();
-							return true;
-						},
+						mousedown: clickedBelowEnd,
 					},
+				},
+				view(view) {
+					const scroller = scrollerOf(view.dom);
+					const down = (event: MouseEvent) => {
+						const target = event.target;
+						if (event.defaultPrevented || !(target instanceof Element)) return;
+						if (view.dom.contains(target) || !target.contains(view.dom)) return;
+						// The scroller's own scrollbar, past its content's width.
+						if (target === scroller && event.offsetX >= scroller.clientWidth) return;
+						clickedBelowEnd(view, event);
+					};
+					scroller.addEventListener('mousedown', down);
+					return { destroy: () => scroller.removeEventListener('mousedown', down) };
 				},
 			}),
 		];
@@ -139,7 +182,7 @@ const ClickBelowEnd = Extension.create({
  */
 export function editorAttributes(o: { spellcheck: boolean; editable: boolean; label?: string }): Record<string, string> {
 	return {
-		class: 'doc-prose',
+		class: 'doc-prose prose',
 		spellcheck: String(o.spellcheck),
 		'aria-multiline': 'true',
 		'aria-label': o.label || 'Page',
@@ -225,7 +268,7 @@ function draggedRange(source: EditorView): { from: number; to: number } | null {
  * as the person's own edit there. A drag with the copy modifier, or a drop
  * that put nothing in, takes nothing out. Tiptap's own version, which
  * deleted the other page's selection once per paste rule, is patched out
- * (`patches/@tiptap__core@3.31.4.patch`).
+ * (`patches/@tiptap__core@3.32.0.patch`).
  */
 const DragBetweenPages = Extension.create({
 	name: 'dragBetweenPages',
@@ -264,10 +307,96 @@ const DragBetweenPages = Extension.create({
 	},
 });
 
+/**
+ * The Yjs binding writes the editor's document into the shared one from its
+ * plugin view, which ProseMirror calls on every transaction. A caret move
+ * leaves the document as it was, so the walk over the whole page and the Yjs
+ * transaction it opened found nothing to write. This wrapper calls it only
+ * when the document is a new one.
+ */
+export function syncOnDocChange(plugin: Plugin): Plugin {
+	const make = plugin.spec.view;
+	if (!make) return plugin;
+	(plugin.spec as { view: typeof make }).view = (view) => {
+		const inner = make(view);
+		return {
+			update: (v: EditorView, prev: EditorState) => {
+				if (v.state.doc !== prev.doc) inner.update?.(v, prev);
+			},
+			destroy: () => inner.destroy?.(),
+		};
+	};
+	return plugin;
+}
+
+const SyncOnDocChange = Collaboration.extend({
+	addProseMirrorPlugins() {
+		return (this.parent?.() ?? []).map((p) => (p.spec.key === ySyncPluginKey ? syncOnDocChange(p) : p));
+	},
+});
+
+/**
+ * The awareness the caret plugin reads, without the `change` events that only
+ * moved this device's own cursor. y-tiptap redraws the other devices' carets
+ * on every `change`, with a second dispatch on the next tick (`setMeta` in its
+ * cursor plugin). This device's caret is not among the ones it draws, so a
+ * change that touched only it redrew nothing, and every arrow press and
+ * keystroke paid for a second full dispatch through every plugin view.
+ * Changes from other devices, and every `update` event, pass through.
+ */
+export function othersOnly(awareness: Awareness): Awareness {
+	type Listener = (changes: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => void;
+	const wrapped = new Map<Listener, Listener>();
+	return new Proxy(awareness, {
+		get(target, prop) {
+			if (prop === 'on') {
+				return (name: string, fn: Listener) => {
+					if (name !== 'change') return target.on(name, fn);
+					const quiet: Listener = (changes, origin) => {
+						const own = target.clientID;
+						const onlyOwn =
+							changes.added.length === 0 &&
+							changes.removed.length === 0 &&
+							changes.updated.every((id) => id === own);
+						if (!onlyOwn) fn(changes, origin);
+					};
+					wrapped.set(fn, quiet);
+					target.on('change', quiet);
+				};
+			}
+			if (prop === 'off') {
+				return (name: string, fn: Listener) => {
+					const quiet = name === 'change' ? wrapped.get(fn) : undefined;
+					if (quiet) wrapped.delete(fn);
+					target.off(name, quiet ?? fn);
+				};
+			}
+			const value = Reflect.get(target, prop, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+}
+
+/**
+ * The provider with `othersOnly` in place of its awareness. Everything else
+ * is the provider itself: UniqueID reads the caret extension's provider and
+ * waits for its `synced` event.
+ */
+function withQuietAwareness<P extends { awareness: Awareness }>(provider: P): P {
+	const awareness = othersOnly(provider.awareness);
+	return new Proxy(provider, {
+		get(target, prop) {
+			if (prop === 'awareness') return awareness;
+			const value = Reflect.get(target, prop, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+}
+
 export function createPageEditor(o: PageEditorOptions): Editor {
 	const user = o.user ?? localUser(o.doc.ydoc.clientID);
 	const extensions: AnyExtension[] = [
-		...contractExtensions(o.extras ?? pageNodeViews()),
+		...pageExtensions(o.extras ?? pageNodeViews()),
 		UniqueID.configure({
 			attributeName: contract.id.attr,
 			types: idTypes,
@@ -276,24 +405,35 @@ export function createPageEditor(o: PageEditorOptions): Editor {
 			filterTransaction: (tr) => !isChangeOrigin(tr),
 		}),
 		// Its y-undo is the undo: one history of the person's own edits.
-		Collaboration.configure({ document: o.doc.ydoc, field: contract.fragment }),
+		SyncOnDocChange.configure({ document: o.doc.ydoc, field: contract.fragment }),
 		KeptThroughOthersEdits,
 		...(o.doc.provider
 			? [
 					CollaborationCaret.configure({
-						provider: o.doc.provider,
+						provider: withQuietAwareness(o.doc.provider),
 						user,
 						render: renderCaret,
 						selectionRender: renderSelection,
 					}),
 				]
 			: []),
-		Dropcursor,
+		dropLine(),
+		DragHandle.configure({
+			dragStarted: (view) => (dragSource = view),
+			dragEnded: (view) => {
+				if (dragSource === view) dragSource = null;
+			},
+			headingMenu: o.headingMenu ?? null,
+		}),
 		Gapcursor,
+		drawnCaret(),
 		ListKeymap,
 		Placeholder.configure({ placeholder: o.placeholder }),
 		pageInputRules,
+		ShortcutBackspace,
 		HeadingBackspace,
+		ListBackspace,
+		IndentKeys,
 		BlockEdges,
 		BlockMoves,
 		TodoKeys,
@@ -315,6 +455,14 @@ export function createPageEditor(o: PageEditorOptions): Editor {
 			// Text copied out goes where markdown is read (the chat composer,
 			// a markdown page): its links, headings and lists as markdown.
 			clipboardTextSerializer: clipboardText,
+			// The caret keeps a few lines of the page around it as typing,
+			// arrows and Enter move it past the scroller's edge, rather than
+			// riding the edge, ProseMirror's 5px.
+			scrollThreshold: CARET_ROOM,
+			scrollMargin: CARET_ROOM,
 		},
 	});
 }
+
+/** The room, in pixels, the caret keeps from the scroller's edge: three lines of text. */
+const CARET_ROOM = 80;

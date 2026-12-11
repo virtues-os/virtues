@@ -2,7 +2,7 @@
 //!
 //! On the recommended setup, local ML is one llama-server embedding sidecar the
 //! installer ships and pins, on :18181 (see `search/embedder.rs`,
-//! `cli/model_set.rs`). `virtues doctor`, `upgrade`, `deploy` and box status
+//! `cli/model_set.rs`). `virtues doctor`, `update`, `deploy` and box status
 //! consume this report shape.
 
 use std::path::PathBuf;
@@ -39,7 +39,7 @@ pub struct ResolutionReport {
 impl ResolutionReport {
     /// GGUF file names of models not present on disk (`ModelSource::Download`).
     /// One place to answer "which models are missing" so the several callers
-    /// (`doctor`, `upgrade`, `deploy`, box status) don't each open-code the
+    /// (`doctor`, `update`, `deploy`, box status) don't each open-code the
     /// `ModelSource::Download` match and drift apart.
     pub fn missing(&self) -> Vec<&str> {
         self.models
@@ -58,47 +58,32 @@ impl ResolutionReport {
 pub const EMBED_GGUF: &str = "embeddinggemma-2-Q8_0.gguf";
 
 /// The recommended embedder's checksum, pinned in the binary so `virtues
-/// upgrade` (`cli::model_set`) verifies the download against what this release
+/// update` (`cli::model_set`) verifies the download against what this release
 /// was built with, not against a sidecar file on the same host.
 pub const EMBED_GGUF_SHA256: &str =
     "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135";
 
 /// The recommended embedder's prompt prefixes. Facts about the model, written
-/// into the box env alongside it when an upgrade moves a box to it; never a
+/// into the box env alongside it when an update moves a box to it; never a
 /// fallback for another endpoint. Must match the installer's GEMMA_*_PROMPT.
 pub const EMBED_QUERY_PROMPT: &str = "task: search result | query: ";
 pub const EMBED_DOC_PROMPT: &str = "title: none | text: ";
 
-/// The Dragon NPU path's QAIRT context binaries (Hexagon v68) — gte-small embed
-/// + answerai-colbert@256 rerank, served by `virtues-qnnd` behind the same
-/// llama-compatible HTTP contract on :18181/:18182. NOT GGUFs and NOT
-/// EmbeddingGemma: that's the llama-server flavor of the same contract. Must
-/// agree with the installer (`config.rs` qnn_embed_bin / qnn_rerank_bin).
-pub const QNN_EMBED_BIN: &str = "gte_v68_vtcm2.bin";
-pub const QNN_RERANK_BIN: &str = "cb256_v68_vtcm2.bin";
-
 fn models_dir() -> PathBuf {
     std::env::var("VIRTUES_MODELS_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/var/lib/virtues/models"))
+        .unwrap_or_else(|_| crate::paths::data_dir().join("models"))
 }
 
-/// Is this box the Dragon NPU profile? The runtime no longer has a QNN code
-/// path (virtues-qnnd serves the same HTTP contract as llama-server), so this
-/// is purely a REPORTING distinction: which model artifacts to list. Keyed off
-/// the installer's `VIRTUES_INFERENCE=dragon`, with the qnnd unit file as a
-/// fallback for `sudo` CLI contexts that don't load the box env.
-pub(crate) fn is_dragon_profile() -> bool {
-    std::env::var("VIRTUES_INFERENCE").map(|v| v == "dragon").unwrap_or(false)
-        || std::path::Path::new("/etc/systemd/system/virtues-qnnd.service").exists()
-}
-
-fn qnn_models_dir() -> PathBuf {
-    std::env::var("VIRTUES_QNND_MODELS_DIR")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| models_dir().join("qnn"))
+/// The unit that serves search's embedding endpoint at `base_url`, for a
+/// remedy to name: the next model's sidecar while a change is under way, and
+/// the usual sidecar otherwise.
+pub(crate) fn serving_unit(base_url: &str) -> &'static str {
+    if base_url.trim_end_matches('/').ends_with(":18183") {
+        "virtues-embed-next"
+    } else {
+        "virtues-embed"
+    }
 }
 
 /// Report llama-server-backed inference resolution.
@@ -108,42 +93,6 @@ fn qnn_models_dir() -> PathBuf {
 /// endpoints. The "is the sidecar actually up?" checks live in the embedder's
 /// startup path and in `virtues warm-models`.
 pub fn resolution_report() -> ResolutionReport {
-    // Dragon NPU profile: report the QNN daemon + its context binaries, not the
-    // HTTP-sidecar GGUFs. Checked first so a Dragon box never mis-reports
-    // EmbeddingGemma as "missing" (it isn't used here).
-    if is_dragon_profile() {
-        let dir = qnn_models_dir();
-        let source_for = |f: &str| {
-            let p = dir.join(f);
-            if p.is_file() {
-                ModelSource::Baked(p)
-            } else {
-                ModelSource::Download
-            }
-        };
-        return ResolutionReport {
-            accelerator: "qnn-npu (Qualcomm Hexagon v68)".to_string(),
-            precision: "int8 w8a16 (QNN HTP)".to_string(),
-            models_dir: Some(dir.clone()),
-            models: vec![
-                ModelEntry {
-                    name: "embed",
-                    repo: "gte-small · Hexagon NPU :18181",
-                    gguf_file: QNN_EMBED_BIN,
-                    source: source_for(QNN_EMBED_BIN),
-                },
-                // Search doesn't rerank, but the daemon still loads this
-                // binary at start, so it must be on disk.
-                ModelEntry {
-                    name: "rerank",
-                    repo: "answerai-colbert@256 · Hexagon NPU (unused by search)",
-                    gguf_file: QNN_RERANK_BIN,
-                    source: source_for(QNN_RERANK_BIN),
-                },
-            ],
-        };
-    }
-
     let dir = models_dir();
     let source_for = |gguf: &str| {
         let p = dir.join(gguf);
@@ -164,9 +113,7 @@ pub fn resolution_report() -> ResolutionReport {
         source: source_for(EMBED_GGUF),
     }];
     ResolutionReport {
-        // The qualifier belongs to this path only — CUDA vs CPU is decided by
-        // which llama-server binary CI built. The QNN path's accelerator string
-        // is self-describing, so doctor prints `accelerator` verbatim.
+        // CUDA vs CPU is decided by which llama-server binary CI built.
         accelerator: "llama-server (GPU or CPU per sidecar build)".to_string(),
         precision: "Q8_0".to_string(),
         models_dir: Some(dir),

@@ -53,6 +53,13 @@ impl<R: Runtime> LocationProbe<R> {
       .map_err(Into::into)
   }
 
+  pub fn take_opened_route(&self) -> crate::Result<OpenedRouteResponse> {
+    self
+      .0
+      .run_mobile_plugin("takeOpenedRoute", StartRequest {})
+      .map_err(Into::into)
+  }
+
   pub fn status(&self) -> crate::Result<LocationStatusResponse> {
     self
       .0
@@ -71,6 +78,16 @@ impl<R: Runtime> LocationProbe<R> {
     self
       .0
       .run_mobile_plugin("openSettings", StartRequest {})
+      .map_err(Into::into)
+  }
+
+  /// Waits for the sheet to close, which can take minutes, so it does not
+  /// hold a thread.
+  pub async fn sign_in(&self, payload: SignInRequest) -> crate::Result<SignInResponse> {
+    self
+      .0
+      .run_mobile_plugin_async("signIn", payload)
+      .await
       .map_err(Into::into)
   }
 

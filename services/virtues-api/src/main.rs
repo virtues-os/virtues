@@ -2,8 +2,9 @@
 //!
 //! A "prepaid arcade card" model for AI API access:
 //! - Authenticate the device bearer, look up its entitlement in Postgres
-//! - Enforce per-call cap, daily ceiling, and wallet balance on each charge
-//! - Forward requests upstream (Vercel AI Gateway, Exa, Places, Unsplash)
+//! - Settle each AI call against the wallet; check for a live subscription on
+//!   included services (bank data, places, maps)
+//! - Forward requests upstream (Vercel AI Gateway, Places, Unsplash)
 //!
 //! Budget state lives entirely in the `accounts` table (credited by atlas on
 //! subscription renewal + top-up), with the append-only `ledger` as the source
@@ -13,6 +14,7 @@
 //! This code is open source so users can verify we don't log their data.
 
 mod auth;
+mod banks;
 mod bearer_auth;
 mod blocklist;
 mod catalog;
@@ -20,6 +22,7 @@ mod config;
 mod db;
 mod dev_seed;
 mod entitlement;
+mod hourly_limit;
 mod providers;
 mod proxy;
 mod routes;
@@ -60,9 +63,11 @@ async fn main() -> Result<()> {
     // Install the ring CryptoProvider as the process-wide default. Without this,
     // `reqwest::Client` panics at first use ("No provider set") because rustls 0.23
     // requires the provider installed before any TLS work. Mirrors atlas + virtues-core.
-    rustls::crypto::ring::default_provider()
+    // ring plus the hybrid post-quantum group (X25519MLKEM768), offered first
+    // on every outbound connection; a host without it answers with X25519.
+    virtues_pqkx::provider()
         .install_default()
-        .expect("install rustls ring CryptoProvider");
+        .expect("install rustls CryptoProvider");
 
     // Initialize tracing
     tracing_subscriber::registry()
@@ -106,6 +111,9 @@ async fn main() -> Result<()> {
         "External services: GooglePlaces={}",
         config.google_api_key.is_some(),
     );
+    // Which of the two sources serves /v1/maps/*. The routes themselves log
+    // nothing, so this line is how a deploy is seen to have switched.
+    tracing::info!("Map files: {}", if config.maps_bucket.is_some() { "object storage" } else { "directory" });
 
     // Build HTTP client for embeddings and other direct API calls
     let http_client = reqwest::Client::builder()
@@ -165,27 +173,58 @@ async fn main() -> Result<()> {
         .route("/ready", get(routes::health::readiness_check))
         // Internal atlas → virtues-api surface (device register + credit)
         .merge(routes::internal::router())
-        // OAuth proxy (google/notion/strava/plaid) — folded in from the Node
+        // OAuth proxy (google/notion/strava/x/plaid) — folded in from the Node
         // oauth-proxy (WS-4). Mounted at root: /{provider}/start|callback|...
         .merge(routes::oauth::router())
+        // The return leg of a box's MCP connection sign-in: the service
+        // sends the browser here, and the box claims the code.
+        .merge(routes::connections::router())
         // Bearer-auth account endpoints (whoami + usage)
         .merge(routes::bearer_test::router())
-        // Bearer-auth + entitlement charge: Places, Exa, Unsplash, AI.
+        // Bearer-auth + entitlement charge: Places, web search, Unsplash, AI.
         // AI (`/v1/ai/*`) covers both streaming and non-streaming chat; the
         // charge fires from a callback once the upstream usage is known.
         .merge(routes::places::router())
         .merge(routes::search::router())
+        // Live dictation: mints the gateway token a browser streams on.
+        .merge(routes::dictation::router())
+        // The voice agent: mints the gateway token a phone or browser talks on.
+        .merge(routes::voice::router())
+        // The voice agent's greetings: one short line spoken per call.
+        .merge(routes::speech::router())
         .merge(routes::unsplash::router())
+        .merge(routes::feedback::router())
         // Plaid bank-data proxy (/v1/services/plaid/*): keeps the master Plaid
         // secret server-side; the box sends only per-user access_tokens.
         .merge(routes::plaid::router())
+        // Calendar change signals: Google calls in, the box pulls them.
+        .merge(routes::push::router())
+        // Apple push for a box's phones: signed here, where the key stays.
+        .merge(routes::apns::router())
+        // Gmail and Calendar for accounts connected through Truto's
+        // verified Google app: the box calls here, this calls Truto.
+        .merge(routes::vendor::router())
+        .merge(routes::byo::router())
         .merge(routes::ai::router())
-        // Middleware
-        .layer(TraceLayer::new_for_http())
+        // Middleware. The span is at info so a failed request's log line
+        // names its route; production filters out debug, where the default
+        // span sits. It carries the route pattern and never the URI, whose
+        // query holds OAuth codes on `/callback`.
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {
+            let route = req
+                .extensions()
+                .get::<axum::extract::MatchedPath>()
+                .map(|p| p.as_str())
+                .unwrap_or("-");
+            tracing::info_span!("request", method = %req.method(), route)
+        }))
         // Map files, merged AFTER the trace layer so it never wraps them:
         // which squares a box downloads is location data, and these routes
         // log nothing (routes/maps.rs).
         .merge(routes::maps::router())
+        // Background styles, merged here for the same reason: these routes
+        // log nothing (routes/backgrounds.rs).
+        .merge(routes::backgrounds::router())
         // F2: no CORS. virtues-api is a server-to-server sidecar (the home box
         // calls it with a Bearer or X-Internal-Secret header). No browser
         // should ever talk to it. The previous `allow_origin: Any +

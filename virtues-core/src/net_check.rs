@@ -228,7 +228,7 @@ pub struct ByoTransport {
 }
 
 /// `wg0` — excluded from BYO-overlay detection. The relay-model box no longer
-/// brings up a WireGuard interface, but a box upgraded from a WireGuard-era
+/// brings up a WireGuard interface, but a box updated from a WireGuard-era
 /// release may still have a leftover `wg0`; don't misreport that as a user
 /// "bring-your-own" overlay.
 const BUILTIN_WG_IFNAME: &str = "wg0";
@@ -297,7 +297,7 @@ fn pick_dial_addr(addrs: &[IpAddr]) -> Option<IpAddr> {
 /// when they carry no INET address yet (an unconfigured `wg1` still matters
 /// for the name rules). All unsafe lives here.
 #[cfg(target_os = "linux")]
-fn list_interfaces() -> Vec<(String, Vec<IpAddr>)> {
+pub(crate) fn list_interfaces() -> Vec<(String, Vec<IpAddr>)> {
     use std::collections::BTreeMap;
     use std::ffi::CStr;
 
@@ -346,7 +346,7 @@ fn list_interfaces() -> Vec<(String, Vec<IpAddr>)> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn list_interfaces() -> Vec<(String, Vec<IpAddr>)> {
+pub(crate) fn list_interfaces() -> Vec<(String, Vec<IpAddr>)> {
     Vec::new()
 }
 

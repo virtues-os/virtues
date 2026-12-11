@@ -2,7 +2,7 @@
 //!
 //! Everything else in the wiki is something the box concluded — an event, an
 //! entity, a sentence of prose. This is the layer under all of it: the
-//! ontology rows exactly as they were collected, plus the three streams the
+//! records exactly as they were collected, plus the three streams the
 //! home page shows as spans (where you were, what was on your calendar, what
 //! was heard) and the chats and heart rate of a day.
 //!
@@ -17,10 +17,10 @@ use sqlx::PgPool;
 use crate::error::{Error, Result};
 
 // ============================================================================
-// Day Sources - Ontology records for a day
+// Day Sources - Records for a day
 // ============================================================================
 
-/// A data source record from an ontology table for a specific day
+/// A data source record from a record type table for a specific day
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaySource {
     pub source_type: String,
@@ -78,9 +78,9 @@ async fn resolve_render_timezone(
     home_tz
 }
 
-/// Get all ontology data sources for a specific date (registry-driven).
+/// Get all data sources for a specific date (registry-driven).
 ///
-/// Iterates over all registered ontologies that have a `DaySourceConfig` and builds
+/// Iterates over all registered record types that have a `DaySourceConfig` and builds
 /// dynamic SQL queries from the config. No arbitrary LIMITs — all data included
 /// with a sanity check for overflow.
 pub async fn get_day_sources(
@@ -89,7 +89,7 @@ pub async fn get_day_sources(
     client_tz: Option<&str>,
 ) -> Result<Vec<DaySource>> {
     use sqlx::Row;
-    use virtues_registry::ontologies::registered_ontologies;
+    use virtues_registry::record_types::registered_record_types;
 
     // Day window in the per-day "where the owner was" timezone, fixed at the
     // day's start ("the timezone you woke up in"). Resolution order:
@@ -102,7 +102,7 @@ pub async fn get_day_sources(
         super::day_summary::day_boundaries_utc(date, Some(&timezone));
     let mut sources: Vec<DaySource> = Vec::new();
 
-    for ont in registered_ontologies() {
+    for ont in registered_record_types() {
         let cfg = match &ont.day_source {
             Some(c) => c,
             None => continue,
@@ -179,7 +179,7 @@ pub async fn get_day_sources(
         // never a day to fabricate around it.
         let rows = rows.map_err(|e| {
             Error::Database(format!(
-                "day source query failed for ontology `{}` — the day cannot be \
+                "day source query failed for record_type `{}` — the day cannot be \
                  assembled without it, and generating a narrative from the gap would \
                  invent a day you did not live: {e}",
                 ont.name
@@ -189,7 +189,7 @@ pub async fn get_day_sources(
         // Sanity check
         if rows.len() > 5000 {
             tracing::warn!(
-                ontology = ont.name,
+                record_type = ont.name,
                 count = rows.len(),
                 "Unusually large source count for single day"
             );
@@ -202,7 +202,7 @@ pub async fn get_day_sources(
             };
             // `src_ts` aliases a TIMESTAMPTZ column — decode it directly. Reading
             // it as String (then re-parsing) failed at the decode step and
-            // `continue`d past every row, so these ontologies never appeared.
+            // `continue`d past every row, so these record types never appeared.
             let ts: DateTime<Utc> = match row.try_get("src_ts") {
                 Ok(v) => v,
                 Err(_) => continue,
@@ -218,7 +218,7 @@ pub async fn get_day_sources(
                 label,
                 preview,
                 continuous: ont.temporal_type
-                    == virtues_registry::ontologies::TemporalType::Continuous,
+                    == virtues_registry::record_types::TemporalType::Continuous,
             });
         }
     }
@@ -419,10 +419,10 @@ pub async fn get_today_streams(
 }
 
 // ============================================================================
-// Day Streams - Dynamic Ontology Queries
+// Day Streams - Dynamic Record type Queries
 // ============================================================================
 
-/// A single record from an ontology table
+/// A single record from a record type table
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StreamRecord {
     pub id: String,
@@ -431,10 +431,12 @@ pub struct StreamRecord {
     pub preview: serde_json::Value,
 }
 
-/// Data stream from a single ontology
+/// Data stream from a single record type
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DayStream {
-    pub ontology_name: String,
+    // The wire name stays `ontology_name`: released apps and stored chats read it.
+    #[serde(rename = "ontology_name")]
+    pub record_type_name: String,
     pub display_name: String,
     pub domain: String,
     pub count: usize,
@@ -450,12 +452,12 @@ pub struct DayStreamsResponse {
     pub total_count: usize,
 }
 
-/// Get all ontology data streams for a specific date
+/// Get all data streams for a specific date
 ///
-/// Dynamically queries all registered ontology tables using their
+/// Dynamically queries all registered record type tables using their
 /// timestamp_column metadata to filter records for the given day.
 pub async fn get_day_streams(pool: &PgPool, date: NaiveDate) -> Result<DayStreamsResponse> {
-    use virtues_registry::ontologies::registered_ontologies;
+    use virtues_registry::record_types::registered_record_types;
     use sqlx::Row;
 
     // Calculate UTC bounds for the date
@@ -475,25 +477,25 @@ pub async fn get_day_streams(pool: &PgPool, date: NaiveDate) -> Result<DayStream
         .checked_add_signed(chrono::Duration::hours(14))
         .unwrap();
 
-    let ontologies = registered_ontologies();
+    let record_types = registered_record_types();
     let mut streams = Vec::new();
 
-    for ontology in &ontologies {
-        // Skip non-time-series ontologies
-        if should_skip_ontology_for_streams(ontology.name) {
+    for record_type in &record_types {
+        // Skip non-time-series record types
+        if should_skip_record_type_for_streams(record_type.name) {
             continue;
         }
 
-        let table = ontology.table_name;
-        let ts_col = ontology.timestamp_column;
+        let table = record_type.table_name;
+        let ts_col = record_type.timestamp_column;
 
         // Build SELECT clause for end timestamp if present
-        let end_select = ontology
+        let end_select = record_type
             .end_timestamp_column
             .map(|c| format!(", {} as end_ts", c))
             .unwrap_or_default();
 
-        // All ontology tables (incl. location_visit) use TEXT UUID ids — see the
+        // All record type tables (incl. location_visit) use TEXT UUID ids — see the
         // `data_location_visit` join comment above. An earlier version assumed
         // location_visit had blob ids and wrapped them in `encode(id, 'hex')`,
         // but `encode()` only accepts `bytea`, so that query failed at runtime
@@ -524,7 +526,7 @@ pub async fn get_day_streams(pool: &PgPool, date: NaiveDate) -> Result<DayStream
             Err(e) => {
                 tracing::warn!(
                     "Failed to query {} for day streams: {}",
-                    ontology.name,
+                    record_type.name,
                     e
                 );
                 continue;
@@ -550,14 +552,14 @@ pub async fn get_day_streams(pool: &PgPool, date: NaiveDate) -> Result<DayStream
             };
 
             // Get end timestamp if present
-            let end_timestamp = if ontology.end_timestamp_column.is_some() {
+            let end_timestamp = if record_type.end_timestamp_column.is_some() {
                 row.try_get::<Option<DateTime<Utc>>, _>("end_ts").ok().flatten()
             } else {
                 None
             };
 
-            // Build preview from key columns based on ontology type
-            let preview = build_preview_for_ontology(ontology.name, &row);
+            // Build preview from key columns based on record type type
+            let preview = build_preview_for_record_type(record_type.name, &row);
 
             records.push(StreamRecord {
                 id,
@@ -569,9 +571,9 @@ pub async fn get_day_streams(pool: &PgPool, date: NaiveDate) -> Result<DayStream
 
         if !records.is_empty() {
             streams.push(DayStream {
-                ontology_name: ontology.name.to_string(),
-                display_name: ontology.display_name.to_string(),
-                domain: ontology.domain.to_string(),
+                record_type_name: record_type.name.to_string(),
+                display_name: record_type.display_name.to_string(),
+                domain: record_type.domain.to_string(),
                 count: records.len(),
                 records,
             });
@@ -591,8 +593,8 @@ pub async fn get_day_streams(pool: &PgPool, date: NaiveDate) -> Result<DayStream
     })
 }
 
-/// Check if an ontology should be skipped for day streams
-fn should_skip_ontology_for_streams(name: &str) -> bool {
+/// Check if a record type should be skipped for day streams
+fn should_skip_record_type_for_streams(name: &str) -> bool {
     // Skip entity tables (not time-series events)
     name.starts_with("entities_")
         // Skip financial accounts (reference data, not events)
@@ -601,11 +603,11 @@ fn should_skip_ontology_for_streams(name: &str) -> bool {
         || name == "location_point"
 }
 
-/// Build a preview JSON object for a specific ontology type
-fn build_preview_for_ontology(ontology_name: &str, row: &sqlx::postgres::PgRow) -> serde_json::Value {
+/// Build a preview JSON object for a specific record type type
+fn build_preview_for_record_type(record_type_name: &str, row: &sqlx::postgres::PgRow) -> serde_json::Value {
     use sqlx::Row;
 
-    match ontology_name {
+    match record_type_name {
         "calendar_event" => {
             serde_json::json!({
                 "title": row.try_get::<String, _>("title").ok(),

@@ -21,6 +21,7 @@ export function browserLabel(url: string | null): string {
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
 import { PROJECT_ICON } from '$lib/utils/iconHelpers';
+import { SKILLS_ROUTE, homeRoute, opensSkillsPage, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
 // tab of that kind opens. Chat and home stay eager — a session opens on them.
@@ -28,27 +29,48 @@ import ChatViewEager from '$lib/components/tabs/views/ChatView.svelte';
 const ChatView: ViewLoader = eager(ChatViewEager);
 const BrowserView: ViewLoader = () => import('$lib/components/tabs/views/BrowserView.svelte');
 const HistoryView: ViewLoader = () => import('$lib/components/tabs/views/HistoryView.svelte');
+const RecentsView: ViewLoader = () => import('$lib/components/tabs/views/RecentsView.svelte');
 const WikiView: ViewLoader = () => import('$lib/components/tabs/views/WikiView.svelte');
 const WikiDetailView: ViewLoader = () => import('$lib/components/tabs/views/WikiDetailView.svelte');
-const WikiListView: ViewLoader = () => import('$lib/components/tabs/views/WikiListView.svelte');
 const SourcesView: ViewLoader = () => import('$lib/components/sources/SourcesView.svelte');
-const CredentialDetailView: ViewLoader = () => import('$lib/components/tabs/views/CredentialDetailView.svelte');
-const AppletsView: ViewLoader = () => import('$lib/components/tabs/views/AppletsView.svelte');
-const AppletDetailView: ViewLoader = () => import('$lib/components/tabs/views/AppletDetailView.svelte');
-const AppletView: ViewLoader = () => import('$lib/components/tabs/views/AppletView.svelte');
+/** A tab's label before its page has loaded and given it a name. */
+const ADDRESS_LABEL: Record<AddressWord, string> = { site: 'Site', skill: 'Skill', 'server-task': 'Server task' };
+
+const SkillsView: ViewLoader = () => import('$lib/components/tabs/views/SkillsView.svelte');
+const SkillDetailView: ViewLoader = () => import('$lib/components/tabs/views/SkillDetailView.svelte');
 const SettingsView: ViewLoader = () => import('$lib/components/tabs/views/SettingsView.svelte');
 const StorageView: ViewLoader = () => import('$lib/components/tabs/views/StorageView.svelte');
+const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignView.svelte');
+const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView.svelte');
+
+/**
+ * The Inbox's address for a view and a tab, each left out at its default:
+ * the List, and Now. Every view shows the tab's rows, so the two go
+ * together: `/inbox?view=table&filter=later`.
+ */
+function inboxRoute(view: string | null | undefined, filter: string | null | undefined): string {
+	const v = view && ['table', 'calendar', 'map'].includes(view) ? view : null;
+	const f = filter && ['later', 'done'].includes(filter) ? filter : null;
+	const query = [v && `view=${v}`, f && `filter=${f}`].filter(Boolean).join('&');
+	return query ? `/inbox?${query}` : '/inbox';
+}
 const AssetView: ViewLoader = () => import('$lib/components/tabs/views/AssetView.svelte');
 const PagesView: ViewLoader = () => import('$lib/components/tabs/views/PagesView.svelte');
 const PageDetailView: ViewLoader = () => import('$lib/components/tabs/views/PageDetailView.svelte');
 const BookmarksView: ViewLoader = () => import('$lib/components/tabs/views/BookmarksView.svelte');
+const PasswordsView: ViewLoader = () => import('$lib/components/tabs/views/PasswordsView.svelte');
+const PhotosView: ViewLoader = () => import('$lib/components/tabs/views/PhotosView.svelte');
+const PhotoDetailView: ViewLoader = () => import('$lib/components/tabs/views/PhotoDetailView.svelte');
 const BookmarkDetailView: ViewLoader = () => import('$lib/components/tabs/views/BookmarkDetailView.svelte');
-const ProjectsListView: ViewLoader = () => import('$lib/components/tabs/views/ProjectsListView.svelte');
-const ProjectDetailView: ViewLoader = () => import('$lib/components/tabs/views/ProjectDetailView.svelte');
+const ConversationView: ViewLoader = () => import('$lib/components/tabs/views/ConversationView.svelte');
+const BrowsingView: ViewLoader = () => import('$lib/components/tabs/views/BrowsingView.svelte');
+const ProjectsView: ViewLoader = () => import('$lib/components/tabs/views/ProjectsView.svelte');
+const ProjectView: ViewLoader = () => import('$lib/components/tabs/views/ProjectView.svelte');
+const TaskView: ViewLoader = () => import('$lib/components/tabs/views/TaskView.svelte');
+const InsightView: ViewLoader = () => import('$lib/components/tabs/views/InsightView.svelte');
 const NarrativeIdentityView: ViewLoader = () => import('$lib/components/tabs/views/NarrativeIdentityView.svelte');
 const DataView: ViewLoader = () => import('$lib/components/tabs/views/DataView.svelte');
-const SetupView: ViewLoader = () => import('$lib/components/tabs/views/SetupView.svelte');
-const TimelineView: ViewLoader = () => import('$lib/components/tabs/views/TimelineView.svelte');
+const QueryView: ViewLoader = () => import('$lib/components/tabs/views/QueryView.svelte');
 
 export interface TabDefinition {
 	// Route matching
@@ -84,18 +106,15 @@ export interface TabDefinition {
  * section.
  */
 export const WIKI_SECTION_RE =
-	/^\/wiki\/(days|years|entities|identity|chapters|stories|lifeline|history|people|places|orgs|unlinked)$/;
+	/^\/wiki\/(days|years|entities|identity|chapters|things|stories|lifeline|history|people|places|orgs|unlinked)$/;
 
 /**
- * Sections of the Sources room. Same one-list rule as the wiki above, and here
- * it also disambiguates: `/sources/<x>` is a credential detail unless `<x>` is
- * one of these words, so the router and the view must agree about which words
- * are reserved or a section silently becomes a lookup for a credential that
- * does not exist.
- *
- * Overview is the bare `/sources` and so is not in this list.
+ * Words that were sections of the Sources room and now only forward
+ * (SourcesView's FORWARDS): Catalog and Activity to `/sources`, Streams and
+ * Query to Settings › Your data. They stay reserved so `/sources/<x>` cannot
+ * read an old link as a source id. `/sources` itself is not in this list.
  */
-export const SOURCES_SECTIONS = ['catalog', 'activity'] as const;
+export const SOURCES_SECTIONS = ['catalog', 'activity', 'streams', 'query'] as const;
 export type SourcesSection = (typeof SOURCES_SECTIONS)[number];
 
 export const tabRegistry: Record<TabType, TabDefinition> = {
@@ -111,8 +130,8 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 				const temporary = params?.get('temporary') === '1';
 				return {
 					type: 'chat',
-					label: temporary ? 'Temporary Chat' : 'New Chat',
-					icon: temporary ? 'ri:ghost-line' : 'ri:chat-1-line',
+					label: temporary ? 'Temporary chat' : 'New chat',
+					icon: temporary ? 'mynaui:incognito' : 'atlas:chats',
 					normalizedRoute: temporary ? '/chat?temporary=1' : '/chat',
 				};
 			}
@@ -121,7 +140,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'chat',
 				label: 'Chat',
-				icon: 'ri:chat-1-line',
+				icon: 'atlas:chats',
 				entityId: match?.[1],
 			};
 		},
@@ -132,7 +151,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			}
 			return '/chat';
 		},
-		icon: 'ri:chat-1-line',
+		icon: 'atlas:chats',
 		defaultLabel: 'Chats',
 		component: ChatView,
 		detailComponent: ChatView,
@@ -147,13 +166,25 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: (_path, params) => ({
 			type: 'browser',
 			label: browserLabel(params.get('url')),
-			icon: 'ri:global-line',
+			icon: 'mynaui:globe',
 		}),
 		serialize: () => 'browser',
 		deserialize: () => '/browser',
-		icon: 'ri:global-line',
+		icon: 'mynaui:globe',
 		defaultLabel: 'Browser',
 		component: BrowserView,
+	},
+
+	// RECENTS: /recents. Every chat and page, newest first. The sidebar's
+	// Recents row opens it.
+	recents: {
+		match: (path) => path === '/recents',
+		parse: () => ({ type: 'recents', label: 'Recents', icon: 'mynaui:clock-circle' }),
+		serialize: () => 'recents',
+		deserialize: () => '/recents',
+		icon: 'mynaui:clock-circle',
+		defaultLabel: 'Recents',
+		component: RecentsView,
 	},
 
 	'chat-history': {
@@ -161,11 +192,11 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: () => ({
 			type: 'chat-history',
 			label: 'All Chats',
-			icon: 'ri:chat-history-line',
+			icon: 'mynaui:chat-messages',
 		}),
 		serialize: () => 'chat-history',
 		deserialize: () => '/chat-history',
-		icon: 'ri:chat-history-line',
+		icon: 'mynaui:chat-messages',
 		defaultLabel: 'All Chats',
 		component: HistoryView,
 	},
@@ -181,7 +212,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 				return {
 					type: 'page',
 					label: 'Pages',
-					icon: 'ri:file-list-3-line',
+					icon: 'atlas:pages',
 				};
 			}
 			// Detail view
@@ -189,7 +220,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'page',
 				label: 'Page',
-				icon: 'ri:file-text-line',
+				icon: 'atlas:pages',
 				entityId: match?.[1],
 			};
 		},
@@ -200,7 +231,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			}
 			return '/page';
 		},
-		icon: 'ri:file-list-3-line',
+		icon: 'atlas:pages',
 		defaultLabel: 'Pages',
 		component: PagesView,
 		detailComponent: PageDetailView,
@@ -220,33 +251,37 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: () => ({
 			type: 'wiki',
 			label: 'Wiki',
-			icon: 'ri:book-2-line',
+			icon: 'mynaui:book',
 		}),
 		serialize: () => 'wiki',
 		deserialize: () => '/wiki',
-		icon: 'ri:book-2-line',
+		icon: 'mynaui:book',
 		defaultLabel: 'Wiki',
 		component: WikiView,
 	},
 
 	// ========================================================================
-	// PERSON NAMESPACE: /person, /person/{id}
+	// PERSON NAMESPACE: /person/{id}
+	//
+	// The list is the wiki's index, `/wiki/people`, so the bare path opens
+	// it with this kind filtered.
 	// ========================================================================
 	person: {
 		match: (path) => path === '/person' || /^\/person\/[^/]+$/.test(path),
 		parse: (path) => {
 			if (path === '/person') {
 				return {
-					type: 'person',
-					label: 'People',
-					icon: 'ri:user-line',
+					type: 'wiki',
+					label: 'Wiki',
+					icon: 'mynaui:book',
+					normalizedRoute: '/wiki/people',
 				};
 			}
 			const match = path.match(/^\/person\/([^/]+)$/);
 			return {
 				type: 'person',
 				label: 'Person',
-				icon: 'ri:user-line',
+				icon: 'mynaui:user',
 				entityId: match?.[1],
 			};
 		},
@@ -255,32 +290,36 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			if (serialized && serialized !== 'person') {
 				return `/person/${serialized}`;
 			}
-			return '/person';
+			return '/wiki/people';
 		},
-		icon: 'ri:user-line',
+		icon: 'mynaui:user',
 		defaultLabel: 'People',
-		component: WikiListView,
+		component: WikiView,
 		detailComponent: WikiDetailView,
 	},
 
 	// ========================================================================
-	// PLACE NAMESPACE: /place, /place/{id}
+	// PLACE NAMESPACE: /place/{id}
+	//
+	// The list is the wiki's index, `/wiki/places`, so the bare path opens
+	// it with this kind filtered.
 	// ========================================================================
 	place: {
 		match: (path) => path === '/place' || /^\/place\/[^/]+$/.test(path),
 		parse: (path) => {
 			if (path === '/place') {
 				return {
-					type: 'place',
-					label: 'Places',
-					icon: 'ri:map-pin-line',
+					type: 'wiki',
+					label: 'Wiki',
+					icon: 'mynaui:book',
+					normalizedRoute: '/wiki/places',
 				};
 			}
 			const match = path.match(/^\/place\/([^/]+)$/);
 			return {
 				type: 'place',
 				label: 'Place',
-				icon: 'ri:map-pin-line',
+				icon: 'mynaui:map-pin',
 				entityId: match?.[1],
 			};
 		},
@@ -289,32 +328,36 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			if (serialized && serialized !== 'place') {
 				return `/place/${serialized}`;
 			}
-			return '/place';
+			return '/wiki/places';
 		},
-		icon: 'ri:map-pin-line',
+		icon: 'mynaui:map-pin',
 		defaultLabel: 'Places',
-		component: WikiListView,
+		component: WikiView,
 		detailComponent: WikiDetailView,
 	},
 
 	// ========================================================================
-	// ORG NAMESPACE: /org, /org/{id}
+	// ORG NAMESPACE: /org/{id}
+	//
+	// The list is the wiki's index, `/wiki/orgs`, so the bare path opens
+	// it with this kind filtered.
 	// ========================================================================
 	org: {
 		match: (path) => path === '/org' || /^\/org\/[^/]+$/.test(path),
 		parse: (path) => {
 			if (path === '/org') {
 				return {
-					type: 'org',
-					label: 'Organizations',
-					icon: 'ri:building-line',
+					type: 'wiki',
+					label: 'Wiki',
+					icon: 'mynaui:book',
+					normalizedRoute: '/wiki/orgs',
 				};
 			}
 			const match = path.match(/^\/org\/([^/]+)$/);
 			return {
 				type: 'org',
 				label: 'Organization',
-				icon: 'ri:building-line',
+				icon: 'mynaui:building',
 				entityId: match?.[1],
 			};
 		},
@@ -323,11 +366,49 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			if (serialized && serialized !== 'org') {
 				return `/org/${serialized}`;
 			}
-			return '/org';
+			return '/wiki/orgs';
 		},
-		icon: 'ri:building-line',
+		icon: 'mynaui:building',
 		defaultLabel: 'Organizations',
-		component: WikiListView,
+		component: WikiView,
+		detailComponent: WikiDetailView,
+	},
+
+	// ========================================================================
+	// THING NAMESPACE: /object/{id}
+	//
+	// The list is the wiki's Things room, `/wiki/things`, so the bare path
+	// opens that room.
+	// ========================================================================
+	object: {
+		match: (path) => path === '/object' || /^\/object\/[^/]+$/.test(path),
+		parse: (path) => {
+			if (path === '/object') {
+				return {
+					type: 'wiki',
+					label: 'Wiki',
+					icon: 'mynaui:book',
+					normalizedRoute: '/wiki/things',
+				};
+			}
+			const match = path.match(/^\/object\/([^/]+)$/);
+			return {
+				type: 'object',
+				label: 'Object',
+				icon: 'atlas:things',
+				entityId: match?.[1],
+			};
+		},
+		serialize: (id) => id || 'object',
+		deserialize: (serialized) => {
+			if (serialized && serialized !== 'object') {
+				return `/object/${serialized}`;
+			}
+			return '/wiki/things';
+		},
+		icon: 'atlas:things',
+		defaultLabel: 'Objects',
+		component: WikiView,
 		detailComponent: WikiDetailView,
 	},
 
@@ -348,14 +429,32 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: () => ({
 			type: 'bookmarks',
 			label: 'Bookmarks',
-			icon: 'ri:bookmark-line',
+			icon: 'mynaui:bookmark',
 			normalizedRoute: '/bookmarks',
 		}),
 		serialize: () => 'bookmarks',
 		deserialize: () => '/bookmarks',
-		icon: 'ri:bookmark-line',
+		icon: 'mynaui:bookmark',
 		defaultLabel: 'Bookmarks',
 		component: BookmarksView,
+	},
+
+	// PASSWORDS: /passwords — the logins saved on the box, in Storage beside
+	// Bookmarks. Its own namespace, not under /storage, because nothing here
+	// is a file and Storage's search and indexing must never reach it.
+	passwords: {
+		match: (path) => path === '/passwords',
+		parse: () => ({
+			type: 'passwords',
+			label: 'Passwords',
+			icon: 'mynaui:lock-password',
+			normalizedRoute: '/passwords',
+		}),
+		serialize: () => 'passwords',
+		deserialize: () => '/passwords',
+		icon: 'mynaui:lock-password',
+		defaultLabel: 'Passwords',
+		component: PasswordsView,
 	},
 
 	// BOOKMARK DETAIL: /bookmark/{id} — singular, matching /project/{id}.
@@ -364,54 +463,112 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: (path) => ({
 			type: 'bookmark',
 			label: 'Bookmark',
-			icon: 'ri:bookmark-line',
+			icon: 'mynaui:bookmark',
 			entityId: path.match(/^\/bookmark\/(.+)$/)?.[1],
 		}),
 		serialize: (id) => (id ? `bookmark_${id}` : 'bookmark'),
 		deserialize: (serialized) =>
 			serialized.startsWith('bookmark_') ? `/bookmark/${serialized.slice(9)}` : '/bookmarks',
-		icon: 'ri:bookmark-line',
+		icon: 'mynaui:bookmark',
 		defaultLabel: 'Bookmark',
 		component: BookmarkDetailView,
 		detailComponent: BookmarkDetailView,
 	},
 
+	// CONVERSATION: /conversation/{id}, one conversation-day of one chat.
+	// `?at=<message id>` arrives at that message.
+	conversation: {
+		match: (path) => /^\/conversation\/.+$/.test(path),
+		parse: (path) => ({
+			type: 'conversation',
+			label: 'Conversation',
+			icon: 'mynaui:chat-messages',
+			entityId: path.match(/^\/conversation\/([^?#]+)/)?.[1],
+		}),
+		serialize: (id) => (id ? `conversation_${id}` : 'conversation'),
+		deserialize: (serialized) =>
+			serialized.startsWith('conversation_') ? `/conversation/${serialized.slice(13)}` : '/',
+		icon: 'mynaui:chat-messages',
+		defaultLabel: 'Conversation',
+		component: ConversationView,
+		detailComponent: ConversationView,
+	},
+
+	// BROWSING: /browsing/{id}, one run of page visits.
+	browsing: {
+		match: (path) => /^\/browsing\/.+$/.test(path),
+		parse: (path) => ({
+			type: 'browsing',
+			label: 'Browsing',
+			icon: 'mynaui:globe',
+			entityId: path.match(/^\/browsing\/([^?#]+)/)?.[1],
+		}),
+		serialize: (id) => (id ? `browsing_${id}` : 'browsing'),
+		deserialize: (serialized) =>
+			serialized.startsWith('browsing_') ? `/browsing/${serialized.slice(9)}` : '/',
+		icon: 'mynaui:globe',
+		defaultLabel: 'Browsing',
+		component: BrowsingView,
+		detailComponent: BrowsingView,
+	},
+
+	// PHOTO FAVORITES: /photos, and one photo at /photo/{id}.
+	photos: {
+		match: (path) => path === '/photos',
+		parse: () => ({
+			type: 'photos',
+			label: 'Photo favorites',
+			icon: 'mynaui:image',
+			normalizedRoute: '/photos',
+		}),
+		serialize: () => 'photos',
+		deserialize: () => '/photos',
+		icon: 'mynaui:image',
+		defaultLabel: 'Photo favorites',
+		component: PhotosView,
+	},
+	photo: {
+		match: (path) => /^\/photo\/.+$/.test(path),
+		parse: (path) => ({
+			type: 'photo',
+			label: 'Photo',
+			icon: 'mynaui:image',
+			entityId: path.match(/^\/photo\/(.+)$/)?.[1],
+		}),
+		serialize: (id) => (id ? `photo_${id}` : 'photo'),
+		deserialize: (serialized) =>
+			serialized.startsWith('photo_') ? `/photo/${serialized.slice(6)}` : '/photos',
+		icon: 'mynaui:image',
+		defaultLabel: 'Photo',
+		component: PhotoDetailView,
+		detailComponent: PhotoDetailView,
+	},
+
 	// ========================================================================
-	// PROJECT NAMESPACE: /projects (list), /project/{id} (detail)
+	// PROJECT NAMESPACE: /projects (the door), /project/{id} (a project's page)
 	//
-	// A Project is the "room" a chat lives in — a workspace lens over the graph:
-	// a Library of materials, filed chats, entities, and pages. (id may be a
-	// legacy `space_…` or a new `nb_…` — both route the same.)
+	// A project is something happening that you follow. It holds tasks, filed
+	// chats, pages, files and records.
 	//
-	// Projects were called notebooks until 2026-09. The legacy `/notebooks` and
-	// `/notebook/{id}` spellings still match — old pins, citations and serialized
-	// tab URLs carry them — and parse to a `project` tab with `normalizedRoute`
-	// rewritten to the `/project…` form, so nothing downstream sees the old name.
+	// `/projects` is the list of every project, and `/projects?view=graph` its
+	// Graph. Tasks live in the Inbox.
 	// ========================================================================
 	project: {
 		match: (path) =>
 			path === '/projects' ||
 			path === '/project' ||
-			path === '/notebooks' ||
-			path === '/notebook' ||
-			/^\/(?:project|notebook)\/[^/]+$/.test(path),
-		parse: (path) => {
-			if (path === '/projects' || path === '/project' || path === '/notebooks' || path === '/notebook') {
-				return {
-					type: 'project',
-					label: 'Projects',
-					icon: PROJECT_ICON,
-					normalizedRoute: '/projects',
-				};
+			/^\/project\/[^/]+$/.test(path),
+		parse: (path, params) => {
+			if (!/^\/project\/[^/]+$/.test(path)) {
+				const query = params?.get('view') === 'graph' ? '?view=graph' : '';
+				return { type: 'project', label: 'Projects', icon: PROJECT_ICON, normalizedRoute: `/projects${query}` };
 			}
-			const match = path.match(/^\/(project|notebook)\/([^/]+)$/);
+			const match = path.match(/^\/project\/([^/]+)$/);
 			return {
 				type: 'project',
 				label: 'Project',
 				icon: PROJECT_ICON,
-				entityId: match?.[2],
-				// Rewrite the legacy spelling; the canonical form is a no-op.
-				...(match?.[1] === 'notebook' && { normalizedRoute: `/project/${match[2]}` }),
+				entityId: match?.[1],
 			};
 		},
 		// Prefixed like `bookmark_`, not bare like `person_…`: a bare `nb_…` id
@@ -422,8 +579,51 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			serialized.startsWith('project_') ? `/project/${serialized.slice(8)}` : '/projects',
 		icon: PROJECT_ICON,
 		defaultLabel: 'Projects',
-		component: ProjectsListView,
-		detailComponent: ProjectDetailView,
+		component: ProjectsView,
+		detailComponent: ProjectView,
+	},
+
+	// ========================================================================
+	// INSIGHT: /insight/{key}, one note's page. It sits under the Projects
+	// door. A note's key holds colons, so the route carries it encoded.
+	// ========================================================================
+	insight: {
+		match: (path) => /^\/insight\/[^/]+$/.test(path),
+		parse: (path) => ({
+			type: 'insight',
+			label: 'Insight',
+			icon: 'mynaui:sparkles',
+			entityId: path.match(/^\/insight\/([^/]+)$/)?.[1],
+		}),
+		serialize: (id) => (id ? `insight_${id}` : 'insight'),
+		deserialize: (serialized) =>
+			serialized.startsWith('insight_') ? `/insight/${serialized.slice(8)}` : '/inbox',
+		icon: 'mynaui:sparkles',
+		defaultLabel: 'Insight',
+		component: InsightView,
+		detailComponent: InsightView,
+	},
+
+	// ========================================================================
+	// TASK: /task/{id}, one task's page. It sits under the Inbox.
+	// ========================================================================
+	task: {
+		match: (path) => /^\/task\/[^/]+$/.test(path),
+		parse: (path) => ({
+			type: 'task',
+			label: 'Task',
+			icon: 'atlas:tasks',
+			entityId: path.match(/^\/task\/([^/]+)$/)?.[1],
+		}),
+		// Task ids carry their own `task_` prefix, so the serialized form is
+		// `task_task_…`, and the type prefix comes off whole.
+		serialize: (id) => (id ? `task_${id}` : 'task'),
+		deserialize: (serialized) =>
+			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/inbox',
+		icon: 'atlas:tasks',
+		defaultLabel: 'Task',
+		component: TaskView,
+		detailComponent: TaskView,
 	},
 
 	// ========================================================================
@@ -438,7 +638,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 				return {
 					type: 'day',
 					label: 'Today',
-					icon: 'ri:calendar-line',
+					icon: 'mynaui:calendar',
 					entityId: `day_${today}`,
 					normalizedRoute: `/day/day_${today}`,
 				};
@@ -448,7 +648,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'day',
 				label: dateStr,
-				icon: 'ri:calendar-line',
+				icon: 'mynaui:calendar',
 				entityId: match?.[1],
 			};
 		},
@@ -459,7 +659,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			}
 			return '/day';
 		},
-		icon: 'ri:calendar-line',
+		icon: 'mynaui:calendar',
 		defaultLabel: 'Today',
 		component: WikiDetailView,
 		detailComponent: WikiDetailView,
@@ -477,7 +677,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 				return {
 					type: 'year',
 					label: String(currentYear),
-					icon: 'ri:calendar-line',
+					icon: 'mynaui:calendar',
 					entityId: `year_${currentYear}`,
 					normalizedRoute: `/year/year_${currentYear}`,
 				};
@@ -487,7 +687,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'year',
 				label: yearStr,
-				icon: 'ri:calendar-line',
+				icon: 'mynaui:calendar',
 				entityId: match?.[1],
 			};
 		},
@@ -498,31 +698,12 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			}
 			return '/year';
 		},
-		icon: 'ri:calendar-line',
+		icon: 'mynaui:calendar',
 		defaultLabel: 'Year',
 		component: WikiDetailView,
 		detailComponent: WikiDetailView,
 	},
 
-	// ========================================================================
-	// SETUP: /setup, /setup/{step}
-	//   Only once someone is in the app; before that `/setup` is the
-	//   full-screen stage, and nothing sends it here (setup/inApp.ts).
-	// ========================================================================
-	setup: {
-		match: (path) => path === '/setup' || /^\/setup\/[a-z]+$/.test(path),
-		parse: (path) => ({
-			type: 'setup',
-			label: 'Setup',
-			icon: 'ri:list-check',
-			normalizedRoute: path,
-		}),
-		serialize: (id) => (id ? `setup_${id}` : 'setup'),
-		deserialize: (serialized) => (serialized.startsWith('setup_') ? `/setup/${serialized.slice(6)}` : '/setup'),
-		icon: 'ri:list-check',
-		defaultLabel: 'Setup',
-		component: SetupView,
-	},
 
 	// ========================================================================
 	// NARRATIVE IDENTITY: /narrative-identity
@@ -534,20 +715,20 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: () => ({
 			type: 'narrative-identity',
 			label: 'Narrative Identity',
-			icon: 'ri:quill-pen-line',
+			icon: 'mynaui:pen',
 		}),
 		serialize: () => 'narrative-identity',
 		deserialize: () => '/narrative-identity',
-		icon: 'ri:quill-pen-line',
+		icon: 'mynaui:pen',
 		defaultLabel: 'Narrative Identity',
 		component: NarrativeIdentityView,
 	},
 
 	// ========================================================================
-	// SOURCE NAMESPACE: /sources, /sources/<section>, /sources/<credential_id>
-	//   - `/sources` (and `/source` legacy alias) → Overview
-	//   - `/sources/catalog`, `/sources/activity` → the other two sections
-	//   - `/sources/<id>` → CredentialDetailView for one connection
+	// SOURCE NAMESPACE: /sources, /sources/<source_id>, /sources/<credential_id>
+	//   - `/sources` (and `/source` legacy alias) → the one Sources page
+	//   - `/sources/<word in SOURCES_SECTIONS>` → forwards (see SourcesView)
+	//   - `/sources/<id>` → one source, or one connection for `cred_…`
 	// "Source" in the URL is user-facing vocabulary; under the hood a connection
 	// is a credential (OAuth/API-key) or a paired device (iOS/Mac).
 	//
@@ -557,13 +738,23 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	source: {
 		match: (path) =>
 			path === '/sources' || path === '/source' || /^\/sources\/[^/]+$/.test(path),
-		parse: (path) => {
+		parse: (path, params) => {
 			if (path === '/sources' || path === '/source') {
+				// The OAuth callback lands here as `?connected=<id>` or
+				// `?source=<id>&error=<reason>`. Keep those on the tab route so
+				// the Sources page can say how the connect went; it strips them once
+				// read, so a refresh does not repeat the notice.
+				const kept = new URLSearchParams();
+				for (const k of ['connected', 'source', 'error']) {
+					const v = params?.get(k);
+					if (v) kept.set(k, v);
+				}
+				const query = kept.size > 0 ? `?${kept}` : '';
 				return {
 					type: 'source',
 					label: 'Sources',
-					icon: 'ri:database-2-line',
-					normalizedRoute: '/sources',
+					icon: 'mynaui:database',
+					normalizedRoute: `/sources${query}`,
 				};
 			}
 			const m = path.match(/^\/sources\/([^/]+)$/);
@@ -572,19 +763,19 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 				return {
 					type: 'source',
 					label: `Sources · ${seg[0].toUpperCase()}${seg.slice(1)}`,
-					icon: 'ri:database-2-line',
+					icon: 'mynaui:database',
 				};
 			}
 			return {
 				type: 'source',
 				label: 'Source',
-				icon: 'ri:database-2-line',
+				icon: 'mynaui:database',
 				entityId: seg,
 			};
 		},
 		serialize: (id) => (id ? id : 'sources'),
 		deserialize: (serialized) => (serialized === 'sources' ? '/sources' : `/sources/${serialized}`),
-		icon: 'ri:database-2-line',
+		icon: 'mynaui:database',
 		defaultLabel: 'Sources',
 		// No `detailComponent`. TabContent decides list-vs-detail with a generic
 		// `/^\/[a-z]+\/([^/]+)$/` on the route, which cannot tell `/sources/catalog`
@@ -596,77 +787,55 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// APPLETS: /applets (legacy /actions/* still resolves)
+	// SKILLS: /skills, the door for what you set up and what came with your
+	// server. It also answers the addresses it replaced (`opensSkillsPage`).
 	// ========================================================================
-	applets: {
-		match: (path) =>
-			path === '/applets' ||
-			path === '/actions' || /^\/actions\/(actions|templates|history)$/.test(path),
+	skills: {
+		match: opensSkillsPage,
 		parse: () => ({
-			type: 'applets',
-			label: 'Applets',
-			icon: 'ri:flashlight-line',
+			type: 'skills',
+			label: 'Skills',
+			icon: 'atlas:skills',
+			normalizedRoute: SKILLS_ROUTE,
 		}),
-		serialize: () => 'applets',
-		deserialize: () => '/applets',
-		icon: 'ri:flashlight-line',
-		defaultLabel: 'Applets',
-		component: AppletsView,
+		serialize: () => 'skills',
+		deserialize: () => SKILLS_ROUTE,
+		icon: 'atlas:skills',
+		defaultLabel: 'Skills',
+		component: SkillsView,
 	},
 
 	// ========================================================================
-	// APPLET VIEW: /applet/applet_{id}/view — the applet's face, full-page.
-	// Must precede `applet` (whose match ends at $, so order is belt-and-braces).
+	// A SITE, A SKILL OR A SERVER TASK: /site/{name}, /skill/{name} and
+	// /server-task/{name}, each with /options for its other side
+	// (`skills/routes.ts`).
 	// ========================================================================
-	'applet-view': {
-		match: (path) => /^\/(?:applet|action)\/applet_[^/]+\/view$/.test(path),
-		parse: (path) => {
-			const match = path.match(/^\/(?:applet|action)\/(applet_[^/]+)\/view$/);
+	skill: {
+		match: (path) => readAddress(path) !== null,
+		parse: (path, params) => {
+			const query = params?.toString();
+			const address = readAddress(query ? `${path}?${query}` : path);
 			return {
-				type: 'applet-view',
-				label: 'Applet',
-				icon: 'ri:layout-2-line',
-				entityId: match?.[1],
+				type: 'skill',
+				label: address ? ADDRESS_LABEL[address.word] : 'Site',
+				icon: 'atlas:skills',
+				entityId: address?.id,
+				normalizedRoute: address?.route,
 			};
 		},
-		serialize: (id) => (id ? `${id}__view` : 'applet-view'),
+		serialize: (id) => (id ? `skill_${id}` : 'skill'),
 		deserialize: (serialized) => {
-			const id = serialized.replace(/__view$/, '');
-			if (id.startsWith('applet_')) return `/applet/${id}/view`;
-			return '/applets';
+			const id = serialized.startsWith('skill_') ? serialized.slice('skill_'.length) : '';
+			return id ? homeRoute(id) : SKILLS_ROUTE;
 		},
-		icon: 'ri:layout-2-line',
-		defaultLabel: 'Applet',
-		component: AppletView,
-	},
-
-	// ========================================================================
-	// APPLET DETAIL: /applet/applet_{id} — settings, prompt, runs (no face).
-	// ========================================================================
-	applet: {
-		match: (path) => /^\/(applet|action)\/applet_[^/]+$/.test(path),
-		parse: (path) => {
-			const match = path.match(/^\/(?:applet|action)\/(applet_[^/]+)$/);
-			return {
-				type: 'applet',
-				label: 'Applet',
-				icon: 'ri:flashlight-line',
-				entityId: match?.[1],
-			};
-		},
-		serialize: (id) => (id ? `applet_${id}` : 'applet'),
-		deserialize: (serialized) => {
-			if (serialized.startsWith('applet_')) return `/applet/${serialized}`;
-			return '/applets';
-		},
-		icon: 'ri:flashlight-line',
-		defaultLabel: 'Applet',
-		component: AppletDetailView,
-		detailComponent: AppletDetailView,
+		icon: 'atlas:skills',
+		defaultLabel: 'Site',
+		component: SkillDetailView,
+		detailComponent: SkillDetailView,
 	},
 
 	record: {
-		// /record/<ontology>/<id> — a single raw life-graph record. The ontology
+		// /record/<record_type>/<id> — a single raw life-graph record. The record type
 		// is a lowercase_underscore name; the id is everything after it.
 		match: (path) => /^\/record\/[a-z0-9_]+\/.+$/.test(path),
 		parse: (path) => {
@@ -677,7 +846,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'record',
 				label: label || 'Record',
-				icon: 'ri:database-2-line',
+				icon: 'mynaui:database',
 				// entityId carries both segments so this reads as a detail view;
 				// DataView re-parses the full route anyway.
 				entityId: recordId ? `${ontology}/${recordId}` : undefined,
@@ -686,10 +855,30 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		serialize: (id) => (id ? `record_${id}` : 'record'),
 		deserialize: (serialized) =>
 			serialized.startsWith('record_') ? `/record/${serialized.slice(7)}` : '/record',
-		icon: 'ri:database-2-line',
+		icon: 'mynaui:database',
 		defaultLabel: 'Record',
 		component: DataView,
 		detailComponent: DataView,
+	},
+
+	query: {
+		// /chat/<chat>/tool/<call> — the rows one query returned, which a chat
+		// answer's figure links to. Matched before `chat`, whose own routes
+		// stop at the chat id.
+		match: (path) => /^\/chat\/[^/]+\/tool\/[^/#]+(#\d)?$/.test(path),
+		parse: (path) => ({
+			type: 'query',
+			label: 'Query',
+			icon: 'mynaui:table',
+			entityId: path.slice('/chat/'.length),
+		}),
+		serialize: (id) => (id ? `query_${id}` : 'query'),
+		deserialize: (serialized) =>
+			serialized.startsWith('query_') ? `/chat/${serialized.slice(6)}` : '/chat',
+		icon: 'mynaui:table',
+		defaultLabel: 'Query',
+		component: QueryView,
+		detailComponent: QueryView,
 	},
 
 	// ========================================================================
@@ -704,7 +893,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'asset',
 				label: 'File',
-				icon: 'ri:file-line',
+				icon: 'mynaui:file',
 				entityId: match?.[1],
 			};
 		},
@@ -715,7 +904,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			const fileId = serialized.startsWith('asset_') ? serialized.slice(6) : serialized;
 			return fileId.startsWith('file_') ? `/drive/${fileId}` : '/drive';
 		},
-		icon: 'ri:file-line',
+		icon: 'mynaui:file',
 		defaultLabel: 'File',
 		component: AssetView,
 		detailComponent: AssetView,
@@ -744,23 +933,27 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: (path) => {
 			const sub = path.match(/^\/storage\/(streams|media|trash)$/)?.[1];
 			if (sub === 'streams') {
-				return { type: 'storage', label: 'Streams', icon: 'ri:database-2-line' };
+				return { type: 'storage', label: 'Streams', icon: 'mynaui:database' };
 			}
 			if (sub === 'media') {
-				return { type: 'storage', label: 'App Media', icon: 'ri:image-2-line' };
+				return { type: 'storage', label: 'App Media', icon: 'mynaui:image' };
 			}
 			if (sub === 'trash') {
-				return { type: 'storage', label: 'Recently deleted', icon: 'ri:delete-bin-line' };
+				return { type: 'storage', label: 'Recently deleted', icon: 'mynaui:trash' };
 			}
-			// Drive, possibly deep inside a folder: /storage/drive/Documents/2026
+			// The front page: what Storage holds, newest first.
+			if (path === '/storage') {
+				return { type: 'storage', label: 'Storage', icon: 'mynaui:archive' };
+			}
+			// Files, possibly deep inside a folder: /storage/drive/Documents/2026
 			const storagePath = path.replace(/^\/storage\/drive\/?/, '');
 			if (!storagePath) {
-				return { type: 'storage', label: 'Drive', icon: 'ri:hard-drive-2-line' };
+				return { type: 'storage', label: 'Files', icon: 'mynaui:hard-drive' };
 			}
 			return {
 				type: 'storage',
 				label: storagePath.split('/').pop() || 'File',
-				icon: 'ri:file-line',
+				icon: 'mynaui:file',
 				storagePath,
 			};
 		},
@@ -771,8 +964,8 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			}
 			return '/storage';
 		},
-		icon: 'ri:hard-drive-2-line',
-		defaultLabel: 'Drive',
+		icon: 'mynaui:archive',
+		defaultLabel: 'Storage',
 		component: StorageView,
 	},
 
@@ -785,12 +978,12 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: (path) => {
 			const storagePath = path.replace(/^\/drive\/?/, '');
 			if (!storagePath) {
-				return { type: 'drive', label: 'Drive', icon: 'ri:hard-drive-2-line' };
+				return { type: 'drive', label: 'Files', icon: 'mynaui:hard-drive' };
 			}
 			return {
 				type: 'drive',
 				label: storagePath.split('/').pop() || 'File',
-				icon: 'ri:file-line',
+				icon: 'mynaui:file',
 				storagePath,
 			};
 		},
@@ -799,9 +992,9 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			if (serialized.startsWith('drive_')) {
 				return `/storage/drive/${decodeURIComponent(serialized.slice(6))}`;
 			}
-			return '/storage';
+			return '/storage/drive';
 		},
-		icon: 'ri:hard-drive-2-line',
+		icon: 'mynaui:hard-drive',
 		defaultLabel: 'Drive',
 		component: StorageView,
 	},
@@ -811,33 +1004,63 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: () => ({
 			type: 'trash',
 			label: 'Recently deleted',
-			icon: 'ri:delete-bin-line',
+			icon: 'mynaui:trash',
 		}),
 		serialize: () => 'trash',
 		deserialize: () => '/storage/trash',
-		icon: 'ri:delete-bin-line',
+		icon: 'mynaui:trash',
 		defaultLabel: 'Recently deleted',
 		component: StorageView,
 	},
 
 	// ========================================================================
-	// TIMELINE: /timeline — one day on a map: its track, stays, drives and
-	// moments, with the day's inspector and scrubber. `/timeline/YYYY-MM-DD`
-	// opens it on that day; the view then puts the route back to `/timeline`,
-	// so there is one Timeline tab and the rail's tile finds it.
+	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
+	// list. The sidebar's Inbox row opens it. It also has the Table, Calendar
+	// and Map (`?view=table`), and every view has three tabs (`?filter=later`,
+	// `done`; Now is the default).
 	// ========================================================================
-	timeline: {
-		match: (path) => path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
-		parse: () => ({
-			type: 'timeline',
-			label: 'Timeline',
-			icon: 'ri:route-line',
+	inbox: {
+		match: (path) => path === '/inbox',
+		parse: (_path, params) => ({
+			type: 'inbox',
+			label: 'Inbox',
+			icon: 'mynaui:inbox',
+			normalizedRoute: inboxRoute(params?.get('view'), params?.get('filter')),
 		}),
-		serialize: () => 'timeline',
-		deserialize: () => '/timeline',
-		icon: 'ri:route-line',
-		defaultLabel: 'Timeline',
-		component: TimelineView,
+		serialize: () => 'inbox',
+		deserialize: () => '/inbox',
+		icon: 'mynaui:inbox',
+		defaultLabel: 'Inbox',
+		component: InboxView,
+	},
+
+	// ========================================================================
+	// TIMELINE: the address the Timeline page had (`/timeline`,
+	// `/timeline/YYYY-MM-DD`) opens the Inbox's Map. A tab saved as Tasks
+	// comes back as the Inbox.
+	// ========================================================================
+	tasks: {
+		match: (path) => path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
+		parse: () => ({ type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: inboxRoute('map', null) }),
+		serialize: () => 'inbox',
+		deserialize: () => '/inbox',
+		icon: 'mynaui:inbox',
+		defaultLabel: 'Inbox',
+		component: InboxView,
+	},
+
+	// ========================================================================
+	// DESIGN: /design. The design system, agents/build/design.md rendered
+	// with live specimens. No door opens it; it is reached by its address.
+	// ========================================================================
+	design: {
+		match: (path) => path === '/design',
+		parse: () => ({ type: 'design', label: 'Design system', icon: 'mynaui:swatches' }),
+		serialize: () => 'design',
+		deserialize: () => '/design',
+		icon: 'mynaui:swatches',
+		defaultLabel: 'Design system',
+		component: DesignView,
 	},
 
 	// ========================================================================
@@ -854,7 +1077,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'virtues',
 				label: 'Settings',
-				icon: 'ri:settings-4-line',
+				icon: 'mynaui:cog',
 				virtuesPage: page,
 			};
 		},
@@ -865,7 +1088,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			}
 			return '/virtues/you';
 		},
-		icon: 'ri:settings-4-line',
+		icon: 'mynaui:cog',
 		defaultLabel: 'Settings',
 		component: SettingsView,
 	},
@@ -906,16 +1129,19 @@ export function parseRoute(route: string): ParsedRoute {
 		// Specific patterns first
 		'browser', // /browser?url=…
 		'source', // Source list and detail views
-		'applets', // Applets list page (must come before singular 'applet')
-		'applet-view', // Applet full-page face (must come before 'applet')
-		'applet', // Applet detail page
-		'record', // /record/<ontology>/<id> — single raw record
+		'skills', // The Skills page; before 'virtues', which holds one of its earlier addresses
+		'skill', // A site's, a skill's or a server task's page
+		'record', // /record/<record_type>/<id> — single raw record
+		'query', // /chat/<chat>/tool/<call> — must precede 'chat'
 		'virtues', // Has /virtues/* pattern
 		'storage', // /storage — Drive surface (unified bytes view)
 		'asset', // /drive/file_{id} — must precede 'drive' (which matches all /drive/*)
 		'drive', // Has /drive/* pattern
 		'trash', // Drive trash
-		'timeline', // The Timeline: /timeline, /timeline/YYYY-MM-DD
+		'design', // The design system: /design
+		'inbox', // /inbox
+		'tasks', // the Timeline page's old /timeline
+		'recents', // /recents
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces
 		'chat', // Also matches /
@@ -924,17 +1150,24 @@ export function parseRoute(route: string): ParsedRoute {
 		'person',
 		'place',
 		'org',
+		'object',
 		'project',
+		'task',
+		'insight',
 		// Detail before the room: /bookmark/{id} and /bookmarks are distinct
 		// paths, but keeping the pair adjacent is how the next person notices
 		// that BOTH have to be listed here. An entry in `tabRegistry` alone is
 		// unreachable — this array is what routing actually walks.
 		'bookmark',
 		'bookmarks',
+		'conversation',
+		'browsing',
+		'photo',
+		'photos',
+		'passwords',
 		'day',
 		'year',
 		'narrative-identity',
-		'setup',
 	];
 
 	for (const type of orderedTypes) {
@@ -947,8 +1180,8 @@ export function parseRoute(route: string): ParsedRoute {
 	// Fallback to chat
 	return {
 		type: 'chat',
-		label: 'New Chat',
-		icon: 'ri:chat-1-line',
+		label: 'New chat',
+		icon: 'atlas:chats',
 	};
 }
 

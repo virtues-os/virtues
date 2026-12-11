@@ -18,8 +18,8 @@ pub enum SubagentStatus {
     Failed,
 }
 
-/// Ceiling on an applet's notes. Generous for a scratchpad, small enough that
-/// a runaway transcript is refused before it becomes the applet's context on
+/// Ceiling on a skill's notes. Generous for a scratchpad, small enough that
+/// a runaway transcript is refused before it becomes the skill's context on
 /// every future run.
 const MEMORY_MAX_BYTES: usize = 8000;
 
@@ -71,8 +71,8 @@ pub struct ToolContext {
     pub scope_mode: crate::search::ScopeMode,
     /// Chat ID (for permission checking)
     pub chat_id: Option<String>,
-    /// Applet ID (set when running as an action — for action memory tool)
-    pub applet_id: Option<String>,
+    /// Skill ID (set when running as an action — for action memory tool)
+    pub skill_id: Option<String>,
     /// Side-channel for streaming Deep Research subagent status to the live panel.
     /// Set by the chat handler; `None` for headless/action runs.
     pub subagent_tx: Option<tokio::sync::mpsc::Sender<SubagentUpdate>>,
@@ -89,22 +89,68 @@ pub struct ToolContext {
     pub temporary: bool,
     /// Where a ghost's grants live for as long as the ghost does.
     pub ghost_permissions: Option<crate::api::chat_permissions::GhostPermissions>,
-    /// The turn is in sudo mode: the owner chose it for this chat. Nothing
-    /// asks before it runs, and `shell` runs at all. Set only by the chat
-    /// handler — applet runs and subagents build their context without it.
-    pub sudo: bool,
+    /// The skill whose prompt this turn or run follows: a `/name` turn or
+    /// a skill's run. `use_skill` then reads only that skill's files.
+    pub own_skill: Option<String>,
+    /// The skill run this call is part of, so what the run's `shell` reaches
+    /// is recorded on it. `None` outside a skill run.
+    pub skill_run_id: Option<String>,
     /// The IANA zone the owner's client is in, the one the prompt's clock is
-    /// written in. SQL tools read dates in it. `None` (an applet run, a
-    /// worker) falls back to `home_timezone`.
+    /// written in. SQL tools read dates in it. A skill run has the owner's
+    /// home zone here. `None` (a worker) falls back to `home_timezone`.
     pub timezone: Option<String>,
+    /// The run was started by something said near the owner's phone, which
+    /// anyone there may have said. It may only add: `sql_write` takes an
+    /// INSERT and nothing else (`tools::heard`).
+    pub add_only: bool,
+    /// The records a run's gate handed it, by their `source` column, when the
+    /// gate gives one. A tool that names the record it made something from
+    /// must name one of these (`ToolContext::from_this_run`), so a run cannot
+    /// cite a record it was not given. `None` outside such a run.
+    pub run_sources: Option<Vec<String>>,
     /// The chat turn the call is part of, made afresh for each turn by the
     /// chat handler. A page's read base made in a turn serves only that
     /// turn (`page_reads::serves_turn`). `None` outside a chat turn.
     pub turn: Option<String>,
-    /// The call came through the console door (`server/api/console.rs`): the
-    /// owner at the box, running a CLI verb. Set only by that handler, never
-    /// from a tool's arguments, so the model cannot claim it.
+    /// The call came from an agent the owner runs, present in its session: a
+    /// CLI verb through the console door (`server/api/console.rs`), or a call
+    /// to `/api/mcp` (`server/api/mcp.rs`). Set only by those two handlers,
+    /// never from a tool's arguments, so the model cannot claim it.
     pub console: bool,
+    /// The owner agreed in chat to a change that deletes or overwrites
+    /// something in a connected service: the chat's `connection` call carried
+    /// `confirmed`, and this is its worker. A connection tool that declares
+    /// itself destructive runs only with it (`tools/connection.rs`).
+    pub owner_confirmed: bool,
+    /// The turn's request was said out loud in a live voice session
+    /// (`api::voice`). The words came through speech recognition, and a
+    /// session the wake phrase opened may hold anyone in the room, so a call
+    /// that sends or deletes waits for a yes (`tools::spoken_yes`).
+    pub spoken: bool,
+}
+
+impl ToolContext {
+    /// Whether `route`, a record a tool was told something came from, is
+    /// one the run's gate handed it. Any record passes outside such a run.
+    pub(crate) fn from_this_run(&self, route: &str) -> Result<(), String> {
+        match &self.run_sources {
+            Some(given) if !given.iter().any(|g| g == route) => Err(format!(
+                "`{route}` is not one of the records this run was given. Pass the `source` of the row it came from."
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The schema of the skill whose run or `/name` turn this is. Its SQL
+    /// names the skill's own tables without it.
+    pub fn skill_schema(&self) -> Option<String> {
+        let id = match (&self.skill_id, &self.own_skill) {
+            (Some(id), _) => id.clone(),
+            (None, Some(name)) => crate::skill_templates::chat_skill_named(name)?.skill_id,
+            (None, None) => return None,
+        };
+        crate::scheduler::skills::skill_schema_name(&id)
+    }
 }
 
 impl Default for ToolContext {
@@ -115,16 +161,21 @@ impl Default for ToolContext {
             project_id: None,
             scope_mode: crate::search::ScopeMode::default(),
             chat_id: None,
-            applet_id: None,
+            skill_id: None,
             subagent_tx: None,
             cancel_token: None,
             worker_budget: None,
             temporary: false,
             ghost_permissions: None,
-            sudo: false,
+            own_skill: None,
+            skill_run_id: None,
             timezone: None,
+            add_only: false,
+            run_sources: None,
             turn: None,
             console: false,
+            owner_confirmed: false,
+            spoken: false,
         }
     }
 }
@@ -232,7 +283,7 @@ pub struct ToolExecutor {
     yjs_state: Option<YjsState>,
 }
 
-/// Start the code_interpreter packages building on a box that lacks them, so
+/// Start the shell's Python packages building on a box that lacks them, so
 /// they are ready before the first chat reaches for them. Not in a debug
 /// build: a developer machine builds them on the first code run instead of
 /// fetching 400 MB whenever the server starts.
@@ -251,7 +302,7 @@ impl ToolExecutor {
     }
 
     /// Create a new tool executor with YjsState for real-time page editing
-    /// and action dispatch (required by the `run_applet` tool).
+    /// and action dispatch (required by the skill tool's run action).
     pub fn new_with_yjs(pool: PgPool, yjs_state: YjsState) -> Self {
         warm_code_env();
         let pool = Arc::new(pool);
@@ -265,7 +316,7 @@ impl ToolExecutor {
         }
     }
 
-    /// For a one-shot CLI verb: the same tools, without the code_interpreter
+    /// For a one-shot CLI verb: the same tools, without the shell's
     /// package build `new` starts. A `virtues query` that began a 400 MB fetch
     /// on a box missing them would be a surprising side effect of a read.
     pub fn without_warmup(pool: PgPool) -> Self {
@@ -289,21 +340,21 @@ impl ToolExecutor {
     /// destroy something or take a real-world / outbound action. Everything else runs freely
     /// (reversible, local). The free/gated split is the whole permission model.
     const PERMISSION_REQUIRED: &'static [&'static str] = &[
-        // Runs, or stops running, something on a schedule of its own.
-        "run_applet",
-        "delete_applet",
-        // Writes an applet to disk and runs its schema DDL; and rewrites one
-        // that already exists — including its prompt and its schedule. Gating
-        // `run_applet` and not these meant the model could not run the daily
-        // digest without being asked, but could rewrite what the digest says
-        // and set it to fire hourly, silently. `edit_applet`'s own guard only
-        // ever covered applets it had authored itself.
-        "setup_applet",
-        "edit_applet",
+        // Every skill action but the reads (list, get): run and delete run,
+        // or stop running, something on a schedule of its own; setup writes
+        // a skill to disk and runs its schema DDL; edit rewrites one that
+        // exists, including its prompt and its schedule. Gating run and not
+        // these meant the model could not run the daily digest without being
+        // asked, but could rewrite what the digest says and set it to fire
+        // hourly, silently.
+        "skill",
         // Deletes rows, in the person's own record.
         "sql_write",
         // Real money, per call.
         "generate_image",
+        // Only a delete: creating and changing an event can be undone with
+        // this same tool, and a deleted event cannot be brought back.
+        "calendar_event",
     ];
 
     /// If `tool_name` is gated and the user hasn't granted it for this chat, return a
@@ -318,58 +369,65 @@ impl ToolExecutor {
         if !Self::PERMISSION_REQUIRED.contains(&tool_name) {
             return Ok(None);
         }
-        // Reading the authoring guide writes nothing; asking "I allow" for it
-        // would put a prompt in front of the step the definition requires.
-        if tool_name == "setup_applet" && super::applet_setup::wants_guide(arguments) {
+        let skill_action = (tool_name == "skill")
+            .then(|| super::skill_management::action(arguments))
+            .flatten();
+        // Listing and reading skills change nothing.
+        if tool_name == "skill" && super::skill_management::is_read(arguments) {
             return Ok(None);
         }
-        // Nor does a dry run: `check_only` validates and creates nothing.
-        if tool_name == "setup_applet" && super::applet_setup::wants_check_only(arguments) {
+        if tool_name == super::google::CALENDAR_TOOL && !super::google::is_delete(arguments) {
             return Ok(None);
         }
-        // Sudo is the owner's bypass: these run, and a delete in SQL or the
-        // shell asks for itself (`sudo_gate`). Deleting an applet and
-        // spending money still ask.
-        if context.sudo
-            && context.applet_id.is_none()
-            && !matches!(tool_name, "delete_applet" | "generate_image")
-        {
+        // A dry run writes nothing: `check_only` validates and creates nothing.
+        if skill_action == Some("setup") && super::skill_setup::wants_check_only(arguments) {
             return Ok(None);
         }
-        // Only interactive chat is gated. Autonomous action runs set `applet_id` (and may carry a
+        // Only interactive chat is gated. Autonomous skill runs set `skill_id` (and may carry a
         // linked `chat_id`) but have no user present to approve, so they must run ungated.
-        if context.applet_id.is_some() {
+        if context.skill_id.is_some() {
             return Ok(None);
         }
         // Headless calls with no chat aren't gated either.
         let Some(chat_id) = context.chat_id.as_deref() else {
             return Ok(None);
         };
-        // What is being asked for. Some gated tools name an existing applet in
+        // What is being asked for. Some gated tools name an existing skill in
         // `id`; the rest act with no target of their own — `sql_write` deletes
-        // rows, `generate_image` spends money, `setup_applet` writes a new one
+        // rows, `generate_image` spends money, skill setup writes a new one
         // to disk — and for those the tool itself is what the person grants.
         // Keying only on `id` meant a tool without one returned "not gated",
         // which is the quiet way a gate stops being a gate.
         let (entity_id, entity_type, title, verb) =
             match arguments.get("id").and_then(|v| v.as_str()) {
-                Some(applet_id) => {
-                    let title = crate::scheduler::applets::get_applet(self._pool.as_ref(), applet_id)
+                Some(skill_id) => {
+                    let title = crate::scheduler::skills::get_skill(self._pool.as_ref(), skill_id)
                         .await
                         .map(|a| a.name)
-                        .unwrap_or_else(|_| "this action".to_string());
-                    let verb = match tool_name {
-                        "delete_applet" => "delete",
-                        "edit_applet" => "change",
+                        .unwrap_or_else(|_| "this skill".to_string());
+                    let verb = match skill_action {
+                        Some("delete") => "delete",
+                        Some("edit") => "change",
                         _ => "run",
                     };
-                    (applet_id.to_string(), "action", title, verb)
+                    (skill_id.to_string(), "action", title, verb)
                 }
                 None => {
                     let (title, verb) = match tool_name {
                         "sql_write" => ("your records".to_string(), "write to"),
                         "generate_image" => ("an image".to_string(), "generate"),
-                        "setup_applet" => ("a new action".to_string(), "create"),
+                        "calendar_event" => ("an event on your calendar".to_string(), "delete"),
+                        // Setup names the skill it writes, new or changed.
+                        "skill" => (
+                            arguments
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|n| !n.is_empty())
+                                .unwrap_or("a new skill")
+                                .to_string(),
+                            "set up",
+                        ),
                         other => (other.to_string(), "run"),
                     };
                     (tool_name.to_string(), "tool", title, verb)
@@ -401,16 +459,6 @@ impl ToolExecutor {
         }
     }
 
-    /// Whether the owner has allowed this exact sudo command (`sudo_gate`).
-    async fn sudo_granted(&self, context: &ToolContext, kind: &str, command: &str) -> bool {
-        match context.chat_id.as_deref() {
-            Some(chat_id) => {
-                self.granted(context, chat_id, &super::sudo_gate::grant_id(kind, command)).await
-            }
-            None => false,
-        }
-    }
-
     /// Execute a tool by name with given arguments
     pub async fn execute(
         &self,
@@ -420,10 +468,32 @@ impl ToolExecutor {
     ) -> Result<ToolResult, ToolError> {
         tracing::info!(tool = tool_name, "Executing tool");
 
+        // A tool the owner turned off in Settings (api::capabilities). Chat
+        // does not offer it; this refuses it for a model that names it anyway,
+        // in skill runs and subagents too. The owner's own CLI and MCP agents
+        // (`context.console`) are not the assistant, so the switches leave them be.
+        if !context.console {
+            let off = crate::api::capabilities::off_capability(&self._pool, tool_name, &arguments)
+                .await
+                .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+            if let Some(capability) = off {
+                return Err(ToolError::NotEnabled(crate::api::capabilities::refusal(capability)));
+            }
+        }
+
         // Tool-based write permissions: destructive/outbound tools require an explicit
         // "I allow" from the user before they run (see PERMISSION_REQUIRED).
         if let Some(prompt) = self.check_tool_permission(tool_name, &arguments, context).await? {
             return Ok(prompt);
+        }
+
+        // A request made out loud is read back before it sends or deletes.
+        if context.spoken {
+            let chat = context.chat_id.as_deref().unwrap_or_default();
+            let turn = context.turn.as_deref().unwrap_or_default();
+            if let Some(ask) = super::spoken_yes::check(chat, turn, tool_name, &arguments) {
+                return Ok(ToolResult::error(ask));
+            }
         }
 
         match tool_name {
@@ -459,63 +529,84 @@ impl ToolExecutor {
                     ))),
                 }
             }
-            "update_memory" => self.execute_update_memory(arguments).await,
-            // Getting started's tools: markers, never writes (the client's
-            // cards write). `skip_step` is the one exception and it lands in
-            // the same stored list the door uses.
-            "skip_step" => self.execute_skip_step(arguments).await,
-            "record_introductions" => self.execute_record_introductions(arguments).await,
             "web_search" => self.web_search.execute(arguments).await,
             "semantic_search" => {
                 self.semantic_search
-                    .execute(arguments, context.project_id.as_deref(), context.scope_mode)
+                    .execute(
+                        arguments,
+                        context.project_id.as_deref(),
+                        context.scope_mode,
+                        context.timezone.as_deref(),
+                    )
                     .await
             }
-            // Sudo: the database tools run any statement on any table, as the
-            // app's own role. `list_tables` / `get_schema` stay as they are.
-            "sql_query" | "sql_write"
-                if context.sudo
-                    && context.applet_id.is_none()
-                    && arguments.get("operation").and_then(|v| v.as_str()).unwrap_or("query")
-                        == "query" =>
-            {
-                let sql = super::sql_sudo::statement(&arguments)?;
-                if super::sudo_gate::sql_destroys(&sql) && !self.sudo_granted(context, "sql", &sql).await {
-                    return Ok(super::sudo_gate::ask("sql", &sql));
-                }
-                super::sql_sudo::execute(&self._pool, &sql, context.timezone.as_deref()).await
-            }
             "sql_query" => {
-                // A saved chat can keep a result as a file for code_interpreter.
+                // A saved chat can keep a result as a file for shell.
                 let chat_id = context.chat_id.as_deref().filter(|_| !context.temporary);
-                self.sql_query.execute(arguments, chat_id, context.timezone.as_deref()).await
+                let schema = context.skill_schema();
+                self.sql_query.execute(arguments, chat_id, context.timezone.as_deref(), schema.as_deref()).await
             }
-            "sql_write" => super::sql_write::execute(&self._pool, arguments).await,
-            // The tool lists already keep it out of every other mode; this is
-            // the second lock, for a model that names a tool it was not given.
-            "shell" if context.sudo && context.applet_id.is_none() => {
-                use super::sudo_gate;
-                let command =
-                    arguments.get("command").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-                if sudo_gate::shell_destroys(&command) && !self.sudo_granted(context, "shell", &command).await {
-                    return Ok(sudo_gate::ask("shell", &command));
-                }
-                super::shell::execute(arguments).await
+            "sql_write" => {
+                let schema = context.skill_schema();
+                super::sql_write::execute(
+                    &self._pool,
+                    arguments,
+                    context.timezone.as_deref(),
+                    context.skill_run_id.as_deref(),
+                    schema.as_deref(),
+                    context.add_only,
+                )
+                .await
             }
-            "shell" => Err(ToolError::ExecutionFailed(
-                "shell runs only in sudo mode, which the owner turns on in the chat".into(),
-            )),
             "read_asset" => self.execute_read_asset(arguments).await,
-            "show" => super::show::execute(&self.sql_query, arguments, context.timezone.as_deref()).await,
+            "show" => {
+                let schema = context.skill_schema();
+                super::show::execute(&self.sql_query, arguments, context.timezone.as_deref(), schema.as_deref()).await
+            }
             // The chat's browsing task, run by its own loop, whose steps come
             // back through this executor as the `browser_*` calls below.
             crate::browse::TOOL => Ok(crate::browse::run_tool(&self._pool, &arguments, context).await),
+            super::send_imessage::TOOL => Ok(super::send_imessage::run(&self._pool, &arguments, context).await),
+            // Proposes a deletion of ingested records; the owner allows it on the chat's card.
+            super::delete_data::TOOL => Ok(super::delete_data::run(&self._pool, &arguments, context).await),
+            // A connected service, through a worker with only its tools; and
+            // those tools, which only that worker calls.
+            super::connection::TOOL => Ok(super::connection::run_tool(&self._pool, &arguments, context).await),
+            name if super::connection::split(name).is_some() => {
+                Ok(super::connection::call_tool(&self._pool, name, arguments, context).await)
+            }
+            super::google::ARCHIVE_TOOL => Ok(super::google::archive(&self._pool, &arguments, context).await),
+            super::google::LABEL_TOOL => Ok(super::google::label(&self._pool, &arguments, context).await),
+            super::google::DRAFT_TOOL => Ok(super::google::draft(&self._pool, &arguments, context).await),
+            super::google::CALENDAR_TOOL => Ok(super::google::calendar_event(&self._pool, &arguments, context).await),
+            super::tasks::CREATE_TOOL => Ok(super::tasks::create(&self._pool, &arguments, context).await),
+            super::tasks::UPDATE_TOOL => Ok(super::tasks::update(&self._pool, &arguments, context).await),
+            super::answers::ANSWER_TOOL => {
+                Ok(super::answers::answer(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
+            }
+            super::heard::SUGGEST_TOOL => Ok(super::heard::suggest(&self._pool, &arguments, context).await),
+            super::heard::TELL_TOOL => {
+                Ok(super::heard::tell(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
+            }
+            super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
             name if crate::browser::TOOLS.contains(&name) => {
                 Ok(crate::browser::run_tool(name, arguments).await)
             }
-            "code_interpreter" => self.execute_code_interpreter(arguments, context).await,
+            "shell" => self.execute_shell(arguments, context).await,
             // Deep Research fan-out: spawn read-only research workers in parallel.
+            // Only a shipped skill's own turn that lists it may: the turn loop
+            // refuses a tool it did not offer, and this holds even if a list
+            // offers it by mistake.
             "dispatch_subagents" => {
+                let allowed = context.skill_id.is_none()
+                    && context.own_skill.as_deref().and_then(crate::skill_templates::chat_skill_named).is_some_and(
+                        |a| a.shipped && a.tools.as_ref().is_some_and(|t| t.iter().any(|t| t == "dispatch_subagents")),
+                    );
+                if !allowed {
+                    return Err(ToolError::InvalidParameters(
+                        "dispatch_subagents runs only in a deep research turn".into(),
+                    ));
+                }
                 crate::agent::subagent::dispatch(self._pool.clone(), arguments, context).await
             }
             // Page editing tools - all routed to PageEditorTool
@@ -530,7 +621,7 @@ impl ToolExecutor {
                 let yjs = self.yjs_state.as_ref().ok_or_else(|| {
                     ToolError::ExecutionFailed(
                         "revise_article needs the live document layer; it runs in an \
-                         applet's agent phase, not in a subprocess"
+                         skill's agent phase, not in a subprocess"
                             .to_string(),
                     )
                 })?;
@@ -549,11 +640,21 @@ impl ToolExecutor {
                     arg("article")?,
                     arg("summary")?,
                 );
-                match crate::api::wiki_editor::revise_article(
-                    &self._pool, yjs, &st, &sid, &article, &summary,
-                )
-                .await
-                {
+                // A project's story comes with marks that name its run's
+                // records, which `revise_story` checks and turns into links
+                // before the same door.
+                let revised = if st == "project" {
+                    crate::api::wiki_maintainer::project_story::revise_story(
+                        &self._pool, yjs, &sid, &article, &summary,
+                    )
+                    .await
+                } else {
+                    crate::api::wiki_maintainer::revise_article(
+                        &self._pool, yjs, &st, &sid, &article, &summary,
+                    )
+                    .await
+                };
+                match revised {
                     Ok(revision) if revision.saved => Ok(ToolResult::success(serde_json::json!({
                         "applied": true,
                         "saved": true,
@@ -578,23 +679,14 @@ impl ToolExecutor {
                     }))),
                 }
             }
-            // Applet setup
-            "setup_applet" => super::applet_setup::execute(&self._pool, arguments, context).await,
-            // Applet memory (persistent scratchpad for actions across runs)
-            "update_applet_memory" => self.execute_update_applet_memory(arguments, context).await,
-            // Applet management — list / get / edit / delete / run
-            "list_applets" => super::applet_management::list_applets(&self._pool, arguments).await,
-            "get_applet" => super::applet_management::get_applet(&self._pool, arguments).await,
-            "edit_applet" => super::applet_management::edit_applet(&self._pool, arguments).await,
-            "delete_applet" => super::applet_management::delete_applet(&self._pool, arguments).await,
-            "run_applet" => {
-                let yjs = self.yjs_state.as_ref().ok_or_else(|| {
-                    ToolError::ExecutionFailed(
-                        "run_applet tool requires YjsState — executor constructed without it".into(),
-                    )
-                })?;
-                super::applet_management::run_applet(&self._pool, yjs, arguments, context).await
+            // Skills: list / get / setup / edit / run / delete, by `action`
+            "skill" => {
+                super::skill_management::execute(&self._pool, self.yjs_state.as_ref(), arguments, context).await
             }
+            super::use_skill::TOOL => super::use_skill::execute(&self._pool, &arguments, context.own_skill.as_deref()).await,
+            super::offer_skill::TOOL => super::offer_skill::execute(&self._pool, &arguments).await,
+            // Skill memory (persistent scratchpad for actions across runs)
+            "update_skill_memory" => self.execute_update_skill_memory(arguments, context).await,
             // Dayline event CRUD (used by hourly/EOD actions)
             // Project item fetch (for attached project context lens)
             "get_project_item" => self.execute_get_project_item(arguments).await,
@@ -620,6 +712,7 @@ impl ToolExecutor {
         let png = crate::api::image_gen::generate_image_via_gateway(
             &self._pool,
             prompt,
+            crate::api::image_gen::ImageSize::Square,
             "generate_image",
             crate::virtues_api::client::Purpose::User,
         )
@@ -634,17 +727,19 @@ impl ToolExecutor {
         })))
     }
 
-    /// Run model-written Python in the sandbox (api/code.rs), in the chat's
-    /// workspace when it has one (api/code_env.rs).
-    async fn execute_code_interpreter(
+    /// Run a model-written command in the sandbox (api/code.rs), in the
+    /// chat's workspace when it has one (api/code_env.rs). From a skill's
+    /// run it also sees the skill's folder, and reaches the hosts its file
+    /// asks for that the owner allowed, with each request recorded on the run.
+    async fn execute_shell(
         &self,
         arguments: serde_json::Value,
         context: &ToolContext,
     ) -> Result<ToolResult, ToolError> {
-        let code = arguments
-            .get("code")
+        let command = arguments
+            .get("command")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidParameters("code is required".into()))?;
+            .ok_or_else(|| ToolError::InvalidParameters("command is required".into()))?;
 
         let timeout = arguments
             .get("timeout")
@@ -660,11 +755,15 @@ impl ToolExecutor {
         }
         .map_err(ToolError::ExecutionFailed)?;
 
-        let request = crate::api::code::ExecuteCodeRequest {
-            code: code.to_string(),
-            timeout,
-        };
-        let response = crate::api::code::execute_code(request, &ws).await;
+        // The shell is offline wherever it runs, in chat and in a skill's
+        // run alike. A skill's own folder is mounted for its `scripts/`.
+        let mut request = crate::api::code::ShellRequest { command: command.to_string(), timeout, ..Default::default() };
+        if let Some(skill_id) = context.skill_id.as_deref() {
+            request.folder = crate::skill_templates::dir_for_skill_id(skill_id)
+                .map(|d| crate::skill_templates::resolve_skill_dir(&d))
+                .filter(|p| p.is_dir());
+        }
+        let response = crate::api::code::run_shell(request, &ws).await;
 
         // The chat shows a saved chat's images from its workspace; the model
         // gets their paths, never bytes.
@@ -700,7 +799,7 @@ impl ToolExecutor {
         }
 
         // A failed run is a failed tool call carrying the whole result, so the
-        // model gets the traceback to fix its code from and the chat can show it.
+        // model gets the traceback to fix its command from and the chat can show it.
         Ok(ToolResult {
             success: response.success,
             data,
@@ -812,171 +911,9 @@ impl ToolExecutor {
         )
     }
 
-    /// Update AI persistent memory
-    async fn execute_update_memory(
-        &self,
-        arguments: serde_json::Value,
-    ) -> Result<ToolResult, ToolError> {
-        // The memory is per-note rows in app_assistant_memories, not a blob:
-        // the old whole-replace contract destroyed everything the model
-        // failed to re-transcribe, and the column it wrote was visible in no
-        // surface. Ops: add | revise | retire. A bare {content} call (the
-        // old shape — onboarding's prompt and old transcripts still produce
-        // it) is an add to the facts lane, so nothing breaks on flag day.
-        let op = arguments.get("op").and_then(|v| v.as_str()).unwrap_or("add");
-        let lane = arguments.get("lane").and_then(|v| v.as_str()).unwrap_or("facts");
-        if !matches!(lane, "facts" | "manner" | "practices") {
-            return Err(ToolError::InvalidParameters(
-                "lane must be one of: facts, manner, practices".into(),
-            ));
-        }
-        let pool = self._pool.as_ref();
-
-        match op {
-            "add" | "revise" => {
-                let content = arguments
-                    .get("content")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|c| !c.is_empty())
-                    .ok_or_else(|| ToolError::InvalidParameters("content is required".into()))?;
-                if content.chars().count() > 500 {
-                    // Refuse whole rather than truncate silently — the
-                    // applet-memory precedent: a clipped note reads complete
-                    // and is not, and the model is in a loop that can retry.
-                    return Ok(ToolResult::success(serde_json::json!({
-                        "saved": false,
-                        "error": "a memory is at most 500 characters; nothing was saved",
-                        "hint": "one durable fact per note — split it, or drop the narration",
-                    })));
-                }
-
-                if op == "revise" {
-                    let id = arguments.get("note_id").and_then(|v| v.as_i64()).ok_or_else(|| {
-                        ToolError::InvalidParameters("revise requires note_id (shown in <memory>)".into())
-                    })?;
-                    let n = sqlx::query(
-                        "UPDATE app_assistant_memories SET body = $2, updated_at = now() \
-                         WHERE id = $1 AND retired_at IS NULL AND author = 'ai'",
-                    )
-                    .bind(id)
-                    .bind(content)
-                    .execute(pool)
-                    .await
-                    .map_err(|e| ToolError::ExecutionFailed(format!("revise memory: {e}")))?
-                    .rows_affected();
-                    if n == 0 {
-                        // Absent, retired, or human-authored. The last is the
-                        // one that matters: once the person rewrote a memory
-                        // in their words, the machine may not overwrite them.
-                        return Ok(ToolResult::success(serde_json::json!({
-                            "saved": false,
-                            "error": format!(
-                                "memory {id} was not revised — it does not exist, was removed, \
-                                 or was edited by the user (their words are not yours to rewrite; \
-                                 add a new note instead)"
-                            ),
-                        })));
-                    }
-                    return Ok(ToolResult::success(serde_json::json!({ "saved": true, "note_id": id })));
-                }
-
-                // add — dedup first: an exact or containment match against the
-                // lane's live notes becomes a revise of that note.
-                let live: Vec<(i64, String, String)> = sqlx::query_as(
-                    "SELECT id, body, author FROM app_assistant_memories \
-                     WHERE lane = $1 AND retired_at IS NULL ORDER BY created_at, id",
-                )
-                .bind(lane)
-                .fetch_all(pool)
-                .await
-                .map_err(|e| ToolError::ExecutionFailed(format!("read lane: {e}")))?;
-
-                let norm = |s: &str| s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
-                let new_n = norm(content);
-                if let Some((id, _, author)) = live.iter().find(|(_, b, _)| {
-                    let bn = norm(b);
-                    bn == new_n || bn.contains(&new_n) || new_n.contains(&bn)
-                }) {
-                    if author == "human" {
-                        // Already known, in the person's own words. Leave it.
-                        return Ok(ToolResult::success(serde_json::json!({
-                            "saved": false,
-                            "merged_into": id,
-                            "note": "already covered by a user-edited memory; not changed",
-                        })));
-                    }
-                    sqlx::query(
-                        "UPDATE app_assistant_memories SET body = $2, updated_at = now() WHERE id = $1",
-                    )
-                    .bind(id)
-                    .bind(content)
-                    .execute(pool)
-                    .await
-                    .map_err(|e| ToolError::ExecutionFailed(format!("merge memory: {e}")))?;
-                    return Ok(ToolResult::success(serde_json::json!({ "saved": true, "merged_into": id })));
-                }
-
-                let cap = crate::api::assistant_memories::lane_cap(lane);
-                if live.len() >= cap {
-                    // Refuse whole; the lane's contents come back so the model
-                    // can retire or revise in the same breath.
-                    let notes: Vec<serde_json::Value> = live
-                        .iter()
-                        .map(|(id, body, _)| serde_json::json!({ "note_id": id, "body": body }))
-                        .collect();
-                    return Ok(ToolResult::success(serde_json::json!({
-                        "saved": false,
-                        "error": format!("the {lane} lane is full ({cap} memories)"),
-                        "hint": "retire or revise one of these first — budget pressure is the forgetting mechanism",
-                        "notes": notes,
-                    })));
-                }
-
-                let id: i64 = sqlx::query_scalar(
-                    "INSERT INTO app_assistant_memories (lane, body) VALUES ($1, $2) RETURNING id",
-                )
-                .bind(lane)
-                .bind(content)
-                .fetch_one(pool)
-                .await
-                .map_err(|e| ToolError::ExecutionFailed(format!("add memory: {e}")))?;
-                Ok(ToolResult::success(serde_json::json!({ "saved": true, "note_id": id })))
-            }
-            "retire" => {
-                let id = arguments.get("note_id").and_then(|v| v.as_i64()).ok_or_else(|| {
-                    ToolError::InvalidParameters("retire requires note_id (shown in <memory>)".into())
-                })?;
-                let n = sqlx::query(
-                    "UPDATE app_assistant_memories \
-                     SET retired_at = now(), retired_reason = 'retired_by_ai' \
-                     WHERE id = $1 AND retired_at IS NULL AND author = 'ai'",
-                )
-                .bind(id)
-                .execute(pool)
-                .await
-                .map_err(|e| ToolError::ExecutionFailed(format!("retire memory: {e}")))?
-                .rows_affected();
-                if n == 0 {
-                    return Ok(ToolResult::success(serde_json::json!({
-                        "retired": false,
-                        "error": format!(
-                            "memory {id} was not retired — it does not exist, is already gone, \
-                             or was edited by the user (their memories are theirs to remove)"
-                        ),
-                    })));
-                }
-                Ok(ToolResult::success(serde_json::json!({ "retired": true, "note_id": id })))
-            }
-            other => Err(ToolError::InvalidParameters(format!(
-                "op must be add, revise, or retire (got '{other}')"
-            ))),
-        }
-    }
-
     /// Update an action's persistent memory (markdown scratchpad across runs).
     /// Only works when called from an action context (chat_id must map to an action).
-    async fn execute_update_applet_memory(
+    async fn execute_update_skill_memory(
         &self,
         arguments: serde_json::Value,
         context: &ToolContext,
@@ -986,7 +923,7 @@ impl ToolExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidParameters("content is required".into()))?;
 
-        let applet_id = context.applet_id.as_deref()
+        let skill_id = context.skill_id.as_deref()
             .ok_or_else(|| ToolError::ExecutionFailed("No action context — this tool can only be used by actions".into()))?;
 
         // Refuse rather than mutilate.
@@ -994,8 +931,8 @@ impl ToolExecutor {
         // This used to slice the first 8000 chars and save them without a
         // word. Two things were wrong with that. Notes are usually written
         // oldest-first, so keeping the HEAD threw away exactly the newest
-        // thing the applet had just learned — and it did so silently, so the
-        // applet's next run read a scratchpad that looked complete and was
+        // thing the skill had just learned — and it did so silently, so the
+        // skill's next run read a scratchpad that looked complete and was
         // not. Refusing leaves the previous memory intact: stale, but whole
         // and coherent, and the model is in a loop that can retry shorter.
         if content.len() > MEMORY_MAX_BYTES {
@@ -1011,7 +948,7 @@ impl ToolExecutor {
             })));
         }
 
-        crate::scheduler::applets::update_memory(&self._pool, &applet_id, content)
+        crate::scheduler::skills::update_memory(&self._pool, &skill_id, content)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Failed to update action memory: {}", e)))?;
 
@@ -1019,183 +956,6 @@ impl ToolExecutor {
             "saved": true,
             "length": content.len()
         })))
-    }
-
-    /// Open one step's card. A done step has no card to open, and the
-
-    /// Skip a step on the person's ask. `connect_ai` is the door's alone.
-    async fn execute_skip_step(&self, arguments: serde_json::Value) -> Result<ToolResult, ToolError> {
-        let step = arguments
-            .get("step")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidParameters("step is required".into()))?
-            .to_string();
-        let skipped = arguments.get("skipped").and_then(|v| v.as_bool()).unwrap_or(true);
-        if step == "connect_ai" {
-            return Err(ToolError::InvalidParameters(
-                "connect_ai cannot be skipped from the conversation; the door in the corner is the person's own exit".into(),
-            ));
-        }
-        crate::api::getting_started::set_skipped(&self._pool, &step, skipped)
-            .await
-            .map_err(|e| match e {
-                crate::error::Error::InvalidInput(why) => ToolError::InvalidParameters(why),
-                e => ToolError::ExecutionFailed(format!("skip step: {e}")),
-            })?;
-        let state = crate::api::getting_started::compute(&self._pool)
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("getting-started state: {e}")))?;
-        Ok(ToolResult::success(serde_json::json!({
-            "step": step,
-            "skipped": skipped,
-            "graduated": state.graduated,
-            "state": state.render_prompt_block(),
-        })))
-    }
-
-    /// Write the introductions down. Validates the shapes it can (a date, a
-    /// time zone name), writes the profile, and returns what it wrote as a
-    /// receipt for the card. There is no confirm button: in a room whose
-    /// whole premise is one composer, a button asking "is this right?" makes
-    /// the person stop and wonder whether to type or to click. A correction
-    /// is a reply, and this tool called a second time.
-    async fn execute_record_introductions(&self, arguments: serde_json::Value) -> Result<ToolResult, ToolError> {
-        let field = |k: &str| {
-            arguments
-                .get(k)
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        };
-        /* Take the date AS WRITTEN. Demanding YYYY-MM-DD from a model sitting
-         * behind a conversation cost a real birth date: someone typed
-         * "October 3 1984" and the model, facing a tool that rejects the WHOLE
-         * call on a bad format, quietly dropped the field instead — so the
-         * write looked clean, the step closed on four of five, and the one
-         * value the lifeline is drawn against was never recorded. A format
-         * requirement belongs on this side of the wire, not on the model's.
-         */
-        let birth_date = field("birth_date").and_then(|d| Self::parse_birth_date(&d));
-        let home_timezone = field("home_timezone");
-        if let Some(tz) = &home_timezone {
-            if tz.parse::<chrono_tz::Tz>().is_err() {
-                return Err(ToolError::InvalidParameters(format!(
-                    "home_timezone must be an IANA name (e.g. Europe/Berlin), got {tz}"
-                )));
-            }
-        }
-        let full_name = field("full_name");
-        let preferred_name = field("preferred_name");
-        let assistant_name = field("assistant_name");
-        let home_place = field("home_place");
-        let fields = serde_json::json!({
-            "full_name": full_name,
-            "preferred_name": preferred_name,
-            "assistant_name": assistant_name,
-            "home_place": home_place,
-            "home_timezone": home_timezone,
-            "birth_date": birth_date,
-        });
-        if fields.as_object().is_some_and(|o| o.values().all(|v| v.is_null())) {
-            return Err(ToolError::InvalidParameters(
-                "nothing to record; ask for at least one of the five".into(),
-            ));
-        }
-
-        // COALESCE per column, so calling this again to fix one thing cannot
-        // blank the four the person did not repeat.
-        sqlx::query(
-            "UPDATE app_user_profile SET \
-               full_name = COALESCE($1, full_name), \
-               preferred_name = COALESCE($2, preferred_name), \
-               birth_date = COALESCE($3::date, birth_date), \
-               home_timezone = COALESCE($4, home_timezone), \
-               updated_at = now() \
-             WHERE id = '00000000-0000-0000-0000-000000000001'",
-        )
-        .bind(&full_name)
-        .bind(&preferred_name)
-        .bind(&birth_date)
-        .bind(&home_timezone)
-        .execute(self._pool.as_ref())
-        .await
-        .map_err(|e| ToolError::ExecutionFailed(format!("record introductions: {e}")))?;
-
-        if let Some(name) = &assistant_name {
-            sqlx::query(
-                "UPDATE app_assistant_profile SET assistant_name = $1, updated_at = now() \
-                 WHERE id = '00000000-0000-0000-0000-000000000001'",
-            )
-            .bind(name)
-            .execute(self._pool.as_ref())
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("record assistant name: {e}")))?;
-        }
-
-        /* What is STILL MISSING, named, so a partial write cannot look like a
-         * complete one. Two of five landed once and nobody noticed, because
-         * the tool answered the same way either way. */
-        let missing: Vec<&str> = [
-            ("their full name", full_name.is_none()),
-            ("what to call them", preferred_name.is_none()),
-            ("their birth date", birth_date.is_none()),
-            ("the city they live in", home_timezone.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(label, absent)| absent.then_some(label))
-        .collect();
-
-        let message = if missing.is_empty() {
-            "Written down and shown under your turn. Say nothing further about it; if they correct anything, call this again with only what changed.".to_string()
-        } else {
-            format!(
-                "Written down and shown under your turn, but STILL MISSING: {}. Ask for what is missing in one short question — this step is not finished without it, and the birth date in particular is what their whole record is laid out against.",
-                missing.join(", ")
-            )
-        };
-
-        Ok(ToolResult::success(serde_json::json!({
-            "card": "introductions",
-            "fields": fields,
-            "missing": missing,
-            "message": message
-        })))
-    }
-
-    
-
-    /// A birth date the way a person writes one. ISO first (what a careful
-    /// model sends), then the ordinary spellings; a two-digit year is refused
-    /// rather than guessed, because 1984 and 2084 are both readings of "84".
-    fn parse_birth_date(raw: &str) -> Option<chrono::NaiveDate> {
-        let cleaned = raw.trim().replace(',', " ");
-        let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-        const FORMATS: &[&str] = &[
-            "%Y-%m-%d", "%Y/%m/%d", "%d %B %Y", "%d %b %Y", "%B %d %Y", "%b %d %Y",
-            "%m/%d/%Y", "%d-%m-%Y",
-        ];
-        let parsed = FORMATS
-            .iter()
-            .find_map(|f| chrono::NaiveDate::parse_from_str(&cleaned, f).ok())
-            // "3rd October 1984" and friends: drop the ordinal suffix and retry.
-            .or_else(|| {
-                let no_ordinal = regex::Regex::new(r"(?i)(\d{1,2})(st|nd|rd|th)\b")
-                    .ok()?
-                    .replace_all(&cleaned, "$1")
-                    .to_string();
-                FORMATS
-                    .iter()
-                    .find_map(|f| chrono::NaiveDate::parse_from_str(&no_ordinal, f).ok())
-            })?;
-        /* A living person's birth year. `%Y` reads "84" as the year 84 without
-         * complaint, so "10/3/84" parsed clean and would have drawn a lifeline
-         * two thousand years long. Refused rather than guessed: 1984 and 2084
-         * are both readings, a missing date gets asked for again, and a wrong
-         * one silently mis-draws everything. */
-        let year = chrono::Datelike::year(&parsed);
-        let this_year = chrono::Datelike::year(&chrono::Utc::now().date_naive());
-        (1900..=this_year).contains(&year).then_some(parsed)
     }
 
     /// Fetch the full content of a project-referenced entity (page, chat, person, etc.)
@@ -1274,18 +1034,23 @@ impl ToolExecutor {
             }
         } else if let Some(project_id) = item_url
             .strip_prefix("/project/")
-            // Legacy spelling — old messages still cite `/notebook/{id}`.
-            .or_else(|| item_url.strip_prefix("/notebook/"))
         {
             match crate::api::projects::get_project(pool, project_id).await {
                 Ok(detail) => {
                     let members: Vec<&str> =
                         detail.items.iter().map(|i| i.url.as_str()).collect();
+                    // The target with its span ("April 18, 2027", "the week
+                    // of April 12, 2027"), as the chat's project context words it.
+                    let target = match (detail.project.target_on, detail.project.target_span.as_deref()) {
+                        (Some(on), Some(span)) => Some(crate::api::projects::target_words(on, span)),
+                        _ => None,
+                    };
                     Ok(ToolResult::success(serde_json::json!({
                         "type": "project",
                         "id": detail.project.id,
                         "name": detail.project.name,
                         "brief": detail.project.instructions,
+                        "target": target,
                         "members": members,
                     })))
                 }
@@ -1408,136 +1173,5 @@ mod live_read_asset {
         assert!(out.data["reason"].is_string(), "a refusal must say why");
         assert!(out.attachments.is_empty());
         println!("refusal: {}", out.data["reason"]);
-    }
-}
-
-/// The memory contract, end to end, against the migration-built schema:
-/// add (with the bare-{content} back-compat shape), dedup-merge, the lane
-/// cap's refuse-whole, revise, the human-authored firewall, retire — and the
-/// prompt render with ids. The old blob's write and read disagreed about a
-/// column type for the tool's whole life because nothing exercised both ends;
-/// this does, per op.
-#[cfg(test)]
-mod memory_contract {
-    use super::*;
-
-    #[sqlx::test]
-    async fn ops_round_trip_and_reach_the_prompt(pool: PgPool) {
-        let ex = ToolExecutor::new(pool.clone());
-
-        // Back-compat: the old {content} shape is an add to facts.
-        let out = ex
-            .execute_update_memory(serde_json::json!({ "content": "Prefers concise answers." }))
-            .await
-            .unwrap();
-        assert_eq!(out.data["saved"], true);
-        let id = out.data["note_id"].as_i64().unwrap();
-
-        // Near-duplicate add merges instead of duplicating.
-        let out = ex
-            .execute_update_memory(
-                serde_json::json!({ "op": "add", "lane": "facts", "content": "prefers  concise answers" }),
-            )
-            .await
-            .unwrap();
-        assert_eq!(out.data["merged_into"].as_i64(), Some(id), "dedup did not merge");
-
-        // Revise rewrites in place.
-        let out = ex
-            .execute_update_memory(serde_json::json!({
-                "op": "revise", "note_id": id,
-                "content": "Prefers concise, numbered answers."
-            }))
-            .await
-            .unwrap();
-        assert_eq!(out.data["saved"], true);
-
-        // The prompt renders the note with its id, inside its lane.
-        let prompt = crate::api::chat::build_system_prompt_for_audit(&pool).await;
-        assert!(prompt.contains("<memory>"), "memory never reached the prompt");
-        assert!(prompt.contains(&format!("(#{id})")), "note id missing from the block");
-        assert!(prompt.contains("Prefers concise, numbered answers."));
-
-        // A human-edited note is not the machine's to revise or retire.
-        crate::api::assistant_memories::edit_memory(&pool, id, "My words now.")
-            .await
-            .unwrap();
-        let out = ex
-            .execute_update_memory(
-                serde_json::json!({ "op": "revise", "note_id": id, "content": "overwrite" }),
-            )
-            .await
-            .unwrap();
-        assert_eq!(out.data["saved"], false, "revised a user-edited memory");
-        let out = ex
-            .execute_update_memory(serde_json::json!({ "op": "retire", "note_id": id }))
-            .await
-            .unwrap();
-        assert_eq!(out.data["retired"], false, "retired a user-edited memory");
-
-        // A full lane refuses whole and returns its contents.
-        for i in 0..crate::api::assistant_memories::lane_cap("manner") {
-            let out = ex
-                .execute_update_memory(serde_json::json!({
-                    "op": "add", "lane": "manner",
-                    "content": format!("manner note number {i} with its own words")
-                }))
-                .await
-                .unwrap();
-            assert_eq!(out.data["saved"], true, "add {i} failed early");
-        }
-        let out = ex
-            .execute_update_memory(
-                serde_json::json!({ "op": "add", "lane": "manner", "content": "one too many entirely" }),
-            )
-            .await
-            .unwrap();
-        assert_eq!(out.data["saved"], false, "cap did not refuse");
-        assert!(out.data["notes"].as_array().is_some(), "refusal did not list the lane");
-
-        // The person retires their own; it leaves the prompt.
-        crate::api::assistant_memories::retire_memory(&pool, id).await.unwrap();
-        let prompt = crate::api::chat::build_system_prompt_for_audit(&pool).await;
-        assert!(!prompt.contains("My words now."), "retired memory still rendered");
-    }
-}
-
-#[cfg(test)]
-mod birth_date_tests {
-    use super::ToolExecutor;
-    use chrono::NaiveDate;
-
-    /// A date arrives the way a person types it. Demanding ISO from the model
-    /// lost one: "October 3 1984" was dropped rather than risk a rejected call.
-    #[test]
-    fn a_birth_date_is_read_the_way_people_write_one() {
-        let oct3 = NaiveDate::from_ymd_opt(1984, 10, 3).unwrap();
-        for written in [
-            "1984-10-03",
-            "October 3 1984",
-            "October 3, 1984",
-            "3 October 1984",
-            "3rd October 1984",
-            "Oct 3 1984",
-            "10/03/1984",
-            "1984/10/03",
-            "  October 3   1984 ",
-        ] {
-            assert_eq!(
-                ToolExecutor::parse_birth_date(written),
-                Some(oct3),
-                "could not read {written:?}"
-            );
-        }
-    }
-
-    /// Refused rather than guessed: "84" is 1984 or 2084 and nothing in the
-    /// string says which. A missing date is asked for again; a wrong one is
-    /// not, and it silently mis-draws the whole lifeline.
-    #[test]
-    fn an_ambiguous_year_is_refused() {
-        for written in ["10/3/84", "October 3 84", "sometime in the eighties", ""] {
-            assert_eq!(ToolExecutor::parse_birth_date(written), None, "accepted {written:?}");
-        }
     }
 }

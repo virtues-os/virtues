@@ -6,6 +6,7 @@
 	// download route yet, so the stream is cancelled at the cap.
 	import Icon from "$lib/components/Icon.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
+	import Segmented from "$lib/components/Segmented.svelte";
 	import { fetchTextCapped } from "./text";
 
 	let {
@@ -48,6 +49,11 @@
 			});
 	});
 
+	const MARKDOWN_VIEWS = [
+		{ value: "rendered", label: "Rendered" },
+		{ value: "raw", label: "Raw" },
+	] as const;
+
 	const ext = $derived(filename.slice(filename.lastIndexOf(".") + 1).toLowerCase());
 
 	// Minified JSON reads as one line — pretty-print when it parses.
@@ -80,27 +86,27 @@
 <div class="text-pane">
 	{#if truncated}
 		<div class="text-banner">
-			<Icon icon="ri:scissors-cut-line" width="13" />
+			<Icon icon="mynaui:scissors" width="13" />
 			Large file - showing the first 2 MB. Download for the full contents.
 		</div>
 	{/if}
 
 	{#if flavor === "markdown" && !loading && !error}
 		<div class="text-toolbar">
-			<button class="text-toggle" class:active={!showRaw} onclick={() => (showRaw = false)}>
-				Rendered
-			</button>
-			<button class="text-toggle" class:active={showRaw} onclick={() => (showRaw = true)}>
-				Raw
-			</button>
+			<Segmented
+				label="Markdown view"
+				value={showRaw ? "raw" : "rendered"}
+				options={MARKDOWN_VIEWS}
+				onchange={(v) => (showRaw = v === "raw")}
+			/>
 		</div>
 	{/if}
 
 	{#if loading}
-		<div class="text-status"><Icon icon="ri:loader-4-line" width="22" class="spin" /></div>
+		<div class="text-status"><Icon icon="mynaui:spinner" width="22" class="spin" /></div>
 	{:else if error}
 		<div class="text-status error">
-			<Icon icon="ri:error-warning-line" width="22" />
+			<Icon icon="mynaui:danger-circle" width="22" />
 			<span>{error}</span>
 		</div>
 	{:else if flavor === "markdown" && !showRaw}
@@ -134,22 +140,8 @@
 
 	.text-toolbar {
 		display: flex;
-		gap: 2px;
 		padding: 8px 14px 0;
 		flex-shrink: 0;
-	}
-	.text-toggle {
-		padding: 3px 10px;
-		font-size: 0.75rem;
-		border-radius: 6px;
-		border: 1px solid transparent;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.text-toggle.active {
-		border-color: var(--color-border);
-		color: var(--color-foreground);
 	}
 
 	.text-prose {
@@ -199,14 +191,6 @@
 		font-size: 0.8125rem;
 	}
 	.text-status.error {
-		color: var(--color-danger, #e5484d);
-	}
-	.text-status :global(.spin) {
-		animation: text-pane-spin 0.8s linear infinite;
-	}
-	@keyframes text-pane-spin {
-		to {
-			transform: rotate(360deg);
-		}
+		color: var(--color-error);
 	}
 </style>

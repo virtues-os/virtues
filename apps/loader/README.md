@@ -57,7 +57,7 @@ X-Content-Type-Options: nosniff
 
 `connect-src 'self'` is there because the module fetches its own `.wasm`.
 `'unsafe-inline'` scripts are allowed because the shared page renders in a
-`srcdoc` frame, which inherits this policy, and applet pages use inline
+`srcdoc` frame, which inherits this policy, and skill pages use inline
 scripts; the frame adds its own policy that blocks every network request.
 
 ## Deploy
@@ -89,7 +89,7 @@ directory (`sha256`):
 
 | File | sha256 |
 |---|---|
-| `index.html` | `44c897660f5d2829bc0be331b7a78638a09640490ad10b7267b80d58c9a69ace` |
+| `index.html` | `e2dfe60f39d5d575e513cf9b70c00343da7ac37962e36be75efe680bfe9cb2ef` |
 | `wasm/e6e52a7f74a5/virtues_loader.js` | `cf35b309e1efbb32f553545371517e58b52c0070b2dc401c2df2a3d657030efe` |
 | `wasm/e6e52a7f74a5/virtues_loader_bg.wasm` | `cd96d7ff2c1cf0f0cf97b6f2590b33c749d7677c416babb62d531c5c596e1feb` |
 

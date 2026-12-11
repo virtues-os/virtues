@@ -195,7 +195,7 @@ Rules:
 - "title": their name for the era, verbatim or near-verbatim. null ONLY for a stretch they deliberately left unnamed.
 - "start_year"/"end_year": the rough year they said - "about '05" is 2005. When they wavered ("'04 or '05"), take the one they settled on, or the later mention. "end_year": null means the chapter is still running.
 - "start_month"/"end_month": 1-12, ONLY when they gave a month ("Mar 2014" is start_year 2014, start_month 3; "October 17 2015" is 2015, 10). A bare year is null. Never invent a month to make eras line up.
-- Several eras can begin in one year — keep every one of them, with its month. Two eras with the same start year AND the same month (or both no month) are one era: keep the one they said more about.
+- Several eras can begin in one year: keep every one that has its own month. Two eras with the same start year and the same month, or both with no month, are one era: keep the one they said more about.
 - "changepoint": what ENDED the era, in their words, if they said. Otherwise null.
 - "summary": one or two of their own sentences about the era, kept close to verbatim. Otherwise null. Never diagnose, never interpret.
 - If they gave no chapters at all, output [].
@@ -291,14 +291,6 @@ pub struct CloseRequest {
 }
 
 impl CloseRequest {
-    /// The person closed it themselves (the HTTP button): nothing to gate.
-    pub fn by_person() -> Self {
-        Self {
-            territories_covered: (1..=6).collect(),
-            their_words: "(closed from the page)".into(),
-            close_early_confirmed: true,
-        }
-    }
 }
 
 /// How many territories the interview has.
@@ -1102,8 +1094,10 @@ fn split_draft(raw: &str) -> (String, Vec<String>) {
 /// The Standard slot, not Lite, for BOTH — including the chapters extraction that
 /// a cheaper model could do — because the interview promised a no-retention
 /// agreement in as many words, and the Lite slot honors the owner's
-/// background pin, which may be a BYO endpoint or a provider with no ZDR.
-/// The Standard slot is the Virtues-curated map and stays ZDR-capable. (See
+/// background pin, which may be a provider with no ZDR. The Standard slot is
+/// the Virtues-curated map and stays ZDR-capable on the wallet route. While
+/// BYO is active every call goes to the owner's own endpoint, this one
+/// included: the slot keeps it off a pinned background model, not off BYO. (See
 /// `model_choice::honors_pin` for the same ruling on the interview turns.)
 ///
 /// Thinking OFF, no cap: both jobs are arrangement, not composition. There
@@ -1141,12 +1135,9 @@ pub struct Rule {
     pub active: bool,
 }
 
-/// One confirmed rule.
-///
-/// `kind` arrives from the client because only the person knows which it is:
-/// "never mention my father" and "help me hold my fast" are both rules and they
-/// are opposites. It defaults to `avoid` — the reading that cannot cause harm if
-/// a client omits it.
+/// One confirmed rule: a subject never to bring up. Older clients send a
+/// `kind`; every rule is saved as `avoid` whatever it says, since the
+/// hold-me-to kind is retired.
 #[derive(Debug, serde::Deserialize)]
 #[serde(untagged)]
 pub enum RuleInput {
@@ -1164,19 +1155,24 @@ fn default_kind() -> String {
 }
 
 impl RuleInput {
-    fn parts(&self) -> (&str, &str) {
+    fn rule(&self) -> &str {
         match self {
-            RuleInput::Bare(r) => (r.as_str(), "avoid"),
-            RuleInput::Kinded { rule, kind } => (rule.as_str(), kind.as_str()),
+            RuleInput::Bare(r) => r.as_str(),
+            RuleInput::Kinded { rule, .. } => rule.as_str(),
         }
     }
 }
 
 #[derive(Debug, serde::Deserialize)]
 pub struct SaveRules {
-    /// Exactly what the person confirmed, in the wording they left it in. The
-    /// proposals are thrown away; only this is stored.
+    /// Exactly what the person confirmed, in the wording they left it in.
     pub rules: Vec<RuleInput>,
+    /// Leave the interview's pending proposals in place. Settings edits the
+    /// rules in force and must not discard proposals the person has not been
+    /// shown yet; the interview's close sends false, because that screen is
+    /// where proposals are kept or dropped.
+    #[serde(default)]
+    pub keep_proposed: bool,
 }
 
 /// Rules the drafter heard the person ask for, kept inactive until they
@@ -1217,7 +1213,7 @@ async fn list_proposed_rules(pool: &PgPool) -> Result<Vec<Rule>> {
 
 pub async fn list_rules(pool: &PgPool) -> Result<Vec<Rule>> {
     sqlx::query_as::<_, Rule>(
-        "SELECT id, rule, kind, active FROM wiki_rules WHERE active ORDER BY created_at, id",
+        "SELECT id, rule, kind, active FROM wiki_rules WHERE active AND kind = 'avoid' ORDER BY created_at, id",
     )
     .fetch_all(pool)
     .await
@@ -1249,33 +1245,61 @@ pub async fn rules_handler(
     }
 }
 
-/// Replace the rule set with exactly what was confirmed.
+/// Replace the rule set with exactly what was sent.
 ///
-/// A replace rather than an append: this is the screen where someone reviews
-/// every rule their box obeys, so leaving it must mean the list now says what
-/// they saw. An append would let a rule they unticked survive invisibly, which
-/// is the one failure this table exists to prevent.
+/// A replace rather than an append: both screens that save here show every
+/// rule the box obeys, so saving must mean the list now says what the person
+/// saw. An append would let a rule they removed survive invisibly, which is
+/// the one failure this table exists to prevent.
+///
+/// The replace also drops pending proposals unless `keep_proposed` is set.
+pub async fn save_rules(pool: &PgPool, req: &SaveRules) -> Result<()> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| Error::Database(format!("save rules: {e}")))?;
+
+    // Retired hold-me-to rows ('defend') are never read and never touched.
+    let clear = if req.keep_proposed {
+        "DELETE FROM wiki_rules WHERE kind = 'avoid' AND NOT (id LIKE 'proposed_%' AND NOT active)"
+    } else {
+        "DELETE FROM wiki_rules WHERE kind = 'avoid'"
+    };
+    sqlx::query(clear)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| Error::Database(format!("clear rules: {e}")))?;
+
+    // The save's stamp keeps a new id clear of a retired row's (`rule_001`),
+    // which stays; the index keeps the person's order within the save.
+    let stamp = chrono::Utc::now().timestamp_millis();
+    for (i, input) in req.rules.iter().enumerate() {
+        let rule = input.rule().trim();
+        if rule.is_empty() {
+            continue;
+        }
+        sqlx::query("INSERT INTO wiki_rules (id, rule, kind) VALUES ($1, $2, 'avoid')")
+            .bind(format!("rule_{stamp}_{i:03}"))
+            .bind(rule)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| Error::Database(format!("insert rule: {e}")))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| Error::Database(format!("save rules: {e}")))
+}
+
 pub async fn save_rules_handler(
     axum::extract::State(state): axum::extract::State<crate::server::AppState>,
     _user: crate::middleware::auth::AuthUser,
     axum::Json(req): axum::Json<SaveRules>,
 ) -> impl axum::response::IntoResponse {
     use axum::{response::IntoResponse as _, Json};
-    let pool = state.db.pool();
 
-    let mut tx = match pool.begin().await {
-        Ok(t) => t,
-        Err(e) => {
-            return (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": e.to_string() })),
-            )
-                .into_response()
-        }
-    };
-
-    if let Err(e) = sqlx::query("DELETE FROM wiki_rules").execute(&mut *tx).await {
-        tracing::error!(error = %e, "rules: clear failed");
+    if let Err(e) = save_rules(state.db.pool(), &req).await {
+        tracing::error!(error = %e, "rules: save failed");
         return (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e.to_string() })),
@@ -1283,41 +1307,7 @@ pub async fn save_rules_handler(
             .into_response();
     }
 
-    for (i, input) in req.rules.iter().enumerate() {
-        let (rule, kind) = input.parts();
-        let rule = rule.trim();
-        if rule.is_empty() {
-            continue;
-        }
-        // The column has a CHECK; sending anything else would fail the whole
-        // transaction and lose the rules that were fine.
-        let kind = if kind == "defend" { "defend" } else { "avoid" };
-        if let Err(e) = sqlx::query("INSERT INTO wiki_rules (id, rule, kind) VALUES ($1, $2, $3)")
-            .bind(format!("rule_{i:03}"))
-            .bind(rule)
-            .bind(kind)
-            .execute(&mut *tx)
-            .await
-        {
-            tracing::error!(error = %e, "rules: insert failed");
-            return (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": e.to_string() })),
-            )
-                .into_response();
-        }
-    }
-
-    if let Err(e) = tx.commit().await {
-        tracing::error!(error = %e, "rules: commit failed");
-        return (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": e.to_string() })),
-        )
-            .into_response();
-    }
-
-    tracing::info!(count = req.rules.len(), "rules saved");
+    tracing::info!(count = req.rules.len(), keep_proposed = req.keep_proposed, "rules saved");
     (
         axum::http::StatusCode::OK,
         Json(serde_json::json!({ "saved": req.rules.len() })),
@@ -1346,6 +1336,67 @@ mod proposed_rules_tests {
             list_proposed_rules(&pool).await.unwrap().into_iter().map(|r| r.rule).collect();
         assert_eq!(active, vec!["never suggest bars"]);
         assert_eq!(proposed, vec!["never raise the move"]);
+    }
+
+    /// Settings saves the rules in force with `keep_proposed`, and must leave
+    /// a proposal the person has not been shown; the interview's close sends
+    /// false and drops whatever it did not keep.
+    #[sqlx::test]
+    async fn a_settings_save_keeps_pending_proposals_and_the_close_drops_them(pool: PgPool) {
+        propose_rules(&pool, &["my ex".into()]).await.unwrap();
+        let save = |keep_proposed| SaveRules {
+            rules: vec![RuleInput::Kinded {
+                rule: "no work email on Sundays".into(),
+                // An older client's kind is ignored: every rule is a subject never to raise.
+                kind: "defend".into(),
+            }],
+            keep_proposed,
+        };
+        let state = |pool: PgPool| async move {
+            let active: Vec<(String, String)> = list_rules(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.kind, r.rule))
+                .collect();
+            let proposed: Vec<String> =
+                list_proposed_rules(&pool).await.unwrap().into_iter().map(|r| r.rule).collect();
+            (active, proposed)
+        };
+        let in_force = vec![("avoid".to_string(), "no work email on Sundays".to_string())];
+
+        save_rules(&pool, &save(true)).await.unwrap();
+        assert_eq!(state(pool.clone()).await, (in_force.clone(), vec!["my ex".to_string()]));
+
+        save_rules(&pool, &save(false)).await.unwrap();
+        assert_eq!(state(pool.clone()).await, (in_force, Vec::<String>::new()));
+    }
+
+    /// A retired hold-me-to rule stays stored, untouched by a save, and is
+    /// never listed; a new rule's id cannot collide with it.
+    #[sqlx::test]
+    async fn a_retired_hold_me_to_rule_is_left_alone(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_rules (id, rule, kind) VALUES ('rule_000', 'the morning pages', 'defend')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let req = SaveRules { rules: vec![RuleInput::Bare("my ex".into())], keep_proposed: false };
+        save_rules(&pool, &req).await.expect("a save beside a retired row succeeds");
+
+        let listed: Vec<String> = list_rules(&pool).await.unwrap().into_iter().map(|r| r.rule).collect();
+        assert_eq!(listed, vec!["my ex"]);
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_rules WHERE kind = 'defend'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, 1, "the retired row is not deleted");
+    }
+
+    /// A request from a client that predates the flag still drops proposals.
+    #[test]
+    fn keep_proposed_defaults_to_false() {
+        let req: SaveRules = serde_json::from_str(r#"{"rules":["my ex"]}"#).unwrap();
+        assert!(!req.keep_proposed);
     }
 }
 

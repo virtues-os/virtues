@@ -14,6 +14,7 @@ Files here:
 - `config.toml` → `/etc/iroh-relay/config.toml`
 - `virtues-iroh-relay.service` → `/etc/systemd/system/virtues-iroh-relay.service`
 - `relay.env` (create on host, NOT in git) → `/etc/iroh-relay/relay.env`
+- `relay-limits.nft`, `relay-limits.service`, `relay-limits.conf` → per-IP limits and the relay's drop-in (step 3)
 
 > **Note — the OVH host is already live** (deployed 2026-07-01). It runs the
 > binary under a slightly different unit than the reference here: `iroh-relay.service`
@@ -54,11 +55,49 @@ rate-limits per client. See the warning in `config.toml` before ever adding an
 ## 3. Firewall (ufw)
 
 ```sh
-sudo ufw allow 80/tcp      # LetsEncrypt + plain relay
+sudo ufw allow 80/tcp      # captive-portal checks; the cert uses TLS-ALPN-01 on 443
 sudo ufw allow 443/tcp     # relay over HTTPS/WSS
 sudo ufw allow 7842/udp    # QUIC (relay + addr discovery)
 # keep 22/tcp
 ```
+
+Then the per-IP limits. `config.toml` caps each client, but clients cost
+nothing to create, so `relay-limits.nft` caps each address: 64 open
+connections and 60 new ones a minute (burst 120) per IPv4 address or IPv6
+/64, on TCP 80 and 443 only. It is its own nftables table beside ufw's.
+
+```sh
+sudo nft -c -f relay-limits.nft     # check first
+sudo install -m 0644 relay-limits.nft /etc/iroh-relay/relay-limits.nft
+sudo install -m 0644 relay-limits.service /etc/systemd/system/relay-limits.service
+RELAY_UNIT=virtues-iroh-relay.service   # iroh-relay.service on the live host
+sudo install -D -m 0644 relay-limits.conf /etc/systemd/system/$RELAY_UNIT.d/relay-limits.conf
+sudo systemctl daemon-reload && sudo systemctl enable --now relay-limits
+sudo systemctl mask nftables   # its default config starts with flush ruleset
+sudo nft list chain inet relay_limits input   # the counters show what was refused
+sudo systemctl restart $RELAY_UNIT   # only on a host whose relay was already running
+```
+
+`enable --now` starts the limits but leaves a running relay alone, so on an
+existing host restart the relay once. Until then it keeps the old open-file
+limit, and the open-connection count misses the connections it already has.
+
+`relay-limits.conf` starts the relay after the limits and restarts it with
+them, because reloading the rules forgets connections that are already open.
+To change a limit, edit the file, check it with `nft -c`, then
+`sudo systemctl restart relay-limits` (this restarts the relay, and clients
+reconnect within seconds).
+
+The drop-in also raises the relay's open-file limit to 65536, since each
+client connection is a file and the default soft limit is 1024.
+
+Installed on the live host 2026-12-05. Never load a file containing
+`flush ruleset` on this host: it deletes ufw's rules.
+
+Keep port 80 open: it answers short requests such as the captive-portal check
+(`/generate_204`). iroh-relay 1.5 and later close a port-80 connection that
+sends nothing for 30 seconds. Older relays never closed them, so idle sockets
+piled up for weeks and used up open files. Run 1.5 or later.
 
 ## 4. Start
 
@@ -66,8 +105,19 @@ sudo ufw allow 7842/udp    # QUIC (relay + addr discovery)
 sudo cp virtues-iroh-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now virtues-iroh-relay
-journalctl -u virtues-iroh-relay -f    # watch for LetsEncrypt cert issuance
+curl -sI https://relay.virtues.ch/ | head -1   # a 200 means the LetsEncrypt cert was issued
 ```
+
+The unit sends the relay's output nowhere (`StandardOutput=null`), because
+the relay logs a client's IP address with every connection warning and
+error, and nothing reads those lines. To debug, set both outputs to
+`journal` with `sudo systemctl edit virtues-iroh-relay` for a while and
+remove that afterwards. On the live host the unit is `iroh-relay.service`,
+and the same two settings are in its drop-in `30-no-log.conf` (since
+2026-12-07). That host also keeps its whole journal 30 days
+(`/etc/systemd/journald.conf.d/30-retention.conf`, `MaxRetentionSec=30day`);
+on 2026-12-07 its older journal and syslog files, which held the relay's
+earlier lines, were deleted.
 
 ## 5. Wire atlas
 
@@ -90,6 +140,34 @@ VIRTUES_RELAY_URL=https://relay.virtues.ch
 4. **Reach**: a paired device dials the box by EndpointId and loads the app over
    the relay; then confirm it upgrades to a hole-punched direct path when both
    ends allow UDP.
+
+## Updating the binary on the live host
+
+Build into a separate root so the running binary is untouched until the
+swap. A non-interactive ssh shell has no `~/.cargo/bin` on its `PATH`.
+
+```sh
+~/.cargo/bin/cargo install iroh-relay --version =X.Y.Z --features server --locked --root ~/iroh-relay-X.Y.Z
+```
+
+Read the release notes for config changes first. The config parser accepts
+new optional fields, so an old `config.toml` keeps working, but a new field
+can change behavior on its own: from 1.6 the relay offers protocol v3 using
+URLs derived from `tls.hostname`.
+
+Swap with `mv`, never `cp` over the running binary (that fails with
+ETXTBSY), and keep the old one for rollback:
+
+```sh
+sudo cp -p /usr/local/bin/iroh-relay /usr/local/bin/iroh-relay.$(iroh-relay --version | cut -d' ' -f2).bak
+sudo install -m 0755 ~/iroh-relay-X.Y.Z/bin/iroh-relay /usr/local/bin/iroh-relay.new
+sudo mv -f /usr/local/bin/iroh-relay.new /usr/local/bin/iroh-relay
+sudo systemctl restart iroh-relay
+```
+
+Then run the checks in step 6, and dial between an old client and a new one
+through the relay in both directions, because boxes and devices update at
+different times. To roll back, `mv` the `.bak` file into place and restart.
 
 ## Notes
 

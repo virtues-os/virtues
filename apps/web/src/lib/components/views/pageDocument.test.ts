@@ -172,10 +172,10 @@ describe('showing the copy this device kept, when the server is slow', () => {
 describe('PageContent, in its source', () => {
 	const page = source('PageContent.svelte');
 
-	it('mounts DocumentEditor for a block page once its converter has settled, editable unless the server is older, and shows a markdown page read only', () => {
+	it('mounts DocumentEditor for a block page once its converter has settled, editable unless the server is older or has refused the page, and shows a markdown page read only', () => {
 		expect(page).toMatch(/openPageDocument\(pageId, data\)/);
 		expect(page).toMatch(
-			/\{#if treeDoc && isSynced && \$converterSettled\}[\s\S]*?<DocumentEditor[\s\S]*?editable=\{!treeDoc\.readOnly\}[\s\S]*?ai=\{treeAiDriver\}/,
+			/\{#if treeDoc && isSynced && \$converterSettled\}[\s\S]*?<DocumentEditor[\s\S]*?editable=\{!treeDoc\.readOnly && !refusedReason\}[\s\S]*?ai=\{treeAiDriver\}/,
 		);
 		// Until then the page says it is loading, as it does before the sync.
 		expect(page).toMatch(/stillLoading\(opened, isSynced, refusedReason\) \|\| \(treeDoc && isSynced && !\$converterSettled\)/);
@@ -188,21 +188,24 @@ describe('PageContent, in its source', () => {
 		expect(page).toMatch(/getPageMarkdown\(pageId\)/);
 		expect(page).toMatch(/<MarkdownView \{pageId\} ydoc=\{treeDoc\.ydoc\} \/>/);
 		expect(page).toMatch(/onPrint=\{format === "tree" && canPrint \? printPage : undefined\}/);
-		expect(page).toMatch(/class="page-topbar" data-print="hide"/);
-		expect(page).toMatch(/class:width-page=/);
+		expect(page).toMatch(/class="page-topbar"[^>]*data-print="hide"/);
+		expect(page).toMatch(/class:width-sheet=/);
 	});
 
-	it('the cover is as wide as the text in every width, the A4 sheet included', () => {
+	it('the cover runs edge to edge in every width, and the text keeps the width it is set to', () => {
 		const cover = source('../pages/PageCoverImage.svelte');
-		const display = source('../../stores/pageDisplay.svelte.ts');
-		const modes = /export type WidthMode = ([^;]+);/.exec(display)![1].match(/"(\w+)"/g)!.map((m) => m.slice(1, -1));
-		expect(modes).toContain('page');
+		// The cover is a band across the pane: it takes neither the page's
+		// width nor its paper, and reaches out through the scroller's padding.
+		expect(page).toMatch(/<PageCoverImage\s+\{coverUrl\}/);
+		expect(page).not.toMatch(/<PageCoverImage[^>]*\{paper\}/);
+		expect(cover).not.toMatch(/PAGE_WIDTH_CSS|PagePaper/);
+		expect(cover).toMatch(/margin: -3rem calc\(-1 \* var\(--reading-gutter\)\) 3rem;/);
+		// On paper the text is the sheet whatever the width.
+		expect(page).toMatch(/style:max-width=\{width\.width === "sheet" \|\| onPaper \? undefined : width\.css\}/);
 		const widthOf = (css: string, selector: string) =>
 			new RegExp(`${selector.replace(/\./g, '\\.')} \\{[^}]*max-width: ([^;]+);`).exec(css)?.[1];
-		for (const mode of modes) {
-			expect(cover, mode).toMatch(new RegExp(`class:width-${mode}=\\{widthMode === "${mode}"\\}`));
-			expect(widthOf(cover, `.cover-image-wrapper.width-${mode}`), mode).toBe(widthOf(page, `.page-inner.width-${mode}`));
-		}
+		expect(widthOf(page, '.page-inner.width-sheet')).toBe('210mm');
+		expect(widthOf(page, '.page-inner.width-sheet.paper-letter')).toBe('8.5in');
 	});
 
 	it('the history panel previews a block version with DocumentPreview and restores it on the server', () => {
@@ -220,8 +223,8 @@ describe('PageContent, in its source', () => {
 	});
 
 	it('the share sheet says what stays on the server', () => {
-		const sheet = source('../applets/ShareSheet.svelte');
-		expect(sheet).toContain("'1 applet or file stays on your server.'");
-		expect(sheet).toContain('applets and files stay on your server.');
+		const sheet = source('../skills/ShareSheet.svelte');
+		expect(sheet).toContain("'1 site or file stays on your server.'");
+		expect(sheet).toContain('sites and files stay on your server.');
 	});
 });

@@ -2,20 +2,25 @@
 	MentionNode: a mention in a block page, an inline widget.
 
 	Drawn by `Ref`: the hover preview, the live title of a page, chat or
-	project, the words written for a person or place (record/names.md), and a
-	click opens it beside the page. `label` is the text written in the page,
-	which is what the markdown export holds; `to` stays a route so redirects
-	work. Right-click or a long press: Open beside, Copy link, Edit, Remove.
+	project, the words written for a person or place (record/names.md); a
+	click opens it in the tab you are on and ⌘ or Ctrl-click in a new tab. A
+	mention of a record is a citation instead: a click opens its RecordCard,
+	which the page draws (DocumentEditor).
+	`label` is the text written in the page, which is what the markdown
+	export holds; `to` stays a route so redirects work. Right-click or a long
+	press: Open in new tab, Open beside (`openMenuItems`), Copy link, Edit,
+	Remove.
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Ref from "$lib/components/Ref.svelte";
-	import { onContextGesture } from "$lib/codemirror/extensions/long-press";
+	import { onContextGesture } from "$lib/components/contextMenu/gesture";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
-	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { openMenuItems } from "$lib/utils/openMenuItems";
 	import { isRoute } from "$lib/document/schema";
-	import { shareableHref } from "$lib/document/links";
+	import { shareableHref } from "$lib/document/share";
+	import { takeLanding } from "$lib/document/landing";
 	import type { ViewState } from "$lib/document/nodeviews.svelte";
 
 	let { view }: { view: ViewState } = $props();
@@ -24,6 +29,9 @@
 	const to = $derived(String(view.attrs.to ?? ""));
 
 	let el: HTMLSpanElement;
+
+	/** Just picked from the `@` menu: it lands with a short motion (lib/document/landing.ts). */
+	let landing = $state(takeLanding(String(view.attrs.to ?? "")));
 
 	function edit(x: number, y: number) {
 		linkEditor.show(
@@ -42,20 +50,14 @@
 	}
 
 	onMount(() => {
+		if (landing) setTimeout(() => (landing = false), 600);
 		onContextGesture(el, (x, y) => {
 			contextMenu.show({ x, y }, [
-				{
-					id: "open-beside",
-					label: "Open beside",
-					icon: "ri:layout-column-line",
-					action: () => {
-						windowShellStore.openRouteBeside(to, label);
-					},
-				},
+				...openMenuItems(to, label),
 				{
 					id: "copy-link",
 					label: "Copy link",
-					icon: "ri:file-copy-line",
+					icon: "mynaui:copy",
 					action: () => void navigator.clipboard?.writeText(shareableHref(to)),
 				},
 				...(view.editable
@@ -63,14 +65,14 @@
 							{
 								id: "edit",
 								label: "Edit",
-								icon: "ri:edit-line",
+								icon: "mynaui:edit",
 								dividerBefore: true,
 								action: () => edit(x, y),
 							},
 							{
 								id: "remove",
 								label: "Remove",
-								icon: "ri:delete-bin-line",
+								icon: "mynaui:trash",
 								variant: "destructive" as const,
 								action: () => view.remove(),
 							},
@@ -81,7 +83,7 @@
 	});
 </script>
 
-<span bind:this={el} class="doc-mention" class:selected={view.selected}
+<span bind:this={el} class="doc-mention" class:selected={view.selected} class:landing
 	><Ref displayName={label} url={to} variant="quiet" /></span
 >
 
@@ -97,6 +99,27 @@
 	.doc-mention.selected {
 		outline: 2px solid var(--color-primary);
 		outline-offset: 1px;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
+	}
+
+	/* The typed token's tint fades into the mention it became. */
+	.doc-mention.landing {
+		border-radius: var(--radius-sm);
+		animation: land 480ms var(--ease-premium, ease-out) both;
+	}
+
+	@keyframes land {
+		from {
+			background-color: color-mix(in srgb, var(--color-primary) 14%, transparent);
+		}
+		to {
+			background-color: transparent;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.doc-mention.landing {
+			animation: none;
+		}
 	}
 </style>

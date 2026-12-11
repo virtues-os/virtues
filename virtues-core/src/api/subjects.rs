@@ -10,7 +10,7 @@
 //!   which is the exact hole it was added to close;
 //! * `get_subject_backlinks` carried a comment calling itself "the one place
 //!   that mapping happens" while three other matches did the same mapping;
-//! * `wiki_editor.rs` held two subject-to-table maps forty lines apart;
+//! * `wiki_maintainer.rs` held two subject-to-table maps forty lines apart;
 //! * adding the chapter rung meant touching seven sites, and three were missed.
 //!
 //! So: one table here, and every site derives. **Adding a rung is a row.**
@@ -21,7 +21,8 @@
 //! difference is why a lookup keyed on the wrong one returns nothing rather
 //! than failing.
 
-use crate::api::wiki_editor::{CHAPTER_BRIEF, ENTITY_BRIEF, STORY_BRIEF, YEAR_BRIEF};
+use crate::api::wiki_maintainer::project_story::PROJECT_BRIEF;
+use crate::api::wiki_maintainer::{CHAPTER_BRIEF, ENTITY_BRIEF, THING_BRIEF, YEAR_BRIEF};
 
 /// One kind of subject, and everything that varies by kind.
 #[derive(Debug, Clone, Copy)]
@@ -40,10 +41,10 @@ pub struct Subject {
     pub route: Option<&'static str>,
     /// The editor's brief.
     ///
-    /// **`None` is a refusal, not a gap**, and the two cases are the load
-    /// bearing ones: the life page is the person's, in the first person, and
-    /// the editor may never touch it; the day has its own released narrator
-    /// and joins this door when its revision does.
+    /// **`None` is a refusal, not a gap**, and each case is load bearing:
+    /// the life page is the person's, in the first person, and the editor
+    /// may never touch it; the day has its own released narrator and joins
+    /// this door when its revision does.
     pub brief: Option<&'static str>,
     /// The id carries the title — `day_2026-03-03` needs no lookup to know
     /// what it is called.
@@ -123,11 +124,27 @@ pub const SUBJECTS: &[Subject] = &[
         authored_fields: true,
     },
     Subject {
-        kind: "story",
-        prefix: "story",
-        table: Some("wiki_stories"),
-        route: None,
-        brief: Some(STORY_BRIEF),
+        // Named by the person, never resolved from a record. Its page lists
+        // the projects and tasks under it.
+        kind: "object",
+        prefix: crate::ids::THING_PREFIX,
+        table: Some("wiki_objects"),
+        route: Some("object"),
+        brief: Some(THING_BRIEF),
+        id_is_title: false,
+        authored_fields: true,
+    },
+    Subject {
+        // Something you are doing and follow. Its article is its story. Each
+        // sentence rests on a record filed in the project, so the wiki
+        // maintainer is handed those records with a mark each
+        // (`wiki_maintainer::project_story::hand_over`), and a story it
+        // writes is checked against them (`revise_story`).
+        kind: "project",
+        prefix: crate::ids::PROJECT_PREFIX,
+        table: Some("app_projects"),
+        route: Some("project"),
+        brief: Some(PROJECT_BRIEF),
         id_is_title: false,
         authored_fields: true,
     },
@@ -240,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_briefless_kinds_are_the_documented_refusals() {
+    fn the_briefless_kinds_are_the_documented_refusals() {
         let briefless: Vec<&str> = SUBJECTS
             .iter()
             .filter(|s| s.brief.is_none())
@@ -249,9 +266,10 @@ mod tests {
         assert_eq!(
             briefless,
             vec!["day", "narrative_identity"],
-            "a third kind without a brief is an article nothing will ever \
+            "another kind without a brief is an article nothing will ever \
              write — which is how chapters sat with a seeded page and no \
-             second sentence"
+             second sentence. Each of these two has a writer of its own, \
+             or belongs to the person"
         );
     }
 

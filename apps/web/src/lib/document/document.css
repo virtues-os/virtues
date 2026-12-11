@@ -1,135 +1,22 @@
 /* =============================================================================
    BLOCK PAGES — the block editor's surface (DocumentEditor, DocumentPreview)
    =============================================================================
-   Typography is the --md-* tokens (themes.css): the one definition the read
-   path (.markdown in app.css) shares, so a block page reads at the sizes
-   every other page does. The page's display
-   settings (pageDisplay: font, size) arrive as --editor-font-* on an ancestor
-   and win over the body tokens.
-
-   Spacing is engine-side, as the tokens' own comment says: ProseMirror
-   renders real block elements, so ordinary margins give the rhythm. */
+   What the text looks like is prose.css (`.prose`), which the editor's root
+   also carries: the elements every renderer shares. This file is what only
+   the editor has: its box, the caret, selection, placeholders, find, the
+   assistant's marks, proposals, the veil, refs, the grip, the A4 sheet and
+   print. A callout and a code block wear prose.css's shared classes
+   (`prose-callout`, `prose-code`) beside their node views' own. */
 
 .doc-prose {
 	min-height: 300px;
 	padding-bottom: 96px;
-	color: var(--color-foreground);
-	font-family: var(--editor-font-family, var(--md-body-family));
-	font-size: var(--editor-font-size, var(--md-body-size));
-	line-height: var(--editor-line-height, var(--md-body-lh));
-	overflow-wrap: break-word;
-	word-break: break-word;
 	outline: none;
 	caret-color: var(--color-foreground);
 }
 
-.doc-prose > * + * {
-	margin-top: 0.75em;
-}
-
-.doc-prose p {
-	margin: 0;
-}
-
-.doc-prose p + p {
-	margin-top: 0.75em;
-}
-
-/* ── Headings: h1–h3 in the serif the tokens name, h4–h6 in the body's face. */
-
-.doc-prose h1,
-.doc-prose h2,
-.doc-prose h3,
-.doc-prose h4,
-.doc-prose h5,
-.doc-prose h6 {
-	margin-bottom: 0;
-	color: var(--color-foreground);
-}
-
-.doc-prose h1 {
-	margin-top: 1.5em;
-	font-family: var(--md-heading-major-family);
-	font-size: var(--md-h1-size);
-	line-height: var(--md-h1-lh);
-	font-weight: var(--md-h1-weight);
-}
-
-.doc-prose h2 {
-	margin-top: 1.4em;
-	font-family: var(--md-heading-major-family);
-	font-size: var(--md-h2-size);
-	line-height: var(--md-h2-lh);
-	font-weight: var(--md-h2-weight);
-}
-
-.doc-prose h3 {
-	margin-top: 1.25em;
-	font-family: var(--md-heading-major-family);
-	font-size: var(--md-h3-size);
-	line-height: var(--md-h3-lh);
-	font-weight: var(--md-h3-weight);
-}
-
-.doc-prose h4 {
-	margin-top: 1.1em;
-	font-family: inherit;
-	font-size: var(--md-h4-size);
-	line-height: var(--md-h4-lh);
-	font-weight: var(--md-h4-weight);
-}
-
-.doc-prose h5 {
-	margin-top: 1em;
-	font-family: inherit;
-	font-size: var(--md-h5-size);
-	line-height: var(--md-h5-lh);
-	font-weight: var(--md-h5-weight);
-}
-
-.doc-prose h6 {
-	margin-top: 1em;
-	font-family: inherit;
-	font-size: var(--md-h6-size);
-	line-height: var(--md-h6-lh);
-	font-weight: var(--md-h6-weight);
-	color: var(--color-foreground-muted);
-}
-
-.doc-prose > :first-child {
-	margin-top: 0;
-}
-
-/* ── Inline marks */
-
-.doc-prose strong {
-	font-weight: 600;
-}
-
-.doc-prose code {
-	padding: 0.1em 0.3em;
-	/* design-ok: inline code is code; a fixed advance is the content */
-	font-family: var(--font-mono);
-	font-size: var(--md-inline-code-size);
-	border: var(--md-inline-code-border);
-	border-radius: var(--md-inline-code-radius);
-	background: var(--md-inline-code-bg);
-}
-
-.doc-prose mark {
-	padding: 0 0.1em;
-	border-radius: 0;
-	background: var(--color-highlight);
-	color: var(--color-highlight-foreground, inherit);
-	box-decoration-break: clone;
-	-webkit-box-decoration-break: clone;
-}
-
+/* A link's text is text to edit: the caret, not the hand. */
 .doc-prose a {
-	color: var(--color-primary);
-	text-decoration: underline;
-	text-decoration-thickness: 1px;
-	text-underline-offset: 0.15em;
 	cursor: text;
 }
 
@@ -141,6 +28,21 @@
 
 .doc-ref-link {
 	border-bottom: 1px dotted currentColor;
+}
+
+/* A link to a record is a citation, drawn as `Ref` draws one in a chat
+   answer (ref-badge.css): the accent, a dotted hairline, and a tint on hover.
+   A click opens its card. */
+.doc-cite-link {
+	color: var(--color-primary);
+	border-bottom-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+	border-radius: var(--radius-xs);
+	transition: background-color var(--motion-hover-out) var(--ease-premium);
+}
+
+.doc-cite-link:hover {
+	background-color: color-mix(in srgb, var(--color-primary) 8%, transparent);
+	transition-duration: var(--motion-hover-in);
 }
 
 /* ── Proposals (suggestions.ts): provisional at a glance, comfortable to read
@@ -177,7 +79,7 @@
 	color: transparent;
 	text-decoration: none;
 	background: color-mix(in srgb, var(--color-foreground) 12%, transparent);
-	border-radius: 6px;
+	border-radius: var(--radius-md);
 	box-decoration-break: clone;
 	-webkit-box-decoration-break: clone;
 }
@@ -185,254 +87,6 @@
 .doc-veiled .doc-prose virtues-veil:hover {
 	color: inherit;
 	background: none;
-}
-
-/* ── Lists */
-
-.doc-prose ul,
-.doc-prose ol {
-	margin-bottom: 0;
-	padding-left: 1.5em;
-}
-
-.doc-prose ul {
-	list-style: disc;
-}
-
-.doc-prose ol {
-	list-style: decimal;
-}
-
-.doc-prose li + li {
-	margin-top: 0.35em;
-}
-
-.doc-prose li > ul,
-.doc-prose li > ol {
-	margin-top: 0.35em;
-}
-
-/* Task lists: Tiptap's TaskItem view draws `<li><label><input></label><div>`,
-   its `li` without the `data-type` canonical HTML carries, so items are
-   matched as the list's children. */
-.doc-prose ul[data-type='taskList'] {
-	list-style: none;
-	padding-left: 0;
-}
-
-.doc-prose ul[data-type='taskList'] > li {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-}
-
-.doc-prose ul[data-type='taskList'] > li > label {
-	flex: none;
-	display: flex;
-	align-items: center;
-	height: calc(1em * var(--editor-line-height, 1.5));
-	user-select: none;
-}
-
-.doc-prose ul[data-type='taskList'] > li > div {
-	flex: 1;
-	min-width: 0;
-}
-
-.doc-prose ul[data-type='taskList'] > li input[type='checkbox'] {
-	appearance: none;
-	width: 14px;
-	height: 14px;
-	margin: 0;
-	border: 1.5px solid var(--color-border);
-	border-radius: 0;
-	background: transparent;
-	cursor: pointer;
-	position: relative;
-}
-
-/* A thumb's 44pt: the box stays 14px, its hit area grows (design-grammar §6),
-   up, down and to the left only. It ends at the box's right edge: the
-   item's text starts 8px past it, and a tap there places the caret. */
-@media (pointer: coarse) {
-	.doc-prose ul[data-type='taskList'] > li > label {
-		position: relative;
-	}
-
-	.doc-prose ul[data-type='taskList'] > li > label::after {
-		content: '';
-		position: absolute;
-		top: 50%;
-		right: 0;
-		width: 44px;
-		height: 44px;
-		transform: translateY(-50%);
-	}
-}
-
-.doc-prose ul[data-type='taskList'] > li input[type='checkbox']:checked {
-	background: var(--color-primary);
-	border-color: var(--color-primary);
-}
-
-.doc-prose ul[data-type='taskList'] > li input[type='checkbox']:checked::after {
-	content: '';
-	position: absolute;
-	left: 3px;
-	top: 0;
-	width: 4px;
-	height: 8px;
-	border: solid var(--color-primary-foreground, var(--color-background));
-	border-width: 0 2px 2px 0;
-	transform: rotate(45deg);
-}
-
-.doc-prose li[data-checked='true'] > div {
-	color: var(--color-foreground-muted);
-	text-decoration: line-through;
-	text-decoration-color: var(--color-border);
-}
-
-/* ── Quotes and callouts */
-
-.doc-prose blockquote {
-	margin-left: 0;
-	margin-right: 0;
-	padding-left: 16px;
-	border-left: var(--md-quote-border);
-	color: var(--color-foreground-muted);
-}
-
-.doc-block-callout {
-	display: flex;
-	gap: 8px;
-	padding: 12px 16px 12px 12px;
-	border: 1px solid var(--color-border-subtle, var(--color-border));
-	border-radius: 12px;
-	background: var(--color-surface-elevated);
-}
-
-.doc-block-callout[data-tone='tip'] {
-	border-color: var(--color-success);
-	background: var(--color-success-subtle);
-}
-
-.doc-block-callout[data-tone='warning'] {
-	border-color: var(--color-warning);
-	background: var(--color-warning-subtle);
-}
-
-.doc-block-callout > .doc-block-chrome {
-	flex: none;
-	color: var(--color-foreground-muted);
-}
-
-.doc-block-callout[data-tone='tip'] > .doc-block-chrome {
-	color: var(--color-success);
-}
-
-.doc-block-callout[data-tone='warning'] > .doc-block-chrome {
-	color: var(--color-warning);
-}
-
-.doc-block-callout > .doc-block-content {
-	flex: 1;
-	min-width: 0;
-}
-
-.doc-block-content > * + * {
-	margin-top: 0.75em;
-}
-
-/* ── Code blocks: a header (CodeBlockNode) over the code. */
-
-.doc-block-codeBlock {
-	border: 1px solid var(--color-border-subtle, var(--color-border));
-	border-radius: 12px;
-	background: var(--color-surface-elevated);
-	overflow: hidden;
-}
-
-.doc-block-codeBlock pre {
-	margin: 0;
-	padding: 0 16px 12px;
-	overflow-x: auto;
-	white-space: pre;
-}
-
-.doc-block-codeBlock code {
-	display: block;
-	padding: 0;
-	border: none;
-	background: transparent;
-	/* design-ok: a code block is code; a fixed advance is the content */
-	font-family: var(--font-mono);
-	font-size: 0.875rem;
-	line-height: 1.6;
-	white-space: pre;
-}
-
-/* ── Rules and tables */
-
-.doc-prose hr {
-	margin: 1.5em 0;
-	border: none;
-	border-top: 1px solid var(--color-border-subtle, var(--color-border));
-}
-
-/* Tiptap's table view wraps each table in `.tableWrapper`: a wide table
-   scrolls inside it, rather than widen the page and take its title and text sideways with it. */
-.doc-prose .tableWrapper {
-	overflow-x: auto;
-}
-
-.doc-prose table {
-	width: 100%;
-	border-collapse: separate;
-	border-spacing: 0;
-	border: 1px solid var(--md-table-border-color);
-	border-radius: 6px;
-	table-layout: auto;
-}
-
-.doc-prose th,
-.doc-prose td {
-	min-width: 4em;
-	padding: var(--md-cell-pad);
-	border-right: 1px solid var(--md-table-border-color);
-	border-bottom: 1px solid var(--md-table-border-color);
-	vertical-align: top;
-	text-align: left;
-}
-
-.doc-prose th {
-	font-size: var(--md-th-size);
-	font-weight: var(--md-th-weight);
-	background: var(--color-surface-elevated);
-}
-
-.doc-prose th:last-child,
-.doc-prose td:last-child {
-	border-right: none;
-}
-
-.doc-prose tr:last-child > td {
-	border-bottom: none;
-}
-
-.doc-prose th[align='center'],
-.doc-prose td[align='center'] {
-	text-align: center;
-}
-
-.doc-prose th[align='right'],
-.doc-prose td[align='right'] {
-	text-align: right;
-}
-
-.doc-prose th > * + *,
-.doc-prose td > * + * {
-	margin-top: 0.5em;
 }
 
 .doc-prose .selectedCell {
@@ -445,14 +99,21 @@
 	outline: none;
 }
 
-/* A rule selected, as Backspace beside it selects it before it goes. The
-   other widgets draw their own selected outline. */
-.doc-prose hr.ProseMirror-selectednode {
-	outline: 2px solid var(--color-primary);
-	outline-offset: 2px;
+/* A block of text selected whole, as a click on its grip selects it. */
+.doc-prose :is(p, h1, h2, h3, h4, h5, h6, blockquote, pre, ul, ol, li, table).ProseMirror-selectednode {
+	border-radius: var(--radius-sm);
+	background: var(--color-primary-subtle);
 }
 
-.doc-widget-applet,
+/* A rule selected, as Backspace beside it or a click on its grip selects it,
+   is shaded like a selected block of text. The other widgets draw their own
+   selected outline. */
+.doc-prose hr.ProseMirror-selectednode {
+	--prose-rule-color: var(--color-primary);
+	background-color: var(--color-primary-subtle);
+}
+
+.doc-widget-site,
 .doc-widget-image,
 .doc-widget-audio,
 .doc-widget-video,
@@ -460,12 +121,12 @@
 	display: block;
 }
 
-.doc-applet-placeholder {
+.doc-site-placeholder {
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	border: 1px dashed var(--color-border);
-	border-radius: 12px;
+	border-radius: var(--radius-xl);
 	color: var(--color-foreground-muted);
 	font-size: 0.8125rem;
 }
@@ -528,13 +189,13 @@
 	top: -1.4em;
 	left: -1px;
 	padding: 0 4px;
-	border-radius: 6px 6px 6px 0;
+	border-radius: var(--radius-md) var(--radius-md) var(--radius-md) 0;
 	background: var(--caret-color);
 	color: var(--color-background);
 	font-family: var(--font-sans);
 	font-size: 0.6875rem;
 	font-style: normal;
-	font-weight: 600;
+	font-weight: 400;
 	line-height: 1.4;
 	white-space: nowrap;
 	user-select: none;
@@ -551,7 +212,7 @@
    its first words mark it as going. */
 .doc-ai-telegraph {
 	background-color: color-mix(in srgb, var(--color-primary) 16%, transparent);
-	transition: background-color 0.2s ease;
+	transition: background-color var(--motion-hover-out) ease;
 }
 
 .doc-ai-trail {
@@ -568,18 +229,10 @@
 	}
 }
 
-.doc-flash {
-	animation: doc-flash 1.4s ease forwards;
-	border-radius: 6px;
-}
-
-@keyframes doc-flash {
-	from {
-		background-color: color-mix(in srgb, var(--color-primary) 16%, transparent);
-	}
-	to {
-		background-color: transparent;
-	}
+/* The blocks a chat edit wrote take the app's one wash for a found thing
+   (presence.ts sets `lit`, $lib/styles/lit.css). */
+.ProseMirror > .lit {
+	border-radius: var(--radius-md);
 }
 
 .doc-ai-caret {
@@ -590,7 +243,7 @@
 	align-items: flex-start;
 	pointer-events: none;
 	z-index: 20;
-	transition: transform 0.13s cubic-bezier(0.4, 0, 0.2, 1);
+	transition: transform var(--motion-exit) cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .doc-ai-caret-bar {
@@ -605,12 +258,12 @@
 	top: -16px;
 	left: 0;
 	padding: 0 4px;
-	border-radius: 6px;
+	border-radius: var(--radius-md);
 	background: var(--color-primary);
-	color: var(--color-primary-foreground, var(--color-background));
+	color: var(--color-surface);
 	font-family: var(--font-sans);
 	font-size: 0.6875rem;
-	font-weight: 600;
+	font-weight: 400;
 	line-height: 1.4;
 	white-space: nowrap;
 }
@@ -639,8 +292,7 @@
 		animation: none;
 	}
 
-	.doc-ai-trail,
-	.doc-flash {
+	.doc-ai-trail {
 		animation: none;
 	}
 
@@ -680,6 +332,18 @@
 
 @page {
 	size: A4;
+	margin: 20mm;
+}
+
+/* A page set on paper names its sheet (PageContent), so two pages side by
+   side each print on their own. */
+@page a4-sheet {
+	size: A4;
+	margin: 20mm;
+}
+
+@page letter-sheet {
+	size: letter;
 	margin: 20mm;
 }
 
@@ -812,10 +476,10 @@
 		overflow: visible;
 	}
 
-	/* An applet that never came near the screen is still its placeholder:
+	/* A skill that never came near the screen is still its placeholder:
 	   it prints as a mounted one does, a box naming it, not the height its
 	   frame reserves. */
-	.doc-applet-placeholder {
+	.doc-site-placeholder {
 		height: auto !important;
 		justify-content: flex-start;
 		padding: 12px;
@@ -824,4 +488,187 @@
 		font-size: 0.875rem;
 		break-inside: avoid;
 	}
+}
+
+/* The block grip (drag-handle.ts), left of the block under the pointer.
+   Placed by a transform from the editor host's corner. */
+.doc-grip {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 24px;
+	border-radius: var(--card-radius);
+	/* Softer than the subtle ink at rest, so it sits back in the margin;
+	   the muted ink on hover. */
+	color: color-mix(in srgb, var(--color-foreground-subtle) 55%, transparent);
+	cursor: grab;
+	opacity: 0;
+	pointer-events: none;
+	transition:
+		opacity var(--motion-hover-out) var(--ease-premium),
+		background var(--motion-hover-out) var(--ease-premium),
+		color var(--motion-hover-out) var(--ease-premium);
+}
+.doc-grip.is-shown {
+	opacity: 1;
+	pointer-events: auto;
+	transition-duration: var(--motion-hover-in), var(--motion-hover-out), var(--motion-hover-out);
+}
+.doc-grip:hover {
+	background: var(--hover-bg);
+	color: var(--color-foreground-muted);
+	transition-duration: var(--motion-hover-in);
+}
+/* With Flat headings on, a heading's grip is its level mark, drawn where
+   prose.css hangs the mark and in its face. Its own background covers the
+   mark behind it, so the two never show at once. */
+.doc-grip.is-mark {
+	width: auto;
+	/* MARK_PAD in drag-handle.ts. */
+	padding: 0 4px;
+	font-family: var(--prose-family, var(--md-body-family));
+	font-size: var(--prose-size, var(--md-body-size));
+	font-weight: 400;
+	line-height: 24px;
+	white-space: nowrap;
+	color: var(--color-foreground-subtle);
+	background: var(--color-background);
+}
+.doc-grip.is-mark:hover {
+	background: var(--hover-bg);
+	color: var(--color-foreground);
+}
+.doc-grip:active,
+.doc-grip.is-dragging {
+	cursor: grabbing;
+	color: var(--color-foreground);
+	background: var(--active-bg);
+}
+/* Held through the drag, beside the block's old place: the grip that was
+   shown stays shown, as it was when it was pressed. */
+.doc-grip.is-dragging {
+	opacity: 1;
+}
+@media (hover: none) {
+	.doc-grip {
+		display: none;
+	}
+}
+
+/* What the grip under the pointer would move (drag-handle.ts, `aim`):
+   the selection's tint on hover, deeper while the grip is pressed. The spread shadow
+   carries the tint a little past the text without moving it. */
+.doc-prose .doc-drag-aim {
+	border-radius: var(--radius-sm);
+	background: var(--color-primary-subtle);
+	box-shadow: 0 0 0 4px var(--color-primary-subtle);
+	transition:
+		background var(--motion-hover-in) var(--ease-premium),
+		box-shadow var(--motion-hover-in) var(--ease-premium);
+}
+.doc-prose .doc-drag-aim.is-pressed {
+	--drag-aim-pressed: color-mix(in srgb, var(--color-primary) 14%, var(--color-background));
+	background: var(--drag-aim-pressed);
+	box-shadow: 0 0 0 4px var(--drag-aim-pressed);
+}
+
+/* The block in your hand while it is dragged (drag-handle.ts, `chipOf`):
+   a chip below and right of the pointer with the block's kind and first
+   words, or an image's picture. The whole block stays on the page, dimmed
+   in its old place, so the chip can be small and leave the drop line and
+   the text around it in sight. It is drawn on the window, over everything,
+   with the floating layers' fill, edge and shadow (design.md). */
+.doc-drag-chip {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: var(--z-tooltip);
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	box-sizing: border-box;
+	max-width: 240px;
+	padding: 6px 12px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	box-shadow: var(--shadow-float);
+	font-family: var(--font-sans);
+	font-size: 13px;
+	line-height: 18px;
+	color: var(--color-foreground);
+	pointer-events: none;
+	user-select: none;
+}
+/* The copy modifier is held: the drop copies. */
+.doc-drag-chip-plus {
+	display: none;
+	flex-shrink: 0;
+	font-weight: 400;
+	color: var(--color-primary);
+}
+.doc-drag-chip.is-copy .doc-drag-chip-plus {
+	display: inline;
+}
+.doc-drag-chip-kind {
+	flex-shrink: 0;
+	color: var(--color-foreground-subtle);
+	font-variant-numeric: tabular-nums;
+}
+.doc-drag-chip-text {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+.doc-drag-chip-thumb {
+	flex-shrink: 0;
+	width: 32px;
+	height: 32px;
+	border-radius: var(--radius-sm);
+	object-fit: cover;
+}
+/* The block being dragged, where it was until it lands. It dims as the
+   drag starts and comes back as a cancelled drag ends, so the way back
+   needs a transition on every block that can be dragged (a top-level
+   block, a list item, a widget), not only on the class. No weight, so a
+   block's own opacity transition (focus mode's dimming) wins. */
+:where(.doc-prose > *, .doc-prose li, .doc-prose .doc-widget) {
+	transition: opacity var(--motion-hover-out) var(--ease-premium);
+}
+/* Faded is enough: the selection's tint, which a drag from the grip sets,
+   goes while the block is away. */
+.doc-prose .doc-drag-source.ProseMirror-selectednode {
+	background: none;
+}
+.doc-prose .doc-drag-source {
+	opacity: var(--drag-source-opacity);
+	transition: opacity var(--motion-hover-in) var(--ease-premium);
+}
+/* A copy leaves the block where it is, so its place is not dimmed. */
+.doc-drag-copying .doc-prose .doc-drag-source {
+	opacity: 1;
+}
+
+/* The `@` and what is typed after it while the mention menu is open: a
+   token being written (the trigger plugin's `token`). */
+.doc-mention-typing {
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+	color: var(--color-primary);
+}
+
+/* The rest of the name the `@` menu's highlighted row would write, drawn
+   faintly after the caret; Tab or Enter writes it. */
+.doc-trigger-hint {
+	color: var(--color-foreground-subtle);
+	pointer-events: none;
+	user-select: none;
 }

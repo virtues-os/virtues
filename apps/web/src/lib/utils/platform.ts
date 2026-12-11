@@ -83,16 +83,3 @@ export const thisComputerLabel: string = isMacOS
  * Check if running in browser (not Tauri)
  */
 export const isBrowser = typeof window !== 'undefined' && !isTauri;
-
-/**
- * Get platform info
- */
-export function getPlatformInfo() {
-	return {
-		isTauri,
-		isMacOS,
-		isBrowser,
-		userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-		platform: typeof navigator !== 'undefined' ? navigator.platform : ''
-	};
-}

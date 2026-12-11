@@ -23,8 +23,23 @@
 	import { onMount } from "svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
+	import { dropZone, hasFiles } from "$lib/actions/dropZone";
+	import { paneActions, usePageActions } from "$lib/stores/paneActions.svelte";
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
+
+	// The open folder names the page in the tab's action toolbar, and the
+	// folder's actions sit at its end. The folders above it are a path over
+	// the list, which is also where the phone keeps the actions.
+	const toolbar = usePageActions(() => driveActions);
+	$effect(() => {
+		if (!toolbar.inToolbar) return;
+		const crumbs = breadcrumbs();
+		return paneActions.setCrumbs(tab.id, {
+			glyph: "drive",
+			crumbs: [{ label: "Storage", route: "/storage" }, ...crumbs.map((c) => ({ label: c.name }))],
+		});
+	});
 
 	// State
 	let files = $state<DriveFile[]>([]);
@@ -78,9 +93,9 @@
 
 	// Breadcrumb navigation
 	const breadcrumbs = $derived(() => {
-		if (!currentPath) return [{ name: "Drive", path: "" }];
+		if (!currentPath) return [{ name: "Files", path: "" }];
 		const parts = currentPath.split("/");
-		const crumbs = [{ name: "Drive", path: "" }];
+		const crumbs = [{ name: "Files", path: "" }];
 		let pathSoFar = "";
 		for (const part of parts) {
 			pathSoFar = pathSoFar ? `${pathSoFar}/${part}` : part;
@@ -100,7 +115,7 @@
 
 	// Get icon for file type
 	function getFileIcon(file: DriveFile): string {
-		if (file.is_folder) return "ri:folder-fill";
+		if (file.is_folder) return "mynaui:folder-solid";
 
 		const ext = file.filename.split(".").pop()?.toLowerCase();
 		const mime = file.mime_type?.toLowerCase() || "";
@@ -109,24 +124,24 @@
 			mime.startsWith("image/") ||
 			["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext || "")
 		) {
-			return "ri:image-fill";
+			return "mynaui:image-solid";
 		}
 		if (
 			mime.startsWith("video/") ||
 			["mp4", "mov", "avi", "mkv", "webm"].includes(ext || "")
 		) {
-			return "ri:movie-fill";
+			return "mynaui:film-solid";
 		}
 		if (
 			mime.startsWith("audio/") ||
 			["mp3", "wav", "ogg", "m4a", "flac"].includes(ext || "")
 		) {
-			return "ri:music-fill";
+			return "mynaui:music-solid";
 		}
-		if (["pdf"].includes(ext || "")) return "ri:file-pdf-fill";
-		if (["doc", "docx"].includes(ext || "")) return "ri:file-word-fill";
-		if (["xls", "xlsx"].includes(ext || "")) return "ri:file-excel-fill";
-		if (["ppt", "pptx"].includes(ext || "")) return "ri:file-ppt-fill";
+		if (["pdf"].includes(ext || "")) return "mynaui:file-text-solid";
+		if (["doc", "docx"].includes(ext || "")) return "mynaui:file-text-solid";
+		if (["xls", "xlsx"].includes(ext || "")) return "mynaui:table";
+		if (["ppt", "pptx"].includes(ext || "")) return "mynaui:presentation";
 		if (
 			[
 				"js",
@@ -142,20 +157,20 @@
 				"h",
 			].includes(ext || "")
 		) {
-			return "ri:file-code-fill";
+			return "mynaui:code-square";
 		}
 		if (
 			["txt", "md", "json", "yaml", "yml", "toml", "xml", "csv"].includes(
 				ext || "",
 			)
 		) {
-			return "ri:file-text-fill";
+			return "mynaui:file-text-solid";
 		}
 		if (["zip", "tar", "gz", "rar", "7z"].includes(ext || "")) {
-			return "ri:file-zip-fill";
+			return "mynaui:archive";
 		}
 
-		return "ri:file-fill";
+		return "mynaui:file-solid";
 	}
 
 	function getFileIconColor(_file: DriveFile): string {
@@ -240,28 +255,9 @@
 		}
 	}
 
-	// Handle drop
 	function handleDrop(e: DragEvent) {
-		e.preventDefault();
-		dragOver = false;
-		if (e.dataTransfer?.files) {
+		if (e.dataTransfer?.files.length) {
 			handleUpload(e.dataTransfer.files);
-		}
-	}
-
-	// Handle drag over
-	function handleDragOver(e: DragEvent) {
-		e.preventDefault();
-		dragOver = true;
-	}
-
-	// Handle drag leave. Only when the pointer leaves the zone itself — a
-	// dragleave also fires every time it crosses into a child, which made the
-	// highlight strobe as you moved across the file grid toward the middle.
-	function handleDragLeave(e: DragEvent) {
-		const zone = e.currentTarget as HTMLElement;
-		if (!e.relatedTarget || !zone.contains(e.relatedTarget as Node)) {
-			dragOver = false;
 		}
 	}
 
@@ -327,13 +323,13 @@
 					{
 						id: "open",
 						label: "Open",
-						icon: "ri:folder-open-line",
+						icon: "mynaui:folder-two",
 						action: () => navigateToFolder(file.path),
 					},
 					{
 						id: "rename",
 						label: "Rename",
-						icon: "ri:pencil-line",
+						icon: "mynaui:pencil",
 						dividerBefore: true,
 						action: () => {
 							renamingFile = file;
@@ -343,7 +339,7 @@
 					{
 						id: "delete",
 						label: "Delete",
-						icon: "ri:delete-bin-line",
+						icon: "mynaui:trash",
 						variant: "destructive" as const,
 						dividerBefore: true,
 						action: () => {
@@ -355,7 +351,7 @@
 					{
 						id: "download",
 						label: "Download",
-						icon: "ri:download-line",
+						icon: "mynaui:download",
 						action: () => handleDownload(file),
 					},
 					// Text-bearing files can re-queue extraction (retry a
@@ -365,7 +361,7 @@
 								{
 									id: "reextract",
 									label: "Re-extract text",
-									icon: "ri:refresh-line",
+									icon: "mynaui:refresh",
 									action: () => handleReextract(file),
 								},
 							]
@@ -373,7 +369,7 @@
 					{
 						id: "rename",
 						label: "Rename",
-						icon: "ri:pencil-line",
+						icon: "mynaui:pencil",
 						dividerBefore: true,
 						action: () => {
 							renamingFile = file;
@@ -383,7 +379,7 @@
 					{
 						id: "delete",
 						label: "Delete",
-						icon: "ri:delete-bin-line",
+						icon: "mynaui:trash",
 						variant: "destructive" as const,
 						dividerBefore: true,
 						action: () => {
@@ -436,14 +432,14 @@
 		{
 			key: "filename",
 			label: "Name",
-			icon: "ri:file-line",
+			icon: "mynaui:file",
 			width: "55%",
 			minWidth: "240px",
 		},
 		{
 			key: "size_bytes",
 			label: "Size",
-			icon: "ri:hard-drive-2-line",
+			icon: "mynaui:hard-drive",
 			width: "15%",
 			minWidth: "90px",
 			getValue: (file) =>
@@ -452,18 +448,18 @@
 		{
 			key: "extraction_status",
 			label: "Indexed",
-			icon: "ri:search-eye-line",
+			icon: "mynaui:search",
 			width: "12%",
 			minWidth: "90px",
 			hideOnMobile: true,
-			// Honest per-file extraction state (researcher-plan D1): text-bearing
+			// Honest per-file extraction state (agents/record/researcher.md D1): text-bearing
 			// files show where they are in the corpus pipeline; others show —.
 			getValue: (file) => extractionLabel(file),
 		},
 		{
 			key: "updated_at",
 			label: "Modified",
-			icon: "ri:time-line",
+			icon: "mynaui:clock-circle",
 			width: "20%",
 			minWidth: "120px",
 			hideOnMobile: true,
@@ -522,7 +518,39 @@
 	}
 </script>
 
-<Page title="Drive" description="Your personal file storage" maxWidth="wide">
+{#snippet driveActions()}
+	<div class="flex items-center gap-2">
+		<Button
+			variant="ghost"
+			icon="mynaui:trash"
+			onclick={navigateToTrash}>Trash</Button
+		>
+		<Button
+			variant="ghost"
+			icon="mynaui:folder-plus"
+			onclick={() => (showNewFolderModal = true)}
+			>New folder</Button
+		>
+		<Button
+			variant="primary"
+			icon="mynaui:upload"
+			disabled={uploading}
+			onclick={() => fileInput?.click()}>Upload</Button
+		>
+		<input
+			bind:this={fileInput}
+			type="file"
+			multiple
+			class="hidden"
+			aria-hidden="true"
+			onchange={(e) =>
+				e.currentTarget.files &&
+				handleUpload(e.currentTarget.files)}
+		/>
+	</div>
+{/snippet}
+
+<Page title="Files" description="The files you keep on your server." maxWidth="full">
 
 		<!-- Usage Bar -->
 		{#if usage}
@@ -553,7 +581,7 @@
 				>
 					<span class="flex items-center gap-1.5">
 						<span class="w-2.5 h-2.5 bg-primary rounded-sm"></span>
-						Drive ({formatBytes(usage.drive_bytes)})
+						Files ({formatBytes(usage.drive_bytes)})
 					</span>
 					<span class="flex items-center gap-1.5">
 						<span class="w-2.5 h-2.5 bg-border rounded-sm"></span>
@@ -566,19 +594,20 @@
 			</div>
 		{/if}
 
-		<!-- Toolbar -->
-		<div class="flex items-center justify-between mb-4">
+		<!-- The folders and their actions. On the desktop the actions are in
+		     the action toolbar, and the path shows once you are in a folder. -->
+		<div class="flex items-center justify-between mb-4" class:hidden={toolbar.inToolbar && breadcrumbs().length < 2}>
 			<!-- Breadcrumbs -->
 			<nav class="flex items-center gap-1 text-sm">
 				{#each breadcrumbs() as crumb, i}
 					{#if i > 0}
 						<Icon
-							icon="ri:arrow-right-s-line"
+							icon="mynaui:chevron-right"
 							class="text-foreground-subtle"
 						/>
 					{/if}
 					{#if i === breadcrumbs().length - 1}
-						<span class="text-foreground font-medium"
+						<span class="text-foreground font-normal"
 							>{crumb.name}</span
 						>
 					{:else}
@@ -593,39 +622,9 @@
 				{/each}
 			</nav>
 
-			<!-- Actions -->
-			<div class="flex items-center gap-2">
-				<Button
-					variant="ghost"
-					size="sm"
-					icon="ri:delete-bin-line"
-					onclick={navigateToTrash}>Trash</Button
-				>
-				<Button
-					variant="ghost"
-					size="sm"
-					icon="ri:folder-add-line"
-					onclick={() => (showNewFolderModal = true)}
-					>New folder</Button
-				>
-				<Button
-					variant="primary"
-					size="sm"
-					icon="ri:upload-2-line"
-					disabled={uploading}
-					onclick={() => fileInput?.click()}>Upload</Button
-				>
-				<input
-					bind:this={fileInput}
-					type="file"
-					multiple
-					class="hidden"
-					aria-hidden="true"
-					onchange={(e) =>
-						e.currentTarget.files &&
-						handleUpload(e.currentTarget.files)}
-				/>
-			</div>
+			{#if !toolbar.inToolbar}
+				{@render driveActions()}
+			{/if}
 		</div>
 
 		<!-- Error Message -->
@@ -644,7 +643,7 @@
 			>
 				<div class="flex items-center gap-3">
 					<Icon
-						icon="ri:loader-4-line"
+						icon="mynaui:spinner"
 						class="animate-spin text-primary"
 					/>
 					<div class="flex-1">
@@ -669,32 +668,30 @@
 
 		<!-- Files Grid (drop zone) -->
 		<div
-			class="border rounded-lg transition-colors"
-			class:border-transparent={!dragOver}
-			class:border-primary={dragOver}
-			style:background-color={dragOver
-				? "color-mix(in srgb, var(--color-primary) 5%, transparent)"
-				: undefined}
-			ondrop={handleDrop}
-			ondragover={handleDragOver}
-			ondragleave={handleDragLeave}
+			class="drop-zone"
+			class:drag-over={dragOver}
+			use:dropZone={{
+				accepts: hasFiles,
+				onActive: (active) => (dragOver = active),
+				onDrop: handleDrop,
+			}}
 			role="region"
 			aria-label="File drop zone"
 		>
 			{#if !loading && files.length === 0}
 				<div class="p-12 text-center">
 					<Icon
-						icon="ri:folder-open-line"
+						icon="mynaui:folder-two"
 						class="text-6xl text-foreground-subtle mb-4"
 					/>
-					<h3 class="text-lg font-medium text-foreground mb-2">
+					<h3 class="text-lg font-normal text-foreground mb-2">
 						{currentPath ? "This folder is empty" : "No files yet"}
 					</h3>
 					<p class="text-foreground-muted mb-4">
 						Drag and drop files here or click Upload to get started
 					</p>
 					<Button
-						icon="ri:upload-2-line"
+						icon="mynaui:upload"
 						onclick={() => fileInput?.click()}
 						>Upload files</Button
 					>
@@ -705,7 +702,7 @@
 					{columns}
 					entityType="drive"
 					{loading}
-					emptyIcon="ri:folder-open-line"
+					emptyIcon="mynaui:folder-two"
 					emptyMessage={currentPath
 						? "This folder is empty"
 						: "No files yet"}
@@ -776,9 +773,9 @@
 						</td>
 						<td class="px-3 py-2.5 text-right">
 							<IconButton
-								icon="ri:more-2-fill"
+								icon="mynaui:dots-vertical"
 								label="Actions for {file.filename}"
-								size="sm"
+								size="nested"
 								haspopup="menu"
 								onclick={(e) => {
 									e.stopPropagation();
@@ -797,7 +794,7 @@
 								class="text-3xl {getFileIconColor(file)}"
 							/>
 							<span
-								class="text-sm font-medium text-foreground break-all"
+								class="text-sm font-normal text-foreground break-all"
 								>{file.filename}</span
 							>
 							<span class="text-xs text-foreground-muted">
@@ -832,14 +829,12 @@
 	{#snippet footer()}
 		<Button
 			variant="secondary"
-			size="sm"
 			onclick={() => {
 				showNewFolderModal = false;
 				newFolderName = "";
 			}}>Cancel</Button
 		>
 		<Button
-			size="sm"
 			loading={creatingFolder}
 			disabled={!newFolderName.trim()}
 			onclick={handleCreateFolder}>Create</Button
@@ -848,6 +843,25 @@
 </Modal>
 
 <style>
+	/* The file grid takes dropped files. It shows the drop tint while files
+	   are over it, coming on at hover-in and going at hover-out, and at once
+	   under reduced motion. */
+	.drop-zone {
+		border-radius: var(--radius-xl);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.drop-zone.drag-over {
+		background-color: var(--drop-tint);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.drop-zone {
+			transition: none;
+		}
+	}
+
 	@media (max-width: 768px) {
 		.hide-mobile {
 			display: none;

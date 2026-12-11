@@ -16,6 +16,7 @@
 	 * version it made, so undoing it means putting `before_version` back.
 	 */
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import {
 		listHistory,
@@ -54,7 +55,12 @@
 		}
 		openKey = k;
 		if (!opened[k]) {
-			opened[k] = await getArticleHistory(e.subject_type, e.subject_id);
+			try {
+				opened[k] = await getArticleHistory(e.subject_type, e.subject_id);
+			} catch {
+				if (openKey === k) openKey = null;
+				toast.error("Your server couldn't load this page's history", { description: "Try again" });
+			}
 		}
 	}
 
@@ -99,9 +105,9 @@
 		return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 	}
 
-	/** "the record" reads better than "ai" and is more accurate than "system". */
+	/** Author "ai" covers both the wiki editor skill and chat edits, so the label names neither. */
 	function who(author: string): string {
-		return author === 'ai' ? 'The record' : 'You';
+		return author === 'ai' ? 'AI' : 'You';
 	}
 </script>
 
@@ -109,9 +115,8 @@
 	<p class="quiet">Loading…</p>
 {:else if entries.length === 0}
 	<p class="quiet">
-		The record hasn't rewritten anything yet. The record maintains an article only when
-		you ask it to - turn on "Keep this updated" on an article and its edits will
-		appear here.
+		No AI edits yet. Turn on "Keep this updated" on an article, or ask your
+		assistant to edit one, and the edits will appear here.
 	</p>
 {:else}
 	<ul class="feed">
@@ -185,7 +190,7 @@
 	}
 
 	.who {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.subject {
@@ -203,8 +208,8 @@
 	.diff {
 		margin: 0 0 0.75rem;
 		padding: 0.5rem 0.625rem;
-		border-radius: 4px;
-		background: var(--color-surface-raised, rgba(0, 0, 0, 0.03));
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--wash-ink) 3%, transparent);
 		font-family: var(--font-mono, ui-monospace, monospace);
 		font-size: 0.75rem;
 		line-height: 1.5;
@@ -221,7 +226,7 @@
 	}
 
 	.l.del {
-		color: var(--color-danger, #b00);
+		color: var(--color-error);
 	}
 
 	.l.ctx {

@@ -9,7 +9,9 @@
 	// IntersectionObserver; the download route's Range support (Phase 2) lets
 	// pdf.js fetch large documents piecewise instead of whole.
 	import Icon from "$lib/components/Icon.svelte";
+	import { lightUp } from "$lib/utils/lit";
 	import IconButton from "$lib/components/IconButton.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import RefPicker, { type EntityResult } from "$lib/components/RefPicker.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -565,8 +567,7 @@
 	}
 
 	function pulse(el: HTMLElement) {
-		el.classList.add("pdf-flash");
-		setTimeout(() => el.classList.remove("pdf-flash"), 2400);
+		lightUp(el);
 	}
 
 	// Initial jump (deep link / remembered page). Deferred until the pane has
@@ -686,7 +687,7 @@
 	function handleKeydown(e: KeyboardEvent) {
 		// Multiple PDF tabs may be mounted (hidden); only the visible pane
 		// should own ⌘F.
-		if (!scroller || !scroller.offsetParent) return;
+		if (!scroller || !scroller.checkVisibility()) return;
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
 			e.preventDefault();
 			openFind();
@@ -751,9 +752,8 @@
 <div class="pdf-pane">
 	<div class="pdf-toolbar">
 		<IconButton
-			icon="ri:arrow-up-s-line"
+			icon="mynaui:chevron-up"
 			label="Previous page"
-			size="sm"
 			onclick={() => scrollToPage(currentPage - 1)}
 		/>
 		<input
@@ -764,30 +764,29 @@
 		/>
 		<span class="pdf-page-total">/ {numPages || "–"}</span>
 		<IconButton
-			icon="ri:arrow-down-s-line"
+			icon="mynaui:chevron-down"
 			label="Next page"
-			size="sm"
 			onclick={() => scrollToPage(currentPage + 1)}
 		/>
 		<div class="pdf-toolbar-spacer"></div>
-		<IconButton icon="ri:zoom-out-line" label="Zoom out" size="sm" onclick={() => zoomBy(-1)} />
+		<IconButton icon="mynaui:search-minus" label="Zoom out" onclick={() => zoomBy(-1)} />
 		<span class="pdf-zoom-label">{Math.round(zoom * 100)}%</span>
-		<IconButton icon="ri:zoom-in-line" label="Zoom in" size="sm" onclick={() => zoomBy(1)} />
-		<IconButton icon="ri:search-line" label="Find in document (⌘F)" size="sm" onclick={openFind} />
+		<IconButton icon="mynaui:search-plus" label="Zoom in" onclick={() => zoomBy(1)} />
+		<IconButton icon="mynaui:search" label="Find in document (⌘F)" onclick={openFind} />
 		<button
 			class="pdf-btn"
 			class:active={railOpen}
 			onclick={() => (railOpen = !railOpen)}
 			title="Highlights ({annotations.length})"
 		>
-			<Icon icon="ri:markpen-line" width="14" />
+			<Icon icon="mynaui:pen" width="14" />
 			{#if annotations.length}<span class="pdf-btn-badge">{annotations.length}</span>{/if}
 		</button>
 	</div>
 
 	{#if findOpen}
 		<div class="pdf-find">
-			<Icon icon="ri:search-line" width="13" class="pdf-find-ic" />
+			<Icon icon="mynaui:search" width="13" class="pdf-find-ic" />
 			<input
 				class="pdf-find-input"
 				bind:this={findInput}
@@ -803,20 +802,18 @@
 				{findMatches.length ? `${findIndex + 1} / ${findMatches.length}` : findQuery.length >= 2 ? "0" : ""}
 			</span>
 			<IconButton
-				icon="ri:arrow-up-s-line"
+				icon="mynaui:chevron-up"
 				label="Previous match (⇧⏎)"
-				size="sm"
 				disabled={!findMatches.length}
 				onclick={() => gotoMatch(findIndex - 1)}
 			/>
 			<IconButton
-				icon="ri:arrow-down-s-line"
+				icon="mynaui:chevron-down"
 				label="Next match (⏎)"
-				size="sm"
 				disabled={!findMatches.length}
 				onclick={() => gotoMatch(findIndex + 1)}
 			/>
-			<IconButton icon="ri:close-line" label="Close find (Esc)" size="sm" onclick={closeFind} />
+			<IconButton icon="mynaui:x" label="Close find (Esc)" onclick={closeFind} />
 		</div>
 	{/if}
 
@@ -829,10 +826,10 @@
 		onmouseup={handleMouseUp}
 	>
 		{#if loading}
-			<div class="pdf-status"><Icon icon="ri:loader-4-line" width="22" class="spin" /></div>
+			<div class="pdf-status"><Icon icon="mynaui:spinner" width="22" class="spin" /></div>
 		{:else if error}
 			<div class="pdf-status error">
-				<Icon icon="ri:error-warning-line" width="22" />
+				<Icon icon="mynaui:danger-circle" width="22" />
 				<span>{error}</span>
 			</div>
 		{:else}
@@ -875,9 +872,9 @@
 				<div class="pdf-rail-spacer"></div>
 				{#if annotations.length}
 					<IconButton
-						icon="ri:download-line"
+						icon="mynaui:download"
 						label="Export highlights as markdown"
-						size="xs"
+						size="nested"
 						onclick={exportHighlights}
 					/>
 				{/if}
@@ -899,13 +896,13 @@
 								</span>
 								{#if a.page_num}<span class="pdf-rail-page">p{a.page_num}</span>{/if}
 							</button>
-							<button
+							<IconButton
 								class="pdf-rail-send"
-								title="Send to a page"
+								icon="mynaui:file-plus"
+								label="Send to a page"
+								size="nested"
 								onclick={(e) => openSendToPage(a, e)}
-							>
-								<Icon icon="ri:file-add-line" width="12" />
-							</button>
+							/>
 						</li>
 					{/each}
 				</ul>
@@ -947,17 +944,18 @@
 				></button>
 			{/each}
 			<div class="pdf-note-spacer"></div>
-			<button
-				class="pdf-note-send"
-				title="Send to a page"
+			<Button
+				variant="ghost"
+				icon="mynaui:file-plus"
+				tip="Send to a page"
 				onclick={(e) => activeAnno && openSendToPage(activeAnno, e)}
 			>
-				<Icon icon="ri:file-add-line" width="13" /> Send
-			</button>
+				Send
+			</Button>
 			<IconButton
-				icon="ri:delete-bin-line"
+				icon="mynaui:trash"
 				label="Delete highlight"
-				size="xs"
+				size="nested"
 				variant="danger"
 				onclick={removeAnno}
 			/>
@@ -985,7 +983,7 @@
 		onClose={() => (sendAnno = null)}
 		footerAction={{
 			label: "New page from this highlight",
-			icon: "ri:file-add-line",
+			icon: "mynaui:file-plus",
 			action: sendToNewPage,
 		}}
 	/>
@@ -1032,7 +1030,7 @@
 		padding: 3px 6px;
 		font-size: 0.8125rem;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--color-foreground);
 	}
@@ -1048,7 +1046,7 @@
 		align-items: center;
 		padding: 4px;
 		border: none;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--color-foreground-muted);
 		cursor: pointer;
@@ -1063,7 +1061,7 @@
 		text-align: center;
 		font-size: 0.75rem;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--color-foreground);
 	}
@@ -1103,10 +1101,10 @@
 		padding: 0 4px;
 		font-size: 0.625rem;
 		line-height: 1.4;
-		font-weight: 600;
-		border-radius: 8px;
+		font-weight: 400;
+		border-radius: var(--radius-lg);
 		background: var(--color-primary);
-		color: var(--color-on-primary, #fff);
+		color: var(--color-surface);
 	}
 
 	/* Annotation rail — fixed-width index of every highlight in the file. */
@@ -1126,7 +1124,7 @@
 		gap: 6px;
 		padding: 10px 12px;
 		font-size: 0.75rem;
-		font-weight: 600;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		color: var(--color-foreground-subtle);
 		border-bottom: 1px solid var(--color-border);
@@ -1138,7 +1136,7 @@
 	.pdf-rail-count {
 		padding: 0 6px;
 		font-size: 0.6875rem;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: var(--ref-pill-bg);
 		color: var(--color-foreground-muted);
 	}
@@ -1162,42 +1160,17 @@
 		position: relative;
 		display: flex;
 	}
-	.pdf-rail-send {
+	/* Sits over the row's top-right corner and shows on the row's hover. The
+	   ground keeps the quote text from showing through the icon. */
+	.pdf-rail-row :global(.pdf-rail-send) {
 		position: absolute;
 		right: 6px;
 		top: 6px;
-		display: grid;
-		place-items: center;
-		width: 20px;
-		height: 20px;
-		border: none;
-		border-radius: 5px;
-		background: var(--color-surface-elevated, #222);
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
+		background: var(--color-surface-elevated);
 		opacity: 0;
 	}
-	.pdf-rail-row:hover .pdf-rail-send {
+	.pdf-rail-row:hover :global(.pdf-rail-send) {
 		opacity: 1;
-	}
-	.pdf-rail-send:hover {
-		color: var(--color-primary);
-	}
-	.pdf-note-send {
-		display: inline-flex;
-		align-items: center;
-		gap: 3px;
-		padding: 3px 7px;
-		font-size: 0.6875rem;
-		border: none;
-		border-radius: 5px;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.pdf-note-send:hover {
-		background: var(--ref-pill-bg);
-		color: var(--color-primary);
 	}
 
 	.pdf-rail-item {
@@ -1207,7 +1180,7 @@
 		width: 100%;
 		padding: 8px;
 		border: none;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: transparent;
 		text-align: left;
 		cursor: pointer;
@@ -1220,7 +1193,7 @@
 		width: 10px;
 		height: 10px;
 		margin-top: 3px;
-		border-radius: 3px;
+		border-radius: var(--radius-sm);
 		border: 1px solid rgba(0, 0, 0, 0.2);
 	}
 	.pdf-rail-body {
@@ -1287,33 +1260,14 @@
 		filter: brightness(0.92);
 	}
 
-	/* Citation-landing flash — a brief pulse on the cited passage/highlight.
-	   Applied to text-layer spans (transparent text → outline) and highlight
-	   boxes alike. */
-	:global(.pdf-flash) {
-		animation: pdf-flash-pulse 2.4s ease-out;
-		border-radius: 2px;
-	}
-	@keyframes pdf-flash-pulse {
-		0%,
-		30% {
-			background: rgba(80, 160, 255, 0.55);
-			box-shadow: 0 0 0 3px rgba(80, 160, 255, 0.4);
-		}
-		100% {
-			background: transparent;
-			box-shadow: 0 0 0 0 rgba(80, 160, 255, 0);
-		}
-	}
-
 	/* Selection color toolbar + note popover */
 	.pdf-sel-toolbar {
 		position: fixed;
-		z-index: 50;
+		z-index: var(--z-popover);
 		display: flex;
 		gap: 4px;
 		padding: 5px 6px;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: var(--color-surface-elevated, #222);
 		border: 1px solid var(--color-border);
 		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
@@ -1340,14 +1294,14 @@
 	.pdf-note-scrim {
 		position: fixed;
 		inset: 0;
-		z-index: 49;
+		z-index: calc(var(--z-popover) - 1);
 	}
 	.pdf-note {
 		position: fixed;
-		z-index: 50;
+		z-index: var(--z-popover);
 		width: 260px;
 		padding: 8px;
-		border-radius: 10px;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface-elevated, #222);
 		border: 1px solid var(--color-border);
 		box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
@@ -1368,14 +1322,16 @@
 		padding: 6px 8px;
 		font-size: 0.8125rem;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--color-foreground);
 	}
+	/* A note under its highlight: the prose (Markdown) smaller and muted,
+	   told so through its tokens, which its own root would otherwise set. */
 	.pdf-note-preview {
 		margin-top: 6px;
-		font-size: 0.8125rem;
-		color: var(--color-foreground-muted);
+		--prose-size: 0.8125rem;
+		--prose-color: var(--color-foreground-muted);
 	}
 
 	/* Minimal text layer (pdf.js positions spans via inline styles + the
@@ -1422,14 +1378,6 @@
 		font-size: 0.8125rem;
 	}
 	.pdf-status.error {
-		color: var(--color-danger, #e5484d);
-	}
-	.pdf-status :global(.spin) {
-		animation: pdf-pane-spin 0.8s linear infinite;
-	}
-	@keyframes pdf-pane-spin {
-		to {
-			transform: rotate(360deg);
-		}
+		color: var(--color-error);
 	}
 </style>

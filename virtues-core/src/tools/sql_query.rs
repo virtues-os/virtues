@@ -18,8 +18,11 @@ use virtues_registry::sql_catalog::get_table_metadata;
 /// SQL query tool arguments (from LLM)
 #[derive(Debug, Deserialize)]
 pub struct SqlQueryArgs {
-    /// Operation to perform: query, list_tables, get_schema
-    pub operation: String,
+    /// Operation to perform: query, list_tables, get_schema. Some models
+    /// send only `sql` or only `tables`; `operation()` reads the intent from
+    /// those.
+    #[serde(default)]
+    pub operation: Option<String>,
     /// SQL query (for "query" operation)
     #[serde(default)]
     pub sql: Option<String>,
@@ -30,9 +33,26 @@ pub struct SqlQueryArgs {
     #[serde(default)]
     pub limit: Option<u32>,
     /// Also keep the whole result as a CSV of this name in the chat's
-    /// code_interpreter workspace
+    /// shell workspace
     #[serde(default)]
     pub save_as: Option<String>,
+}
+
+impl SqlQueryArgs {
+    /// The operation the call asks for. A call without one is read by what it
+    /// carries: `sql` is a query and `tables` is a schema lookup. Failing it
+    /// instead made a model that leaves the field out fail every call the
+    /// same way, and use up its failures for the turn.
+    fn operation(&self) -> Result<&str, ToolError> {
+        match self.operation.as_deref().map(str::trim).filter(|op| !op.is_empty()) {
+            Some(op) => Ok(op),
+            None if self.sql.is_some() => Ok("query"),
+            None if self.tables.is_some() => Ok("get_schema"),
+            None => Err(ToolError::InvalidParameters(
+                "Set operation to 'query' (with sql), 'get_schema' (with tables) or 'list_tables'.".into(),
+            )),
+        }
+    }
 }
 
 /// Rows a result may keep as a file. The file never enters the conversation,
@@ -51,6 +71,33 @@ pub struct ColumnInfo {
     pub is_nullable: bool,
 }
 
+/// The columns of a public relation that the reader login may SELECT, in
+/// table order. `query` runs as that login, while `get_schema` and the
+/// failure explainer run on the server's own pool, so without the filter they
+/// would name columns a query then cannot read, such as a chat message's tool
+/// calls.
+async fn readable_columns(pool: &sqlx::PgPool, table: &str) -> Result<Vec<ColumnInfo>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT column_name AS name, data_type AS \"type\", is_nullable AS nullable \
+         FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name = $1 \
+           AND has_column_privilege($2, format('public.%I', table_name), column_name, 'SELECT') \
+         ORDER BY ordinal_position",
+    )
+    .bind(table)
+    .bind(crate::database::restricted::Login::Reader.role())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| ColumnInfo {
+            name: row.get("name"),
+            data_type: row.get("type"),
+            is_nullable: row.get::<String, _>("nullable") == "YES",
+        })
+        .collect())
+}
+
 /// SQL Query tool
 #[derive(Clone)]
 pub struct SqlQueryTool {
@@ -64,19 +111,23 @@ impl SqlQueryTool {
 
     /// Execute SQL query tool
     /// `chat_id` is the saved chat a `save_as` result goes into, or None
-    /// where there is none to keep it (a ghost chat, an applet run).
+    /// where there is none to keep it (a ghost chat, a skill run).
     /// `timezone` is the owner's zone the query's dates are read in; None
     /// means `home_timezone` (see `crate::timezone::set_local_timezone`).
+    /// `schema` is the skill whose run or turn this is, whose own tables
+    /// the query may name without it.
     pub async fn execute(
         &self,
         arguments: serde_json::Value,
         chat_id: Option<&str>,
         timezone: Option<&str>,
+        schema: Option<&str>,
     ) -> Result<ToolResult, ToolError> {
         let args: SqlQueryArgs = serde_json::from_value(arguments)
             .map_err(|e| ToolError::InvalidParameters(format!("Invalid arguments: {}", e)))?;
 
-        match args.operation.as_str() {
+        let operation = args.operation()?.to_owned();
+        match operation.as_str() {
             "list_tables" => self.list_tables().await,
             "get_schema" => {
                 let tables = args.tables.ok_or_else(|| {
@@ -91,14 +142,16 @@ impl SqlQueryTool {
                 let sql = args.sql.ok_or_else(|| {
                     ToolError::InvalidParameters("'sql' is required for query operation".into())
                 })?;
-                let Some(name) = args.save_as else {
+                // A blank save_as is no save_as: models that fill every field
+                // the schema offers send '' or ' ' for one they do not want.
+                let Some(name) = args.save_as.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
                     let limit = args.limit.unwrap_or(50).min(200);
-                    return self.execute_query(&sql, limit, None, timezone).await;
+                    return self.execute_query(&sql, limit, None, timezone, schema).await;
                 };
-                let name = saved_file_name(&name)?;
+                let name = saved_file_name(name)?;
                 let chat_id = chat_id.ok_or_else(|| {
                     ToolError::InvalidParameters(
-                        "save_as keeps a file for code_interpreter in a saved chat, and this \
+                        "save_as keeps a file for shell in a saved chat, and this \
                          conversation has none. Query without save_as."
                             .into(),
                     )
@@ -106,18 +159,17 @@ impl SqlQueryTool {
                 let ws = crate::api::code_env::Workspace::for_chat(chat_id)
                     .map_err(ToolError::ExecutionFailed)?;
                 let limit = args.limit.unwrap_or(MAX_SAVED_ROWS).min(MAX_SAVED_ROWS);
-                self.execute_query(&sql, limit, Some((&ws.dir.join(&name), &name)), timezone).await
+                self.execute_query(&sql, limit, Some((&ws.dir.join(&name), &name)), timezone, schema).await
             }
-            _ => Err(ToolError::InvalidParameters(format!(
-                "Unknown operation: '{}'. Use: query, list_tables, get_schema",
-                args.operation
+            other => Err(ToolError::InvalidParameters(format!(
+                "Unknown operation: '{other}'. Use: query, list_tables, get_schema"
             ))),
         }
     }
 
     /// List all queryable tables (data_*, wiki_*)
     async fn list_tables(&self) -> Result<ToolResult, ToolError> {
-        // Get all queryable tables: data_*, wiki_*
+        // Every public relation; the catalog below decides which are shown.
         let rows = sqlx::query(
             r#"
             SELECT name FROM (
@@ -129,9 +181,6 @@ impl SqlQueryTool {
                 SELECT viewname AS name FROM pg_views
                 WHERE schemaname = 'public'
             ) rels
-            -- app_pages is where an article's text lives; the catalog sends
-            -- the model there, so it is listable like the wiki_ relations.
-            WHERE name LIKE 'data_%' OR name LIKE 'wiki_%' OR name = 'app_pages'
             ORDER BY
                 CASE
                     WHEN name LIKE 'data_%' THEN 1
@@ -232,46 +281,26 @@ impl SqlQueryTool {
                 )));
             }
 
-            // Postgres catalog equivalent of PRAGMA table_info — pull from
-            // information_schema. Bound parameter for the table name.
-            let rows = sqlx::query(
-                "SELECT column_name AS name, data_type AS \"type\", \
-                 is_nullable AS nullable \
-                 FROM information_schema.columns \
-                 WHERE table_schema = 'public' AND table_name = $1 \
-                 ORDER BY ordinal_position",
-            )
-            .bind(table)
-            .fetch_all(self.pool.as_ref())
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to get table info: {}", e)))?;
+            let columns = readable_columns(self.pool.as_ref(), table)
+                .await
+                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to get table info: {}", e)))?;
 
-            if rows.is_empty() {
+            if columns.is_empty() {
                 return Err(ToolError::ExecutionFailed(format!(
                     "Table '{}' not found",
                     table
                 )));
             }
 
-            let columns: Vec<ColumnInfo> = rows
-                .iter()
-                .map(|row| {
-                    let nullable: String = row.get("nullable");
-                    ColumnInfo {
-                        name: row.get("name"),
-                        data_type: row.get("type"),
-                        is_nullable: nullable == "YES",
-                    }
-                })
-                .collect();
-
-            // Get row count
+            // A failed count is null, never a plausible zero, as in list_tables.
             let count_query = format!("SELECT COUNT(*) as cnt FROM \"{}\"", table);
-            let count_row = sqlx::query(&count_query)
-                .fetch_one(self.pool.as_ref())
-                .await
-                .ok();
-            let row_count: i64 = count_row.map(|r| r.get("cnt")).unwrap_or(0);
+            let row_count: Option<i64> = match sqlx::query(&count_query).fetch_one(self.pool.as_ref()).await {
+                Ok(r) => Some(r.get::<i64, _>("cnt")),
+                Err(e) => {
+                    tracing::warn!(table = %table, error = %e, "get_schema count failed");
+                    None
+                }
+            };
 
             // Get metadata if available
             let table_meta = metadata.get(table.as_str());
@@ -361,10 +390,12 @@ impl SqlQueryTool {
             return out;
         }
 
-        // 42703 undefined_column, 42P01 undefined_table, 42702 ambiguous_column.
-        // For anything else (a type error, a bad cast) the columns are not the
-        // thing in question and listing them is noise.
-        if !matches!(code.as_str(), "42703" | "42P01" | "42702") {
+        // 42703 undefined_column, 42P01 undefined_table, 42702 ambiguous_column,
+        // 42501 insufficient_privilege (a column the reader login cannot read,
+        // such as a chat message's tool calls). For anything else (a type
+        // error, a bad cast) the columns are not the thing in question and
+        // listing them is noise.
+        if !matches!(code.as_str(), "42703" | "42P01" | "42702" | "42501") {
             return out;
         }
 
@@ -387,27 +418,34 @@ impl SqlQueryTool {
         }
 
         for table in tables {
-            let cols: Vec<String> = sqlx::query_scalar(
-                "SELECT column_name FROM information_schema.columns \
-                 WHERE table_schema = 'public' AND table_name = $1 \
-                 ORDER BY ordinal_position",
-            )
-            .bind(table)
-            .fetch_all(self.pool.as_ref())
-            .await
             // absent-ok: this is `explain_failure` — it runs only after a query
             // has ALREADY failed, and it returns a String, not a Result. If the
             // catalog lookup fails too, the honest outcome is the best
             // explanation we can still build, not a failure inside the
             // failure-explainer.
-            .unwrap_or_default();
+            let cols = readable_columns(self.pool.as_ref(), table).await.unwrap_or_default();
             if cols.is_empty() {
                 continue;
             }
-            out.push_str(&format!("\n{table} has: {}", cols.join(", ")));
+            let names: Vec<&str> = cols.iter().map(|c| c.name.as_str()).collect();
+            out.push_str(&format!("\n{table} has: {}", names.join(", ")));
         }
         out.push_str("\nRewrite the query using these column names.");
         out
+    }
+
+    /// The query `show` draws, with the row limit its mark needs. `execute`
+    /// clamps a model's limit to 200, and several marks draw more, so `show`
+    /// comes in here instead. The read-only transaction, the role, the
+    /// timeout and the byte budget are `execute_query`'s, as for any query.
+    pub(crate) async fn query_for_show(
+        &self,
+        sql: &str,
+        limit: u32,
+        timezone: Option<&str>,
+        schema: Option<&str>,
+    ) -> Result<ToolResult, ToolError> {
+        self.execute_query(sql, limit, None, timezone, schema).await
     }
 
     /// Execute a read-only SQL query.
@@ -419,7 +457,7 @@ impl SqlQueryTool {
     /// new_table FROM ...` writes, starts with `select`, and contains none of
     /// the forbidden tokens. This matters more here than in the human-facing
     /// Developer console (`api::developer::execute_sql`, which uses the same
-    /// transaction guard) because `sql_query` is in APPLET_RUN_ALLOWED_TOOLS
+    /// transaction guard) because `sql_query` is in SKILL_RUN_ALLOWED_TOOLS
     /// and SUBAGENT_TOOLS — it runs unattended, over content nobody reviewed,
     /// so the query text can be steered by ingested data.
     async fn execute_query(
@@ -428,6 +466,7 @@ impl SqlQueryTool {
         limit: u32,
         save: Option<(&std::path::Path, &str)>,
         timezone: Option<&str>,
+        schema: Option<&str>,
     ) -> Result<ToolResult, ToolError> {
         let sql_lower = sql.trim().to_lowercase();
 
@@ -474,61 +513,45 @@ impl SqlQueryTool {
             format!("{} LIMIT {}", sql, limit)
         };
 
-        // The actual boundary: Postgres refuses any write in this transaction,
-        // whatever the text says. Mirrors `api::developer::execute_sql` and
-        // `server::faces::run_face_query`.
-        let mut tx = self
-            .pool
-            .begin()
+        // The owner's zone, so a model's `'2026-10-06'`, `::date` and
+        // `to_char(…, 'HH12:MI AM')` mean their day and their clock, as the
+        // prompt's clock does. Left at the server's UTC, a day's window slid
+        // by the offset and a chart labelled a 6 AM point "11:00 AM". The
+        // same zone puts the JSON's timestamptz values on their clock. Read on
+        // the main pool, because the profile it falls back to is hidden from
+        // the reader.
+        let zone = crate::timezone::resolve_timezone(&*self.pool, timezone)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
 
+        // Logged in as the least-privileged role, not the server's.
+        //
+        // READ ONLY bounds writes, not reads. The server's role owns every
+        // table, so a plain `SELECT` under it reads `credentials`: the
+        // encrypted secrets of every source and the box's own keys. The doc
+        // comment above says this tool "runs unattended, over content nobody
+        // reviewed", so the query text is steerable by an email or a saved
+        // page, and the model can hand the result to `web_search`, which is
+        // also allowlisted.
+        //
+        // `virtues_view_reader` is default-deny, SELECT on `data_*`/`wiki_*`
+        // only, and both reads fail closed with "permission denied". It is a
+        // login of its own because a `SET ROLE` drop is undone by
+        // `set_config('role', session_user, true)` inside the query
+        // (`database::restricted`).
+        let mut tx = crate::database::restricted::begin(&self.pool, crate::database::restricted::Login::Reader)
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
+
+        // The actual boundary: Postgres refuses any write in this transaction,
+        // whatever the text says. Mirrors `api::developer::execute_sql` and
+        // `server::faces::run_face_query`.
         sqlx::query("SET TRANSACTION READ ONLY")
             .execute(&mut *tx)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
 
-        // The owner's zone, so a model's `'2026-10-06'`, `::date` and
-        // `to_char(…, 'HH12:MI AM')` mean their day and their clock, as the
-        // prompt's clock does. Left at the server's UTC, a day's window slid
-        // by the offset and a chart labelled a 6 AM point "11:00 AM". JSON
-        // output is unaffected: `convert_rows_to_json` writes timestamptz as
-        // RFC 3339 UTC either way. Before the role drop, which hides the
-        // profile it falls back to.
-        crate::timezone::set_local_timezone(&mut *tx, timezone)
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
-
-        // Drop to the least-privileged role for the rest of this transaction.
-        //
-        // READ ONLY is not the boundary the comment above believed it was. It
-        // bounds WRITES; it says nothing about what a superuser may READ, and
-        // the pool role IS a superuser (`CREATE ROLE virtues WITH LOGIN
-        // SUPERUSER`, installer first-boot). So this passed every guard above —
-        // it begins with `select`, contains no forbidden keyword, is short, and
-        // survives the appended LIMIT:
-        //
-        //     SELECT substr(pg_read_file('/var/lib/virtues/virtues.env'),1,4000)
-        //
-        // That file holds VIRTUES_ENCRYPTION_KEY in plaintext, which decrypts
-        // every credential in the vault and the iroh secret that IS this box's
-        // network identity. Verified against a live database: the read
-        // succeeds, and `box_secrets` and `app_credentials` are equally
-        // reachable. The doc comment above already says this tool "runs
-        // unattended, over content nobody reviewed" — so the query text is
-        // steerable by an email or a saved page, and the model can hand the
-        // result to `web_search`, which is also allowlisted.
-        //
-        // `virtues_face_reader` is the role `server/faces.rs` already drops to
-        // for exactly this reason: default-deny, SELECT on `data_*`/`wiki_*`
-        // only. Under it both halves fail closed — `permission denied for
-        // function pg_read_file`, `permission denied for table box_secrets`.
-        // The mechanism was in the tree; this executor simply never used it.
-        //
-        // SET LOCAL, so it reverts with the transaction and cannot leak onto a
-        // pooled connection.
-        sqlx::query("SET LOCAL ROLE virtues_face_reader")
-            .execute(&mut *tx)
+        crate::timezone::apply_timezone(&mut tx, &zone)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
 
@@ -541,6 +564,9 @@ impl SqlQueryTool {
         // 30s, and the error names the fix (see `explain_failure`).
         sqlx::query("SET LOCAL statement_timeout = '25s'")
             .execute(&mut *tx)
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
+        crate::server::faces::set_skill_search_path(&mut tx, schema, true)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
 
@@ -559,7 +585,7 @@ impl SqlQueryTool {
         let _ = tx.rollback().await;
 
         // Convert rows to JSON
-        let mut json_rows = convert_rows_to_json(&rows);
+        let mut json_rows = convert_rows_to_json(&rows, Some(&zone));
 
         // The SELECT's own column order. Each row is a JSON object, whose keys
         // serialize sorted, so this is the only place the order survives; the
@@ -579,7 +605,7 @@ impl SqlQueryTool {
                 "file": name,
                 "rows": json_rows.len(),
                 "columns": columns,
-                "read_with": format!("pandas.read_csv('{name}') in code_interpreter"),
+                "read_with": format!("pandas.read_csv('{name}') in python3, through shell"),
             }));
             json_rows.truncate(SAVED_PREVIEW_ROWS);
         }
@@ -682,12 +708,12 @@ fn write_csv(
     Ok(())
 }
 
-/// Attach a citable `/record/{ontology}/{id}` to each row, matching the `ref`
+/// Attach a citable `/record/{record type}/{id}` to each row, matching the `ref`
 /// that `semantic_search` already returns — the frontend renders that route as
 /// a click-through to the record itself.
 ///
 /// Deliberately conservative: only for a JOIN-free query naming exactly ONE
-/// registered ontology table, on rows that actually carry an `id`. An
+/// registered record type table, on rows that actually carry an `id`. An
 /// aggregate has no record to point at, and in a join the `id` column may
 /// belong to either side — `SELECT d.id FROM wiki_events e JOIN wiki_days d`
 /// would otherwise be labelled a wiki_event. Resolving that needs real alias
@@ -695,34 +721,34 @@ fn write_csv(
 /// the agent prompt tells the model to skip results without a `ref`, so
 /// silence degrades to "uncited", never to "miscited".
 fn attach_record_refs(query: &str, rows: &mut [serde_json::Value]) {
-    use virtues_registry::ontologies::registered_ontologies;
+    use virtues_registry::record_types::registered_record_types;
 
     let lowered = query.to_lowercase();
     if mentions_table(&lowered, "join") {
         return;
     }
-    // Ambiguity is about TABLES, not ontologies.
+    // Ambiguity is about TABLES, not record types.
     //
-    // Two ontologies can share one table — `app_page` and `wiki_article` both
+    // Two record types can share one table — `app_page` and `wiki_article` both
     // sit on `app_pages`, split by `kind` (migration 0081) so the record's own
     // prose stays out of the day view. They point at the same rows, so a query
     // naming that table is not ambiguous about WHICH ROW to cite; only about
     // which label to hang on it.
     //
-    // Counting ontologies instead of tables turned the split into a silent
+    // Counting record types instead of tables turned the split into a silent
     // regression: every SQL-tool result touching `app_pages` would lose its
     // `ref`, and because the agent prompt tells the model to skip uncited
     // results, they would quietly vanish from answers rather than error.
     let mut matched_table: Option<&'static str> = None;
     let mut matched: Option<&'static str> = None;
-    for ont in registered_ontologies() {
+    for ont in registered_record_types() {
         if !mentions_table(&lowered, ont.table_name) {
             continue;
         }
         match matched_table {
             // A genuinely different table — that is real ambiguity.
             Some(t) if t != ont.table_name => return,
-            // Same table, second ontology: keep the first. `get_record`
+            // Same table, second record type: keep the first. `get_record`
             // resolves a bare table name the same way, so the ref still opens.
             Some(_) => continue,
             None => {
@@ -731,7 +757,7 @@ fn attach_record_refs(query: &str, rows: &mut [serde_json::Value]) {
             }
         }
     }
-    let Some(ontology) = matched else { return };
+    let Some(record_type) = matched else { return };
 
     for row in rows.iter_mut() {
         let Some(obj) = row.as_object_mut() else { continue };
@@ -742,7 +768,7 @@ fn attach_record_refs(query: &str, rows: &mut [serde_json::Value]) {
         let Some(id) = obj.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
-        let route = format!("/record/{ontology}/{id}");
+        let route = format!("/record/{record_type}/{id}");
         obj.insert("ref".to_string(), serde_json::Value::String(route));
     }
 }
@@ -778,10 +804,11 @@ fn mentions_table(lowered_query: &str, table: &str) -> bool {
 ///
 /// Was 256 KiB until 2026-09-25. A real box sent one 130 KB result through
 /// five steps of one turn, then replayed it into the rest of that chat.
-const MAX_RESULT_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_RESULT_BYTES: usize = 64 * 1024;
 
-/// Convert Postgres rows to JSON array
-pub fn convert_rows_to_json(rows: &[sqlx::postgres::PgRow]) -> Vec<serde_json::Value> {
+/// Convert Postgres rows to JSON array. `timestamptz` values are written on
+/// the owner's clock in `zone` (see [`crate::timezone::owner_rfc3339`]).
+pub fn convert_rows_to_json(rows: &[sqlx::postgres::PgRow], zone: Option<&str>) -> Vec<serde_json::Value> {
     let mut json_rows = Vec::new();
 
     for row in rows {
@@ -818,13 +845,15 @@ pub fn convert_rows_to_json(rows: &[sqlx::postgres::PgRow]) -> Vec<serde_json::V
                 }
                 // Date/time types → strings (RFC3339 for tz-aware)
                 else if let Ok(v) = row.try_get::<sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>, _>(i) {
-                    serde_json::Value::String(v.to_rfc3339())
+                    serde_json::Value::String(crate::timezone::owner_rfc3339(v, zone))
                 } else if let Ok(v) = row.try_get::<sqlx::types::chrono::DateTime<sqlx::types::chrono::FixedOffset>, _>(i) {
-                    serde_json::Value::String(v.to_rfc3339())
+                    serde_json::Value::String(crate::timezone::owner_rfc3339(v.to_utc(), zone))
                 } else if let Ok(v) = row.try_get::<sqlx::types::chrono::NaiveDateTime, _>(i) {
                     serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S%.f").to_string())
                 } else if let Ok(v) = row.try_get::<sqlx::types::chrono::NaiveDate, _>(i) {
                     serde_json::Value::String(v.format("%Y-%m-%d").to_string())
+                } else if let Ok(v) = row.try_get::<sqlx::types::chrono::NaiveTime, _>(i) {
+                    serde_json::Value::String(v.format("%H:%M:%S%.f").to_string())
                 }
                 // Interval → readable string (PgInterval has no Display)
                 else if let Ok(v) = row.try_get::<sqlx::postgres::types::PgInterval, _>(i) {
@@ -876,6 +905,21 @@ impl std::fmt::Debug for SqlQueryTool {
 mod tests {
     use super::*;
 
+    /// Some models send only `sql` or only `tables`. Those calls are read by
+    /// what they carry, and a call with neither is told what to send.
+    #[test]
+    fn a_call_without_operation_is_read_by_what_it_carries() {
+        let op = |v: serde_json::Value| {
+            serde_json::from_value::<SqlQueryArgs>(v).unwrap().operation().map(str::to_owned)
+        };
+        assert_eq!(op(serde_json::json!({ "sql": "SELECT 1" })).unwrap(), "query");
+        assert_eq!(op(serde_json::json!({ "tables": ["app_tasks"] })).unwrap(), "get_schema");
+        assert_eq!(op(serde_json::json!({ "operation": " ", "sql": "SELECT 1" })).unwrap(), "query");
+        assert_eq!(op(serde_json::json!({ "operation": "list_tables" })).unwrap(), "list_tables");
+        let err = op(serde_json::json!({})).unwrap_err().to_string();
+        assert!(err.contains("'query'"), "{err}");
+    }
+
     fn rows(ids: &[&str]) -> Vec<serde_json::Value> {
         ids.iter()
             .map(|id| serde_json::json!({ "id": id, "body": "hi" }))
@@ -883,7 +927,7 @@ mod tests {
     }
 
     /// The repo has TWO hand-maintained lists of what the model can see:
-    /// `registered_ontologies()` (drives search, lifeline, day sources) and
+    /// `registered_record_types()` (drives search, lifeline, day sources) and
     /// this file's `get_table_metadata()` (the SQL catalog the model reads at
     /// runtime). They were maintained independently and disagreed in both
     /// directions — `data_activity_listening` was a registry citizen the SQL
@@ -897,16 +941,21 @@ mod tests {
         /// In the registry, deliberately NOT in the SQL catalog. Reason required.
         const REGISTRY_ONLY: &[(&str, &str)] = &[
             (
+                "data_browsing_session",
+                "a rollup of data_activity_web_browsing that no model reads (migration 0137); \
+                 the visits themselves are cataloged, so SQL reaches the same pages",
+            ),
+            (
                 "data_health_cycle_log",
-                "ModelAccess::OwnerOptIn: hidden from the model until the owner turns access on",
+                "GAP: collected, no catalog description yet, so list_tables does not name it",
             ),
             (
                 "data_health_symptom",
-                "ModelAccess::OwnerOptIn: hidden from the model until the owner turns access on",
+                "GAP: collected, no catalog description yet, so list_tables does not name it",
             ),
             (
                 "data_health_wrist_temperature",
-                "ModelAccess::OwnerOptIn: hidden from the model until the owner turns access on",
+                "GAP: collected, no catalog description yet, so list_tables does not name it",
             ),
         ];
         /// In the SQL catalog, deliberately NOT in the registry. Reason required.
@@ -934,7 +983,7 @@ mod tests {
             ),
         ];
 
-        let registry: BTreeSet<&str> = virtues_registry::ontologies::registered_ontologies()
+        let registry: BTreeSet<&str> = virtues_registry::record_types::registered_record_types()
             .iter()
             .map(|d| d.table_name)
             .filter(|t| t.starts_with("data_"))
@@ -983,7 +1032,7 @@ mod tests {
 
     /// And a THIRD list: the prose catalog inside the tool's own
     /// `llm_description`, which is what the model actually reads before it
-    /// writes SQL. The test above keeps `registered_ontologies()` and
+    /// writes SQL. The test above keeps `registered_record_types()` and
     /// `get_table_metadata()` honest with each other; nothing kept either
     /// honest with the paragraph the model is given.
     ///
@@ -1071,6 +1120,58 @@ mod tests {
         );
     }
 
+    /// `get_schema` and the failure explainer must not name a column the
+    /// reader login cannot read, or the model writes a query that is refused.
+    #[sqlx::test]
+    async fn readable_columns_leave_out_what_the_reader_cannot_read(pool: sqlx::PgPool) {
+        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        let names: Vec<String> = readable_columns(&pool, "app_chat_messages")
+            .await
+            .expect("column lookup")
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert!(names.iter().any(|n| n == "content"), "{names:?}");
+        for hidden in ["tool_calls", "reasoning", "parts"] {
+            assert!(!names.iter().any(|n| n == hidden), "{hidden} is listed: {names:?}");
+        }
+    }
+
+    /// `query` runs as the reader login, so a cataloged table or key column
+    /// that login cannot SELECT is one the model is shown and then refused.
+    /// `app_task_links` was cataloged without a grant this way. The grants
+    /// are the ones the server makes at boot.
+    #[sqlx::test]
+    async fn the_reader_login_can_read_every_cataloged_key_column(pool: sqlx::PgPool) {
+        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        let reader = crate::database::restricted::Login::Reader.role();
+        let mut refused: Vec<String> = Vec::new();
+        for (table, meta) in get_table_metadata() {
+            for col in meta.key_columns {
+                let check = sqlx::query_scalar::<_, bool>("SELECT has_column_privilege($1, $2, $3, 'SELECT')")
+                    .bind(reader)
+                    .bind(format!("public.{table}"))
+                    .bind(*col)
+                    .fetch_one(&pool)
+                    .await;
+                let allowed = match check {
+                    Ok(allowed) => allowed,
+                    Err(e) => panic!("privilege check on {table}.{col} failed: {e}"),
+                };
+                if !allowed {
+                    refused.push(format!("{table}.{col}"));
+                }
+            }
+        }
+        refused.sort();
+        assert!(
+            refused.is_empty(),
+            "the catalog shows the model columns the reader login cannot read; \
+             grant them in server/faces.rs or drop them from the catalog:\n  {}",
+            refused.join("\n  ")
+        );
+    }
+
     fn ref_of(row: &serde_json::Value) -> Option<&str> {
         row.get("ref").and_then(|v| v.as_str())
     }
@@ -1098,11 +1199,11 @@ mod tests {
         assert_eq!(ref_of(&r[0]), None);
     }
 
-    /// Two ontologies on two DIFFERENT tables, named without a join (a union, a
+    /// Two record types on two DIFFERENT tables, named without a join (a union, a
     /// subquery), is just as ambiguous as a join.
     ///
-    /// Renamed from `two_ontologies_get_no_refs`: since migration 0081 two
-    /// ontologies can describe one table, and that case must still cite. The
+    /// Renamed from `two_record_types_get_no_refs`: since migration 0081 two
+    /// record types can describe one table, and that case must still cite. The
     /// old name now reads as asserting the opposite of what the code does.
     #[test]
     fn two_tables_get_no_refs() {
@@ -1129,7 +1230,7 @@ mod tests {
         assert_eq!(ref_of(&r[0]), Some("mine"));
     }
 
-    /// Two ontologies over one table must not read as ambiguity.
+    /// Two record types over one table must not read as ambiguity.
     ///
     /// `app_page` and `wiki_article` both sit on `app_pages` (migration 0081).
     /// Before this was distinguished from real ambiguity, the split silently
@@ -1137,14 +1238,14 @@ mod tests {
     /// since the agent prompt says to skip uncited results, they disappeared
     /// from answers instead of erroring.
     #[test]
-    fn two_ontologies_on_one_table_still_cite() {
+    fn two_record_types_on_one_table_still_cite() {
         let mut r = rows(&["page_abc"]);
         attach_record_refs("SELECT id, title FROM app_pages LIMIT 5", &mut r);
         let got = r[0].get("ref").and_then(|v| v.as_str());
         assert!(
             got.is_some_and(|s| s.contains("page_abc")),
             "a query naming one table should still cite, even when two \
-             ontologies describe it; got {got:?}"
+             record_types describe it; got {got:?}"
         );
     }
 
@@ -1183,7 +1284,7 @@ mod tests {
         );
 
         let tool = SqlQueryTool::new(Arc::new(pool.clone()));
-        let result = tool.execute_query(sql, 100, None, None).await;
+        let result = tool.execute_query(sql, 100, None, None, None).await;
 
         assert!(
             result.is_err(),
@@ -1205,12 +1306,55 @@ mod tests {
         );
     }
 
+    /// A time of day comes back as its value, so a chart that reads one can
+    /// draw it.
+    #[sqlx::test]
+    async fn a_time_column_decodes_to_its_value(pool: sqlx::PgPool) {
+        let tool = SqlQueryTool::new(Arc::new(pool));
+        let shown = tool
+            .query_for_show("SELECT TIME '08:35:00' AS t", 10, None, None)
+            .await
+            .expect("the query runs");
+        assert_eq!(shown.data["rows"][0]["t"], "08:35:00");
+    }
+
+    /// show's door takes the limit its mark needs; a model's own query is
+    /// still clamped to 200.
+    #[sqlx::test]
+    async fn show_reads_past_the_200_row_clamp_and_a_model_query_does_not(pool: sqlx::PgPool) {
+        let tool = SqlQueryTool::new(Arc::new(pool));
+        let sql = "SELECT g AS n FROM generate_series(1, 300) g";
+        let shown = tool.query_for_show(sql, 301, None, None).await.expect("show's query runs");
+        assert_eq!(shown.data["rows"].as_array().map(Vec::len), Some(300));
+        let asked = tool
+            .execute(serde_json::json!({ "operation": "query", "sql": sql, "limit": 301 }), None, None, None)
+            .await
+            .expect("a model's query runs");
+        assert_eq!(asked.data["rows"].as_array().map(Vec::len), Some(200));
+    }
+
     /// An ordinary SELECT still works — the guard rejects writes, not reads.
     #[sqlx::test]
     async fn plain_select_still_succeeds(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(Arc::new(pool));
-        let result = tool.execute_query("SELECT 1 AS n", 10, None, None).await;
+        let result = tool.execute_query("SELECT 1 AS n", 10, None, None, None).await;
         assert!(result.is_ok(), "a plain SELECT must still run: {result:?}");
+    }
+
+    /// An empty or whitespace save_as runs the query as if it were absent,
+    /// even with no chat to keep a file in. A real name still needs a chat.
+    #[sqlx::test]
+    async fn a_blank_save_as_is_no_save_as(pool: sqlx::PgPool) {
+        let tool = SqlQueryTool::new(Arc::new(pool));
+        let query = |save_as: &str| {
+            serde_json::json!({ "operation": "query", "sql": "SELECT 1 AS n", "save_as": save_as })
+        };
+        for blank in ["", " ", "\t\n"] {
+            let result = tool.execute(query(blank), None, None, None).await;
+            assert!(result.is_ok(), "save_as {blank:?} must run the query: {result:?}");
+        }
+        let result = tool.execute(query("sleep.csv"), None, None, None).await;
+        assert!(matches!(result, Err(ToolError::InvalidParameters(_))), "{result:?}");
     }
 
     /// A query's dates are the owner's: a bare day literal starts at their
@@ -1222,11 +1366,12 @@ mod tests {
         let tool = SqlQueryTool::new(Arc::new(pool.clone()));
         let sql = "SELECT current_setting('TimeZone') AS tz, \
                    to_char('2026-10-07 11:00:00+00'::timestamptz, 'HH24:MI') AS label, \
-                   '2026-10-07'::timestamptz = '2026-10-07 05:00:00+00' AS local_midnight";
+                   '2026-10-07'::timestamptz = '2026-10-07 05:00:00+00' AS local_midnight, \
+                   '2026-10-14 03:12:00+00'::timestamptz AS sent_at";
         let run = |tz: Option<&'static str>| {
             let tool = &tool;
             async move {
-                let out = tool.execute_query(sql, 10, None, tz).await.expect("query runs");
+                let out = tool.execute_query(sql, 10, None, tz, None).await.expect("query runs");
                 out.data["rows"][0].clone()
             }
         };
@@ -1235,10 +1380,15 @@ mod tests {
         assert_eq!(row["tz"], "America/Chicago");
         assert_eq!(row["label"], "06:00", "an 11:00 UTC point is 6 AM in Chicago");
         assert_eq!(row["local_midnight"], true, "a bare day starts at the owner's midnight");
+        assert_eq!(
+            row["sent_at"], "2026-10-13T22:12:00-05:00",
+            "a timestamptz comes back on the owner's clock, not as 03:12 UTC"
+        );
 
         // No zone known anywhere: UTC.
         assert_eq!(run(Some("Not/AZone")).await["tz"], "UTC");
         assert_eq!(run(None).await["tz"], "UTC");
+        assert_eq!(run(None).await["sent_at"], "2026-10-14T03:12:00+00:00");
 
         // An unknown or absent client zone falls back to the home zone.
         sqlx::query("UPDATE app_user_profile SET home_timezone = 'Europe/Berlin'")

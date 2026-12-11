@@ -144,7 +144,6 @@ impl ChatCancellationState {
     }
 
     /// Check if a chat has an active request
-    #[allow(dead_code)]
     pub fn is_active(&self, chat_id: &str) -> bool {
         // Recover from poisoned lock - the data is still valid
         let guard = self.tokens.read().unwrap_or_else(|e| e.into_inner());
@@ -213,9 +212,15 @@ pub struct ChatRequest {
     /// Optional client-generated message ID for idempotency
     #[serde(rename = "messageId")]
     pub message_id: Option<String>,
-    /// The Project (room) this chat lives in. Stored on the chat and inlined into
+    /// The id the reply row is stored under, set only by a caller on the box
+    /// that reads the reply back by id (`api::voice`). A browser's
+    /// `messageId` is not used for the row: on regenerate it names the reply
+    /// being replaced, which may still be stored.
+    #[serde(skip)]
+    pub reply_id: Option<String>,
+    /// The project this chat lives in. Stored on the chat and inlined into
     /// the system prompt as a salience lens (name + memo + member URLs).
-    #[serde(rename = "projectId", alias = "notebookId", default)]
+    #[serde(rename = "threadId", default)]
     pub project_id: Option<String>,
     /// Optional active page context for AI page editing
     #[serde(rename = "activePage")]
@@ -252,10 +257,11 @@ pub struct ChatRequest {
     /// token counts, no content, no chat id.
     #[serde(default)]
     pub temporary: bool,
-    /// Local mode only: whether the small model reasons before answering.
-    /// Every other mode's thinking is the mode's own (`ChatMode::limits`).
-    #[serde(default)]
-    pub think: bool,
+    /// The request was said out loud in a live voice session. Set only by
+    /// `api::voice`, never read from a client's request, so the turn's tools
+    /// that send or delete wait for a yes (`tools::spoken_yes`).
+    #[serde(skip)]
+    pub spoken: bool,
 }
 
 /// A ghost chat's history, as the client sent it. The box stores nothing for
@@ -407,8 +413,30 @@ pub enum UIPart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filename: Option<String>,
     },
+    /// What was said in a live voice session (`api::voice`). On the owner's
+    /// row, `request` is what the voice model passed on to the chat, and the
+    /// row's text is the owner's own words as the voice model heard them;
+    /// `lines` are the spoken lines that led up to it. On an assistant row it
+    /// has no `request`, and `lines` are what was said after the session's
+    /// last request. The thread shows `lines` collapsed; only `request` goes
+    /// to the chat model.
+    #[serde(rename = "voice")]
+    Voice {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+        #[serde(default)]
+        lines: Vec<VoiceLine>,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// One spoken line of a live voice session, as the voice model transcribed it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VoiceLine {
+    /// `you` or `assistant`.
+    pub who: String,
+    pub text: String,
 }
 
 /// The `parts` jsonb column, read.
@@ -608,10 +636,6 @@ pub enum StreamEvent {
         step: Option<crate::tools::WorkerStep>,
     },
 
-    // A local turn's own measurements, for the line under the reply.
-    #[serde(rename = "local-stats")]
-    LocalStats(crate::local_model::Stats),
-
     // Checkpoint event emitted after auto-compaction
     #[serde(rename = "checkpoint")]
     Checkpoint {
@@ -809,9 +833,6 @@ pub(crate) fn serialize_event(event: &StreamEvent) -> String {
             },
             true,
         ),
-        // Transient: a local chat is never stored, so there is nothing to
-        // reload it into.
-        StreamEvent::LocalStats(stats) => data_event("data-local-stats", None, stats, true),
         // All other events use standard serde serialization
         _ => serde_json::to_string(event).unwrap_or_else(|e| {
             tracing::error!("Failed to serialize stream event: {}", e);
@@ -904,7 +925,7 @@ fn truncate_to_budget(text: &str, budget: usize) -> String {
     }
 }
 
-/// The rules block — `wiki_rules`, grouped by kind.
+/// The rules block: the subjects in `wiki_rules` never to bring up.
 ///
 /// THIS TABLE WAS WRITTEN AND NEVER READ. From 0101 until now, `wiki_rules` (and
 /// `wiki_standing_order` before it) was populated by the interview's last
@@ -913,9 +934,8 @@ fn truncate_to_budget(text: &str, budget: usize) -> String {
 /// stops being context and becomes a rule." This function is what makes that
 /// sentence true.
 ///
-/// Grouped rather than listed flat because `avoid` and `defend` need opposite
-/// handling, and the prompt can only give them opposite handling if it can tell
-/// them apart.
+/// Only kind `avoid`. Rows of the retired `defend` kind ("help me hold to")
+/// stay stored and are not read.
 ///
 /// Empty string when there are no rules, so the caller can omit the section.
 /// Errors are swallowed to an empty string on purpose — a database blip must
@@ -923,8 +943,8 @@ fn truncate_to_budget(text: &str, budget: usize) -> String {
 /// safe direction only because the alternative is worse; it does mean a failed
 /// read silently un-enforces, which is why it is logged.
 async fn build_rules(pool: &PgPool) -> String {
-    let rows = match sqlx::query_as::<_, (String, String)>(
-        "SELECT kind, rule FROM wiki_rules WHERE active ORDER BY created_at, id",
+    let rows = match sqlx::query_scalar::<_, String>(
+        "SELECT rule FROM wiki_rules WHERE active AND kind = 'avoid' ORDER BY created_at, id",
     )
     .fetch_all(pool)
     .await
@@ -936,37 +956,13 @@ async fn build_rules(pool: &PgPool) -> String {
         }
     };
 
-    let mut avoid: Vec<&str> = Vec::new();
-    let mut defend: Vec<&str> = Vec::new();
-    for (kind, rule) in &rows {
-        let rule = rule.trim();
-        if rule.is_empty() {
-            continue;
-        }
-        match kind.as_str() {
-            "defend" => defend.push(rule),
-            // Anything unrecognised is treated as `avoid`. The CHECK constraint
-            // makes that unreachable today, and if a third kind is ever added,
-            // the conservative reading is the one that cannot cause harm.
-            _ => avoid.push(rule),
-        }
+    let avoid: Vec<&str> = rows.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
+    if avoid.is_empty() {
+        return String::new();
     }
-
-    let mut out = String::new();
-    if !avoid.is_empty() {
-        out.push_str("Never raise these unless they do:\n");
-        for r in avoid {
-            out.push_str(&format!("- {r}\n"));
-        }
-    }
-    if !defend.is_empty() {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str("Help them hold to these:\n");
-        for r in defend {
-            out.push_str(&format!("- {r}\n"));
-        }
+    let mut out = String::from("Never raise these unless they do:\n");
+    for r in avoid {
+        out.push_str(&format!("- {r}\n"));
     }
     out
 }
@@ -975,7 +971,7 @@ async fn build_rules(pool: &PgPool) -> String {
 ///
 /// Assembles the block registry in `build_system_prompt_blocks`: base
 /// (identity + character + style notes + narrative identity + tools + mode) → precedence →
-/// memory → circumstances → coverage → active_project → active_context →
+/// circumstances → coverage → active_project → active_context →
 /// rules; the cache split falls before the first per-turn block..
 /// Loads user name, assistant name, style notes, and narrative identity from profiles.
 async fn build_system_prompt(
@@ -990,8 +986,10 @@ async fn build_system_prompt(
     use crate::api::profile::get_display_name;
 
     // Load personalization from profiles (with fallbacks)
-    let assistant_name = get_assistant_name(pool).await.unwrap_or_else(|_| "Ari".to_string());
-    let user_name = get_display_name(pool).await.unwrap_or_else(|_| "there".to_string());
+    let assistant_name = get_assistant_name(pool)
+        .await
+        .unwrap_or_else(|_| crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME.to_string());
+    let user_name = get_display_name(pool).await.unwrap_or_else(|_| "the user".to_string());
 
     // The narrative interview is a different room entirely: no tools, no
     // persona, no data context, no narrative-identity injection (the document
@@ -1009,24 +1007,6 @@ async fn build_system_prompt(
         return SystemPrompt::whole(
             "interview",
             crate::agent::prompt::build_interview_prompt(&assistant_name, &user_name, their_replies),
-        );
-    }
-
-    // Getting started: its own prompt plus the derived state, regenerated per
-    // turn so the model never holds a step done that the rows say is open.
-    if matches!(mode, ChatMode::GettingStarted) {
-        let block = match crate::api::getting_started::compute(pool).await {
-            Ok(s) => s.render_prompt_block(),
-            Err(e) => {
-                tracing::warn!(error = %e, "getting-started state unavailable for the prompt");
-                "<getting_started>\n(state unavailable this turn; say so if asked, never guess)\n</getting_started>".to_string()
-            }
-        };
-        // Regenerated per turn, but its BYTES change only when a step does, so
-        // it is stable for caching: it busts once when the state moves on.
-        return SystemPrompt::whole(
-            "getting_started",
-            crate::agent::prompt::build_getting_started_prompt(&assistant_name, &user_name, &block),
         );
     }
 
@@ -1164,17 +1144,10 @@ pub async fn next_turn_preview(
     chat_id: &str,
     request: NextTurnRequest,
 ) -> Result<NextTurnPreview, Response> {
-    let mode = ChatMode::resolve(pool, chat_id, &request.agent_mode).await;
-    if matches!(mode, ChatMode::Local) {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(ChatError {
-                error: "Nothing goes to a provider".to_string(),
-                details: Some("This chat runs on your server's own model.".to_string()),
-            }),
-        )
-            .into_response());
+    if request.agent_mode == LOCAL_MODE {
+        return Err(local_refused());
     }
+    let mode = ChatMode::resolve(pool, chat_id, &request.agent_mode).await;
     let model = match crate::api::model_choice::resolve_turn_model(pool, request.model.as_deref(), &mode).await {
         Ok(m) => m,
         Err(crate::error::Error::InvalidInput(detail)) => {
@@ -1225,8 +1198,11 @@ pub async fn next_turn_preview(
         let at = system.blocks.iter().position(|b| b.in_tail).unwrap_or(system.blocks.len());
         sections.insert(at, part("compacted_conversation", Some(true), summary));
     }
-    let tools = mode
-        .tools()
+    let offered = crate::api::capabilities::without_off(pool, mode.tools()).await.map_err(|e| {
+        tracing::warn!(error = %e, "couldn't read what the assistant can do");
+        internal("Failed to read what the assistant can do")
+    })?;
+    let tools = offered
         .iter()
         .map(|tool| {
             let name = tool["function"]["name"].as_str().unwrap_or("?").to_string();
@@ -1283,9 +1259,8 @@ fn preview_text(message: &serde_json::Value) -> String {
 }
 
 /// The registry: every prompt section as a named block, rendered in list
-/// order by `prompt_blocks::assemble`. This is the current order verbatim —
-/// the formula's reorder (rules last, quantized clock, cache breakpoint) is
-/// a deliberate later slice, and it happens by editing THIS list.
+/// order by `prompt_blocks::assemble`. The order is the prompt's order, so a
+/// section moves by moving it in this list.
 #[allow(clippy::too_many_arguments)]
 async fn build_system_prompt_blocks(
     pool: &PgPool,
@@ -1301,10 +1276,10 @@ async fn build_system_prompt_blocks(
     use crate::agent::prompt_blocks::{assemble, Author, Block, BlockMeta, Cadence, Mood};
 
     let blocks: Vec<Block<'_>> = vec![
-        // The fused head: base identity + persona + narrative identity + tool
-        // guidance + mode, still one string from build_personalized_prompt.
-        // Splits into <character>/<narrative_identity>/<tools> in the reorder
-        // slice.
+        // The fused head: identity, character, style notes, narrative
+        // identity, tool guidance and chat's own guidance, one string from
+        // build_personalized_prompt. Splitting it into separate blocks is
+        // still to do (see `agent::prompt_blocks`).
         Block {
             meta: BlockMeta { tag: "base", author: Author::System, mood: Mood::Declarative, rung: 40, cadence: Cadence::Slow },
             body: Box::pin(async move {
@@ -1320,13 +1295,23 @@ async fn build_system_prompt_blocks(
                     }
                 };
                 let narrative_identity = build_narrative_identity(pool).await;
-                Some(build_personalized_prompt(
+                // The owner's units (Settings · Profile). A failed read is
+                // logged and the head goes out without the sentence.
+                let units = match crate::api::profile::get_units(pool).await {
+                    Ok(units) => format!("\n\n{}", units.instruction()),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "units unavailable; prompt carries no units sentence");
+                        String::new()
+                    }
+                };
+                let head = build_personalized_prompt(
                     assistant_name,
                     user_name,
                     style_notes.as_deref(),
                     mode,
                     &narrative_identity,
-                ))
+                );
+                Some(format!("{head}{units}"))
             }),
         },
         // The precedence ladder, stated once. GPT-5-era guidance and our own
@@ -1339,45 +1324,8 @@ async fn build_system_prompt_blocks(
                 Some(crate::agent::prompt_blocks::precedence_line().to_string())
             }),
         },
-        // The machine's memory: per-note rows the person can read and edit
-        // (Settings), rendered with ids so the update_memory ops can name
-        // them. Three lanes per agents/build/narrative-identity.md: facts of their
-        // world, their preferred manner, their practices.
-        Block {
-            meta: BlockMeta { tag: "memory", author: Author::Machine, mood: Mood::Declarative, rung: 50, cadence: Cadence::Session },
-            body: Box::pin(async move {
-                let memories = match crate::api::assistant_memories::list_memories(pool).await {
-                    Ok(m) => m,
-                    Err(e) => {
-                        tracing::warn!("[chat] memory omitted from the prompt: {e}");
-                        return None;
-                    }
-                };
-                if memories.is_empty() {
-                    return None;
-                }
-                let mut out = String::from(
-                    "\n\n<memory>\nWhat you have learned alongside {user}, in notes you keep (they can read and edit these in Settings; a note marked [theirs] is in their words — never revise or retire it). Use silently: reference when relevant, never recite unprompted.\n",
-                );
-                out = out.replace("{user}", user_name);
-                for lane in ["facts", "manner", "practices"] {
-                    let in_lane: Vec<_> = memories.iter().filter(|m| m.lane == lane).collect();
-                    if in_lane.is_empty() {
-                        continue;
-                    }
-                    out.push_str(&format!("<{lane}>\n"));
-                    for m in in_lane {
-                        let theirs = if m.author == "human" { " [theirs]" } else { "" };
-                        out.push_str(&format!("- (#{}){} {}\n", m.id, theirs, m.body));
-                    }
-                    out.push_str(&format!("</{lane}>\n"));
-                }
-                out.push_str("</memory>");
-                Some(out)
-            }),
-        },
         // The computed present — as-of time, place, today's spine, calendar,
-        // recent people (with entity ids), live threads, last night's sleep,
+        // recent people (with entity ids), live projects, last night's sleep,
         // narrated recent days, connected sources. Deterministic, SQL-only,
         // budgeted by fixed caps; every line derives from one quarter-hour
         // instant. Held for the chat (`held_per_chat`): it moves with every
@@ -1420,7 +1368,7 @@ async fn build_system_prompt_blocks(
                 }
             }),
         },
-        // The skill this chat is running, if any — its file's body, in the
+        // The skill this turn runs, if `/name` started one: its body, in the
         // TAIL: PerTurn cadence puts it (and everything after) outside the
         // cached prefix, so the prefix is the same whatever the chat does
         // and switching skills rewrites a few KB, not the cache.
@@ -1428,7 +1376,7 @@ async fn build_system_prompt_blocks(
             meta: BlockMeta { tag: "skill", author: Author::System, mood: Mood::Imperative, rung: 60, cadence: Cadence::PerTurn },
             body: Box::pin(async move {
                 match mode {
-                    ChatMode::Skill(s) => Some(format!("\n\n<skill name=\"{}\">\n{}\n</skill>", s.name, s.body)),
+                    ChatMode::Skill(a) => Some(format!("\n\n<skill name=\"{}\">\n{}\n</skill>", a.name, a.body)),
                     _ => None,
                 }
             }),
@@ -1439,9 +1387,7 @@ async fn build_system_prompt_blocks(
             meta: BlockMeta { tag: "active_context", author: Author::Ui, mood: Mood::Declarative, rung: 45, cadence: Cadence::PerTurn },
             body: Box::pin(async move { build_active_page_block(active_page) }),
         },
-        // The enforceable half — LAST, nearest the conversation (moved
-        // 2026-08-28; RULES_PROMPT's own placement note predicted exactly
-        // this lever). Constraint adherence tracks recency, and rules are
+        // The enforceable half, LAST, nearest the conversation. Constraint adherence tracks recency, and rules are
         // the one block that must hold at 1-in-1000. Sitting after the
         // volatile tail also means they are never cached and never bust
         // anything — a few hundred deliberately re-sent tokens. Absent
@@ -1647,6 +1593,13 @@ async fn build_project_context(pool: &PgPool, project_id: &str) -> Option<String
         }
     }
 
+    if let (Some(on), Some(span)) = (detail.project.target_on, detail.project.target_span.as_deref()) {
+        out.push_str(&format!(
+            "\n  <target>{}</target>",
+            escape_attr(&crate::api::projects::target_words(on, span))
+        ));
+    }
+
     let total = detail.items.len();
     let shown: Vec<_> = detail
         .items
@@ -1691,7 +1644,7 @@ async fn build_project_context(pool: &PgPool, project_id: &str) -> Option<String
 
     out.push_str("\n</active_project>");
 
-    let preamble = "\n\n<active_project_preamble>\nThis chat lives in the Project (room) below — a collection the user returns to (an undertaking, a pet, a hobby, a goal, or a topic). Treat its members as high-salience: they are the user's actively curated focus for this room. <instructions>, if present, are standing directions for how you should behave in this project — follow them. Members are also boosted in semantic search while this project is active.\n\nThe member list below IS the project's contents — it is already complete (up to the cap noted at its end). When the user refers to something \"in this project,\" match it here first; do not go looking for the project's contents with other tools.\n\nEach member carries what it is: `title`, `kind`, and `role`. `role=\"library\"` grounds this chat; `role=\"manuscript\"` is the user's own draft, deliberately excluded from retrieval - never cite it back at them as a source; `role=\"pin\"` is navigation only. Files also carry `text`: `indexed` means its contents are searchable, `pending` means extraction has not finished yet, and `none` means no text was extracted — searching for its contents will find nothing, so say so plainly rather than reporting an empty search as an absence of the thing.\n</active_project_preamble>";
+    let preamble = "\n\n<active_project_preamble>\nThis chat lives in the Project (room) below — a collection the user returns to (an undertaking, a pet, a hobby, a goal, or a topic). Treat its members as high-salience: they are the user's actively curated focus for this room. <instructions>, if present, are standing directions for how you should behave in this project — follow them. <target>, if present, is the day, week, month or season the user is aiming for with this project; let it inform what matters now, and never count down to it or say it was missed. Members are also boosted in semantic search while this project is active.\n\nThe member list below IS the project's contents — it is already complete (up to the cap noted at its end). When the user refers to something \"in this project,\" match it here first; do not go looking for the project's contents with other tools.\n\nEach member carries what it is: `title`, `kind`, and `role`. `role=\"library\"` grounds this chat; `role=\"manuscript\"` is the user's own draft, deliberately excluded from retrieval - never cite it back at them as a source; `role=\"pin\"` is navigation only. Files also carry `text`: `indexed` means its contents are searchable, `pending` means extraction has not finished yet, and `none` means no text was extracted — searching for its contents will find nothing, so say so plainly rather than reporting an empty search as an absence of the thing.\n</active_project_preamble>";
 
     Some(format!("{}{}", preamble, out))
 }
@@ -1717,7 +1670,7 @@ pub async fn chat_handler(
     State(cancel_state): State<ChatCancellationState>,
     State(live_turns): State<LiveTurns>,
     State(ghost_permissions): State<crate::api::chat_permissions::GhostPermissions>,
-    user: AuthUser,
+    _user: AuthUser,
     Json(request): Json<ChatRequest>,
 ) -> Response {
     // One turn, one key. Nothing persists a turn id — a turn is a request, not
@@ -1737,7 +1690,6 @@ pub async fn chat_handler(
         State(cancel_state),
         State(live_turns),
         State(ghost_permissions),
-        user,
         Json(request),
     )
     .instrument(span)
@@ -1750,9 +1702,30 @@ async fn chat_handler_inner(
     State(cancel_state): State<ChatCancellationState>,
     State(live_turns): State<LiveTurns>,
     State(ghost_permissions): State<crate::api::chat_permissions::GhostPermissions>,
-    _user: AuthUser,
     Json(request): Json<ChatRequest>,
 ) -> Response {
+    match start_turn(pool, yjs_state, cancel_state, live_turns, ghost_permissions, request).await {
+        Ok(turn) => ui_stream_response(live_turn::watch(turn)),
+        Err(refusal) => refusal,
+    }
+}
+
+/// Start one chat turn and return it running. Stores the user's message,
+/// builds the request and spawns the driver, which writes the assistant row
+/// under `request.reply_id` (a fresh id when absent). `Err` is the refusal
+/// to send: AI not connected, a turn already running in the chat, a model
+/// the box does not take, or a failed read.
+///
+/// The browser's `POST /api/chat` watches the turn it gets back; the voice
+/// agent's `ask_virtues` (`api::voice`) waits on it.
+pub(crate) async fn start_turn(
+    pool: PgPool,
+    yjs_state: YjsState,
+    cancel_state: ChatCancellationState,
+    live_turns: LiveTurns,
+    ghost_permissions: crate::api::chat_permissions::GhostPermissions,
+    request: ChatRequest,
+) -> Result<Arc<live_turn::LiveTurn>, Response> {
     // Where the time before the first model call goes, one log line per turn
     // ("turn prepared"). Everything here is paid before the first token.
     let started = std::time::Instant::now();
@@ -1760,18 +1733,16 @@ async fn chat_handler_inner(
     // The same moment, kept with the reply: its "Worked for" counts from here.
     let turn_started_at = crate::types::Timestamp::now();
 
+    if request.agent_mode == LOCAL_MODE {
+        return Err(local_refused());
+    }
+
     // The turn's mode, decided once. Some chats are a mode by id (the
     // interview, the getting-started room), whatever the client sent.
     let mode = ChatMode::resolve(&pool, &request.chat_id, &request.agent_mode).await;
 
-    // A local turn has no cloud step, so it leaves before the first one: no
-    // model choice and no readiness check for a gateway it never calls.
-    if matches!(mode, ChatMode::Local) {
-        return crate::api::local_chat::run(pool, request, live_turns, cancel_state).await;
-    }
-
     if let Some(refusal) = reject_if_unready(&pool, &request, &live_turns, &cancel_state).await {
-        return refusal;
+        return Err(refusal);
     }
     let t_ready = ms(started);
 
@@ -1795,18 +1766,18 @@ async fn chat_handler_inner(
                 agent_mode = %mode.wire_name(),
                 "rejected per-turn model"
             );
-            return (
+            return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ChatError {
                     error: "Invalid model".to_string(),
                     details: Some(detail),
                 }),
             )
-                .into_response();
+                .into_response());
         }
         Err(e) => {
             tracing::error!(error = %e, "failed to resolve the model for this turn");
-            return internal("Failed to resolve model");
+            return Err(internal("Failed to resolve model"));
         }
     };
     // Deliberately NOT written back onto `request`: the resolved address has
@@ -1836,10 +1807,7 @@ async fn chat_handler_inner(
     };
     let t_compacted = ms(started);
 
-    let history = match load_history(&pool, &request).await {
-        Ok(history) => history,
-        Err(response) => return response,
-    };
+    let history = load_history(&pool, &request).await?;
 
     // The system prompt, split at the cache breakpoint (`stable` gets the
     // marker; the per-turn tail stays outside it), and the conversation as it
@@ -1911,7 +1879,7 @@ async fn chat_handler_inner(
     );
     spawn_turn_driver(agent_stream, turn.clone(), turn_token, live_turns, cancel_state, chat_id_str);
 
-    ui_stream_response(live_turn::watch(turn))
+    Ok(turn)
 }
 
 /// A 500 whose cause the caller has already logged. The raw error does not
@@ -1921,6 +1889,23 @@ fn internal(error: &str) -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(ChatError { error: error.to_string(), details: None }),
+    )
+        .into_response()
+}
+
+/// What a client from when chat had a Local mode sends for it. That mode ran a
+/// model on the server's own hardware and sent nothing to a provider, so its
+/// turns are refused: answering them as ordinary chat would send the message
+/// to a provider the person did not choose.
+const LOCAL_MODE: &str = "local";
+
+fn local_refused() -> Response {
+    (
+        StatusCode::GONE,
+        Json(ChatError {
+            error: "Local mode was removed".to_string(),
+            details: Some("Start a new chat to talk to your assistant.".to_string()),
+        }),
     )
         .into_response()
 }
@@ -2217,7 +2202,7 @@ async fn load_history(pool: &PgPool, request: &ChatRequest) -> Result<History, R
 async fn load_saved_history(pool: &PgPool, chat_id: &str) -> Result<History, Response> {
     // The room is read from the persisted row (single source of truth) so the
     // active-project context always matches the binding, even if a stale
-    // client sends a different per-message projectId; the create path has
+    // client sends a different per-message threadId; the create path has
     // already bound a new chat from request.project_id, so the row is current.
     //
     // `project_id` decodes as `Option<String>` on purpose: the column is
@@ -2363,6 +2348,7 @@ fn create_agent_stream(
     // few fields and must not persist a ghost turn either.
     let temporary = request.temporary;
     let agent_id = request.agent_id.clone();
+    let reply_id = request.reply_id.clone();
 
     Box::pin(async_stream::stream! {
         // The token was registered by the handler; this is the same one the
@@ -2404,19 +2390,34 @@ fn create_agent_stream(
                 crate::search::ScopeMode::Weighted
             },
             chat_id: Some(request.chat_id.clone()),
-            applet_id: None,
+            skill_id: None,
             subagent_tx: Some(subagent_tx),
             cancel_token: Some(cancel_token.clone()),
             worker_budget: Some(worker_budget),
             temporary,
             ghost_permissions: Some(ghost_permissions.clone()),
-            sudo: mode.is_sudo(),
+            own_skill: mode.skill_name().map(str::to_string),
+            skill_run_id: None,
             timezone: request.timezone.clone(),
+            // A chat turn is the owner typing, or speaking through a door they opened.
+            add_only: false,
+            run_sources: None,
             turn: Some(turn_key),
             console: false,
+            owner_confirmed: false,
+            spoken: request.spoken,
         };
 
-        let tools = mode.tools();
+        // Less what the owner turned off in Settings (api::capabilities). If
+        // the switches can't be read, every tool is offered and the executor,
+        // which reads them again, refuses an off one.
+        let tools = match crate::api::capabilities::without_off(&pool, mode.tools()).await {
+            Ok(tools) => tools,
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't read what the assistant can do; offering every tool");
+                mode.tools()
+            }
+        };
 
         // The message opens, then its first step; the recorder opens and
         // closes the parts inside each step, and the steps after this one.
@@ -2432,6 +2433,9 @@ fn create_agent_stream(
         yield (serialize_event(&StreamEvent::StartStep));
 
         let mut recorder = TurnRecorder::new(msg_id.clone());
+        // A turn carrying audio or video never goes to a ChatGPT plan, so its
+        // usage is labelled with where the door sends it instead.
+        let sent_media = crate::api::chatgpt_plan::messages_carry_media(&api_messages);
 
         // Run the agent loop with cancellation support
         let mut agent_stream = agent.run(
@@ -2477,8 +2481,11 @@ fn create_agent_stream(
         let usage = recorder.usage();
         let delegated = recorder.delegated_usage().to_vec();
         let subject = recorder.subject(was_cancelled, was_unattended);
-        let message = recorder.into_message(&model, agent_id, subject);
-        persist_turn(&pool, &chat_id, &model, mode.wire_name(), temporary, message, usage, &delegated, Some(started_at)).await;
+        let mut message = recorder.into_message(&model, agent_id, subject);
+        if let (Some(message), Some(id)) = (message.as_mut(), reply_id) {
+            message.id = Some(id);
+        }
+        persist_turn(&pool, &chat_id, &model, mode.wire_name(), mode.slot(), temporary, message, usage, &delegated, sent_media, Some(started_at)).await;
 
         // Clean up cancellation token when stream ends
         cancel_state.remove(&chat_id, &cancel_token);
@@ -2489,21 +2496,27 @@ fn create_agent_stream(
 /// cost, which it always has. A ghost chat writes neither the row nor the
 /// per-chat usage; its cost still goes to `app_ai_calls`, with no content
 /// and no chat id.
+///
+/// `sent_media` says the turn's messages carried audio or video
+/// (`chatgpt_plan::messages_carry_media`), which the door never sends to a
+/// ChatGPT plan.
 async fn persist_turn(
     pool: &PgPool,
     chat_id: &str,
     model: &str,
     agent_mode: &str,
+    slot: virtues_registry::models::ModelSlot,
     temporary: bool,
     message: Option<ChatMessage>,
     usage: TurnUsage,
     delegated: &[crate::agent::DelegatedUsage],
+    sent_media: bool,
     started_at: Option<crate::types::Timestamp>,
 ) {
     if let Some(assistant_message) = message {
         // WHAT THE REPLY LINKED TO, CHECKED AFTER THE FACT.
         //
-        // The wiki REFUSES a bad link (`wiki_editor::check_links`), because
+        // The wiki REFUSES a bad link (`wiki_maintainer::check_links`), because
         // an article is a stored artifact and nothing has been shown yet.
         // A chat reply has already streamed past the person by the time
         // anything could object, so the same finding is reported instead —
@@ -2511,7 +2524,7 @@ async fn persist_turn(
         // read, and a link that silently vanishes on reload is its own kind
         // of lie. This is also how we find out whether the prompt's citation
         // guidance is enough to stop invented links.
-        match crate::api::wiki_editor::dead_links(pool, &assistant_message.content).await {
+        match crate::api::wiki_maintainer::dead_links(pool, &assistant_message.content).await {
             Ok(problems) if !problems.is_empty() => {
                 for problem in &problems {
                     tracing::warn!(chat_id = %chat_id, model = %model, "the reply {problem}");
@@ -2556,35 +2569,15 @@ async fn persist_turn(
     // recorded in app_ai_calls below, and the one the wallet was actually
     // debited for. No estimating. Cache writes are 0 on every turn today
     // because nothing reports one, not because this assumes it.
-    // Read once and shared by every row below, so the usage table and the
-    // cost log cannot disagree about which route paid for this turn.
-    //
-    // The CHECKED form, because this value decides whether the box prices
-    // the turn from its own catalog: a swallowed error would read as "not
-    // BYO" and write real dollars into estimated_cost_usd for tokens the
-    // owner had already paid their own provider for.
-    //
-    // Unknown is treated as BYO, i.e. do not price it ourselves. Of the two
-    // ways to be wrong, under-reporting a wallet turn is a gap in a display
-    // figure that app_ai_calls still records properly, while over-reporting
-    // invents a charge the person never incurred. A fabricated number is
-    // worse than a missing one.
-    let byo = match crate::api::settings_byo::byo_is_active_checked(pool).await {
-        Ok(active) => active,
-        Err(e) => {
-            tracing::warn!(
-                chat_id = %chat_id,
-                error = %e,
-                "BYO status unreadable; not pricing this turn rather than guessing a cost"
-            );
-            true
-        }
-    };
-    let spend = Spend { pool, chat_id, temporary, byo };
+    let spend = Spend { pool, chat_id, temporary };
     spend
         .record(
             model,
             agent_mode,
+            // The turn's own role is its mode's slot, whatever model the
+            // person picked for it.
+            Some(slot),
+            sent_media,
             UsageData {
                 input_tokens: usage.input_tokens as i64,
                 output_tokens: usage.output_tokens as i64,
@@ -2596,12 +2589,15 @@ async fn persist_turn(
         )
         .await;
     // What the turn's tools spent on its behalf, each under the model that
-    // spent it: a browsing task on Lite is not the chat model's spend.
+    // spent it: a browsing task on Lite is not the chat model's spend. Those
+    // tools run loops of their own, which carry no audio.
     for spent in delegated {
         spend
             .record(
                 &spent.model,
                 spent.feature.as_deref().unwrap_or(agent_mode),
+                crate::api::ai_calls::slot_of(pool, &spent.model).await,
+                false,
                 UsageData {
                     input_tokens: spent.input_tokens as i64,
                     output_tokens: spent.output_tokens as i64,
@@ -2620,21 +2616,66 @@ struct Spend<'a> {
     pool: &'a PgPool,
     chat_id: &'a str,
     temporary: bool,
-    byo: bool,
 }
 
 impl Spend<'_> {
     /// One model's share of the turn: its row in the chat's usage, and its
-    /// line in the cost log.
-    async fn record(&self, model: &str, feature: &str, usage: UsageData) {
+    /// line in the cost log. `media` says its messages carried audio or video.
+    async fn record(
+        &self,
+        model: &str,
+        feature: &str,
+        slot: Option<virtues_registry::models::ModelSlot>,
+        media: bool,
+        usage: UsageData,
+    ) {
         let (pool, chat_id) = (self.pool, self.chat_id);
         let (prompt_tokens, completion_tokens, reasoning_tokens) =
             (usage.input_tokens, usage.output_tokens, usage.reasoning_tokens);
         let cost_micros = usage.cost_micros.unwrap_or(0);
+
+        // Which purse answered, by the door's own rule: the slot the model
+        // fills and whether the call carried media. On the plan, the model
+        // that answered is the plan's, not the gateway id the turn was built
+        // with. Read once per model and shared by both rows below, so the
+        // usage table and the cost log cannot disagree.
+        //
+        // The CHECKED form, because the route decides whether the box prices
+        // the turn from its own catalog: a swallowed error would read as "the
+        // wallet" and write real dollars into estimated_cost_usd for tokens
+        // the owner had already paid their own provider or plan for.
+        //
+        // Unknown is treated as BYO, i.e. do not price it ourselves. Of the
+        // two ways to be wrong, under-reporting a wallet turn is a gap in a
+        // display figure that app_ai_calls still records properly, while
+        // over-reporting invents a charge the person never incurred. A
+        // fabricated number is worse than a missing one.
+        let answered = match crate::api::chatgpt_plan::answered_by_checked(pool, model, media).await {
+            Ok(answered) => answered,
+            Err(e) => {
+                tracing::warn!(
+                    chat_id = %chat_id,
+                    error = %e,
+                    "AI route unreadable; not pricing this turn rather than guessing a cost"
+                );
+                crate::api::chatgpt_plan::Answered {
+                    route: crate::api::ai_calls::Route::Byo,
+                    model: model.to_string(),
+                }
+            }
+        };
+
         if self.temporary {
             // Ghost: app_chat_usage keys on a chat row that does not exist.
             // app_ai_calls below still records cost and counts, no content.
-        } else if let Err(e) = record_chat_usage(pool, chat_id.to_string(), model, usage, self.byo).await {
+        } else if let Err(e) = record_chat_usage(
+            pool,
+            chat_id.to_string(),
+            model,
+            usage,
+            answered.route != crate::api::ai_calls::Route::Wallet,
+        )
+        .await {
             tracing::warn!(
                 chat_id = %chat_id,
                 error = %e,
@@ -2651,21 +2692,20 @@ impl Spend<'_> {
                 // this handler) or the tool that spent it, so spend
                 // attributes correctly.
                 feature: feature.to_string(),
-                model: model.to_string(),
+                model: answered.model,
                 prompt_tokens,
                 completion_tokens,
                 reasoning_tokens,
                 cost_micros,
-                // `stream()` diverts to the user's endpoint when BYO is set, and
-                // no upstream but our own gateway sends a cost trailer — so the
-                // cost is 0-as-unknown there, and the Usage tab must show tokens
+                // `stream()` diverts to the user's endpoint when BYO is set,
+                // and to their plan when one is signed in, and no upstream but
+                // our own gateway sends a cost trailer, so the cost is
+                // 0-as-unknown there and the Usage tab must show tokens
                 // instead of "$0.00".
-                route: if self.byo {
-                    crate::api::ai_calls::Route::Byo
-                } else {
-                    crate::api::ai_calls::Route::Wallet
-                },
-                applet_run_id: None,
+                route: answered.route,
+                slot,
+                chat_id: (!self.temporary).then(|| chat_id.to_string()),
+                skill_run_id: None,
             },
         )
         .await
@@ -2732,7 +2772,7 @@ mod tests {
     /// because that failure is invisible from the outside: the prompt still
     /// builds, chat still answers, and nothing looks wrong.
     #[sqlx::test]
-    async fn rules_are_grouped_by_kind(pool: PgPool) {
+    async fn only_never_raise_rules_are_rendered(pool: PgPool) {
         sqlx::query(
             "INSERT INTO wiki_rules (id, rule, kind) VALUES
                 ('r1', 'my father', 'avoid'),
@@ -2745,18 +2785,12 @@ mod tests {
 
         let out = build_rules(&pool).await;
 
-        // Each kind under its own heading, or the prompt cannot give them the
-        // opposite handling they need.
-        let avoid_at = out.find("Never raise").expect("avoid heading");
-        let defend_at = out.find("Help them hold").expect("defend heading");
-        assert!(avoid_at < defend_at, "avoid group comes first:\n{out}");
+        assert!(out.starts_with("Never raise these unless they do:"), "{out}");
         assert!(out.contains("- my father"));
         assert!(out.contains("- drinking"));
-        assert!(out.contains("- the morning pages"));
-
-        // The defend rule must not be filed under avoid.
-        let defend_block = &out[defend_at..];
-        assert!(!defend_block.contains("my father"), "kinds bled:\n{out}");
+        // A retired hold-me-to rule stays stored and is not rendered.
+        assert!(!out.contains("the morning pages"), "{out}");
+        assert!(!out.contains("Help them hold"), "{out}");
     }
 
     /// No rules must render NOTHING, not an empty heading — a `<rules>` block
@@ -2801,17 +2835,13 @@ mod tests {
         // The <precedence> block legitimately NAMES <rules>; what must be
         // absent is the rules block's own body.
         assert!(
-            !prompt.contains("has marked some things as rules"),
+            !prompt.contains("has written these rules"),
             "empty rules block was rendered"
         );
     }
 
-    /// The registry IS the render order. This pins the current order so a
-    /// future edit to the block list is a deliberate, test-visible act — the
-    /// reorder slice (rules last, per the formula doc) flips this assertion
-    /// on purpose, and nothing reorders by accident.
     /// A chat's system prompt holds still while the record moves under it.
-    /// A page edited between turns reorders "Live threads", and grok serves
+    /// A page edited between turns reorders "Live projects", and grok serves
     /// nothing from cache past a changed byte, so the present is held for the
     /// chat. Without a chat nothing is held and the edit shows at once.
     #[sqlx::test]
@@ -2904,7 +2934,7 @@ mod tests {
     /// must be the same whatever the chat is doing, or switching skills
     /// rewrites the cache. And ordinary chat carries no skill block at all.
     #[sqlx::test]
-    async fn a_skill_rides_in_the_tail_and_chat_carries_none(pool: PgPool) {
+    async fn an_skill_rides_in_the_tail_and_chat_carries_none(pool: PgPool) {
         let (stable, volatile, rendered) = build_system_prompt_blocks(
             &pool, None, None, Some("America/Chicago"), &crate::api::chat_mode::tests::fixture_skill(), None, "Ari", "Adam",
         )
@@ -2921,7 +2951,7 @@ mod tests {
         .await;
         assert!(!rendered.iter().any(|r| r.tag == "skill"));
         assert!(!format!("{stable}{volatile}").contains("<skill"));
-        assert!(stable.contains("<mode>chat</mode>"));
+        assert!(stable.contains("<tool_guidance>"));
     }
 
     #[sqlx::test]
@@ -2943,7 +2973,7 @@ mod tests {
         assert_eq!(tags.last(), Some(&"rules"), "rules must render last — nearest the conversation");
         assert!(tags.contains(&"rules"), "seeded rule missing from the assembly");
         assert!(tags.contains(&"circumstances"));
-        let expected = ["base", "precedence", "new_user", "memory", "circumstances", "coverage", "active_project", "skill", "active_context", "rules"];
+        let expected = ["base", "precedence", "circumstances", "coverage", "active_project", "skill", "active_context", "rules"];
         let mut last = 0usize;
         for t in &tags {
             let pos = expected.iter().position(|e| e == t).expect("unknown block tag");
@@ -2968,7 +2998,7 @@ mod tests {
         // and <precedence> is stable. What must not be in the cached half is
         // the rules block's own BODY.
         assert!(
-            !stable.contains("has marked some things as rules"),
+            !stable.contains("has written these rules"),
             "nothing behind the per-turn boundary may land in the cached prefix"
         );
     }
@@ -3060,6 +3090,31 @@ mod live_project {
     }
 }
 
+#[cfg(test)]
+mod project_target {
+    use sqlx::PgPool;
+
+    /// A chat in a project is told what the project aims for, and a project
+    /// with no target says nothing about one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_block_carries_the_target(pool: PgPool) {
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_race', 'City marathon')")
+            .execute(&pool)
+            .await
+            .expect("seed a project");
+        let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
+        // The preamble names the tag, so look for a closed one.
+        assert!(!block.contains("</target>"), "{block}");
+
+        sqlx::query("UPDATE app_projects SET target_on = '2027-04-12', target_span = 'week' WHERE id = 'nb_race'")
+            .execute(&pool)
+            .await
+            .expect("set a target");
+        let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
+        assert!(block.contains("<target>the week of April 12, 2027</target>"), "{block}");
+    }
+}
+
 /// Measures the real system prompt against a dev database. Not an assertion of
 /// correctness — an audit instrument, so the prompt's size and composition are
 /// observed rather than estimated.
@@ -3106,7 +3161,6 @@ mod live_prompt_audit {
             for tag in [
                 "<persona",
                 "<narrative_identity",
-                "<memory>",
                 "<datetime>",
                 "<user_context>",
                 "<identity>",
@@ -3176,7 +3230,7 @@ mod parts_column_tests {
 
     /// The API speaks the column's spelling both ways. The derive alone sent
     /// every reloaded tool part as `tool-invocation`, and the client's
-    /// per-tool cards (pages, applets, images) matched none of them.
+    /// per-tool cards (pages, skills, images) matched none of them.
     #[test]
     fn api_messages_carry_the_per_tool_type() {
         let incoming = serde_json::json!({
@@ -3437,6 +3491,7 @@ mod ui_stream_fixture {
 #[cfg(test)]
 mod persist_turn_tests {
     use super::*;
+    use virtues_registry::models::ModelSlot;
 
     /// A turn as the stream would record it: `text` said (if any), one
     /// step's usage reported.
@@ -3484,7 +3539,7 @@ mod persist_turn_tests {
             cost_micros: 3_500,
             ..Default::default()
         };
-        persist_turn(&pool, "chat_b", "anthropic/claude-x", "chat", false, message, usage, &[browsing], None).await;
+        persist_turn(&pool, "chat_b", "anthropic/claude-x", "chat", ModelSlot::Standard, false, message, usage, &[browsing], false, None).await;
 
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT model, input_tokens FROM app_chat_usage WHERE chat_id = 'chat_b' ORDER BY model",
@@ -3512,7 +3567,7 @@ mod persist_turn_tests {
             .unwrap();
         let began = crate::types::Timestamp::now();
         let (message, usage) = recorded_turn("Hello.");
-        persist_turn(&pool, "chat_p", "anthropic/claude-x", "chat", false, message, usage, &[], Some(began)).await;
+        persist_turn(&pool, "chat_p", "anthropic/claude-x", "chat", ModelSlot::Standard, false, message, usage, &[], false, Some(began)).await;
 
         let (role, content, model): (String, String, Option<String>) =
             sqlx::query_as("SELECT role, content, model FROM app_chat_messages WHERE chat_id = 'chat_p'")
@@ -3559,16 +3614,57 @@ mod persist_turn_tests {
     async fn a_temporary_turn_writes_only_its_ai_call(pool: PgPool) {
         let (message, usage) = recorded_turn("Off the record.");
         assert!(message.is_some(), "the turn said something; only `temporary` keeps it out");
-        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "sudo", true, message, usage, &[], None).await;
+        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "chat", ModelSlot::Standard, true, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_ghost").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_ghost").await, 0);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_chats WHERE id = $1", "chat_ghost").await, 0);
-        let cost: i64 = sqlx::query_scalar("SELECT cost_micros::bigint FROM app_ai_calls WHERE feature = 'sudo'")
+        let cost: i64 = sqlx::query_scalar("SELECT cost_micros::bigint FROM app_ai_calls WHERE feature = 'chat'")
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(cost, 4_321);
+    }
+
+    /// With a ChatGPT plan signed in, each row is labelled where the door
+    /// sent it: a text turn on the plan, under the plan's model; a turn that
+    /// carried audio, and a spend on an image model, off it.
+    #[sqlx::test]
+    async fn persist_turn_labels_each_row_where_the_door_sent_it(pool: PgPool) {
+        crate::credentials::ensure_test_key();
+        crate::api::chatgpt_plan::sign_in_for_tests(&pool).await;
+        let chat = crate::api::model_catalog::model_for_slot(virtues_registry::models::ModelSlot::Standard);
+        let image = crate::api::model_catalog::model_for_slot(virtues_registry::models::ModelSlot::Image);
+        let route_and_model = |feature: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (String, String)>("SELECT route, model FROM app_ai_calls WHERE feature = $1")
+                    .bind(feature)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        let (message, usage) = recorded_turn("Hello.");
+        let painting = crate::agent::DelegatedUsage {
+            model: image.clone(),
+            feature: Some("paint".into()),
+            input_tokens: 10,
+            output_tokens: 1,
+            ..Default::default()
+        };
+        persist_turn(&pool, "chat_ghost", &chat, "chat", ModelSlot::Standard, true, message, usage, &[painting], false, None).await;
+        assert_eq!(route_and_model("chat").await, ("chatgpt_plan".into(), "plan-sol".into()));
+        assert_eq!(route_and_model("paint").await, ("wallet".into(), image));
+
+        let (message, usage) = recorded_turn("I heard it.");
+        persist_turn(&pool, "chat_ghost", &chat, "voice", ModelSlot::Standard, true, message, usage, &[], true, None).await;
+        assert_eq!(
+            route_and_model("voice").await,
+            ("wallet".into(), chat.clone()),
+            "a turn with audio never went to the plan"
+        );
     }
 
     /// Nothing said and no tool called: no row — but the tokens were spent,
@@ -3581,11 +3677,19 @@ mod persist_turn_tests {
             .unwrap();
         let (message, usage) = recorded_turn("");
         assert!(message.is_none(), "no text and no tools is no message");
-        persist_turn(&pool, "chat_e", "anthropic/claude-x", "deep_research", false, message, usage, &[], None).await;
+        persist_turn(&pool, "chat_e", "anthropic/claude-x", "deep_research", ModelSlot::Deep, false, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_e").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_e").await, 1);
         assert_eq!(count(&pool, AI_CALLS, "deep_research").await, 1);
+        // The call's role is the mode's slot. The model here fills no slot,
+        // so the role could not have been read off it.
+        let slot: Option<String> =
+            sqlx::query_scalar("SELECT model_slot FROM app_ai_calls WHERE feature = 'deep_research'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(slot.as_deref(), Some("deep"));
     }
 }
 

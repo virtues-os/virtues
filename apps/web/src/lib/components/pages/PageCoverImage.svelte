@@ -1,16 +1,27 @@
 <script lang="ts">
+	/**
+	 * A page's cover: a band across the whole pane, edge to edge, the same
+	 * height whatever width or paper the page is set to, drawn in dots as
+	 * every cover is (`CoverImage`). It opens and closes
+	 * as it is added and removed (`slide`), and simply appears with a page
+	 * that already has one (`moves` false).
+	 */
+	import CoverImage from "$lib/components/CoverImage.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import { backendUrl } from "$lib/config/backend";
-	import type { WidthMode } from "$lib/stores/pageDisplay.svelte";
+	import { slide } from "$lib/utils/transitions";
 
 	interface Props {
 		coverUrl: string;
-		widthMode: WidthMode;
+		/** Slide in and out; false while the page is loading. */
+		moves?: boolean;
+		/** The cover has finished sliding out. */
+		ongone?: () => void;
 		onChangeCover: () => void;
 		onRemoveCover: () => void;
 	}
 
-	let { coverUrl, widthMode, onChangeCover, onRemoveCover }: Props = $props();
+	let { coverUrl, moves = true, ongone, onChangeCover, onRemoveCover }: Props = $props();
 
 	let coverHover = $state(false);
 </script>
@@ -18,17 +29,12 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="cover-image-wrapper"
-	class:width-small={widthMode === "small"}
-	class:width-medium={widthMode === "medium"}
-	class:width-full={widthMode === "full"}
-	class:width-page={widthMode === "page"}
+	transition:slide={moves ? {} : { duration: 0 }}
+	onoutroend={() => ongone?.()}
 	onmouseenter={() => (coverHover = true)}
 	onmouseleave={() => (coverHover = false)}
 >
-	<div
-		class="cover-image"
-		style="background-image: url({backendUrl(coverUrl)})"
-	></div>
+	<div class="cover-image"><CoverImage src={backendUrl(coverUrl)} /></div>
 	{#if coverHover}
 		<div class="cover-overlay">
 			<button
@@ -36,7 +42,7 @@
 				onclick={onChangeCover}
 			>
 				<Icon
-					icon="ri:image-edit-line"
+					icon="mynaui:image"
 					width="14"
 				/>
 				Change cover
@@ -45,7 +51,7 @@
 				class="cover-overlay-btn cover-overlay-btn-danger"
 				onclick={onRemoveCover}
 			>
-				<Icon icon="ri:close-line" width="14" />
+				<Icon icon="mynaui:x" width="14" />
 				Remove
 			</button>
 		</div>
@@ -53,38 +59,18 @@
 </div>
 
 <style>
+	/* Out through the scroller's padding (`.page-content`) to its edges,
+	   with room under it for the title's Add icon. */
 	.cover-image-wrapper {
 		position: relative;
-		margin-left: auto;
-		margin-right: auto;
-		margin-bottom: 1.5rem;
-		border-radius: 0.5rem;
+		margin: -3rem calc(-1 * var(--reading-gutter)) 3rem;
 		overflow: hidden;
-		transition: max-width 0.2s ease-out;
 	}
 
-	.cover-image-wrapper.width-small {
-		max-width: 32rem;
-	}
-
-	.cover-image-wrapper.width-medium {
-		max-width: 42rem;
-	}
-
-	.cover-image-wrapper.width-full {
-		max-width: 100%;
-	}
-
-	/* As wide as the A4 sheet below it (`.page-inner.width-page`). */
-	.cover-image-wrapper.width-page {
-		max-width: 210mm;
-	}
-
+	/* The height every cover has (`--cover-height`, app.css), so a page and a project read as one kind of page. */
 	.cover-image {
-		width: 100%;
-		aspect-ratio: 3 / 1;
-		background-size: cover;
-		background-position: center;
+		position: relative;
+		height: var(--cover-height);
 	}
 
 	.cover-overlay {
@@ -112,12 +98,12 @@
 		gap: 6px;
 		padding: 6px 10px;
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 400;
 		color: white;
 		background: rgba(0, 0, 0, 0.6);
 		backdrop-filter: blur(4px);
 		border: none;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition: background 150ms;
 	}

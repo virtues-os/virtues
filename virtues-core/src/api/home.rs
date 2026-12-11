@@ -1,5 +1,5 @@
 //! Home-page loops that aren't "wiki": current weather (the environment
-//! ontology), the next few calendar events, and the unnamed-place backlog the
+//! record type), the next few calendar events, and the unnamed-place backlog the
 //! box asks the owner to name. Each is a small read the home page composes.
 
 use chrono::{DateTime, Utc};
@@ -96,55 +96,6 @@ pub async fn get_current_weather(pool: &PgPool) -> Result<Option<WeatherNow>> {
 // ---------------------------------------------------------------------------
 // Upcoming calendar events
 // ---------------------------------------------------------------------------
-
-/// The next events on the calendar, with holidays/birthdays filtered out.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpcomingEvent {
-    pub id: String,
-    pub title: String,
-    pub start_time: String,
-    pub end_time: String,
-    pub is_all_day: bool,
-    pub location_name: Option<String>,
-    pub is_sacred: bool,
-}
-
-pub async fn get_calendar_upcoming(pool: &PgPool, limit: i64) -> Result<Vec<UpcomingEvent>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT id, title, started_at, ended_at, is_all_day, location_name,
-               COALESCE(is_sacred, FALSE) AS is_sacred
-        FROM data_calendar_event
-        WHERE started_at > now()
-          AND deleted_at_source IS NULL
-          AND is_archived = FALSE
-          AND (status IS NULL OR status <> 'cancelled')
-          AND NOT (is_all_day = TRUE AND (calendar_name ILIKE '%holiday%' OR calendar_name ILIKE '%birthday%'))
-        ORDER BY started_at ASC
-        LIMIT $1
-        "#,
-    )
-    .bind(limit.clamp(1, 20))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| Error::Database(format!("calendar upcoming: {e}")))?;
-    Ok(rows
-        .iter()
-        .filter_map(|r| {
-            let start: DateTime<Utc> = r.try_get("started_at").ok()?;
-            let end: DateTime<Utc> = r.try_get("ended_at").ok()?;
-            Some(UpcomingEvent {
-                id: r.try_get("id").ok()?,
-                title: r.try_get("title").unwrap_or_default(),
-                start_time: start.to_rfc3339(),
-                end_time: end.to_rfc3339(),
-                is_all_day: r.try_get("is_all_day").unwrap_or(false),
-                location_name: r.try_get("location_name").ok().flatten(),
-                is_sacred: r.try_get("is_sacred").unwrap_or(false),
-            })
-        })
-        .collect())
-}
 
 // ---------------------------------------------------------------------------
 // Unnamed-place backlog ("you've stopped here 6 times — what is it?")

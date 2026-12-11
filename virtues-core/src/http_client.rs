@@ -20,7 +20,9 @@ use std::time::Duration;
 pub(crate) fn ensure_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // The same provider main.rs installs: ring plus the hybrid
+        // post-quantum group.
+        let _ = virtues_iroh::pqkx::provider().install_default();
     });
 }
 
@@ -108,7 +110,7 @@ pub const AI_COMPLETION_TIMEOUT_SECS: u64 = 300;
 /// `rustls-tls-no-provider` (no bundled provider/roots), so a bare
 /// `reqwest::Client::builder()` has an EMPTY trust store and every HTTPS
 /// handshake fails ("error sending request") — every outbound client must start
-/// here. Exposed `pub(crate)` so the CLI (`virtues upgrade`) shares the exact
+/// here. Exposed `pub(crate)` so the CLI (`virtues update`) shares the exact
 /// same TLS setup instead of rolling a rootless client.
 pub(crate) fn base_builder() -> reqwest::ClientBuilder {
     ensure_crypto_provider();

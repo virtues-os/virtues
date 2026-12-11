@@ -1,70 +1,61 @@
 # Retrieval — calibration and cleanup
 
-**Status:** Open. The rest of the retrieval backlog from
-[`ir-notes.md`](../record/ir-notes.md) (2026-07-22) is what remains after the
-structural work shipped: `search()` is split into `recall_and_fuse` /
-`rerank_and_finalize`, the magnet runs on them with no private ANN, multi-query
-fan-out (`search_multi`, RRF, `queries[]` on `semantic_search`) is live, the
-rerank gap is a relative margin, and the HNSW index is reachable again
-(42210362). Day-level "days like this" is `similar_days` in
-`api/day_article.rs`, owned by `day-article-plan.md`.
-Getting chat to retrieve *through the wiki* is
-[`wiki-retrieval-plan.md`](wiki-retrieval-plan.md); the two share one labeled
-query set (below).
+**Status:** Open. Three items are left of the retrieval backlog from
+[`ir-notes.md`](../record/ir-notes.md) (2026-07-22). Corrected against the code
+on 2026-12-01: search has no reranker and the magnet is removed, so the
+reranker calibration this plan used to lead with is gone.
 
-## 1. Calibrate reranker scores centrally
+## What the code has
 
-The fleet runs rerankers with incompatible score scales (sidecar cross-encoder
-logits vs the Dragon's ColBERT MaxSim, ~28.6 baseline with a tiny relevance
-delta). `search()` is safe because it uses rerank scores as order only and then
-min-max normalizes. Anything that needs an **absolute** threshold is not:
+- **One recall path**, `recall_and_fuse` in `virtues-core/src/search/query.rs`:
+  dense recall and BM25 at 200 candidates each, z-scored over their union and
+  blended with a query-adaptive lexical weight (`fusion_alpha`). The fused
+  order is the ranking. It takes a vector, so a caller that already has an
+  embedding uses the same path.
+- **Multi-query search**, `search_multi`: up to four phrasings (`queries` on
+  `semantic_search`), merged by rank (`RRF_K = 60`, `RRF_POOL = 30`).
+- **No reranker.** Each one measured made the fused order worse, or helped
+  only while sending candidates off the server. The reasons are at the top of
+  `query.rs` and in ir-notes §2.1. Do not propose one without a new
+  measurement.
+- **No magnet.** It was the only second retrieval path, and nothing replaced
+  it.
+- "Days like this" is `similar_days` in `api/day_article.rs`, owned by
+  `day-article-plan.md`.
 
-- the magnet still admits by `rerank − anchor_baseline ≥ DELTA`, injecting
-  known-irrelevant anchor docs (`magnet.rs`) — a pragmatic hack from the spike,
-  not best practice;
-- the wiki-retrieval relevance cutoff will need the same.
+Getting chat to retrieve through the wiki is
+[`wiki-retrieval-plan.md`](wiki-retrieval-plan.md). The two plans share one
+labeled query set (item 2).
 
-Give the reranker client (`search/reranker.rs`) a per-backend calibration so
-every consumer sees one comparable scale. Prefer, in order:
+## 1. Drop transactions from the semantic index
 
-1. **Cross-encoder for admit decisions** (logit → sigmoid → probability).
-2. **Length-normalize ColBERT** — MaxSim ≈ query tokens × mean max-sim, so the
-   baseline is mostly a token-count offset; divide it out.
-3. **Pool-tail baseline** — the bottom of the actual candidate pool as the
-   negatives, instead of injected anchors.
-4. Score-distribution modeling (Manmatha) — most rigorous, heaviest.
+`financial_transaction` embeds the merchant name and the category labels
+(`crates/virtues-registry/src/record_types.rs`). Amount, date and account never
+reach the vector, so semantic search over transactions matches merchant tokens
+and dilutes the pool. Set its `embedding` to `None`, reindex, and compare a few
+real queries for a cleaner pool. Transactions stay answerable through
+`sql_query`. If category enrichment makes the text useful, bring them back as a
+synthesized sentence.
 
-*Spike:* implement 2 or 3; re-run the magnet gate on the Dragon **and** a
-sidecar box; confirm one threshold works on both; then retire the anchors.
+## 2. Calibrate the fusion cap on a labeled set
 
-## 2. Drop transactions from the semantic index
-
-`financial_transaction` embeds `merchant || categories`; amount, date and
-account never reach the vector, so semantic search over transactions is
-merchant-token matching that dilutes the pool. Set its `embedding` to `None`,
-reindex, and A/B a few real queries for pool cleanliness. Transactions stay
-answerable through `sql_query`. If category enrichment makes the text useful,
-revisit as a synthesized sentence, not a bare token.
-
-## 3. Calibrate the constants on a labeled set
-
-Two values are still guesses: the lexical fusion cap (`fusion_alpha`,
-α = 0.4 · clip(IDF), `search/query.rs`) and `VIRTUES_RERANK_GAP` (relative
-margin, default 0.4). Build a small labeled query set from real questions on
-the box — the same ten that
-[`wiki-retrieval-plan.md`](wiki-retrieval-plan.md) step 0 needs — and sweep
-both.
+The lexical weight is `0.4 · clip((mean_idf − 5) / 5, 0, 1)`, so exact match
+never counts for more than 40%. Nobody has calibrated the 0.4 on a personal
+corpus. Build a small labeled query set from real questions on a server, the
+same set [`wiki-retrieval-plan.md`](wiki-retrieval-plan.md) step 0 needs, and
+sweep the cap. The set is made of real questions, so it stays on that server
+and never enters the repo.
 
 Questions it answers:
 
-- Does proper-noun-heavy personal search want α above 0.4?
-- What rerank gap fits the corpus, in normalized units after §1?
-- Does RRF over 2–3 phrasings beat single-query recall enough to justify the
-  fan-out, measured rather than assumed?
+- Does personal search, which is heavy in proper nouns, want a cap above 0.4?
+- Does merging 2 to 3 phrasings beat single-query recall enough to pay for the
+  fan-out?
 
-## 4. Write the two-engine doctrine down
+## 3. Document the two-engine rule
 
-*Prose/aboutness → `search()`; structured/time → SQL; no third path.* It is the
-antidote to retrieval methods multiplying (the magnet's bespoke ANN was the one
-violation, now retired). It belongs in `agents/build/` as a short section, so a
-new retrieval feature is a thin caller of one of the two engines.
+Questions about prose or aboutness go to `recall_and_fuse` through
+`search_multi`. Structured and time-based questions go to SQL. There is no
+third path, and a new retrieval feature is a thin caller of one of the two.
+This belongs in `agents/build/` as a short section; it is not written there
+yet.

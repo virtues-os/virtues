@@ -37,11 +37,11 @@ const STALE_AFTER_DAYS: i64 = 2;
 /// same quantized instant `<circumstances>` uses, so the two agree on what
 /// "today" is.
 pub async fn build_coverage(pool: &PgPool, today: NaiveDate) -> Option<String> {
-    // One row per table: the registry lists several ontologies over one
+    // One row per table: the registry lists several record types over one
     // table (messages sent and received are two lanes on one table), and
     // they share a timestamp column, so the first wins.
     let mut tables: BTreeMap<&'static str, &'static str> = BTreeMap::new();
-    for ont in virtues_registry::ontologies::registered_ontologies() {
+    for ont in virtues_registry::record_types::registered_record_types() {
         tables.entry(ont.table_name).or_insert(ont.timestamp_column);
     }
     // The catalog is the fence: a table the model cannot query has no
@@ -63,7 +63,7 @@ pub async fn build_coverage(pool: &PgPool, today: NaiveDate) -> Option<String> {
             Ok((Some(first), Some(last))) => {
                 let gap = (today - last).num_days();
                 let tail = if gap >= STALE_AFTER_DAYS {
-                    format!(" — nothing for {gap} days")
+                    format!(", then nothing for {gap} days")
                 } else {
                     String::new()
                 };
@@ -78,7 +78,7 @@ pub async fn build_coverage(pool: &PgPool, today: NaiveDate) -> Option<String> {
         return None;
     }
     Some(format!(
-        "\n\n<coverage>\nWhat the record holds, per table: earliest → latest observation, to the day. A table not listed holds nothing yet. A question about a time outside a table's range cannot be answered from that table — say what is not covered rather than reporting an absence. An empty result INSIDE the range, from a table still flowing, is evidence of absence and can be said plainly.\n{}\n</coverage>",
+        "\n\n<coverage>\nWhat the record holds, per table: earliest → latest observation, to the day. A table not listed holds nothing yet.\n{}\n</coverage>",
         lines.join("\n")
     ))
 }
@@ -86,6 +86,20 @@ pub async fn build_coverage(pool: &PgPool, today: NaiveDate) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A table with rows gets a line in the block.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_table_with_rows_is_described(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider)
+             VALUES ('ev_1', 'Second coat', '2030-01-12T10:00:00Z', '2030-01-12T13:00:00Z', 's1', 'google_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let today = NaiveDate::from_ymd_opt(2030, 1, 13).unwrap();
+        assert!(build_coverage(&pool, today).await.unwrap().contains("data_calendar_event"));
+    }
 
     /// Every registry timestamp column named for a catalog table must exist
     /// on the migrated schema, or the line is silently omitted forever. And
@@ -97,7 +111,7 @@ mod tests {
         assert!(build_coverage(&pool, today).await.is_none());
 
         let catalog = virtues_registry::sql_catalog::get_table_metadata();
-        for ont in virtues_registry::ontologies::registered_ontologies() {
+        for ont in virtues_registry::record_types::registered_record_types() {
             if !catalog.contains_key(ont.table_name) {
                 continue;
             }
@@ -132,7 +146,7 @@ mod tests {
         let block = build_coverage(&pool, NaiveDate::from_ymd_opt(2026, 9, 21).unwrap())
             .await
             .expect("a block");
-        assert!(block.contains("data_health_steps: 2026-09-01 → 2026-09-10 — nothing for 11 days"), "{block}");
+        assert!(block.contains("data_health_steps: 2026-09-01 → 2026-09-10, then nothing for 11 days"), "{block}");
         assert!(!block.contains("data_health_sleep"), "empty tables render nothing: {block}");
     }
 }

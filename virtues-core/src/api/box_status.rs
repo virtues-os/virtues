@@ -1,7 +1,7 @@
 //! Box health status — one source of truth, several surfaces: the `virtues
 //! status` CLI (full identity detail), and the public-on-LAN `GET /api/box/health` (the boot
 //! state machine as flat gates + the inference resolution report, secrets
-//! stripped) that the first-run web page and the appliance screen poll.
+//! stripped) that the connect page and the reach client poll.
 //! Composability: the box, a DIY server, the CLI, and the app all report
 //! identical health from this one computation.
 
@@ -56,7 +56,7 @@ pub struct DeviceStatus {
 /// A paired collector that is reporting it cannot read something it collects.
 ///
 /// This exists because detection was never the problem. The Mac collector has
-/// written an honest health record since 2026-08-25, the ingest applet logs a
+/// written an honest health record since 2026-08-25, the ingest skill logs a
 /// warning on every batch, and the device row has carried
 /// `denied: ["full_disk_access"]` the whole time — and an iMessage outage still
 /// ran for three days, because none of those surfaces is one anybody watches.
@@ -179,7 +179,7 @@ async fn degraded_collectors(pool: &PgPool) -> Result<Vec<DegradedCollector>> {
         .collect())
 }
 
-// ─── Public health (first-run web page + appliance screen) ──────────────────
+// ─── Public health (connect page + reach client) ────────────────────────────
 
 /// The boot state machine as flat booleans. Each gate is a stage a fresh box
 /// passes through on the way to fully usable; the first-run UI renders these in
@@ -220,13 +220,28 @@ pub struct InferenceStatus {
     pub models: Vec<ModelInfo>,
 }
 
-/// Public, non-sensitive box health — the boot gates plus the inference report.
+/// The relay the running server resolved, and whether it is connected to it.
+/// The same reading Settings → Network shows (`GET /api/network/relay`), public
+/// because `virtues doctor` runs in another process and has no session. The
+/// relay URL is a disclosed default, not a secret.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReachHealth {
+    /// `None` when the owner turned the relay off (or in a dev checkout): the
+    /// box is then reachable on its own network only.
+    pub relay_url: Option<String>,
+    /// Bound, and connected to the relay when one is set.
+    pub connected: bool,
+}
+
+/// Public, non-sensitive box health — the boot gates, the inference report and
+/// the relay.
 #[derive(Debug, Clone, Serialize)]
 pub struct BoxHealth {
     /// True once the box is fully usable (identity + linked + paired).
     pub ready: bool,
     pub gates: ReadinessGates,
     pub inference: InferenceStatus,
+    pub reach: ReachHealth,
 }
 
 fn inference_status() -> InferenceStatus {
@@ -266,11 +281,15 @@ pub async fn compute_health(pool: &PgPool) -> Result<BoxHealth> {
         ready,
         gates,
         inference: inference_status(),
+        reach: ReachHealth {
+            relay_url: crate::relay::box_relay_url(),
+            connected: crate::relay::is_relay_registered(),
+        },
     })
 }
 
-/// `GET /api/box/health` — public, LAN-reachable, non-sensitive. The first-run
-/// web page and the appliance screen poll this before any owner session exists.
+/// `GET /api/box/health` — public, LAN-reachable, non-sensitive. The connect
+/// page and the reach client poll this before any owner session exists.
 pub async fn box_health_handler(State(state): State<AppState>) -> impl IntoResponse {
     match compute_health(state.db.pool()).await {
         Ok(health) => (StatusCode::OK, Json(health)).into_response(),
@@ -287,13 +306,11 @@ pub async fn box_health_handler(State(state): State<AppState>) -> impl IntoRespo
 
 // ─── Setup / onboarding state machine (agents/build/onboarding.md) ──────────────────
 //
-// One source of truth, three renderers: the phone wizard, the appliance
-// panel, and `virtues status`. Two distinct lists by design:
+// One source of truth, two renderers: the app's Setup and `virtues status`.
+// Two distinct lists by design:
 //
-//   * `setup` — the wizard's REQUIRED core. Ends early ("setup ≠ onboarding"):
-//     claimed → account → on-network. Everything else is deferred. (The box
-//     keeps its default `virtues.local` name — naming is cosmetic and reach is
-//     WireGuard/SPKI + localhost, not mDNS, so there's no rename step.)
+//   * `setup` — the wizard's steps. Only `claimed` is required ("setup ≠
+//     onboarding"); everything else is deferred.
 //   * `onboarding` — the dashboard's "next wins" checklist for the first
 //     week: progressive, abandonable, never blocking.
 //
@@ -357,14 +374,14 @@ pub struct SetupState {
 }
 
 /// Compute the setup/onboarding state. Reuses [`compute_status`] for the
-/// vault-backed signals so the wizard, panel, and CLI can never disagree
+/// vault-backed signals so Setup and the CLI can never disagree
 /// with `virtues status`.
 pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     let s = compute_status(pool).await?;
 
     // Claimed = at least one device has paired (the pair token was consumed
     // by an owner's browser or phone). Ownership-by-proximity, see
-    // agents/build/onboarding.md, "The phrase and the pair code".
+    // agents/build/onboarding.md, "The pair code".
     //
     // Every gate below is `?`, not `.unwrap_or(0|false)`. These are counts and
     // EXISTS checks: an empty table already answers 0 / false, so the only way
@@ -395,7 +412,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
 
     let first_source: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM credentials \
-         WHERE status = 'active' AND source_id <> ALL($1)",
+         WHERE kind = 'source' AND status = 'active' AND key <> ALL($1)",
     )
     .bind(&non_source_ids)
     .fetch_one(pool)
@@ -418,20 +435,20 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     .fetch_one(pool)
     .await?;
 
-    // Chat history imported = the one-time chat_import applet has at least one
+    // Chat history imported = the one-time chat_import skill has at least one
     // successful run. Server-backed (not a client-local flag) so skipping it is
-    // recoverable from the dashboard backlog and survives a refresh. The applet
-    // row's id is `applet_chat_import` (see server::api::chat_import_upload).
+    // recoverable from the dashboard backlog and survives a refresh. The skill
+    // row's id is `chat-import` (see server::api::chat_import_upload).
     let chat_imported: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM app_applet_runs \
-         WHERE applet_id = 'applet_chat_import' AND status = 'success')",
+        "SELECT EXISTS(SELECT 1 FROM app_skill_runs \
+         WHERE skill_id = 'chat-import' AND status = 'success')",
     )
     .fetch_one(pool)
     .await?;
 
     // First sync = any action run has ever succeeded (data actually landed).
     let first_sync: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM app_applet_runs WHERE status = 'success'",
+        "SELECT count(*) FROM app_skill_runs WHERE status = 'success'",
     )
     .fetch_one(pool)
     .await?;
@@ -452,14 +469,14 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     // non-device, non-BYO credential with at least one successful run. Stronger
     // than `first_source` (which only means "connected"): this means data flows.
     // Same exclusion list and same phantom-`device_id` fix as `first_source`
-    // above (the join on `app_applets.credential_id` already can't reach
-    // device-anchored applets — their `credential_id` is NULL).
+    // above (the join on `app_skills.credential_id` already can't reach
+    // device-anchored skills — their `credential_id` is NULL).
     let living_source: bool = sqlx::query_scalar(
         "SELECT EXISTS( \
            SELECT 1 FROM credentials c \
-           JOIN app_applets a ON a.credential_id = c.id \
-           JOIN app_applet_runs r ON r.applet_id = a.id AND r.status = 'success' \
-           WHERE c.status = 'active' AND c.source_id <> ALL($1))",
+           JOIN app_skills a ON a.credential_id = c.id \
+           JOIN app_skill_runs r ON r.skill_id = a.id AND r.status = 'success' \
+           WHERE c.kind = 'source' AND c.status = 'active' AND c.key <> ALL($1))",
     )
     .bind(&non_source_ids)
     .fetch_one(pool)
@@ -476,7 +493,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
 
     // A paired device has sent data: its first sync is stamped, or (read
     // here too, so a box whose stamps were never written counts at once) one
-    // of its applets has a successful run. A device's applet runs only when
+    // of its skills has a successful run. A device's skill runs only when
     // the device pushes, so the run is the proof that ties data to a device:
     // data rows carry a provider, not a device, and `last_seen_at` is
     // liveness, not data. Not `records_processed`: the ingest path completes
@@ -485,8 +502,8 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
         "SELECT EXISTS(SELECT 1 FROM app_device d \
          WHERE d.revoked_at IS NULL AND ( \
            d.init_sync_completed_at IS NOT NULL \
-           OR EXISTS(SELECT 1 FROM app_applets a \
-                     JOIN app_applet_runs r ON r.applet_id = a.id \
+           OR EXISTS(SELECT 1 FROM app_skills a \
+                     JOIN app_skill_runs r ON r.skill_id = a.id \
                      WHERE a.device_id = d.id AND r.status = 'success')))",
     )
     .fetch_one(pool)
@@ -544,19 +561,9 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     // false on any transient LAN blip, which previously bounced a fully-set-up
     // user back into /setup.
     //
-    // `account` gates the APPLIANCE only. An appliance is a guided product: its
-    // panel sequences the three steps and the owner bought hardware that
-    // assumes a subscription, so requiring the link there is the intended
-    // shape. A DIY box is somebody's own server — forcing an account on it
-    // contradicts the doctrine outright ("prescribe, never enforce"), and until
-    // now this constant enforced it on both, with `/setup` offering no exit.
-    // That made the promise false for exactly the users it was written for.
-    let requires_account = crate::maintenance::setup_ap::is_appliance();
-    let required: &[&str] = if requires_account {
-        &["claimed", "account"]
-    } else {
-        &["claimed"]
-    };
+    // `account` is not required: the server is the owner's own, and forcing
+    // an account on it would contradict "prescribe, never enforce".
+    let required: &[&str] = &["claimed"];
     let setup_complete = setup
         .iter()
         .filter(|s| required.contains(&s.id))
@@ -695,16 +702,18 @@ pub async fn set_onboarding_done(pool: &PgPool, done: bool) -> Result<()> {
 
 /// Source ids whose credentials are not a connected data source: every
 /// device source (self-issued bearer: iPhone, Mac, sensor), the pre-iroh
-/// `'__device__'` sentinel, the BYO-AI pseudo-source and the billing
-/// credential. One list, so "connected" means the same thing everywhere.
+/// `'__device__'` sentinel, the BYO-AI pseudo-source, the ChatGPT plan and
+/// the billing credential. One list, so "connected" means the same thing
+/// everywhere.
 pub fn non_source_ids() -> Vec<String> {
-    let mut ids: Vec<String> = crate::applet_templates::list_sources_sorted()
+    let mut ids: Vec<String> = crate::skill_templates::list_sources_sorted()
         .into_iter()
-        .filter(|s| s.auth == crate::applet_templates::SourceAuth::SelfIssuedBearer)
+        .filter(|s| s.auth == crate::skill_templates::SourceAuth::SelfIssuedBearer)
         .map(|s| s.id)
         .collect();
     ids.push("__device__".to_string());
     ids.push(crate::api::settings_byo::BYO_SOURCE_ID.to_string());
+    ids.push(crate::api::chatgpt_plan::SOURCE_KEY.to_string());
     ids.push(crate::virtues_api::renew::SOURCE_ID.to_string());
     ids
 }
@@ -782,8 +791,7 @@ fn remote_access_step(
 }
 
 /// `GET /api/setup/state` — public-on-LAN like `/api/box/health`, and by the
-/// same argument: the onboarding flow and the appliance panel must render it
-/// before any owner session exists, and it carries only booleans and step
+/// same argument: Setup must render it before any owner session exists, and it carries only booleans and step
 /// copy. (No name field: there is no "named" step and no rename endpoint —
 /// the box keeps `virtues.local`.) Note the onboarding vec is a fuller
 /// behavioral sketch than `/api/box/identity`'s three bits — whether a phone
@@ -924,11 +932,12 @@ mod tests {
         for (id, source) in [
             ("cred_dev", "__device__"),
             ("cred_byo", crate::api::settings_byo::BYO_SOURCE_ID),
+            ("cred_plan", crate::api::chatgpt_plan::SOURCE_KEY),
             ("cred_bill", crate::virtues_api::renew::SOURCE_ID),
             ("cred_ios", "ios"),
         ] {
             sqlx::query(
-                "INSERT INTO credentials (id, source_id, name, status, secrets_ciphertext) \
+                "INSERT INTO credentials (id, key, name, status, secrets_ciphertext) \
                  VALUES ($1, $2, $2, 'active', 'x')",
             )
             .bind(id)
@@ -945,7 +954,7 @@ mod tests {
 
         // One real cloud credential flips it — and with it onboarding_complete.
         sqlx::query(
-            "INSERT INTO credentials (id, source_id, name, status, secrets_ciphertext) \
+            "INSERT INTO credentials (id, key, name, status, secrets_ciphertext) \
              VALUES ('cred_g', 'google', 'Google', 'active', 'x')",
         )
         .execute(&pool)

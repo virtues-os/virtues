@@ -1,6 +1,6 @@
 /**
  * When the shell shows a page in the Browser (the assistant's browser_open, a
- * handoff, or "Log in to X"), open the Browser tab beside the current view, or
+ * handoff, or "Log in to Instagram"), open the Browser tab beside the current view, or
  * bring the one already open to the front of its pane. A link you click opens
  * the same way (`webLinks.ts`).
  *
@@ -11,15 +11,20 @@ import { browserAgent } from '$lib/stores/browserAgent.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { browserLabel } from '$lib/tabs/registry';
 import { canBrowserPane, onBrowserAgent, onBrowserEvent } from '$lib/tauri/bridge';
+import { followAssistantBrowsing } from './assistantBrowsing.svelte';
 
 export async function listenForBrowserOpen(): Promise<() => void> {
-	if (!(await canBrowserPane())) return () => {};
+	// The server's browser has no shell to announce it, so its use is read
+	// from the chats on this device.
+	const offFollow = followAssistantBrowsing();
+	if (!(await canBrowserPane())) return offFollow;
 	const offAgent = await onBrowserAgent(
 		(state) => browserAgent.setState(state),
 		(step) => browserAgent.addStep(step)
 	);
 	const offOpen = await onBrowserEvent('browser:open', showBrowserTab);
 	return () => {
+		offFollow();
 		offAgent();
 		offOpen();
 	};
@@ -36,9 +41,10 @@ export function showBrowserTab(url: string): void {
 	const label = browserLabel(url);
 	const open = windowShellStore.findTab((t) => t.type === 'browser');
 	if (open) {
-		windowShellStore.updateTab(open.tab.id, { route, label });
+		// No address: bring the tab forward on the page it shows.
+		if (url) windowShellStore.updateTab(open.tab.id, { route, label });
 		windowShellStore.setActiveTabInPane(open.tab.id, open.paneId as 'left' | 'right');
 		return;
 	}
-	windowShellStore.openAside({ type: 'browser', route, label, icon: 'ri:global-line' });
+	windowShellStore.openAside({ type: 'browser', route, label, icon: 'mynaui:globe' });
 }

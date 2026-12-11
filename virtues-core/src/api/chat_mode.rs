@@ -1,18 +1,18 @@
 //! What kind of turn a chat request is: resolved once, asked everywhere.
 //!
-//! The wire carries `agentMode` as a string ("chat" or "sudo" from today's
-//! client), and some chats override it by id: the interview's chat is always
+//! The wire carries `agentMode` as a string ("chat", or the name of the
+//! skill `/name` picked), and some chats override it by id: the interview's chat is always
 //! the interviewer, the getting-started room is the setup guest or, once the
 //! interview has begun inside it, the interviewer. [`ChatMode::resolve`] makes
 //! that decision once, in the handler; every mode-dependent choice after it
-//! (prompt, tools, ceilings, model slot, pin, sudo) is a question asked of the
+//! (prompt, tools, ceilings, model slot, pin) is a question asked of the
 //! resulting value rather than another string match on the request.
 
 use std::time::Duration;
 
 use sqlx::PgPool;
 use virtues_registry::models::ModelSlot;
-use virtues_registry::skills::Skill;
+use crate::api::chat_skills::SkillTurn;
 
 use crate::agent::{Thinking, TurnBudget};
 use crate::api::getting_started;
@@ -20,15 +20,38 @@ use crate::api::getting_started;
 /// Per-turn tool budgets in plain chat. Four searches: Anthropic puts a
 /// simple factual question at one to three, and the chat prompt asks for one
 /// parallel batch plus at most one more — and says "four" in words, which
-/// `the_chat_search_cap_is_the_one_the_prompt_states` holds it to. Deep
-/// research, sudo and skills are uncapped here; their ceilings are steps,
-/// cost and time.
-pub(crate) const CHAT_TOOL_CAPS: &[(&str, u32)] = &[("web_search", 4)];
+/// `the_chat_search_cap_is_the_one_the_prompt_states` holds it to. Skills
+/// are uncapped here; their ceilings are steps, cost and time.
+pub(crate) const CHAT_TOOL_CAPS: &[(&str, u32)] = &[
+    ("web_search", 4),
+    // A message is sent the moment it is called. A turn that wants more than
+    // this is a loop, not a request.
+    (crate::tools::send_imessage::TOOL, 3),
+];
+
+/// What the chat can do through the Mac app: its browser whenever an app is
+/// connected, and Messages only when that app says it can send. An app
+/// released before sending existed connects too, and would refuse every send.
+fn mac_tools(connected: bool, can_send: bool) -> Vec<&'static str> {
+    let mut tools = Vec::new();
+    if connected {
+        tools.push(crate::browse::TOOL);
+        if can_send {
+            tools.push(crate::tools::send_imessage::TOOL);
+        }
+    }
+    tools
+}
+
+/// `mac_tools` for the app connected right now.
+fn connected_mac_tools() -> Vec<&'static str> {
+    mac_tools(crate::browser::connected(), crate::browser::supports(crate::outbox::SEND_OP))
+}
 
 /// Chat's tools: every model-facing tool but `think`. The chat model reasons
 /// natively, so a `think` call buys nothing it would not have thought anyway
-/// and costs a whole extra step, with the prompt and history re-sent. Deep
-/// research, its workers, applets and skills keep it in their own lists.
+/// and costs a whole extra step, with the prompt and history re-sent. An
+/// skill that wants it lists it, as `deep-research` does.
 fn chat_tools() -> Vec<serde_json::Value> {
     crate::tools::get_tool_definitions_for_llm()
         .into_iter()
@@ -42,21 +65,12 @@ pub enum ChatMode {
     /// capped searches. Also what an unknown wire string means — a client
     /// ahead of this box gets ordinary chat.
     Chat,
-    /// The owner's bypass: everything chat has plus `shell`, run without
-    /// asking; a delete asks. See `tools::sudo_gate`.
-    Sudo,
-    /// Read-only research tools + fan-out + `create_page` for the report.
-    DeepResearch,
     /// The narrative interview: its standalone prompt, one tool, no pin.
     Interview,
-    /// The getting-started room: its own prompt and tools, no data.
-    GettingStarted,
-    /// A skill file (`skills/*/SKILL.md`): its tools, ceilings and body.
-    Skill(Skill),
-    /// A small model on the Dragon's NPU, and nowhere else. The handler hands
-    /// the whole turn to `local_model` before any cloud step: no slot, no
-    /// tools, no prompt from here, nothing stored. See `api::local_chat`.
-    Local,
+    /// A skill `/name` starts (`api::chat_skills`): its body, tools and
+    /// ceilings shape the turn. Deep research is the shipped skill
+    /// `deep-research`.
+    Skill(SkillTurn),
 }
 
 /// A turn's ceilings. See [`ChatMode::limits`].
@@ -68,18 +82,28 @@ pub struct Limits {
     pub tool_timeout: Duration,
 }
 
+/// What the wire's mode field names before any skill: the modes, and the old
+/// names an older client sends. [`ChatMode::from_wire`] reads these first, so
+/// a skill the box did not ship may not take one as its `/name`: an app that
+/// still sends `sudo` gets ordinary chat, never an imported skill of that name.
+pub(crate) const RESERVED_CHAT_NAMES: &[&str] =
+    &["chat", "interview", "local", "getting_started", "sudo", "deep_research"];
+
 impl ChatMode {
     /// The mode the client asked for. Unknown strings are ordinary chat.
     pub fn from_wire(requested: &str) -> Self {
-        match requested {
-            "chat" => Self::Chat,
-            "sudo" => Self::Sudo,
-            "deep_research" => Self::DeepResearch,
-            "interview" => Self::Interview,
-            "local" => Self::Local,
-            getting_started::AGENT_MODE => Self::GettingStarted,
-            other => virtues_registry::skills::skill_named(other).map_or(Self::Chat, Self::Skill),
-        }
+        use crate::api::chat_skills::{turn_named, DEEP_RESEARCH_SKILL};
+        let skill = match requested {
+            "chat" => return Self::Chat,
+            "interview" => return Self::Interview,
+            // What a client from before deep research was a skill sends.
+            "deep_research" => DEEP_RESEARCH_SKILL,
+            // An older app's root-shell mode and its getting-started chat's
+            // mode, which this box does not have.
+            "sudo" | "getting_started" => return Self::Chat,
+            other => other,
+        };
+        turn_named(skill).map_or(Self::Chat, Self::Skill)
     }
 
     /// The mode this turn runs in. Some chats are a mode by id — never by
@@ -89,19 +113,20 @@ impl ChatMode {
         if chat_id == crate::api::narrative_draft::INTERVIEW_CHAT_ID {
             return Self::Interview;
         }
-        // Getting started is the same kind of room: its mode is the chat id's
-        // — and, once the interview has begun inside it, the interviewer's.
+        // An older server's getting-started chat, where an interview may
+        // have begun: the interviewer's until it is written up, and ordinary
+        // chat after.
         if chat_id == getting_started::GETTING_STARTED_CHAT_ID {
-            return match getting_started::compute(pool).await {
-                Ok(s) if s.interview_underway() => Self::Interview,
-                Ok(_) => Self::GettingStarted,
-                Err(e) => {
-                    tracing::warn!(error = %e, "getting-started state unavailable; setup mode");
-                    Self::GettingStarted
-                }
-            };
+            match getting_started::compute(pool).await {
+                Ok(s) if s.interview_underway() => return Self::Interview,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "getting-started state unavailable; ordinary chat"),
+            }
         }
-        Self::from_wire(requested)
+        match Self::from_wire(requested) {
+            Self::Skill(turn) => Self::Skill(crate::api::chat_skills::with_settings(pool, turn).await),
+            other => other,
+        }
     }
 
     /// The mode's name: `app_ai_calls.feature`, logs, and what the client
@@ -109,12 +134,8 @@ impl ChatMode {
     pub fn wire_name(&self) -> &str {
         match self {
             Self::Chat => "chat",
-            Self::Sudo => "sudo",
-            Self::DeepResearch => "deep_research",
             Self::Interview => "interview",
-            Self::GettingStarted => getting_started::AGENT_MODE,
             Self::Skill(skill) => &skill.name,
-            Self::Local => "local",
         }
     }
 
@@ -129,8 +150,8 @@ impl ChatMode {
     /// low effort and has a search budget. Effort governs how many tool calls
     /// a model makes as well as how long it thinks, and chat ran at the
     /// provider default — high, on most — which is how "what's on tonight"
-    /// became thirteen searches. The other modes keep the model's default and
-    /// no caps.
+    /// became thirteen searches. Skills keep the model's default and no
+    /// caps.
     pub fn limits(&self) -> Limits {
         let spend = |micros: i64, minutes: u64| TurnBudget {
             max_cost_micros: Some(micros),
@@ -138,34 +159,19 @@ impl ChatMode {
             tool_caps: &[],
         };
         let (max_steps, budget, thinking) = match self {
-            // A skill's ceilings come from its file.
+            // A skill's ceilings come from its folder.
             Self::Skill(skill) => (
                 skill.max_steps,
                 spend((skill.max_cost_usd * 1_000_000.0).round() as i64, skill.max_minutes),
                 Thinking::Default,
             ),
-            Self::DeepResearch => (50, spend(10_000_000, 25), Thinking::Default),
-            // Room for a real admin task, not for a model that has lost the
-            // thread: past these it stops and says what it has, and the
-            // owner can send it on.
-            Self::Sudo => (60, spend(5_000_000, 30), Thinking::Default),
-            // One generation, no tools, no gateway, so no cost. The runner
-            // holds its own wall-clock limit (`local_model::TURN_TIME_LIMIT`).
-            Self::Local => (1, spend(0, 12), Thinking::Default),
-            Self::Chat | Self::Interview | Self::GettingStarted => (
+            Self::Chat | Self::Interview => (
                 20,
                 TurnBudget { tool_caps: CHAT_TOOL_CAPS, ..spend(2_500_000, 8) },
                 Thinking::Low,
             ),
         };
-        // Sudo: a long restore or migration through sql_* must not be cut
-        // off at 30s. The shell has its own ceiling in agent::executor.
-        let tool_timeout = if self.is_sudo() {
-            Duration::from_secs(crate::tools::shell::MAX_TIMEOUT_SECS)
-        } else {
-            Duration::from_secs(30)
-        };
-        Limits { max_steps, budget, thinking, tool_timeout }
+        Limits { max_steps, budget, thinking, tool_timeout: Duration::from_secs(30) }
     }
 
     /// The tool definitions the model is offered this turn.
@@ -177,68 +183,58 @@ impl ChatMode {
             // cannot use is one it will try anyway.
             Self::Chat => {
                 let mut tools = chat_tools();
-                if crate::browser::connected() {
-                    tools.extend(tools_named(&[crate::browse::TOOL]));
-                }
+                tools.extend(tools_named(&connected_mac_tools()));
+                // The skills it may load, when there are any.
+                tools.extend(crate::tools::use_skill::definition());
+                // The skills it may offer the owner to start, when there are any.
+                tools.extend(crate::tools::offer_skill::definition());
                 tools
             }
-            // Everything chat has, plus `shell`; deletes ask (`sudo_gate`).
-            Self::Sudo => {
-                let mut tools = chat_tools();
-                tools.extend(tools_named(crate::tools::SUDO_ONLY_TOOLS));
-                if crate::browser::connected() {
-                    tools.extend(tools_named(&[crate::browse::TOOL]));
-                }
-                tools
-            }
-            // No other edit/act tools — see `DEEP_RESEARCH_TOOLS`.
-            Self::DeepResearch => tools_named(crate::tools::DEEP_RESEARCH_TOOLS),
             // A listener, not an agent. Exactly one tool — the finisher that
             // turns the transcript into the document and chapters. No search,
             // no data, no pages: it must not read the record mid-confession
             // or claim capabilities.
             Self::Interview => tools_named(&["write_it_up"]),
-            // The room is about the box, not the record. Skip a step, play
-            // introductions back. No search, no data.
-            Self::GettingStarted => tools_named(getting_started::TOOLS),
-            // The tools its file declares.
+            // The tools its file declares, and its own files when it has any.
             Self::Skill(skill) => {
-                tools_named(&skill.tools.iter().map(String::as_str).collect::<Vec<_>>())
+                let mut tools = tools_named(&skill.tools.iter().map(String::as_str).collect::<Vec<_>>());
+                tools.extend(crate::tools::use_skill::own_files_definition(&skill.name));
+                tools
             }
-            // A 0.6B model can't use tools, and a tool would reach the record.
-            Self::Local => Vec::new(),
         }
     }
 
-    /// The owner's bypass: `ToolContext.sudo` and the shell.
-    pub fn is_sudo(&self) -> bool {
-        matches!(self, Self::Sudo)
+    /// The skill a `/name` turn follows, whose files alone `use_skill`
+    /// reads in it.
+    pub fn skill_name(&self) -> Option<&str> {
+        match self {
+            Self::Skill(a) => Some(&a.name),
+            _ => None,
+        }
     }
 
     /// Whether the turn may honor the person's pin, or must ride the slot
     /// default.
     ///
-    /// The interview may not. Its prompt promises "a no-retention agreement"
-    /// in as many words, and the Virtues-curated slot map is what keeps that
-    /// true: a pinned grok (`zdr: none`) or a BYO endpoint would silently void
-    /// it. Same doctrine as the drafter in `narrative_draft.rs` — a pin
-    /// governs the chats a person watches, not a room built on a retention
-    /// promise.
+    /// The interview may not. Its words are the most personal the server
+    /// sends, and the Virtues-curated slot map keeps them on a zero-retention
+    /// model: a pinned grok (`zdr: none`) would send them to a provider that
+    /// keeps them. The drafter in `narrative_draft.rs` follows the same rule:
+    /// a pin governs the chats a person watches, not this room.
     pub fn honors_pin(&self) -> bool {
         !matches!(self, Self::Interview)
     }
 
     /// Which model tier the turn runs on.
     ///
-    /// The mode decides, and nothing guesses per turn. Deep research and a
-    /// skill that declares `model: deep` are the rare, slow, high-stakes
-    /// turns the strong tier exists for; everything else is
+    /// The mode decides, and nothing guesses per turn. A skill that
+    /// declares `model: deep`, such as `deep-research`, is the rare, slow,
+    /// high-stakes turn the strong tier exists for; everything else is
     /// Standard. Deciding per turn instead would mean switching models inside
     /// a chat, and every switch starts a cold prompt cache — most of a chat's
     /// input tokens are served from that cache.
     pub fn slot(&self) -> ModelSlot {
         match self {
-            Self::DeepResearch => ModelSlot::Deep,
             Self::Skill(skill) => skill.slot,
             _ => ModelSlot::Standard,
         }
@@ -257,20 +253,42 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// A skill as a file would declare it. None ship, so the Skill arm is
+    /// A skill turn as a folder would shape it, so the Skill arm is
     /// exercised through this.
     pub(crate) fn fixture_skill() -> ChatMode {
-        ChatMode::Skill(
-            virtues_registry::skills::parse(
-                "---\nname: fixture\ndescription: d\ntools: think, semantic_search, sql_query\n\
-                 max_steps: 40\nmax_cost_usd: 5\nmax_minutes: 15\nmodel: deep\n---\n<fixture>body</fixture>",
-            )
-            .expect("fixture skill parses"),
-        )
+        ChatMode::Skill(SkillTurn {
+            name: "fixture".into(),
+            description: "d".into(),
+            body: "<fixture>body</fixture>".into(),
+            tools: vec!["think".into(), "semantic_search".into(), "sql_query".into()],
+            max_steps: 40,
+            max_cost_usd: 5.0,
+            max_minutes: 15,
+            slot: ModelSlot::Deep,
+            icon: None,
+        })
+    }
+
+    fn skill(name: &str) -> SkillTurn {
+        match ChatMode::from_wire(name) {
+            ChatMode::Skill(a) => a,
+            other => panic!("{name} resolved to {other:?}"),
+        }
+    }
+
+    #[test]
+    fn send_imessage_is_offered_only_to_an_app_that_can_send() {
+        let send = crate::tools::send_imessage::TOOL;
+        assert!(mac_tools(false, false).is_empty());
+        assert!(mac_tools(false, true).is_empty());
+        let older_app = mac_tools(true, false);
+        assert!(older_app.contains(&crate::browse::TOOL));
+        assert!(!older_app.contains(&send));
+        assert_eq!(mac_tools(true, true), vec![crate::browse::TOOL, send]);
     }
 
     fn all_modes() -> Vec<ChatMode> {
-        ["chat", "sudo", "deep_research", "interview", "getting_started", "local"]
+        ["chat", "deep-research", "interview", "local"]
             .into_iter()
             .map(ChatMode::from_wire)
             .collect()
@@ -285,14 +303,16 @@ pub(crate) mod tests {
 
     #[test]
     fn every_known_wire_name_round_trips() {
-        for name in ["chat", "sudo", "deep_research", "interview", "getting_started", "local"] {
+        for name in ["chat", "deep-research", "interview"] {
             assert_eq!(ChatMode::from_wire(name).wire_name(), name);
         }
-        assert!(matches!(ChatMode::from_wire("sudo"), ChatMode::Sudo));
-        assert!(matches!(ChatMode::from_wire("deep_research"), ChatMode::DeepResearch));
+        // A client from before deep research was a skill.
+        assert_eq!(ChatMode::from_wire("deep_research").wire_name(), "deep-research");
+        // An older app's root-shell mode is ordinary chat.
+        assert!(matches!(ChatMode::from_wire("sudo"), ChatMode::Chat));
         assert!(matches!(ChatMode::from_wire("interview"), ChatMode::Interview));
-        assert!(matches!(ChatMode::from_wire("local"), ChatMode::Local));
-        assert!(matches!(ChatMode::from_wire("getting_started"), ChatMode::GettingStarted));
+        // So is the retired getting-started chat's mode.
+        assert!(matches!(ChatMode::from_wire("getting_started"), ChatMode::Chat));
         // Council was removed; a client that still sends it gets chat.
         assert!(matches!(ChatMode::from_wire("council"), ChatMode::Chat));
     }
@@ -305,18 +325,44 @@ pub(crate) mod tests {
         }
     }
 
-    /// No skill file may shadow a built-in mode's name.
+    /// No skill may shadow a built-in mode's name, and each shipped one
+    /// `/name` starts resolves to itself.
     #[test]
-    fn every_skill_resolves_to_itself() {
-        for skill in virtues_registry::skills::default_skills() {
-            assert!(matches!(ChatMode::from_wire(&skill.name), ChatMode::Skill(ref s) if s.name == skill.name));
+    fn every_chat_skill_resolves_to_itself() {
+        let names: Vec<String> =
+            crate::skill_templates::chat_skills().into_iter().filter(|a| a.shipped).map(|a| a.name).collect();
+        for name in [
+            "clarity-review",
+            "deep-research",
+            "delete-data",
+            "meeting-prep",
+            "morning-brief",
+            "trip-planner",
+            "weekly-review",
+            "new-skill",
+        ] {
+            assert!(names.iter().any(|n| n == name), "{name} is not offered");
         }
+        for name in names {
+            assert!(matches!(ChatMode::from_wire(&name), ChatMode::Skill(ref a) if a.name == name), "{name}");
+        }
+    }
+
+    /// A shipped skill `/weekly-review` starts runs as a turn shaped by its
+    /// folder: its body, its tools, its `limit`.
+    #[test]
+    fn weekly_review_runs_from_its_skill_folder() {
+        let ChatMode::Skill(s) = ChatMode::from_wire("weekly-review") else { panic!("not resolved") };
+        assert!(s.body.starts_with("<weekly_review>"), "{}", &s.body[..40.min(s.body.len())]);
+        assert_eq!(s.tools, ["sql_query", "semantic_search", "get_project_item", "create_page"]);
+        assert_eq!((s.max_cost_usd, s.max_minutes), (3.0, 10));
+        assert_eq!(s.icon.as_deref(), Some("ri:calendar-check-line"));
     }
 
     #[test]
     fn limits_are_todays_figures() {
         let secs = |m: u64| Some(Duration::from_secs(m * 60));
-        let chat_like = [ChatMode::Chat, ChatMode::Interview, ChatMode::GettingStarted];
+        let chat_like = [ChatMode::Chat, ChatMode::Interview];
         for mode in chat_like {
             let l = mode.limits();
             assert_eq!(l.max_steps, 20, "{mode:?}");
@@ -327,19 +373,13 @@ pub(crate) mod tests {
             assert_eq!(l.tool_timeout, Duration::from_secs(30));
         }
 
-        let l = ChatMode::DeepResearch.limits();
-        assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (50, Some(10_000_000), secs(25)));
+        let l = ChatMode::Skill(skill("deep-research")).limits();
+        assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (60, Some(10_000_000), secs(25)));
         assert!(l.budget.tool_caps.is_empty());
         assert_eq!(l.thinking, Thinking::Default);
         assert_eq!(l.tool_timeout, Duration::from_secs(30));
 
-        let l = ChatMode::Sudo.limits();
-        assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (60, Some(5_000_000), secs(30)));
-        assert!(l.budget.tool_caps.is_empty());
-        assert_eq!(l.thinking, Thinking::Default);
-        assert_eq!(l.tool_timeout, Duration::from_secs(crate::tools::shell::MAX_TIMEOUT_SECS));
-
-        // A skill's file: 40 steps, $5, 15 minutes.
+        // The fixture's: 40 steps, $5, 15 minutes.
         let l = fixture_skill().limits();
         assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (40, Some(5_000_000), secs(15)));
         assert!(l.budget.tool_caps.is_empty());
@@ -356,16 +396,15 @@ pub(crate) mod tests {
             .filter(|name| name != "think")
             .collect();
 
-        assert_eq!(tool_names(&ChatMode::Chat), every);
-        let mut sudo = every.clone();
-        sudo.insert("shell".into());
-        assert_eq!(tool_names(&ChatMode::Sudo), sudo);
+        let mut chat = every.clone();
+        chat.insert("use_skill".into());
+        chat.insert("offer_skill".into());
+        assert_eq!(tool_names(&ChatMode::Chat), chat);
         assert_eq!(
-            tool_names(&ChatMode::DeepResearch),
-            set(&["think", "web_search", "semantic_search", "sql_query", "code_interpreter", "dispatch_subagents", "create_page"])
+            tool_names(&ChatMode::Skill(skill("deep-research"))),
+            set(&["think", "web_search", "semantic_search", "sql_query", "shell", "dispatch_subagents", "create_page"])
         );
         assert_eq!(tool_names(&ChatMode::Interview), set(&["write_it_up"]));
-        assert_eq!(tool_names(&ChatMode::GettingStarted), set(&["skip_step", "record_introductions"]));
         assert_eq!(tool_names(&fixture_skill()), set(&["think", "semantic_search", "sql_query"]));
     }
 
@@ -373,71 +412,156 @@ pub(crate) mod tests {
     /// person's message. At ~41k characters chat's were most of the prompt
     /// and the model visibly deliberated over them, so every tool belongs to
     /// a group with a ceiling, and every mode has a total, in characters of
-    /// the JSON exactly as `ChatMode::tools()` serializes it. Long how-to
-    /// belongs behind a call (`setup_applet {"guide": true}` returns
-    /// applets/AGENTS.md), not in the definition. A tool in any mode — chat,
-    /// sudo, deep research, interview, getting started, local or a skill —
-    /// must join a group here, and a new mode or skill must join `MODES`:
+    /// the JSON exactly as `ChatMode::tools()` serializes it. A definition
+    /// holds what a model needs to call the tool and no more; the skill
+    /// tool's setup instruction is the one long description, and it replaced
+    /// a 2,500-word guide fetched by a second call. A tool in any mode — chat,
+    /// interview, getting started, local or a skill —
+    /// must join a group here, and a new mode or shipped chat skill must join `MODES`:
     /// unbudgeted tools and modes fail the test.
     #[test]
     fn tool_definitions_stay_inside_their_budgets() {
         // (group, tools, ceiling). A group's size is measured per mode: the
         // tools of it that mode offers.
         const GROUPS: &[(&str, &[&str], usize)] = &[
-            (
-                "applets",
-                &[
-                    "setup_applet",
-                    "edit_applet",
-                    "list_applets",
-                    "run_applet",
-                    "get_applet",
-                    "delete_applet",
-                ],
-                3_300,
-            ),
-            ("analysis", &["code_interpreter", "think", "read_asset", "generate_image"], 2_400),
-            ("pages", &["edit_page", "get_page_content", "create_page", "get_project_item"], 2_400),
+            // One tool for every skill action, chosen by `action`; setup's
+            // line is the whole instruction for writing one. Raised 150 on
+            // 2026-10-27 for setup's invoke, tools and model, and 200 on
+            // 2026-10-28 for the three data triggers, and 400 on 2026-11-20
+            // for what a view is: a whole page beside the chat, with nothing
+            // loaded from another host. Raised 300 on 2026-11-22 for a view
+            // that is the background behind a new chat.
+            ("skills", &["skill"], 3_850),
+            // The skills chat may load, listed by name and description. The
+            // shipped catalog has none; a box's grows to the cap in
+            // `use_skill_tool`.
+            ("use_skill", &["use_skill"], 4_800),
+            // The skills chat may offer, which the owner starts with
+            // `/name`. The shipped catalog has deep research alone.
+            ("offer_skill", &["offer_skill"], 1_200),
+            ("analysis", &["shell", "think", "read_asset", "generate_image"], 2_400),
+            // Raised 100 on 2026-11-21 to its size then.
+            ("pages", &["edit_page", "get_page_content", "create_page", "get_project_item"], 2_500),
             ("search", &["semantic_search", "web_search"], 2_000),
-            ("self", &["update_memory"], 800),
+            // Raised 450 on 2026-11-16 for a task's thing and its
+            // recurrence: three parameters on each tool, and the sentence in
+            // each description that says what they do. Rose 50 on
+            // 2026-11-28 with the tools' own growth and `due` saying a day is
+            // the deadline and a time the plan. Raised 150 on 2026-12-09
+            // for a task's priority: one parameter on each tool, and the
+            // words saying when to set it and how to clear it.
+            ("tasks", &["create_task", "update_task"], 2_150),
             ("sql_write", &["sql_write"], 600),
-            // Drawn inside the reply. The kinds and their column contracts are
-            // the description; trimming it means dropping a kind.
-            ("show", &["show"], 1_900),
+            // Proposes a deletion of ingested records. How to scope one is in
+            // the delete-data skill, which the model loads first; this is
+            // what the call does and its two shapes of target.
+            ("delete_data", &["delete_data"], 1_100),
+            // A service the owner connected over MCP (`tools/connection.rs`).
+            // One tool whatever is connected; the services' own tools go to
+            // its worker, never into this list.
+            ("connections", &["connection"], 900),
+            // Gmail and Google Calendar through the owner's Google sign-in
+            // (`tools/google.rs`). Just above their size when they shipped on
+            // 2026-11-19.
+            ("google", &["email_archive", "email_label", "email_draft", "calendar_event"], 4_400),
+            // Drawn inside the reply. The charts and their columns are in the
+            // charts skill, which the model loads before drawing; this is the
+            // core rules and the purposes. Raised 500 on 2026-11-18 for the
+            // purposes and the pointer to the skill, and 650 on 2026-11-19 for
+            // the next-step card (`chart: "choices"`), and 200 on 2026-11-21
+            // to its size then. Raised 200 on 2026-12-01 for next steps that
+            // act (write to someone, research more) and need no skill first.
+            // Raised 50 on 2026-12-02 for `unit` on every chart.
+            ("show", &["show"], 3_500),
             // The most-used tool, and its table block is generated from the
             // catalog (sql_catalog::prompt_block), so a new table or a longer
             // note lands here. Trimmed from 9.6k on 2026-09-29 with no column
             // dropped: failures were 6 unknown columns and 5 ambiguous joins
-            // in 1,422 calls, so the columns stay and the prose went.
-            ("sql_query", &["sql_query"], 6_500),
+            // in 1,422 calls, so the columns stay and the prose went. Raised
+            // 150 on 2026-10-20 for app_tasks, the one table the task tools
+            // read through it, and 50 on 2026-11-16 for app_tasks' thing and
+            // recurrence columns. Raised 150 on 2026-11-17 for a task's
+            // person, place and org homes and the app_task_links table.
+            // Raised 300 on 2026-11-21 for the photo, listening and purchase
+            // tables and the note on meeting transcripts, and 500 more the
+            // same day for the chats, tasks and projects tables. Raised 50 on
+            // 2026-11-25 for the photo favorites table's new name. Raised 200
+            // on 2026-11-30 for the message conversation and exchange tables,
+            // less the task columns removed with agent tasks. Raised 300 on
+            // 2026-12-02 for the aliases table and the about role on
+            // wiki_refs. Raised 100 on 2026-12-03 for the note that a
+            // repeating calendar event is stored only 60 days ahead.
+            ("sql_query", &["sql_query"], 8_300),
             // Mode-only tools, each set just above its 2026-09-29 size.
-            ("shell", &["shell"], 1_500),
             ("dispatch", &["dispatch_subagents"], 3_300),
             ("interview", &["write_it_up"], 1_500),
-            ("getting_started", &["skip_step", "record_introductions"], 2_200),
         ];
-        // (mode's wire name, total ceiling). Chat's is the sum of its group
-        // ceilings; the rest sit just above their 2026-09-29 size.
+        // (mode's wire name, total ceiling). Chat's was the sum of its group
+        // ceilings, and rose 1,300 on 2026-10-27 for `use_skill` listing the
+        // four shipped chat skills; the skills a box adds grow it toward
+        // that group's ceiling, which this test cannot see. Rose 750 on
+        // 2026-11-18 for show's purposes and the charts skill's line in
+        // `use_skill`, and 700 more the same day for
+        // delete_data and the delete-data skill's line. Rose 4,900 on
+        // 2026-11-19 for the Gmail and Calendar tools and the next-step
+        // card. Rose 200 on 2026-11-20 for `use_skill` listing the
+        // insight-report skill. Rose 300 on 2026-11-21 with sql_query, and
+        // 900 more the same day with sql_query, show and pages. Rose 300 on
+        // 2026-11-22 with the skills group. Rose 1,100 on 2026-12-01 for
+        // `offer_skill` listing deep research, and 200 more the same day with
+        // show's next steps. Rose 300 on 2026-12-02 with sql_query, and 50 on
+        // 2026-12-03, as did each mode with sql_query that was at its
+        // ceiling, for the view of a project's records, and 100 more the
+        // same day, each mode with sql_query, for the calendar series note.
+        // The rest sit just above their 2026-09-29 size.
         const MODES: &[(&str, usize)] = &[
-            ("chat", 19_900),
-            ("sudo", 20_100),
-            ("deep_research", 13_100),
+            ("chat", 33_500),
             ("interview", 1_500),
-            ("getting_started", 2_200),
             ("local", 0),
+            // The shipped chat skills, each just above its 2026-10-22 size as a
+            // skill; deep research just above its size as a mode. Clarity
+            // review just above its size when it shipped on 2026-10-28. New
+            // skill is the skill tool alone, so it follows that group's
+            // ceiling. Each mode with sql_query rose 200 on 2026-11-30 with
+            // that group, and 300 on 2026-12-02 with it again.
+            // Each mode with sql_query rose 150 on 2026-11-17 with that
+            // group, and 300 on 2026-11-21 with it again, then about 500 more
+            // the same day (insight report also with show); deep research 100
+            // more on 2026-11-16. Each mode with
+            // create_page rose 150 more on 2026-11-18 for its `layout`.
+            ("clarity-review", 8_900),
+            ("deep-research", 15_250),
+            // sql_query, search and delete_data. Just above its size when it
+            // shipped on 2026-11-18.
+            // Rose 50 on 2026-11-28 with sql_query's projects columns.
+            ("delete-data", 10_600),
+            // Just above its size when it shipped on 2026-11-20. Rose 50 on
+            // 2026-11-28 with sql_query, which is inside its own group's
+            // ceiling. Rose 200 on 2026-12-01 with show's next steps, and 50
+            // on 2026-12-02 with show's `unit`.
+            ("insight-report", 14_350),
+            // Rose 50 on 2026-11-25 with sql_query.
+            ("meeting-prep", 10_000),
+            // Rose 50 on 2026-11-28 with sql_query.
+            ("morning-brief", 10_300),
+            ("new-skill", 3_850),
+            ("trip-planner", 10_900),
+            ("weekly-review", 10_600),
         ];
 
         let size = |t: &serde_json::Value| serde_json::to_string(t).unwrap().chars().count();
         let name = |t: &serde_json::Value| t["function"]["name"].as_str().unwrap_or("").to_string();
         let mut modes = vec![
             ChatMode::Chat,
-            ChatMode::Sudo,
-            ChatMode::DeepResearch,
             ChatMode::Interview,
-            ChatMode::GettingStarted,
-            ChatMode::Local,
         ];
-        modes.extend(virtues_registry::skills::default_skills().into_iter().map(ChatMode::Skill));
+        modes.extend(
+            crate::skill_templates::chat_skills()
+                .into_iter()
+                .filter(|a| a.shipped)
+                .filter_map(|a| crate::api::chat_skills::turn_named(&a.name))
+                .map(ChatMode::Skill),
+        );
 
         let mut report = String::new();
         let mut failures = Vec::new();
@@ -478,26 +602,38 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_the_interview_refuses_a_pin_and_only_sudo_is_sudo() {
+    fn only_the_interview_refuses_a_pin() {
         for mode in all_modes() {
-            assert_eq!(mode.honors_pin(), !matches!(mode, ChatMode::Interview), "{mode:?}");
-            assert_eq!(mode.is_sudo(), matches!(mode, ChatMode::Sudo), "{mode:?}");
-            let want = if matches!(mode, ChatMode::DeepResearch) { ModelSlot::Deep } else { ModelSlot::Standard };
-            assert_eq!(mode.slot(), want, "{mode:?}");
+            let name = mode.wire_name().to_string();
+            assert_eq!(mode.honors_pin(), !matches!(mode, ChatMode::Interview), "{name}");
+            let want = if name == "deep-research" { ModelSlot::Deep } else { ModelSlot::Standard };
+            assert_eq!(mode.slot(), want, "{name}");
         }
         assert_eq!(fixture_skill().slot(), ModelSlot::Deep, "a skill's `model: deep` is honoured");
     }
 
+    /// The deep research prompt moved from the chat prompt into
+    /// `skills/deep-research`.
+    #[test]
+    fn deep_research_runs_from_its_skill_folder() {
+        let research = skill("deep-research");
+        assert!(research.body.contains("Start with the think tool to plan your research approach"));
+        if let Some(line) = research.body.lines().find(|l| l.contains('—')) {
+            panic!("em dash in {}: {line}", research.name);
+        }
+    }
+
     /// The chat id beats the wire: the interview's chat is the interviewer,
-    /// the getting-started room is setup until the interview begins in it.
+    /// and an older server's getting-started chat is the interviewer while an
+    /// interview begun in it is underway, and ordinary chat otherwise.
     #[sqlx::test]
     async fn some_chats_are_a_mode_by_id(pool: PgPool) {
         let interview = crate::api::narrative_draft::INTERVIEW_CHAT_ID;
         let room = getting_started::GETTING_STARTED_CHAT_ID;
 
-        assert!(matches!(ChatMode::resolve(&pool, interview, "sudo").await, ChatMode::Interview));
-        assert!(matches!(ChatMode::resolve(&pool, room, "sudo").await, ChatMode::GettingStarted));
-        assert!(matches!(ChatMode::resolve(&pool, "chat_other", "sudo").await, ChatMode::Sudo));
+        assert!(matches!(ChatMode::resolve(&pool, interview, "deep-research").await, ChatMode::Interview));
+        assert!(matches!(ChatMode::resolve(&pool, room, "chat").await, ChatMode::Chat));
+        assert!(matches!(ChatMode::resolve(&pool, "chat_other", "deep-research").await, ChatMode::Skill(_)));
         assert!(matches!(ChatMode::resolve(&pool, "chat_other", "nope").await, ChatMode::Chat));
 
         sqlx::query("UPDATE app_user_profile SET interview_started_at = now()")

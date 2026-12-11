@@ -19,12 +19,15 @@ name: Docs
 # remember to flip; tying it to the ref makes it structural. The website's
 # VIRTUES_DOCS_REF must stay in agreement with the deploy trigger below — if
 # one moves, move the other, or the site rebuilds content it did not intend.
+#
+# The site also publishes a Prerelease manual at virtues.com/docs/pre, synced
+# from the newest `vX.Y.Z-staging.N` release. That copy changes when a release
+# is published, not when a branch moves, so release-server.yml calls the same
+# hook after each release, and this workflow covers `main`.
 
 # README.md is checked here too. `ci.yml` carries `paths-ignore: **/*.md`, so
-# every README change has always run through zero CI — and its serif headings
-# couple four hand-maintained things per heading (a <picture>, two SVGs, an
-# <a id>, a TOC entry) that nothing verified. See tools/check-readme.py for the
-# four failures that motivated it, all of which reached a push.
+# no other workflow runs on a README change. tools/check-readme.py lists the
+# mistakes it catches, each of which renders wrongly without failing a build.
 #
 # Only `docs/**` publishes, as the manual at virtues.com/docs. `agents/**` never
 # publishes; it is here because docs move between its four directories as they

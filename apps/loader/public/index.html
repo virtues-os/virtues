@@ -19,8 +19,11 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
-  #bar { padding: 8px 16px; padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  #bar { display: flex; gap: 16px; justify-content: space-between; align-items: baseline;
+    padding: 8px 16px; padding-top: calc(8px + env(safe-area-inset-top, 0px));
     border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  #bar a { color: inherit; text-decoration: none; white-space: nowrap; }
+  #bar a:hover { color: var(--fg); text-decoration: underline; }
   #page { flex: 1; border: 0; width: 100%; display: block; background: #fff; }
   #msg { margin: auto; max-width: 30rem; padding: 32px 16px; text-align: center; }
   #msg h1 { font-size: 1.15rem; font-weight: 600; margin: 0 0 8px; }
@@ -28,7 +31,10 @@
 </style>
 </head>
 <body>
-<div id="bar">Shared from a virtues server, encrypted from the sender's server to you.</div>
+<!-- Opening this page sends the visitor's IP address to the page host and the
+     relay, which Virtues runs. The policy says what they keep. -->
+<div id="bar"><span>Shared from a virtues server, encrypted from the sender's server to you.</span>
+  <a href="https://virtues.com/legal/virtues-os/privacy" target="_blank" rel="noopener noreferrer">Privacy</a></div>
 <div id="msg"><h1>Opening…</h1><p>Connecting to the server that shared this page.</p></div>
 <iframe id="page" hidden title="Shared page" sandbox="allow-scripts"></iframe>
 <script type="module">

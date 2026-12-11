@@ -29,7 +29,13 @@ pub fn routes() -> Router<AppState> {
                 .delete(delete_chat_handler),
         )
         .route("/api/chats/title", post(generate_chat_title_handler))
+        .route(
+            "/api/chats/:id/project-suggestion/decline",
+            post(decline_project_suggestion_handler),
+        )
         .route("/api/chats/live", get(live_chats_handler))
+        // The composer's `/` menu.
+        .route("/api/composer/skills", get(list_skills_handler))
         .route("/api/chats/:id/seen", post(mark_chat_seen_handler))
         // Chat Usage & Compaction API
         .route("/api/chats/:id/usage", get(get_chat_usage_handler))
@@ -42,11 +48,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/cancel", post(cancel_chat_handler))
         .route("/api/chat/:id/stream", get(live_turn_stream_handler))
-        // Local mode: the model's status and its one-time download
-        .route(
-            "/api/local-model",
-            get(crate::api::local_chat::status_handler).post(crate::api::local_chat::download_handler),
-        )
         .route("/api/ai/complete", post(ai_complete_handler))
         // Chat Edit Permissions API
         .route(
@@ -205,6 +206,17 @@ pub async fn live_chats_handler(State(state): State<AppState>) -> Response {
     Json(serde_json::json!({ "running": state.live_turns.running() })).into_response()
 }
 
+/// GET /api/skills — the skills `/name` starts, for the composer's `/` menu.
+/// The path is the one the menu read when these were skills, which older
+/// clients still call. A skill turned off is left out.
+pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
+    api_response(
+        crate::api::chat_skills::off_skills(state.db.pool())
+            .await
+            .map(|off| crate::api::chat_skills::menu(&off)),
+    )
+}
+
 /// POST /api/chats/:id/seen - The person has this chat on screen.
 pub async fn mark_chat_seen_handler(State(state): State<AppState>, Path(chat_id): Path<String>) -> Response {
     // The client sees `[DONE]` before the driver writes the reply's row, so
@@ -216,6 +228,18 @@ pub async fn mark_chat_seen_handler(State(state): State<AppState>, Path(chat_id)
         turn.ended(std::time::Duration::from_secs(3)).await;
     }
     api_response(crate::api::chats::mark_seen(state.db.pool(), &chat_id).await)
+}
+
+/// Say no to the project suggested for a chat
+pub async fn decline_project_suggestion_handler(
+    State(state): State<AppState>,
+    Path(chat_id): Path<String>,
+) -> Response {
+    api_response(
+        crate::api::chats::decline_project_suggestion(state.db.pool(), &chat_id)
+            .await
+            .map(|()| serde_json::json!({ "success": true })),
+    )
 }
 
 /// Generate a title for a chat
@@ -340,7 +364,7 @@ pub async fn remove_chat_permission_handler(
 // =============================================================================
 
 /// GET /auth/session — current session (or null if not paired). Authenticated by
-/// the `AuthUser` extractor (proven iroh key / loopback console / dev fallback);
+/// the `AuthUser` extractor (proven iroh key / console socket / dev fallback);
 /// there is no cookie/signout — the credential is the device's iroh key.
 pub async fn auth_session_handler(user: Option<crate::middleware::auth::AuthUser>) -> Response {
     crate::api::auth::session_handler(user).await.into_response()

@@ -17,7 +17,9 @@ class AudioPlugin: Plugin {
       "enabled": r.isEnabled(),
       "recording": r.recording,
       "notify": r.notifyEnabled(),
-      "silentDropped": r.silentDroppedCount(),
+      "wakePhrase": WakePhrase.shared.isEnabled(),
+      "wakeTalkBack": WakeTalk.shared.isEnabled(),
+      "listeningSeconds": r.listeningSecondsToday(),
       "quietStart": quiet.start,
       "quietEnd": quiet.end,
       // Present on every build that has them: the Svelte editor keys on
@@ -26,6 +28,7 @@ class AudioPlugin: Plugin {
       "places": r.placesJSON(),
     ]
     if let why = r.mutedBy() { status["mutedBy"] = why }
+    if let v = WakeTalk.shared.greetingsVersion() { status["greetingsVersion"] = v }
     // Absent when there is no reason. Rust's Option<String> would decode a
     // JSON null just as well; absent keeps the common payload identical to
     // what shipped before the field existed.
@@ -81,6 +84,43 @@ class AudioPlugin: Plugin {
 
   /// Set the quiet-hours window (minutes since local midnight; -1/-1 = off).
   /// Mute-don't-release: the mic stays hot, chunks stop being written.
+  @objc public func setWakePhrase(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(NotifyArgs.self)
+    WakePhrase.shared.setEnabled(args.enabled)
+    invoke.resolve(AudioPlugin.fullStatus())
+  }
+
+  /// Talk back after "Hey Virtues" (default on): a wake opens a live voice session.
+  @objc public func setWakeTalkBack(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(NotifyArgs.self)
+    WakeTalk.shared.setEnabled(args.enabled)
+    invoke.resolve(AudioPlugin.fullStatus())
+  }
+
+  /// The page's channel for wakes it may answer out loud (`WakeTalk`).
+  @objc public func wakeListen(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(DictationArgs.self)
+    WakeTalk.shared.listen(args.onEvent)
+    invoke.resolve()
+  }
+
+  /// The page is starting a session for this wake.
+  @objc public func wakeClaim(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(WakeClaimArgs.self)
+    WakeTalk.shared.claim(args.id)
+    invoke.resolve()
+  }
+
+  /// Store the greetings your server wrote, to play the moment you pause.
+  @objc public func setGreetings(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(GreetingsArgs.self)
+    if let failure = WakeTalk.shared.setGreetings(version: args.version, clips: args.clips) {
+      invoke.reject(failure)
+    } else {
+      invoke.resolve(AudioPlugin.fullStatus())
+    }
+  }
+
   @objc public func setQuietHours(_ invoke: Invoke) throws {
     let args = (try? invoke.parseArgs(QuietHoursArgs.self))
     AudioRecorder.shared.setQuietHours(start: args?.start ?? -1, end: args?.end ?? -1)
@@ -102,6 +142,95 @@ class AudioPlugin: Plugin {
     AudioRecorder.shared.setPlaces(json: args.places.map { $0.json })
     invoke.resolve(AudioPlugin.fullStatus())
   }
+
+  /// Start dictation into the composer. Words arrive over `onEvent`; the
+  /// invoke resolves once listening has started, or rejects with a sentence
+  /// the page can show.
+  @objc public func startDictation(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(DictationArgs.self)
+    Dictation.shared.start(channel: args.onEvent) { failure in
+      if let failure {
+        invoke.reject(failure)
+      } else {
+        invoke.resolve()
+      }
+    }
+  }
+
+  /// Stop listening. The last words and `final: true` follow on the channel.
+  @objc public func stopDictation(_ invoke: Invoke) throws {
+    Dictation.shared.stop()
+    invoke.resolve()
+  }
+
+  /// Start a live voice session with what `POST /api/voice/session` returned
+  /// (as JSON text). Events arrive over `onEvent` in the shape of the web's
+  /// `TransportEvent`; the invoke resolves once the socket is open, or
+  /// rejects with a sentence the page can show.
+  @objc public func voiceOpen(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(VoiceOpenArgs.self)
+    guard let data = args.session.data(using: .utf8),
+      let session = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else {
+      invoke.reject("The voice session was incomplete. Try again.")
+      return
+    }
+    VoiceSession.shared.open(session: session, channel: args.onEvent) { failure in
+      if let failure {
+        invoke.reject(failure)
+      } else {
+        invoke.resolve()
+      }
+    }
+  }
+
+  /// Answer a tool call the session reported.
+  @objc public func voiceToolResult(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(VoiceToolResultArgs.self)
+    VoiceSession.shared.toolResult(callId: args.callId, name: args.name, output: args.output)
+    invoke.resolve()
+  }
+
+  /// Have the assistant say something, such as a reply that arrived late.
+  @objc public func voiceTell(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(VoiceTellArgs.self)
+    VoiceSession.shared.tell(args.text)
+    invoke.resolve()
+  }
+
+  /// End the session. An `ended` event with reason "closed" follows.
+  @objc public func voiceClose(_ invoke: Invoke) throws {
+    VoiceSession.shared.close()
+    invoke.resolve()
+  }
+}
+
+struct VoiceOpenArgs: Decodable {
+  let session: String
+  let onEvent: Channel
+}
+
+struct VoiceToolResultArgs: Decodable {
+  let callId: String
+  let name: String
+  let output: String
+}
+
+struct VoiceTellArgs: Decodable {
+  let text: String
+}
+
+struct WakeClaimArgs: Decodable {
+  let id: Int
+}
+
+struct GreetingsArgs: Decodable {
+  let version: String
+  let clips: [String]
+}
+
+struct DictationArgs: Decodable {
+  let onEvent: Channel
 }
 
 struct ScheduleArgs: Decodable {

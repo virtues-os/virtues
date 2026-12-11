@@ -1,165 +1,187 @@
 /**
- * Setup — the one flow, and the order of its steps.
+ * Setup: the one flow, the order of its steps, and where each one stands.
  *
- * ONE PROCESS, ONE WORD (2026-09-24, agents/plan/setup-plan.md). Setup runs
- * full screen at `/setup`: nine steps with a dot each — Welcome (the cold
- * open, and light or dark), the founder's letter, then the seven that do
- * something — then the ∴ and the app. Everything through Subscription is required;
- * the last three can each be skipped, and "Finish later" opens the app with
- * the rest waiting on the rail's Setup tile. It replaced the Getting started room
- * (a stepper in the app's pane, 2026-09-23), which replaced a seeded chat.
+ * Setup runs full screen at `/onboarding`: Welcome, Server (finding and
+ * pairing it), You (the names, home and how the app looks), Your AI, this
+ * Mac, your phone, Chats (history from other AI assistants), Connections
+ * (any other account), then Meet yourself and the app. On a phone, in its app
+ * or its browser, the phone comes before the Mac, because it is the device in
+ * hand (`PHONE_IN_HAND`). Server, You and
+ * Your AI are required; Meet yourself is the close, and the rest can be
+ * skipped. Every step is listed in the popover behind "Setup" in the bar
+ * along the top of each step (SetupBar.svelte). A new server opens on
+ * Welcome; one further along resumes at its step, and Welcome stays in the
+ * list to go back to.
  *
- * NOTHING HERE IS STORED PROGRESS. Every status is read off real rows — the
- * server's derived getting-started state, the profile, the paired devices,
- * the streams arriving — so a step that is true elsewhere (a phone paired
- * from Settings) is already ticked, and reopening the app lands on the first
- * step still to do. The one stored fact is a skip — and, on this device
- * only, how far through Welcome and the letter someone has read, which no
- * row can say (see `introStage`).
+ * Most of a step's status is read off the server: its getting-started
+ * steps, the profile, the paired devices and the streams arriving. A step
+ * that is true elsewhere (a phone paired from Settings) is already done, and
+ * reopening Setup lands on the first step still to do. This device also
+ * remembers what no row can say, one record per pairing (`memory.ts`): which
+ * steps it moved past (`passed`), which of those it left by Continue
+ * (`continued`), whether it joined a Setup under way on another device
+ * (`joined`), whether Settings asked for the walk again (`replaying`), and
+ * which chat exports it asked for. Welcome's answer waits in localStorage
+ * until a server takes it.
  *
- * Account, Server and Wi-Fi are the first half, before this device has a
- * server (`prepair.svelte.ts`). On the phone they run here, from the app's
- * own copy; anywhere Setup is reached through a server they are done by
- * construction, since nothing gets there without a paired device on a
- * connected server.
+ * The server's getting-started steps (`STEP_IDS` in
+ * virtues-core/src/api/getting_started.rs) carry three of these: You is
+ * `introductions`, Your AI is `connect_ai`, and moving past Connections
+ * acknowledges `connect_world`, which the server counts done once something
+ * is also sending.
+ *
+ * Server is the first half, before this device has a server
+ * (`prepair.svelte.ts`). It runs here from the app's own copy; anywhere
+ * Setup is reached through a server it is done by design, since nothing gets
+ * there without a paired device on a connected server. Opened from the list
+ * on a paired device, it shows where Virtues runs and goes on with Continue.
  */
 import {
+	ApiError,
+	updateProfile,
+	getChatHistory,
 	getProfile,
 	getAssistantProfile,
 	getStreamHealth,
 	listDevices,
+	type ChatHistory,
 	type Profile,
 	type StreamHealth,
 	type GettingStartedStepId,
 } from '$lib/api/client';
+import { DEFAULT_ASSISTANT_NAME } from '$lib/settings';
 import type { Device, DevicesResponse } from '$lib/devices/shared';
 import { gettingStarted } from '$lib/stores/gettingStarted.svelte';
+import { isIOS, isIPad, isMacOS, isPhoneBrowser } from '$lib/utils/platform';
 import { prePair } from './prepair.svelte';
+import { isStartWith, type StartWith } from '$lib/settings/startWith';
+import { adoptUnpaired, dropLegacyMemory, forgetSetupMemory, readMemory, writeMemory, type SetupMemory } from './memory';
 
 export type SetupStepId =
 	| 'welcome'
-	| 'letter'
-	| 'account'
 	| 'server'
-	| 'wifi'
-	| 'subscription'
 	| 'names'
-	| 'connections'
-	| 'timeline'
-	| 'interview';
+	| 'ai'
+	| 'mac'
+	| 'phone'
+	| 'chats'
+	| 'more'
+	| 'meet';
 
 export type StepStatus = 'done' | 'open' | 'skipped';
 
-/** A part of a step, ticked on its own ("App ✓ · Permissions"). */
-export interface StepPart {
-	label: string;
-	done: boolean;
-}
-
 export interface SetupStep {
 	id: SetupStepId;
-	/** The dot's label, one word or two. */
+	/** The step's name in the progress list. */
 	label: string;
 	status: StepStatus;
-	/** Skippable steps show Skip and Finish later; required ones neither. */
-	optional: boolean;
-	/** Parts shown under the row in the rail's panel. */
-	parts?: { group?: string; items: StepPart[] }[];
 	/** Forward is strict, backward is free: a step past the first one still
 	 *  open cannot be entered, because every step after it assumes it. */
 	reachable: boolean;
 }
 
-export const ORDER: SetupStepId[] = [
-	'welcome',
-	'letter',
-	'account',
-	'server',
-	'wifi',
-	// Names before Subscription: the person meets the assistant before being
-	// asked to pay for how it thinks, so that step can say its name.
-	'names',
-	'subscription',
-	'connections',
-	'timeline',
-	'interview',
-];
+/** A phone, in its app or its browser, is the device in hand. */
+const PHONE_IN_HAND = isIOS || isPhoneBrowser;
+
+/** This device's own step: the one a device that has just paired opens. */
+export const OWN_STEP: SetupStepId = PHONE_IN_HAND ? 'phone' : 'mac';
+
+/**
+ * The steps, in order. The names come straight after the server, so the
+ * assistant has a name before any step uses it. AI comes next: the Mac, the
+ * phone, the chats and the connections all send data that the server's AI
+ * reads as it arrives, so it is connected before any of them. Messages and
+ * Safari history take longest to arrive, so the devices come before the
+ * accounts. Chats follow the devices because the exports arrive by email,
+ * sometimes days later. Leaving Connections starts the server's setup pass
+ * (StepMore), and Meet yourself closes Setup by showing what it found.
+ */
+export function orderFor(phoneInHand: boolean): SetupStepId[] {
+	const devices: SetupStepId[] = phoneInHand ? ['phone', 'mac'] : ['mac', 'phone'];
+	return ['welcome', 'server', 'names', 'ai', ...devices, 'chats', 'more', 'meet'];
+}
+
+export const ORDER: SetupStepId[] = orderFor(PHONE_IN_HAND);
 
 const LABELS: Record<SetupStepId, string> = {
 	welcome: 'Welcome',
-	letter: 'Letter',
-	account: 'Account',
 	server: 'Server',
-	wifi: 'Wi-Fi',
-	subscription: 'Subscription',
-	names: 'Names',
-	connections: 'Connections',
-	timeline: 'Chapters',
-	interview: 'Interview',
+	names: 'You',
+	ai: 'Your AI',
+	// iOS first: an iPad reports a Mac platform.
+	mac: isMacOS && !isIOS ? 'This Mac' : 'Your Mac',
+	phone: isIPad ? 'This iPad' : isIOS ? 'This iPhone' : 'Your phone',
+	chats: 'Chats',
+	more: 'Connections',
+	meet: 'Meet yourself',
 };
 
-const OPTIONAL = new Set<SetupStepId>(['connections', 'timeline', 'interview']);
+/** "Next: Your phone", for the step after this one. Nothing after the last. */
+export function nextStepLine(id: SetupStepId): string | undefined {
+	const after = ORDER[ORDER.indexOf(id) + 1];
+	return after ? `Next: ${LABELS[after]}` : undefined;
+}
 
-/** The server's step each flow step reads its status from, if any. */
-export const SERVER: Record<SetupStepId, GettingStartedStepId | null> = {
-	welcome: null,
-	letter: null,
-	account: null,
-	server: null,
-	wifi: null,
-	subscription: 'connect_ai',
-	names: 'introductions',
-	connections: 'connect_world',
-	timeline: 'timeline',
-	interview: 'interview',
-};
+/** In a dev build every step can be opened from the progress list, so each
+ *  page can be checked without walking the steps before it. A release build
+ *  keeps the rule that a step opens only once every step before it is
+ *  settled, and so do the tests (vitest runs as a dev build in mode
+ *  'test'). */
+const OPEN_EVERY_STEP = import.meta.env.DEV && import.meta.env.MODE !== 'test';
+
+const REQUIRED = new Set<SetupStepId>(['server', 'names', 'ai']);
 
 export function isSetupStep(s: string | null | undefined): s is SetupStepId {
 	return !!s && (ORDER as string[]).includes(s);
 }
 
-export function labelOf(id: SetupStepId): string {
-	return LABELS[id];
-}
+/** Step ids that were renamed, by their old id. A bookmark or an address a
+ *  shell built before the rename still lands on the step (the route's
+ *  +page.ts redirects it). */
+const RENAMED = new Map<string, SetupStepId>([['subscription', 'ai']]);
 
-/** The steps Setup offers inside the app (SetupView, the rail's panel), in
- *  order. The first half is finished for anyone in the app, and Welcome's
- *  opening only plays on the stage. The letter is here to read again. */
-export const IN_APP: SetupStepId[] = ['letter', 'names', 'subscription', 'connections', 'timeline', 'interview'];
-
-/** A button that leads INTO a step says what the person does there. */
-const INTO: Record<SetupStepId, string> = {
-	welcome: 'Begin',
-	letter: 'Read the letter',
-	account: 'Sign in',
-	server: 'Find your server',
-	wifi: 'Connect to Wi-Fi',
-	subscription: 'Choose how your assistant thinks',
-	names: 'Name your assistant',
-	connections: 'Add your devices',
-	timeline: 'Draw your chapters',
-	interview: 'Tell your story',
-};
-
-/** The label for a button that moves on to `id`, or opens the app. */
-export function intoLabel(id: SetupStepId | null): string {
-	if (id === 'subscription') return `Choose how ${setup.assistantName} thinks`;
-	return id ? INTO[id] : 'Open Virtues';
+/** The step an old id now names, or null when `s` was never renamed. */
+export function renamedStep(s: string | null | undefined): SetupStepId | null {
+	return (s && RENAMED.get(s)) || null;
 }
 
 /** A stream counts as arriving once anything has landed this week. */
-function arriving(streams: StreamHealth[], name: string): boolean {
+export function arriving(streams: StreamHealth[], name: string): boolean {
 	const s = streams.find((x) => x.name === name);
 	return !!s && (s.status === 'live' || s.status === 'stalled' || s.count_7d > 0);
 }
 
+/** The Health streams whose arrival shows Health is on. */
+export const HEALTH_STREAMS = ['health_steps', 'health_heart_rate', 'health_sleep'];
+
+/** One kind of data a device sends: the streams that carry it, its short
+ *  name (a row or a slip's label), and the words for it in a sentence. */
+export interface Sent {
+	streams: string[];
+	name: string;
+	words: string;
+}
+
+/** What each device sends. */
+export const SENDS: Record<'mac' | 'phone', Sent[]> = {
+	mac: [
+		{ streams: ['communication_message'], name: 'Messages', words: 'your messages' },
+		{ streams: ['activity_web_browsing'], name: 'Browser history', words: 'the sites you visit' },
+		{ streams: ['activity_app_session'], name: 'Apps', words: 'the apps you use' },
+	],
+	phone: [
+		{ streams: ['location_point'], name: 'Location', words: 'where you go' },
+		{ streams: HEALTH_STREAMS, name: 'Health', words: 'your Health data' },
+		{ streams: ['communication_transcription'], name: 'Microphone', words: 'your recordings' },
+		{ streams: ['content_photo'], name: 'Photos', words: 'your photos' },
+	],
+};
+
 /**
  * The paired device that collects for a source, from the server's device
- * list. Pairing records a device and no credential, so asking the
- * credentials (as this once did) never found one. For the computer it is
- * the collector's record, the one that carries `installed_by` or reported
- * permissions: the desktop app's own pairing also names `mac` and collects
- * nothing.
+ * list. For the computer it is the collector's record, the one that carries
+ * `installed_by` or reported permissions: the desktop app's own pairing also
+ * names `mac` and collects nothing.
  */
 function collectorFor(devices: Device[], source: 'mac' | 'ios'): Device | null {
 	return (
@@ -171,44 +193,285 @@ function collectorFor(devices: Device[], source: 'mac' | 'ios'): Device | null {
 	);
 }
 
-/** How far through the reading someone is on this device: 0 nothing, 1 past
- *  Welcome, 2 past the letter. A per-device convenience in localStorage —
- *  losing it only replays the cold open, and a server where anything later
- *  is done counts both as read regardless. */
-const INTRO_KEY = 'virtues-setup-intro';
-function readIntro(): number {
+/** Welcome's answer while no server has it yet: picked before this device
+ *  paired (on the Mac and the iPhone, Welcome comes first), or a save still
+ *  on its way. Removed once a server takes it, so the server's copy, which
+ *  Settings changes, is the answer from then on. */
+const START_WITH_KEY = 'virtues-setup-start-with';
+/** Set while the waiting answer was picked before this device paired. Such
+ *  a pick was made without knowing whose server this is, so it waits until
+ *  Setup knows whether this device is running the owner's Setup or joining
+ *  one (`arrive`). */
+const START_WITH_BLIND_KEY = 'virtues-setup-start-with-blind';
+function readPendingStartWith(): StartWith | null {
 	try {
-		return Number(localStorage.getItem(INTRO_KEY) ?? 0) || 0;
+		const v = localStorage.getItem(START_WITH_KEY);
+		return isStartWith(v) ? v : null;
 	} catch {
-		return 0;
+		return null;
 	}
 }
+function readPendingBlind(): boolean {
+	try {
+		return localStorage.getItem(START_WITH_BLIND_KEY) === '1';
+	} catch {
+		return false;
+	}
+}
+function writePendingStartWith(v: StartWith | null, blind = false): void {
+	try {
+		if (v) localStorage.setItem(START_WITH_KEY, v);
+		else localStorage.removeItem(START_WITH_KEY);
+		if (v && blind) localStorage.setItem(START_WITH_BLIND_KEY, '1');
+		else localStorage.removeItem(START_WITH_BLIND_KEY);
+	} catch {
+		/* the pick lasts until this page closes */
+	}
+}
+/** Arrow keys walk a radio group one answer at a time, and each step is a
+ *  change. The server gets the answer they stop on. */
+const START_WITH_SETTLE_MS = 600;
+
+/** The answer a server older than the Welcome question takes for each new
+ *  one with the same meaning: the reverse of migration 0107, which turned
+ *  `patterns` into `numbers` and kept `days` and `ownership`. `insights` and
+ *  `threads` have no older answer. */
+const LEGACY_START_WITH: Partial<Record<StartWith, string>> = {
+	days: 'days',
+	numbers: 'patterns',
+	ownership: 'ownership',
+};
 
 class SetupStore {
 	profile = $state<Profile | null>(null);
-	assistantName = $state('Ari');
+	assistantName = $state(DEFAULT_ASSISTANT_NAME);
 	streams = $state<StreamHealth[]>([]);
 	devices = $state<Device[]>([]);
 	loaded = $state(false);
-	introStage = $state(typeof window === 'undefined' ? 0 : readIntro());
-	/** Keystrokes in a step that is talking to the assistant (Names). The
-	 *  mark at the top ripples on each: it is the assistant listening. */
-	heard = $state(0);
-
-	hear(): void {
-		this.heard++;
-	}
+	/** What has arrived from other AI chat sites, by site and month. */
+	chats = $state<ChatHistory[]>([]);
+	/** The id the server gave this device when it paired, once a device
+	 *  list has said which one is current. Null before pairing, and on a
+	 *  page the server lists no device for (the console). */
+	private deviceId: string | null = null;
+	/** The steps this device moved past. Losing them only shows those steps
+	 *  again. */
+	passedSteps = $state<SetupStepId[]>([]);
+	/** Of those, the ones left by Continue rather than by Skip: a device set
+	 *  up here, whose data may take a minute to arrive, is not "Not now". */
+	continuedSteps = $state<SetupStepId[]>([]);
+	/** This device paired to a server whose Setup was already under way on
+	 *  another device (`arrive`). Its own step is its whole Setup. */
+	joined = $state(false);
+	/** Settings' "Run the introduction again": the walk shows every step,
+	 *  done or not, and closes the server's Setup at the end. */
+	replaying = $state(false);
+	/** When an export was asked for, by chat site (StepChats). */
+	exportsAsked = $state<Record<string, string>>({});
+	/** Your own key was saved on this page. The server's read can lag behind
+	    the save, and this keeps the step done meanwhile. */
+	aiSavedHere = $state(false);
+	private pendingStartWith = $state<StartWith | null>(typeof window === 'undefined' ? null : readPendingStartWith());
+	/** The waiting answer was picked before this device paired, and Setup
+	 *  doesn't know yet whether this device runs the owner's Setup. */
+	private pendingBlind = typeof window === 'undefined' ? false : readPendingBlind();
+	/** This joining device finished its own step (`finishJoined`). */
+	private joinedDoneHere = false;
+	private startWithTimer: ReturnType<typeof setTimeout> | null = null;
+	private startWithSaving: Promise<void> | null = null;
+	/** This server refused the pending answer (one older than the Welcome
+	 *  question). It is kept for this device's own Meet yourself, and not
+	 *  sent again until it changes. */
+	private startWithRefused = false;
 	private inflight: Promise<void> | null = null;
 
-	/** Record that Welcome (1) or the letter (2) has been passed. */
-	passIntro(stage: 1 | 2): void {
-		if (this.introStage >= stage) return;
-		this.introStage = stage;
-		try {
-			localStorage.setItem(INTRO_KEY, String(stage));
-		} catch {
-			/* a replayed cold open is the whole cost */
+	constructor() {
+		if (typeof window === 'undefined') return;
+		dropLegacyMemory();
+		this.load(readMemory(null));
+	}
+
+	private load(m: SetupMemory): void {
+		this.passedSteps = m.passed.filter(isSetupStep);
+		this.continuedSteps = m.continued.filter(isSetupStep);
+		this.joined = m.joined;
+		this.joinedDoneHere = m.joinedDone;
+		this.replaying = m.replay;
+		this.exportsAsked = m.exportsAsked;
+	}
+
+	private save(): void {
+		writeMemory(this.deviceId, {
+			passed: this.passedSteps,
+			continued: this.continuedSteps,
+			joined: this.joined,
+			joinedDone: this.joinedDoneHere,
+			replay: this.replaying,
+			exportsAsked: this.exportsAsked,
+		});
+	}
+
+	/** The device list named this device: from now on Setup reads and
+	 *  writes this pairing's record. */
+	private useDevice(id: string): void {
+		if (id === this.deviceId) return;
+		this.deviceId = id;
+		this.load(adoptUnpaired(id));
+	}
+
+	/** This device moved past `id`, by Continue (`continued`) or by Skip. */
+	pass(id: SetupStepId, how: 'skipped' | 'continued' = 'skipped'): void {
+		if (!this.passedSteps.includes(id)) this.passedSteps = [...this.passedSteps, id];
+		if (how === 'continued' && !this.continuedSteps.includes(id)) this.continuedSteps = [...this.continuedSteps, id];
+		this.save();
+	}
+
+	/**
+	 * This device has just paired, and Setup has read the server. `joined`
+	 * is true when another device was already set up or setting up
+	 * (`joinsSetup`): this device then sets up only its own step, and a
+	 * Welcome answer it picked before pairing is dropped, so it never
+	 * replaces the owner's. Otherwise that answer goes to the server now.
+	 */
+	arrive(joined: boolean): void {
+		this.joined = joined;
+		this.save();
+		if (this.pendingBlind) {
+			if (joined) this.pendingStartWith = null;
+			this.pendingBlind = false;
+			writePendingStartWith(this.pendingStartWith);
 		}
+		void this.savePendingStartWith();
+	}
+
+	/** Set this device up as the owner's after all ("Set up on this device
+	 *  instead" while another device holds Setup). */
+	leaveJoined(): void {
+		this.joined = false;
+		this.save();
+	}
+
+	/** A joining device finished its own step. The server's Setup stays open
+	 *  for the device running it; the app's gate lets this one in. */
+	finishJoined(): void {
+		this.joinedDoneHere = true;
+		this.save();
+	}
+
+	/** Walk every step again (Settings, "Run the introduction again"). */
+	startReplay(): void {
+		this.replaying = true;
+		this.save();
+	}
+
+	endReplay(): void {
+		if (!this.replaying) return;
+		this.replaying = false;
+		this.save();
+	}
+
+	/** This device asked `site` for an export, at `at`. */
+	askedExport(site: string, at: string): void {
+		this.exportsAsked = { ...this.exportsAsked, [site]: at };
+		this.save();
+	}
+
+	/** Forget what this device remembers about Setup, for every pairing:
+	 *  Start over, or forgetting the server. */
+	forget(): void {
+		forgetSetupMemory();
+		this.deviceId = null;
+		this.load(readMemory(null));
+		this.pendingStartWith = null;
+		this.pendingBlind = false;
+	}
+
+	/** This device left `id` by Continue. */
+	continued(id: SetupStepId): boolean {
+		return this.continuedSteps.includes(id);
+	}
+
+	passed(id: SetupStepId): boolean {
+		return this.passedSteps.includes(id);
+	}
+
+	/** Welcome's answer (`start_with`): one picked here that no server has
+	 *  yet, else the server's. */
+	get startWith(): StartWith | null {
+		return this.pendingStartWith ?? this.profile?.start_with ?? null;
+	}
+
+	/** Welcome's answer. It waits on this device until a server takes it: a
+	 *  moment after the last change, or, before pairing, at the first
+	 *  `refresh` once this device has a server. */
+	setStartWith(v: StartWith): void {
+		this.pendingStartWith = v;
+		this.pendingBlind = prePair.active;
+		this.startWithRefused = false;
+		writePendingStartWith(v, this.pendingBlind);
+		if (this.startWithTimer) clearTimeout(this.startWithTimer);
+		this.startWithTimer = setTimeout(() => {
+			this.startWithTimer = null;
+			void this.savePendingStartWith();
+		}, START_WITH_SETTLE_MS);
+	}
+
+	/** Send the waiting answer to the server, if there is one. Saves run one
+	 *  at a time, so the server ends on the last answer picked. A save that
+	 *  fails to arrive keeps the answer waiting for the next `refresh`.
+	 *
+	 *  A server older than the Welcome question refuses its new answers with
+	 *  a 400. It gets the old answer with the same meaning, when there is one
+	 *  (`LEGACY_START_WITH`). An answer it can't take at all is not stored for
+	 *  later: sent after the server updates, it would replace whatever the
+	 *  person chose in Settings by then.
+	 *
+	 *  An answer picked before pairing waits for `arrive`, which says whether
+	 *  this device is running the owner's Setup. */
+	savePendingStartWith(): Promise<void> {
+		if (prePair.active || !this.pendingStartWith || this.startWithRefused) return Promise.resolve();
+		if (this.pendingBlind) return Promise.resolve();
+		if (this.startWithSaving) return this.startWithSaving.then(() => this.savePendingStartWith());
+		const v = this.pendingStartWith;
+		const settled = () => {
+			if (this.pendingStartWith === v) {
+				this.pendingStartWith = null;
+				this.pendingBlind = false;
+				writePendingStartWith(null);
+			}
+		};
+		this.startWithSaving = (async () => {
+			try {
+				await updateProfile({ start_with: v });
+				if (this.profile) this.profile = { ...this.profile, start_with: v };
+				settled();
+			} catch (e) {
+				const refused = e instanceof ApiError && e.status >= 400 && e.status < 500;
+				const legacy = LEGACY_START_WITH[v];
+				if (refused && legacy) {
+					try {
+						await updateProfile({ start_with: legacy } as Parameters<typeof updateProfile>[0]);
+						settled();
+						return;
+					} catch (again) {
+						console.warn('[setup] the server did not take the older answer either', again);
+					}
+				}
+				// Kept on this page for this device's own Meet yourself, and no
+				// longer stored, so a later launch sends nothing.
+				if (refused) {
+					this.startWithRefused = true;
+					writePendingStartWith(null);
+				}
+				console.warn('[setup] the server did not take the answer to What brings you here', e);
+			} finally {
+				this.startWithSaving = null;
+			}
+		})();
+		// Picked again while that save was on its way: send the newer one.
+		return this.startWithSaving.then(() =>
+			this.pendingStartWith && this.pendingStartWith !== v ? this.savePendingStartWith() : undefined,
+		);
 	}
 
 	refresh(): Promise<void> {
@@ -222,76 +485,47 @@ class SetupStore {
 		this.inflight = (async () => {
 			// Each read stands alone: a failed stream read must not hide the
 			// profile, and none of them may hold the flow shut.
-			const [profile, assistant, streams, devices] = await Promise.allSettled([
+			const [profile, assistant, streams, devices, chats] = await Promise.allSettled([
 				getProfile(),
 				getAssistantProfile<{ assistant_name?: string | null }>(),
 				getStreamHealth(),
 				listDevices<DevicesResponse>(),
+				getChatHistory(),
 				gettingStarted.refresh(),
 			]);
 			if (profile.status === 'fulfilled') this.profile = profile.value;
-			if (assistant.status === 'fulfilled') this.assistantName = assistant.value.assistant_name || 'Ari';
+			if (assistant.status === 'fulfilled') this.assistantName = assistant.value.assistant_name || DEFAULT_ASSISTANT_NAME;
 			if (streams.status === 'fulfilled') this.streams = streams.value;
-			if (devices.status === 'fulfilled') this.devices = devices.value.devices ?? [];
+			if (devices.status === 'fulfilled') {
+				this.devices = devices.value.devices ?? [];
+				const me = this.devices.find((d) => d.is_current);
+				if (me) this.useDevice(me.id);
+			}
+			// An answer that a save failed to deliver goes again now.
+			void this.savePendingStartWith();
+			// A server older than the route rejects this read; the step then
+			// shows nothing as arrived, which is all it can know.
+			if (chats.status === 'fulfilled') this.chats = chats.value;
 			this.loaded = true;
 			this.inflight = null;
 		})();
 		return this.inflight;
 	}
 
-	/** The computer: the app, then the permissions that make it useful. */
-	get computer(): StepPart[] {
-		return [
-			{ label: 'Paired', done: !!this.mac },
-			{
-				label: 'Permissions',
-				done:
-					arriving(this.streams, 'communication_message') ||
-					arriving(this.streams, 'activity_web_browsing') ||
-					arriving(this.streams, 'activity_app_session'),
-			},
-		];
+	/** Whether any of these streams is arriving. */
+	receiving(...names: string[]): boolean {
+		return names.some((name) => arriving(this.streams, name));
 	}
 
-	/** The phone: one badge per stream it carries. */
-	get phone(): StepPart[] {
-		return [
-			{ label: 'Location', done: arriving(this.streams, 'location_point') },
-			{ label: 'Microphone', done: arriving(this.streams, 'communication_transcription') },
-			{
-				label: 'Health',
-				done:
-					arriving(this.streams, 'health_steps') ||
-					arriving(this.streams, 'health_heart_rate') ||
-					arriving(this.streams, 'health_sleep'),
-			},
-		];
-	}
-
-	/**
-	 * What a device has already sent, as one line: the payoff for turning it
-	 * on, read off the same stream counts that light the badges. Null until
-	 * something has arrived. Counts are this week's, and each noun names
-	 * exactly what the stream counts (a location update is not a place).
-	 */
-	arrived(device: 'computer' | 'phone'): string | null {
-		const n = (name: string) => this.streams.find((s) => s.name === name)?.count_7d ?? 0;
-		const parts: [number, string, string][] =
-			device === 'computer'
-				? [
-						[n('communication_message'), 'message', 'messages'],
-						[n('activity_web_browsing'), 'page read', 'pages read'],
-						[n('activity_app_session'), 'app session', 'app sessions'],
-					]
-				: [
-						[n('location_point'), 'location update', 'location updates'],
-						[n('communication_transcription'), 'recording', 'recordings'],
-						[n('health_steps') + n('health_heart_rate') + n('health_sleep'), 'Health reading', 'Health readings'],
-					];
-		const said = parts
-			.filter(([c]) => c > 0)
-			.map(([c, one, many]) => `${c.toLocaleString()} ${c === 1 ? one : many}`);
-		return said.length ? `Arrived this week: ${said.join(', ')}.` : null;
+	/** What a device has started sending, as one sentence, or null. It names
+	 *  what is arriving and never how much: setup shows no counts. `stopped`
+	 *  is for a device known to have stopped sending: the sentence then says
+	 *  what the server has received. */
+	arrived(device: 'mac' | 'phone', stopped = false): string | null {
+		const said = SENDS[device].filter((k) => this.receiving(...k.streams)).map((k) => k.words);
+		if (!said.length) return null;
+		const list = said.length === 1 ? said[0] : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}`;
+		return `Your server ${stopped ? 'has received' : 'is receiving'} ${list}.`;
 	}
 
 	/** The computer's collector and the phone, once paired. */
@@ -301,54 +535,74 @@ class SetupStore {
 	get iphone(): Device | null {
 		return collectorFor(this.devices, 'ios');
 	}
-	get phonePaired(): boolean {
-		return !!this.iphone;
-	}
 
-	status(id: SetupStepId): StepStatus {
-		if (id === 'welcome' || id === 'letter') {
-			const need = id === 'welcome' ? 1 : 2;
-			return this.introStage >= need || !this.fresh ? 'done' : 'open';
-		}
-		// The first half: settled here, on this device, before any server.
-		if (id === 'account') return !prePair.active || prePair.accountSettled ? 'done' : 'open';
-		if (id === 'server') return !prePair.active || prePair.serverOpen ? 'done' : 'open';
-		if (id === 'wifi') return prePair.active ? 'open' : 'done';
-		const key = SERVER[id];
-		if (!key) return 'done';
+	/** A getting-started step's status, as Setup reads it. */
+	private serverStep(key: GettingStartedStepId, optional: boolean): StepStatus {
 		const own = gettingStarted.step(key)?.status;
 		// A required step can't be set aside. The server still keeps skips a
-		// retired command once wrote against the subscription, and taking one
-		// at its word walked people past a step Setup never offers to skip.
-		if (own === 'skipped' && !OPTIONAL.has(id)) return 'open';
+		// retired command once wrote against `connect_ai`, and taking one at
+		// its word walked people past a step Setup never offers to skip.
+		if (own === 'skipped' && !optional) return 'open';
 		if (own) return own;
-		// A server older than the timeline step: its interview status is the
-		// nearest truth (it once counted drawn chapters too).
-		if (id === 'timeline') return gettingStarted.step('interview')?.status ?? 'open';
 		// An older server with no getting-started state at all is treated as
-		// set up, the way the store treats it — never strand someone on it.
+		// set up, the way the store treats it: never strand someone on it.
 		return gettingStarted.unsupported ? 'done' : 'open';
 	}
 
+	status(id: SetupStepId): StepStatus {
+		switch (id) {
+			// Done once passed, or once the server is past fresh. It is first
+			// in the list, so it is always reachable to read again.
+			case 'welcome':
+				return this.passed('welcome') || !this.fresh ? 'done' : 'open';
+			// The first half: settled here, on this device, before any server.
+			case 'server':
+				return prePair.active ? 'open' : 'done';
+			case 'names':
+				return this.serverStep('introductions', false);
+			case 'ai':
+				return this.aiSavedHere ? 'done' : this.serverStep('connect_ai', false);
+			// A device is done once what it sends is arriving, or once it was
+			// set up here and left by Continue, before its first rows land.
+			case 'mac':
+			case 'phone':
+				return this.arrived(id) || this.continued(id) ? 'done' : this.passed(id) ? 'skipped' : 'open';
+			// Done once any chats have arrived, from Setup or from Sources, or
+			// once this device left it by Continue: Continue shows only once
+			// something is in or an export was asked for. Set aside once this
+			// device skipped it, or once Connections after it is done: then
+			// Setup got past this point on another device, or before the step
+			// existed.
+			case 'chats':
+				if (this.chats.length || this.continued('chats')) return 'done';
+				return this.passed('chats') || this.status('more') === 'done' ? 'skipped' : 'open';
+			// Done once someone moved past it on any device, which is what
+			// acknowledging `connect_world` records.
+			case 'more':
+				if (gettingStarted.step('connect_world')?.acknowledged || gettingStarted.unsupported) return 'done';
+				return this.passed('more') ? 'skipped' : 'open';
+			// The close: done once this device went on from it into the app.
+			// It has no way to be set aside, and since Your AI before it is
+			// required, it opens only once AI is connected.
+			case 'meet':
+				return this.passed('meet') ? 'done' : 'open';
+		}
+	}
+
+	/** The steps in order. A step is reachable while every one before it is
+	 *  settled, or always in a dev build (`OPEN_EVERY_STEP`). */
 	get steps(): SetupStep[] {
 		let open = true;
 		return ORDER.map((id) => {
 			const status = this.status(id);
-			const reachable = open;
+			const reachable = open || OPEN_EVERY_STEP;
 			if (status === 'open') open = false;
-			const step: SetupStep = { id, label: LABELS[id], status, optional: OPTIONAL.has(id), reachable };
-			if (id === 'connections') {
-				step.parts = [
-					{ group: 'Computer', items: this.computer },
-					{ group: 'iPhone', items: [{ label: 'Paired', done: this.phonePaired }, ...this.phone] },
-				];
-			}
-			return step;
+			return { id, label: LABELS[id], status, reachable };
 		});
 	}
 
 	/** Where setup picks up: the first step still open, else the first set
-	 *  aside, else nothing — setup is finished. */
+	 *  aside, else nothing: setup is finished. */
 	get resumeAt(): SetupStepId | null {
 		const steps = this.steps;
 		return (
@@ -356,64 +610,38 @@ class SetupStore {
 		);
 	}
 
-	/** In the app: the first step there still open, else the first set
-	 *  aside, else nothing. The letter is only ever reread, never owed. */
-	get resumeInApp(): SetupStepId | null {
-		const steps = this.steps.filter((s) => IN_APP.includes(s.id) && s.id !== 'letter');
-		return (
-			steps.find((s) => s.status === 'open')?.id ?? steps.find((s) => s.status === 'skipped')?.id ?? null
-		);
-	}
-
-	/** In the app, a step opens once the required steps before it there are
-	 *  done. Not the stage's strict order: coming back, the person is
-	 *  choosing a step, not walking them; and the letter and Welcome, which
-	 *  count as read only on the device that read them, never lock anything. */
-	opensInApp(id: SetupStepId): boolean {
-		const steps = this.steps.filter((s) => IN_APP.includes(s.id) && s.id !== 'letter');
-		const at = steps.findIndex((s) => s.id === id);
-		return at < 0 || steps.slice(0, at).every((s) => s.optional || s.status === 'done');
-	}
-
-	/** Nothing the person does in Setup has happened yet: the flow opens
-	 *  with Hello and the letter. Anyone further along resumes at their step.
+	/** Nothing the person does in Setup has happened yet, so it opens on
+	 *  Welcome. Anyone further along resumes at their step.
 	 *
-	 *  The subscription is NOT part of this. It can be settled before anyone
-	 *  reaches /setup — the pairing screen's "I already have an account"
-	 *  links the server before pairing, and a dev server marks it done — and
-	 *  keying on it sent those people past Hello straight into Names. */
+	 *  Your AI is not part of this. It can be settled before anyone reaches
+	 *  Setup (signing in before pairing links the server, and a dev server
+	 *  marks it done), and keying on it sent those people past Welcome. */
 	get fresh(): boolean {
-		return (['names', 'connections', 'timeline', 'interview'] as SetupStepId[]).every(
-			(id) => this.status(id) === 'open',
-		);
+		return this.status('names') === 'open' && this.status('more') === 'open';
 	}
 
-	/** The required steps are behind them, so the app may open. */
+	/** Every required step is behind them. A device that pairs to a server
+	 *  in this state only needs its own step. */
 	get requiredDone(): boolean {
-		return this.steps.every((s) => s.optional || s.status !== 'open');
+		return [...REQUIRED].every((id) => this.status(id) !== 'open');
 	}
 
-	get doneCount(): number {
-		return this.steps.filter((s) => s.status === 'done').length;
+	/** This device joined a Setup under way elsewhere and is not walking it
+	 *  again from Settings: its own step is the whole of its Setup. */
+	get joining(): boolean {
+		return this.joined && !this.replaying;
 	}
+}
 
-	/** Every step done: the rail's Setup tile goes. A skipped step keeps it. */
-	get complete(): boolean {
-		return this.steps.every((s) => s.status === 'done');
-	}
-
-	/** Where moving on from `after` goes: the next step still to do, the
-	 *  same rule the flow's advance follows. Null opens the app. */
-	upNext(after: SetupStepId): SetupStepId | null {
-		const steps = this.steps;
-		const i = steps.findIndex((s) => s.id === after);
-		return steps.slice(i + 1).find((s) => s.status !== 'done')?.id ?? null;
-	}
-
-	next(after: SetupStepId): SetupStepId | null {
-		const i = ORDER.indexOf(after);
-		return i >= 0 && i < ORDER.length - 1 ? ORDER[i + 1] : null;
-	}
+/**
+ * Whether a device that has just paired joins a Setup under way on another
+ * device: another app of yours (a phone, a computer) is already paired to
+ * the server, and that device is the one walking Setup, or walked it. A
+ * server's first app runs Setup itself, and so does the first device after
+ * Start over, which unpairs them all, even though You and Your AI stay done.
+ */
+export function joinsSetup(devices: Pick<Device, 'is_current' | 'kind'>[]): boolean {
+	return devices.some((d) => !d.is_current && (d.kind === 'mobile_app' || d.kind === 'desktop_app'));
 }
 
 export const setup = new SetupStore();

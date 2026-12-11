@@ -4,6 +4,8 @@
  * What is hidden inside the node:
  * - every entity link the markdown renders (`.ref-link`: people, places);
  * - every phrase in `phrases` (the spans the writer marked with ⟦ ⟧);
+ * - every element marked `data-sensitive` (a sentence about a sensitive
+ *   matter, `sensitiveSentence` in wiki/dayArticle.ts), whole;
  * - the whole node, when `whole` is set (another day's preview, which carries
  *   no marks).
  *
@@ -18,6 +20,7 @@
  */
 
 import type { Action } from "svelte/action";
+import { reducedMotion } from "$lib/stores/motion.svelte";
 
 export interface VeilParams {
 	hiding: boolean;
@@ -179,7 +182,7 @@ function scatter(el: HTMLElement, box: DOMRect, n: number, rand: () => number): 
 }
 
 export const veiled: Action<HTMLElement, VeilParams> = (node, params) => {
-	const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	const still = reducedMotion();
 	const scratch = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
 	let hidden: Hidden[] = [];
 	let canvas: HTMLCanvasElement | null = null;
@@ -319,7 +322,10 @@ export const veiled: Action<HTMLElement, VeilParams> = (node, params) => {
 		hiding = p.hiding;
 		if (p.hiding) {
 			if (p.whole) wrapAll(node);
-			else wrapPhrases(node, p.phrases ?? []);
+			else {
+				wrapPhrases(node, p.phrases ?? []);
+				for (const el of node.querySelectorAll<HTMLElement>("[data-sensitive]")) wrapAll(el);
+			}
 			const els = targets(node);
 			if (!els.length) return;
 			const known = new Set(hidden.map((h) => h.el));

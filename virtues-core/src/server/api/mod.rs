@@ -11,13 +11,22 @@ use crate::error::Error;
 
 // One file per area of the app, each with the handlers and the
 // authenticated `routes()` for that area.
-pub mod applets;
+pub mod skills;
 pub mod chat;
+pub mod connections;
+pub mod conversations;
 pub mod console;
+pub mod deletions;
 pub mod drive;
+pub mod feedback;
+pub mod imports;
 pub mod library;
+pub mod mcp;
 pub mod pages;
+pub mod tasks;
+pub mod things;
 pub mod settings;
+pub mod suggestions;
 pub mod wiki;
 
 /// Sanitize a filename for use in Content-Disposition headers.

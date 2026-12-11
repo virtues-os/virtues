@@ -2,7 +2,7 @@
  * Lazy tab views.
  *
  * The registry used to import every view statically, so the chat route paid
- * for the wiki, pages, sources, applets, settings and storage views on first
+ * for the wiki, pages, sources, skills, settings and storage views on first
  * paint — about 900 KB of app code, plus whatever those views pull in — before
  * a single message could be typed. A view is now a loader: the chunk arrives
  * the first time a tab of that kind opens, and the browser caches it forever
@@ -39,7 +39,7 @@ export function peekView(loader: ViewLoader): View | undefined {
 
 /** Load the view, sharing one in-flight import per loader.
  *
- *  A failed import is forgotten, not kept. The usual failure is a box upgrade
+ *  A failed import is forgotten, not kept. The usual failure is a box update
  *  under an open app: each release ships only its own content-hashed chunks,
  *  so a view this page never opened now points at a file that is gone. Kept,
  *  the rejection was handed to every later open of that view, which stayed

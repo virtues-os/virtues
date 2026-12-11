@@ -1,4 +1,4 @@
-//! Model slots — the five decisions we make on the user's behalf.
+//! Model slots — the eight decisions we make on the user's behalf.
 //!
 //! # The line
 //!
@@ -7,7 +7,7 @@
 //!                                  of it, for every model. Fetched hourly by
 //!                                  virtues-api (`catalog.rs`), never mirrored.
 //!
-//!   CURATION is five model ids.    One per slot, below. That is the entire
+//!   CURATION is eight model ids.   One per slot, below. That is the entire
 //!                                  surface on which we express taste. The
 //!                                  picker is the gateway's list, unedited: a
 //!                                  user who picks their own model has left the
@@ -70,7 +70,7 @@ pub enum ModelSlot {
     ///
     /// Spelled `chat` before 2026-10-05. That name is still read where it was
     /// persisted or sent by an older peer — a BYO credential's model map, an
-    /// applet manifest, the cloud slot map — via [`ModelSlot::legacy_name`].
+    /// skill manifest, the cloud slot map — via [`ModelSlot::legacy_name`].
     Standard,
     /// The strong tier: the rare, slow, high-stakes turns (deep research, a
     /// skill that declares `model: deep`). Picked by the mode, never guessed
@@ -84,10 +84,30 @@ pub enum ModelSlot {
     /// audio. This is NOT plain speech-to-text: Whisper and `*-transcribe`
     /// endpoints emit words only and MUST NOT be assigned here — the model has
     /// to accept audio input and reason over it. It must accept IMAGES too: the
-    /// bookmark image pass (`bookmark_enrichment::enrich_image`) sends pixels
+    /// bookmark image pass and photo favorites (`image_reading::read`) send pixels
     /// here, so an audio-only model in this slot fails every saved screenshot.
     /// Like Image, it's a system slot, not a user-facing picker entry.
     Omni,
+    /// Live speech-to-text for the chat composer's mic. The browser streams
+    /// microphone audio to this model over the gateway's transcription
+    /// WebSocket and gets words back while you talk. It must carry the
+    /// gateway's `websocket-transcription` tag and `zdr: all`: virtues-api
+    /// pins zero data retention on every dictation token, so a model with a
+    /// retaining route is refused there. A system slot, like Omni.
+    Dictation,
+    /// The voice agent: a realtime speech-to-speech model you talk to out
+    /// loud. The phone or browser streams audio to it over the gateway's
+    /// realtime WebSocket, and it calls tools that your server answers. It
+    /// must carry the gateway's `websocket-realtime` and `tool-use` tags and
+    /// `zdr: all`, because virtues-api pins zero data retention on every voice
+    /// token, as it does for dictation. A system slot, like Dictation.
+    Voice,
+    /// Text to speech for the voice agent's greetings, which play the moment
+    /// you pause after the wake word, before any session is open. It must
+    /// speak the Voice slot's voices, so a greeting sounds like the voice
+    /// that answers next, and be `zdr: all`: virtues-api pins zero data
+    /// retention on every call. A system slot, like Voice.
+    Speech,
 }
 
 impl ModelSlot {
@@ -98,6 +118,9 @@ impl ModelSlot {
             ModelSlot::Deep => "deep",
             ModelSlot::Image => "image",
             ModelSlot::Omni => "omni",
+            ModelSlot::Dictation => "dictation",
+            ModelSlot::Voice => "voice",
+            ModelSlot::Speech => "speech",
         }
     }
 
@@ -121,20 +144,23 @@ impl ModelSlot {
     }
 
     /// Every slot. Iterate this rather than re-listing the variants.
-    pub fn all() -> [ModelSlot; 5] {
+    pub fn all() -> [ModelSlot; 8] {
         [
             ModelSlot::Lite,
             ModelSlot::Standard,
             ModelSlot::Deep,
             ModelSlot::Image,
             ModelSlot::Omni,
+            ModelSlot::Dictation,
+            ModelSlot::Voice,
+            ModelSlot::Speech,
         ]
     }
 }
 
 /// The compiled floor: which model fills each slot when we have no cloud reach.
 ///
-/// These five ids are the whole of our curation. Promoting a model into a slot
+/// These eight ids are the whole of our curation. Promoting a model into a slot
 /// is a real decision with a real failure mode, so verify it against the
 /// gateway's OpenAI-compatible endpoint FIRST — the gateway's `tool-use` tag
 /// describes the model, not the shim it is reached through. Run:
@@ -157,66 +183,48 @@ impl ModelSlot {
 /// set. The exclusion is now tracked by
 /// `report_whether_the_gemini_3_exclusion_still_holds` rather than asserted
 /// here, and wants re-evaluating before the next slot decision.
+/// Whether an image model answers as a chat model, at the gateway's
+/// `/v1/chat/completions`. Gemini's image models do. Every other image model
+/// the gateway carries (MAI, Flux, Seedream) answers only at
+/// `/v1/images/generations`. The box picks its route by this, and the cloud
+/// proxy uses it to serve boxes that send every image model to chat.
+pub fn image_model_answers_in_chat(model: &str) -> bool {
+    model.starts_with("google/")
+}
+
 pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
     match slot {
-        // Took the slot from `spacexai/grok-4.5` on 2026-08-27, when the
-        // gateway's retention posture became visible to us: grok-4.5 is
-        // `zdr: none`, and the chat slot is the one every unpinned user rides.
+        // DeepSeek V4.1 Flash 1017, chosen 2026-10-22 on cost at about the
+        // same quality as the models it was measured against. Chat spend is
+        // almost all input (a 26-turn chat billed 2.0M input tokens against
+        // 25k output), and this model's input is $0.07-0.30/M depending on
+        // the route, against $2.00/M for grok-4.7 and Sonnet 5.5.
         //
-        // The swap costs nothing it was supposed to cost. Measured on the same
-        // turn, uncapped, against the model it replaced:
+        // Measured on a real box, the same questions against Sonnet 5.5:
+        // $0.015 a turn against $0.052, 30s median against 21s, 5.4 steps a
+        // turn against 3.0. It queries again where Sonnet answers, so it
+        // sends about twice the input and is slower than its token rate
+        // suggests. The Artificial Analysis index puts it at 45, grok-4.7 at
+        // 46 and Sonnet 5.5 at 47-56.
         //
-        //   grok-4.5      13-23s   42-92 reasoning tokens   $5.90/mo
-        //   sonnet-5       7-9s        0 reasoning tokens   $7.33/mo
+        // It wrote broken citation links until `agent::citations` gave the
+        // model short handles to cite: 52 of 55 broken before, every link
+        // resolving after. Before promoting another model to this slot, check
+        // its links against real tool output, not only `slot_model_smoke`.
         //
-        // (per month at 50 turns/day). It is FASTER than the model it replaced
-        // in every sample, not slower — the higher sticker price per token is
-        // mostly absorbed by being terser and paying no thinking tax.
+        // `zdr: some`: virtues-api pins every request to its zero-retention
+        // routes (`Catalog::enforce_zdr`). If that enforcement is ever
+        // removed, re-check this slot first.
         //
-        // And the tax is the real reversal. The note this replaces called
-        // Grok's per-turn reasoning an "accepted cost... NO reasoning_effort
-        // value reduces it" — the gateway confirms grok-4.5 exposes only
-        // `effort`, which is inert on it. Sonnet 5 exposes a toggle AND
-        // effort (low/medium/high/xhigh), so thinking is ours to spend rather
-        // than a fixed levy.
-        //
-        // Passed the tool gate below on 2026-08-27, including parallel calls.
-        // Tool-call COUNT is not stable run to run (the same prompt drew one
-        // sql_query on one run and three on the next), so do not read a tidy
-        // number here as a property of the model — the gate asserts that
-        // calls are well-formed and that parallel works, which is what the
-        // agent loop actually depends on.
-        //
-        // Rejected for this slot the same day, all `zdr: all`, all measured:
-        //   opus-5              824 reasoning tokens, UNTUNABLE (no
-        //                       reasoning_options at all), $55.01/mo — 9.3x
-        //                       the incumbent, more than the subscription
-        //                       itself. A fine thing to PIN, never a default.
-        //   kimi-k3-fast        leaked its own scratchpad into the answer
-        //                       ("The person is describing..."), $18.49/mo.
-        //   qwen3.7-plus        1,077 reasoning tokens over 33s.
-        //   nova-2-lite         rambled straight into the length cap.
-        //   grok-4.1-fast       `zdr: all` and 10x cheaper, but fired FIVE
-        //                       duplicate sql_query calls for one question.
-        //   haiku-4.5           passed everything and costs $1.97/mo — a
-        //                       third of the incumbent. Held back only
-        //                       because it is a smaller model and this slot
-        //                       answers the hard turns; revisit if per-user
-        //                       cost ever becomes the binding constraint.
-        //
-        // Took the slot from `anthropic/claude-sonnet-5` on 2026-09-25, on
-        // cost. Chat spend is almost all INPUT: a real 26-turn chat on
-        // 2026-09-24 billed 2.0M input tokens against 25k output. The gateway
-        // lists grok-4.7 at $1.20/M input, $3.60/M output and $0.30/M cached,
-        // against Sonnet 5's $2.00 / $10.00 / $0.20. It is `zdr: all` and
-        // `no_training: all`, so the retention reason that moved this slot
-        // off grok-4.5 does not apply.
-        //
-        // Known gaps: no `pdf` input modality, so a PDF attachment makes the
-        // composer offer a model that reads PDFs (`modelChoice.svelte.ts`).
-        // Caching is implicit and per server, so it leans on the session
-        // affinity header (`BearerClient::stream_affine`) for its hit rate.
-        ModelSlot::Standard => "spacexai/grok-4.7",
+        // Measured and not chosen:
+        //   grok-4.7            the gateway now bills $2.00/M input and
+        //                       $0.50/M cached, so on cached chats it costs
+        //                       more than Sonnet 5.5 for the same quality.
+        //   deepseek-v4-pro     index 36; fast only because it barely reasons.
+        //   kimi-k2.6           its one zero-retention route runs ~47 tok/s.
+        //   glm-5.3             3k reasoning tokens over 36s on a judgment turn.
+        //   v4.1-flash-*-fast   Baseten is its only route.
+        ModelSlot::Standard => "deepseek/deepseek-v4.1-flash-1017",
         // Opus 5.5, chosen 2026-10-05 for the slot's first callers, deep
         // research. `zdr: all` and `no_training: all`, $4/M input
         // and $20/M output — cheaper per token than the opus-5 that was turned
@@ -247,21 +255,20 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         // `zeroDataRetention` per request (Catalog::enforce_zdr). If that
         // enforcement is ever removed, re-check this slot's posture first.
         ModelSlot::Lite => "openai/gpt-6-luna",
-        // Nano Banana 2 (the 3.1 generation), replacing gemini-3-pro-image on
-        // 2026-09-15. Newer, and a quarter the price on the gateway's catalog
-        // ($0.0005/$0.003 per 1k against $0.002/$0.012). Compared head to head
-        // on the same painterly prompt: 3.1-flash lays paint on thickly —
-        // palette-knife ridges, saturated — where 3-pro is subtler and more
-        // atmospheric but holds a "leave this area quiet" instruction better.
-        // The thick-paint character is what we want for the plates.
-        ModelSlot::Image => "google/gemini-3.1-flash-image",
+        // MAI-Image-2.7-Flash, about $0.010 an image against $0.067 for
+        // gemini-3.1-flash-image. Chosen 2026-12-01 from nine models painting
+        // the same eight day cards from one prompt: it kept the subject alone
+        // on white, drew the named objects right, and painted drinks their
+        // true color. It answers at the images route, not in chat
+        // (`image_model_answers_in_chat`), and supports zero data retention.
+        ModelSlot::Image => "microsoft/mai-image-2.7-flash",
         // The audio-native model that won a controlled 5-clip bench. Stays out
         // of the Gemini-3 parallel-tool-call problem entirely: transcription
         // uses no tools. Every audio-in model besides Gemini rejects audio on
         // the gateway, so this slot is effectively Gemini-only.
         //
         // RE-VALIDATED 2026-08-27 on four real 5-minute recordings pulled from
-        // a box, using the applet's own prompt and `reasoning_effort: "low"`.
+        // a box, using the skill's own prompt and `reasoning_effort: "low"`.
         // It stays, and the freshness report will keep saying it is nine
         // versions behind, which is the wrong reading of these numbers:
         //
@@ -272,7 +279,7 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         //
         // 3.6 is the one to keep out, and the gateway says why before you spend
         // a cent: its `reasoning_options` is null, so the `reasoning_effort`
-        // the applet sends is silently ignored and it thinks 1,869 tokens per
+        // the skill sends is silently ignored and it thinks 1,869 tokens per
         // clip at 2.4x the latency. That is the "only tier whose thinking
         // budget the gateway honors" line from the original bench, still true —
         // check `reasoning_options` before benching an Omni candidate.
@@ -284,10 +291,36 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         //
         // 3.5 is a lateral move — no reason to churn the slot for it.
         ModelSlot::Omni => "google/gemini-3-flash",
+        // MAI-Transcribe-2-Streaming, chosen 2026-12-03 from the two
+        // streaming transcription models the gateway lists as `zdr: all`.
+        // Both were sent one 12-second clip at real-time pace on a token
+        // pinned to zero retention:
+        //
+        //   mai-transcribe-2-streaming  first words at 0.8s, then a revised
+        //                               partial about every 250ms
+        //   spacexai/grok-stt           first words at 5.4s, then one segment
+        //                               about every 5s
+        //
+        // Grok STT transcribes as well but does not show words as you talk.
+        // The OpenAI and ElevenLabs realtime models are `zdr: none` and a
+        // pinned token cannot open them; the Google live model lists no
+        // retention at all. The gateway lists no price for this model, so
+        // virtues-api charges its unlisted rate (`routes/dictation.rs`).
+        ModelSlot::Dictation => "microsoft/mai-transcribe-2-streaming",
+        // Grok Voice 3.0, chosen 2026-12-09. Of the realtime models the
+        // gateway carries, it was the only one listed as `zdr: all`, and it
+        // led the realtime models the gateway serves on Artificial Analysis's
+        // speech-to-speech index that day. A probe through the gateway called
+        // tools from speech and answered from a tool result
+        // (agents/plan/voice-agent-plan.md, "What slice 0 found").
+        ModelSlot::Voice => "spacexai/grok-voice-3.0",
+        // Grok's text to speech, chosen 2026-12-09: it accepts the same six
+        // voices as Grok Voice 3.0, and the gateway lists it `zdr: all`.
+        ModelSlot::Speech => "spacexai/grok-tts",
     }
 }
 
-/// Every model id this build depends on — the five slot defaults, deduplicated.
+/// Every model id this build depends on — the eight slot defaults, deduplicated.
 ///
 /// This is the set that must exist in the gateway catalog: a slot default that
 /// 404s is an outage, not a cosmetic problem. virtues-api checks it on every
@@ -369,7 +402,7 @@ mod tests {
     }
 
     /// `chat` was the Standard slot's name until 2026-10-05, and it is still
-    /// stored on boxes (BYO model maps, applet manifests). It must keep
+    /// stored on boxes (BYO model maps, skill manifests). It must keep
     /// parsing, and `coding` — a slot nothing ever called — must not.
     #[test]
     fn slot_names_parse_with_the_legacy_spelling() {

@@ -13,14 +13,13 @@ export interface ContextMenuItem {
 	/** A second line, for a row that explains a choice rather than naming one. */
 	description?: string;
 	icon?: string;
-	/**
-	 * Paints the icon. The only caller is a swatch — a menu row that IS a
-	 * color choice — so it takes a CSS color (`var(--cat-orange)`), not a
-	 * hex, and the theme's own override decides what that means.
-	 */
-	iconColor?: string;
 	action?: () => void | Promise<void>;
 	submenu?: ContextMenuItem[];
+	/**
+	 * A field at the top of the submenu, for a list too long to show whole.
+	 * `submenu` is what shows while the field is empty.
+	 */
+	search?: ContextMenuSearch;
 	disabled?: boolean;
 	checked?: boolean;
 	/**
@@ -35,6 +34,24 @@ export interface ContextMenuItem {
 	shortcut?: string;
 	onMouseEnter?: () => void;
 	onMouseLeave?: () => void;
+}
+
+export interface ContextMenuSearch {
+	placeholder: string;
+	/** The rows for what is typed, best match first. The menu shows the first `SEARCH_ROWS_SHOWN`. */
+	results: (query: string) => ContextMenuItem[];
+	/** What the menu says when nothing matches. */
+	empty: string;
+}
+
+/** How many search results a menu draws. Past this, typing more is quicker than scrolling. */
+export const SEARCH_ROWS_SHOWN = 50;
+
+/** The rows a searchable submenu shows for what is typed in its field. */
+export function searchRows(item: ContextMenuItem, query: string): ContextMenuItem[] {
+	const q = query.trim();
+	if (!item.search || !q) return item.submenu ?? [];
+	return item.search.results(q).slice(0, SEARCH_ROWS_SHOWN);
 }
 
 export interface ContextMenuPosition {
@@ -60,6 +77,8 @@ class ContextMenuStore {
 	// Anchor-based positioning (for Floating UI)
 	anchor = $state<ContextMenuAnchor | null>(null);
 	placement = $state<ContextMenuPlacement>('bottom-start');
+	/** The menu is at least as wide as its anchor, so it reads as the anchor's own. */
+	fitAnchor = $state(false);
 
 	// Keyboard navigation state
 	focusedIndex = $state(-1);
@@ -77,18 +96,20 @@ class ContextMenuStore {
 	show(
 		pos: ContextMenuPosition,
 		items: ContextMenuItem[],
-		options?: { anchor?: ContextMenuAnchor; placement?: ContextMenuPlacement }
+		options?: { anchor?: ContextMenuAnchor; placement?: ContextMenuPlacement; fitAnchor?: boolean; focusFirst?: boolean }
 	) {
 		// Store anchor for Floating UI positioning in the provider
 		this.anchor = options?.anchor ?? null;
 		this.placement = options?.placement ?? 'bottom-start';
+		this.fitAnchor = !!options?.fitAnchor && !!options.anchor;
 
 		// Use fallback position adjustment if no anchor provided
 		const adjustedPos = this.anchor ? pos : this.adjustPosition(pos);
 
 		this.position = adjustedPos;
 		this.items = items;
-		this.focusedIndex = -1;
+		// Opened on its first row, Enter takes it: New, then Enter, is a chat.
+		this.focusedIndex = options?.focusFirst ? 0 : -1;
 		this.openSubmenuId = null;
 		this.loadingItemId = null;
 		this.visible = true;
@@ -104,6 +125,7 @@ class ContextMenuStore {
 		this.openSubmenuId = null;
 		this.loadingItemId = null;
 		this.anchor = null;
+		this.fitAnchor = false;
 	}
 
 	/**
@@ -146,7 +168,20 @@ class ContextMenuStore {
 	 */
 	private submenuCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
+	/**
+	 * The open submenu has a query typed in its search field. The pointer
+	 * leaving it, its row or crossing a sibling row then closes nothing:
+	 * Escape, Left in an empty field or a choice does.
+	 */
+	submenuHeld = $state(false);
+
+	/** The pointer moved off the open submenu: close it now, unless it is kept. */
+	leaveSubmenu() {
+		if (!this.submenuHeld) this.closeSubmenu();
+	}
+
 	scheduleSubmenuClose(delayMs = 150) {
+		if (this.submenuHeld) return;
 		this.cancelSubmenuClose();
 		this.submenuCloseTimer = setTimeout(() => {
 			this.submenuCloseTimer = null;

@@ -56,7 +56,7 @@ function standIn(name: string) {
 
 vi.mock('$lib/components/pages/nodes/MentionNode.svelte', () => ({ default: standIn('MentionNode') }));
 vi.mock('$lib/components/pages/nodes/MediaNode.svelte', () => ({ default: standIn('MediaNode') }));
-vi.mock('$lib/components/pages/nodes/AppletNode.svelte', () => ({ default: standIn('AppletNode') }));
+vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: standIn('SkillNode') }));
 vi.mock('$lib/components/pages/nodes/CalloutNode.svelte', () => ({ default: standIn('CalloutNode') }));
 vi.mock('$lib/components/pages/nodes/CodeBlockNode.svelte', () => ({ default: standIn('CodeBlockNode') }));
 vi.mock('$lib/components/pages/nodes/FootnoteNode.svelte', () => ({ default: standIn('FootnoteNode') }));
@@ -64,12 +64,12 @@ vi.mock('$lib/components/pages/nodes/FigureNode.svelte', () => ({ default: stand
 vi.mock('$lib/stores/contextMenu.svelte', () => ({ contextMenu: { show: vi.fn(), reachFirstRow: vi.fn() } }));
 vi.mock('$lib/stores/linkEditor.svelte', () => ({ linkEditor: { show: vi.fn() } }));
 vi.mock('$lib/stores/window-shell.svelte', () => ({
-	windowShellStore: { openRouteBeside: vi.fn(), navigate: vi.fn() },
+	windowShellStore: { openRouteBeside: vi.fn(), openTabFromRoute: vi.fn(), openInNewTab: vi.fn() },
 }));
 vi.mock('svelte-sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('$lib/api/client', async (orig) => ({
 	...(await orig<typeof import('$lib/api/client')>()),
-	getApplet: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
+	getSkill: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
 	sendPageFile: vi.fn(
 		(id: string, file: File, progress?: (sent: number, total: number) => void) =>
 			new Promise((resolve, reject) =>
@@ -87,33 +87,46 @@ vi.mock('$lib/api/client', async (orig) => ({
 	getNamedUploads: vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, server.names(id)]))),
 }));
 
-import { Editor } from '@tiptap/core';
+import { Editor, Extension } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import { filterCommands, menuKey } from '$lib/components/menuCommand';
-import { createPageEditor } from './editor';
-import { contract, contractExtensions, ITEM_NUMBER, itemNumbers } from './schema';
-import { appletCommands, insertEntity, moveBlock, treeCommands, type TreeCommandHost } from './commands';
-import { pickedRange, putBackQuery, triggers, triggerState } from './triggers';
+import { createPageEditor, othersOnly } from './editor';
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
+import { contract, ITEM_NUMBER, itemNumbers } from './schema';
+import { pageExtensions } from './page-bases';
+import { skillCommands, insertEntity, moveBlock, moveUnitTo, treeCommands, unitAround, type TreeCommandHost } from './commands';
+import { openTrigger, pickedRange, setTriggerHint, triggers, triggerState } from './triggers';
 import { fileIcon, parseRef } from '$lib/utils/refRoutes';
-import { clearFind, find, findMatches, findNext, findPrevious, findState, selectionEchoes, setFindQuery } from './find';
+import {
+	clearFind,
+	find,
+	findMatches,
+	findNext,
+	findPrevious,
+	findState,
+	replaceAll,
+	replacementFor,
+	selectionEchoes,
+	setFindQuery,
+} from './find';
 import { focusMode } from './focus';
 import { codeHighlight } from './code';
-import { isCodeEditorHtml, looksLikeMarkdown, MAX_DEPTH, MAX_NODES, nodeCount, nodeDepth, pasteHandling, pasteMarkdown, wordLists, type Convert } from './paste';
+import { isCodeEditorHtml, looksLikeMarkdown, MAX_DEPTH, onlyWrapsText, MAX_NODES, nodeCount, nodeDepth, pasteHandling, pasteMarkdown, wordLists, type Convert } from './paste';
 import { addFiles, driveFileId, imagesOnTheirWay, kindOfFile, MAX_UPLOAD_BYTES, mediaSrc, mediaUploads, nameForBlock, nameOfSrc, type Send } from './media';
 import { CHECK_AFTER_MS, resetUploads, retryUpload, TRY_AGAIN_EVERY_MS, uploadsAtStake, watchUpload, type LocalUpload } from './uploads';
 import { convertNow, type ConvertResult } from './converter';
 import { kindOfLink } from './media-kind';
 import { decoded } from '$lib/utils/urlUtils';
 import { svelteNodeView } from './nodeviews.svelte';
-import { editLinkAtSelection, isRef, linkAt, linkMenu, links, openLink, openLinkBeside } from './links';
+import { editLinkAtSelection, isRef, linkAt, linkMenu, links, openLink, openLinkInNewTab } from './links';
 import { anchorAt, anchorRange, pinAt, placeOf, resolveRange } from './anchor';
 import { linkEditor } from '$lib/stores/linkEditor.svelte';
 import { toast } from 'svelte-sonner';
-import { sendPageFile, UploadError, type Applet } from '$lib/api/client';
+import { sendPageFile, UploadError, type Skill } from '$lib/api/client';
 import { aiPresence, clearAi, flashBlocks, flashedBlocks, setAiCaret, setAiTrail } from './presence';
 import { contextGesture } from './gesture';
 import { acceptAllProposals, acceptProposal, proposalAt, proposalIds, rejectProposal } from './suggestions';
@@ -139,7 +152,7 @@ const FIXTURE = [
 	'<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Book seats</p></li><li data-type="taskItem" data-checked="true"><p>Pack</p></li></ul>',
 	'<aside data-tone="tip"><p>Bring a jacket.</p></aside>',
 	'<pre data-language="rust"><code>fn main() {}</code></pre>',
-	'<virtues-applet ref="sleep-week" height="200"></virtues-applet>',
+	'<virtues-site ref="sleep-week" height="200"></virtues-site>',
 	'<img src="https://images.example.com/photo-1?w=400" alt="Harbour">',
 	'<h3>Costs</h3>',
 	'<table><tbody><tr><th><p>Day</p></th><th align="right"><p>Cost</p></th></tr><tr><td><p>Fri</p></td><td align="right"><p>40</p></td></tr></tbody></table>',
@@ -241,6 +254,18 @@ function ids(editor: Editor): string[] {
 		return true;
 	});
 	return out;
+}
+
+
+/**
+ * A file's upload as this device holds it, read fresh. A stored file leaves
+ * memory (uploads.ts `settle`) and its block draws the server's copy, so a
+ * fresh read of one finds nothing: that reads as `stored` here. Each test
+ * checks the same file while it is still held first, so `stored` cannot be
+ * a file that never existed.
+ */
+function phaseOf(id: string): string {
+	return get(watchUpload(id))?.phase ?? 'stored';
 }
 
 describe('opening a page writes nothing', () => {
@@ -399,8 +424,8 @@ describe('a click below the last block', () => {
 				'[["paragraph","Intro"],["callout",["paragraph","Harbour at dusk"],["image"],["paragraph","x"]]]',
 			],
 			[
-				'<blockquote><p>Quote</p><virtues-applet ref="sleep-week"></virtues-applet></blockquote>',
-				'[["blockquote",["paragraph","Quote"],["applet"],["paragraph","x"]]]',
+				'<blockquote><p>Quote</p><virtues-site ref="sleep-week"></virtues-site></blockquote>',
+				'[["blockquote",["paragraph","Quote"],["site"],["paragraph","x"]]]',
 			],
 			['<ul><li><p>Item</p><hr></li></ul>', '[["bulletList",["listItem",["paragraph","Item"],["horizontalRule"],["paragraph","x"]]]]'],
 			['<p>Intro</p><img src="/api/media/harbour.png">', '[["paragraph","Intro"],["image"],["paragraph","x"]]'],
@@ -409,6 +434,34 @@ describe('a click below the last block', () => {
 			expect(selection instanceof TextSelection, html).toBe(true);
 			expect(shape(editor), html).toBe(typed);
 		}
+	});
+
+	// The page scrolls a box the editor sits in, with padding under it and
+	// blank space under a short page: a click there blurred the editor.
+	it('below the editor, on the blank page around it, ends in the last text too; a control there keeps its click', () => {
+		const { doc } = pageDoc('<p>Intro</p><p>Last line</p>');
+		const scroller = document.createElement('div');
+		scroller.style.overflowY = 'auto';
+		const page = document.createElement('div');
+		const title = document.createElement('button');
+		const element = document.createElement('div');
+		page.append(title, element);
+		scroller.append(page);
+		document.body.append(scroller);
+		const provider = fakeProvider(doc);
+		cleanups.push(provider.destroy);
+		const editor = track(createPageEditor({ element, doc: { ydoc: doc, provider }, editable: true, placeholder: 'Write' }));
+		const last = editor.view.dom.lastElementChild!.getBoundingClientRect();
+		const click = (on: Element) => {
+			const down = new MouseEvent('mousedown', { button: 0, clientX: 10, clientY: last.bottom + 100, bubbles: true, cancelable: true });
+			on.dispatchEvent(down);
+			return down.defaultPrevented;
+		};
+		editor.commands.setTextSelection(1);
+		expect(click(title), 'a control').toBe(false);
+		expect(editor.state.selection.from).toBe(1);
+		expect(click(page), 'the page under the editor').toBe(true);
+		expect(editor.state.selection.from).toBe(posIn(editor, 'Last line', 9));
 	});
 });
 
@@ -489,6 +542,77 @@ describe('moving a block while another device edits', () => {
 		expect(laptop.state.selection.$from.parentOffset).toBe(2);
 		laptop.commands.undo();
 		expect(texts(laptop)).toEqual(['One', 'Two', 'Three']);
+	});
+
+	describe('dropped from the drag handle', () => {
+		const shape = (e: Editor) => {
+			const out: string[] = [];
+			e.state.doc.forEach((n) => out.push(n.type.name));
+			return out;
+		};
+
+		it('lands where it is dropped with its id, words typed into a neighbour meanwhile staying in it, and one undo puts it back', async () => {
+			const d = await twoDevices('<p>One</p><p>Two</p><p>Three</p>');
+			const one = d.laptop.state.doc.child(0);
+			const id = one.attrs[contract.id.attr];
+			typeAtEnd(d.phone, 'Two', ' from phone');
+			expect(moveUnitTo(d.laptop.view, 0, one.nodeSize, d.laptop.state.doc.content.size)).toBe(true);
+			await d.exchange();
+			for (const editor of [d.laptop, d.phone]) expect(texts(editor)).toEqual(['Two from phone', 'Three', 'One']);
+			expect(d.laptop.state.doc.child(2).attrs[contract.id.attr]).toBe(id);
+			expect(d.laptop.state.selection).toBeInstanceOf(NodeSelection);
+			d.laptop.commands.undo();
+			expect(texts(d.laptop)).toEqual(['One', 'Two from phone', 'Three']);
+		});
+
+		it('moves nothing when dropped inside itself or at either of its ends', async () => {
+			const { laptop } = await twoDevices('<p>One</p><p>Two</p>');
+			const size = laptop.state.doc.child(0).nodeSize;
+			const before = laptop.state.doc;
+			for (const target of [0, 2, size]) expect(moveUnitTo(laptop.view, 0, size, target)).toBe(false);
+			expect(laptop.state.doc).toBe(before);
+		});
+
+		it('joins the two lists a block leaves side by side, which would export as two', async () => {
+			const { laptop } = await twoDevices('<ul><li><p>A</p></li></ul><p>Gap</p><ul><li><p>B</p></li></ul><p>End</p>');
+			const from = laptop.state.doc.child(0).nodeSize;
+			moveUnitTo(laptop.view, from, from + laptop.state.doc.child(1).nodeSize, laptop.state.doc.content.size);
+			expect(shape(laptop)).toEqual(['bulletList', 'paragraph', 'paragraph']);
+			expect(laptop.state.doc.child(0).childCount).toBe(2);
+			expect(texts(laptop)).toEqual(['A', 'B', 'End', 'Gap']);
+		});
+
+		it('puts a list item dropped outside its list in a list of its own, and joins it to a list it lands beside', async () => {
+			const { laptop } = await twoDevices('<ul><li><p>A</p></li><li><p>B</p></li></ul><p>End</p>');
+			const item = laptop.state.doc.child(0).child(0).nodeSize;
+			moveUnitTo(laptop.view, 1, 1 + item, laptop.state.doc.content.size);
+			expect(shape(laptop)).toEqual(['bulletList', 'paragraph', 'bulletList']);
+			expect(texts(laptop)).toEqual(['B', 'End', 'A']);
+
+			const { laptop: beside } = await twoDevices('<ul><li><p>A</p></li><li><p>B</p></li></ul><p>End</p>');
+			const listEnd = beside.state.doc.child(0).nodeSize;
+			moveUnitTo(beside.view, 1, 1 + item, listEnd);
+			expect(shape(beside)).toEqual(['bulletList', 'paragraph']);
+			expect(texts(beside)).toEqual(['B', 'A', 'End']);
+		});
+
+		it('takes away a list whose only item it moves', async () => {
+			const { laptop } = await twoDevices('<ul><li><p>A</p></li></ul><p>B</p>');
+			const item = laptop.state.doc.child(0).child(0).nodeSize;
+			moveUnitTo(laptop.view, 1, 1 + item, laptop.state.doc.content.size);
+			expect(shape(laptop)).toEqual(['paragraph', 'bulletList']);
+			expect(texts(laptop)).toEqual(['B', 'A']);
+		});
+
+		it('takes the innermost list item under the pointer, or else the block at the top of the page', async () => {
+			const { laptop } = await twoDevices('<p>Lead</p><ul><li><p>A</p><ul><li><p>B</p></li></ul></li></ul>');
+			const { doc } = laptop.state;
+			const nested = unitAround(doc, posIn(laptop, 'B', 0));
+			expect(nested?.node.type.name).toBe('listItem');
+			expect(nested?.node.textContent).toBe('B');
+			expect(unitAround(doc, posIn(laptop, 'A', 0))?.node.textContent).toBe('AB');
+			expect(unitAround(doc, posIn(laptop, 'Lead', 1))).toMatchObject({ from: 0, node: { type: { name: 'paragraph' } } });
+		});
 	});
 });
 
@@ -688,7 +812,7 @@ describe('block ids across two devices', () => {
 });
 
 describe('the insert menu', () => {
-	const host: TreeCommandHost = { pickFiles: vi.fn(), pickApplet: vi.fn(), mention: vi.fn(), askAi: vi.fn() };
+	const host: TreeCommandHost = { pickFiles: vi.fn(), pickSkill: vi.fn(), mention: vi.fn(), askAi: vi.fn() };
 	const commands = treeCommands(host);
 
 	/** Type `/query` in an empty paragraph and run the first command it matches. */
@@ -751,6 +875,17 @@ describe('the insert menu', () => {
 		}
 		expect(filterCommands(commands, 'text')[0]?.label).toBe('Text');
 		expect(filterCommands(commands, 'paragraph')[0]?.label).toBe('Text');
+	});
+
+	it('matches letters typed in order, after every name that holds the query', () => {
+		expect(filterCommands(commands, 'nmbr')[0]?.label).toBe('Numbered list');
+		expect(filterCommands(commands, 'bul li')[0]?.label).toBe('Bulleted list');
+		expect(filterCommands(commands, 'cdblk')[0]?.label).toBe('Code block');
+		// A word's middle starts no match: `umb` is in no name's word start.
+		expect(filterCommands(commands, 'umb').map((c) => c.label)).toEqual(['Numbered list']);
+		expect(filterCommands(commands, 'mbr')).toEqual([]);
+		// What holds the query comes first.
+		expect(filterCommands(commands, 'li')[0]?.label).toBe('Bulleted list');
 	});
 
 	it('shows headings 4 to 6 only once they are asked for', () => {
@@ -819,6 +954,34 @@ function sendAtOnce(editor: Editor, text: string) {
 	const { from, to } = editor.state.selection;
 	editor.view.someProp('handleTextInput', (f) => f(editor.view, from, to, text, () => editor.state.tr.insertText(text, from, to)));
 }
+
+describe('typed emphasis', () => {
+	/** The first paragraph's text runs, each with its mark names. */
+	const runs = (editor: Editor) =>
+		editor.state.doc.child(0).content.content.map((n) => [n.text, n.marks.map((m) => m.type.name)]);
+
+	// Tiptap's own rules take any two delimiters, so `2 * 3 *` turned ` 3 `
+	// italic. A delimiter with a space on its inner side is text, as the
+	// paste rules and the converter read it.
+	it.each(['2 * 3 * 4', 'a == b == c', 'x ** y **'])('leaves %s as text', (text) => {
+		const editor = track(htmlEditor('<p></p>'));
+		editor.commands.setTextSelection(1);
+		typeIn(editor, text);
+		expect(runs(editor)).toEqual([[text, []]]);
+	});
+
+	it.each([
+		['*it*', 'it', 'italic'],
+		['**b**', 'b', 'bold'],
+		['~~s~~', 's', 'strike'],
+		['==h==', 'h', 'highlight'],
+	])('formats %s', (typed, text, mark) => {
+		const editor = track(htmlEditor('<p></p>'));
+		editor.commands.setTextSelection(1);
+		typeIn(editor, typed);
+		expect(runs(editor)).toEqual([[text, [mark]]]);
+	});
+});
 
 describe('typed triggers', () => {
 
@@ -902,41 +1065,48 @@ describe('typed triggers', () => {
 		expect(triggerState(closed.state, '@').active).toBe(false);
 	});
 
-	// The `@` picker's own search box takes the keyboard as it opens, so
-	// what the person went on typing went there, and Escape or a click
-	// outside threw it away: 'Ping @team about it' became 'Ping @'.
-	it('closing the `@` picker with nothing picked puts what was typed in its box back after the `@`', () => {
-		const at = () => [triggers([{ char: '@', onOpen: () => {}, onQuery: () => {}, onClose: () => {} }])];
+	// The page keeps the keyboard while the `@` menu is open: what is typed
+	// after the `@` is the query, so nothing typed can be lost to a box.
+	it('the insert menu\'s Mention writes the `@` and opens it, and the page keeps the keyboard', () => {
+		const queries: string[] = [];
+		const at = () => [triggers([{ char: '@', onOpen: () => {}, onQuery: (q) => queries.push(q), onClose: () => {} }])];
 		const editor = track(htmlEditor('<p>Ping</p>', at()));
-		editor.commands.setTextSelection(posIn(editor, 'Ping', 4));
-		typeIn(editor, ' @te');
-		const open = triggerState(editor.state, '@');
-		expect(open).toMatchObject({ active: true, query: 'te' });
-		putBackQuery(editor.view, '@', 'team about it', 'te', { from: open.from, to: open.from + 1 });
-		expect(editor.state.doc.textContent).toBe('Ping @team about it');
-		expect(editor.state.selection.from).toBe(posIn(editor, 'Ping @team about it', 'Ping @team about it'.length));
-		expect(triggerState(editor.state, '@').active).toBe(false);
+		const end = posIn(editor, 'Ping', 4);
+		editor.commands.setTextSelection(end);
+		typeIn(editor, ' ');
+		openTrigger(editor.view, '@', end + 1);
+		expect(editor.state.doc.textContent).toBe('Ping @');
+		expect(triggerState(editor.state, '@')).toMatchObject({ active: true, from: end + 1, query: '' });
+		typeIn(editor, 'te');
+		expect(queries.at(-1)).toBe('te');
 
-		// Typed nothing more: the page is left as it is.
-		const same = track(htmlEditor('<p>Ping</p>', at()));
-		same.commands.setTextSelection(posIn(same, 'Ping', 4));
-		typeIn(same, ' @te');
-		const before = same.state.doc;
-		putBackQuery(same.view, '@', 'te', 'te', { from: 0, to: 0 });
-		expect(same.state.doc).toBe(before);
-
-		// The `@` no longer open: after it, in place of what it held.
-		const closed = track(htmlEditor('<p>Ping @te</p>', at()));
-		const sign = posIn(closed, 'Ping @te', 5);
-		putBackQuery(closed.view, '@', 'team', 'te', { from: sign, to: sign + 1 });
-		expect(closed.state.doc.textContent).toBe('Ping @team');
-
-		const picker = fs.readFileSync(path.resolve(HERE, '../components/RefPicker.svelte'), 'utf8');
-		expect(picker).toMatch(/useEscapeKey\(\(\) => onClose\(query\), \(\) => true\);/);
-		expect(picker).toMatch(/\(\) => \[pickerEl\],\s+\(\) => onClose\(query\),/);
 		const page = fs.readFileSync(path.resolve(HERE, '../components/pages/DocumentEditor.svelte'), 'utf8');
-		expect(page).toMatch(/putBackQuery\(editor\.view, "@", typed, pickerQuery, at\);/);
-		expect(page).toMatch(/onClose=\{handlePickerClose\}/);
+		expect(page).toMatch(/<MentionMenu\b/);
+		expect(page).not.toMatch(/RefPicker/);
+		const menu = fs.readFileSync(path.resolve(HERE, '../components/pages/MentionMenu.svelte'), 'utf8');
+		expect(menu).not.toMatch(/<input\b/);
+	});
+
+	it('draws the typed `@` as a token, and the menu\'s hint after the caret until the query changes', () => {
+		const at = () => [triggers([{ char: '@', token: 'doc-mention-typing', onOpen: () => {}, onQuery: () => {}, onClose: () => {} }])];
+		const editor = track(htmlEditor('<p>Lunch with</p>', at()));
+		editor.commands.setTextSelection(posIn(editor, 'Lunch with', 'Lunch with'.length));
+		typeIn(editor, ' @Da');
+		expect(editor.view.dom.querySelector('.doc-mention-typing')?.textContent).toBe('@Da');
+
+		setTriggerHint(editor.view, '@', 'vid Okafor');
+		expect(editor.view.dom.querySelector('.doc-trigger-hint')?.textContent).toBe('vid Okafor');
+		expect(editor.state.doc.textContent).toBe('Lunch with @Da');
+
+		// A new query starts without a hint, so a stale one never shows.
+		typeIn(editor, 'v');
+		expect(triggerState(editor.state, '@').hint).toBeUndefined();
+		expect(editor.view.dom.querySelector('.doc-trigger-hint')).toBeNull();
+
+		// Closed: no token and no hint.
+		setTriggerHint(editor.view, '@', 'id Okafor');
+		editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		expect(editor.view.dom.querySelector('.doc-mention-typing, .doc-trigger-hint')).toBeNull();
 	});
 
 	it('a pick with the `@` closed replaces the `@` alone, or nothing once it is gone', () => {
@@ -1069,7 +1239,7 @@ describe('a link the contract refuses, and a widget\'s own link', () => {
 		expect(editor.view.dom.innerHTML).not.toContain('javascript:');
 		const open = vi.spyOn(window, 'open').mockImplementation(() => null);
 		openLink('javascript:alert(document.domain)', 'click me');
-		openLinkBeside('javascript:alert(document.domain)', 'click me');
+		openLinkInNewTab('javascript:alert(document.domain)', 'click me');
 		expect(open).not.toHaveBeenCalled();
 		openLink('https://example.com/plan', 'plan');
 		expect(open).toHaveBeenCalledOnce();
@@ -1154,6 +1324,125 @@ describe('find in page', () => {
 		editor.commands.insertContentAt(editor.state.doc.content.size, '<p>one more</p>');
 		expect(findState(editor.state).matches).toHaveLength(2);
 	});
+
+	const findIn = (html: string) => track(htmlEditor(html, [find({ onOpen: () => {}, onClose: () => {} })]));
+	const spans = (editor: Editor) => findState(editor.state).matches.map(({ from, to }) => ({ from, to }));
+	const currentBlock = (editor: Editor) => {
+		const s = findState(editor.state);
+		return editor.state.doc.resolve(s.matches[s.current].from).parent.textContent;
+	};
+
+	it('keeps the current match on the same text when the page changes above it', () => {
+		const editor = findIn('<p>The fox and the hound.</p><p>The fox ran.</p><p>The fox slept.</p>');
+		setFindQuery(editor.view, 'fox');
+		findNext(editor.view);
+		expect(currentBlock(editor)).toBe('The fox ran.');
+
+		editor.commands.insertContentAt(0, '<p>A fox sat.</p>');
+		expect(findState(editor.state).current).toBe(2);
+		expect(currentBlock(editor)).toBe('The fox ran.');
+
+		editor.commands.insertContentAt(posIn(editor, 'and the hound'), 'fox ');
+		expect(findState(editor.state).current).toBe(3);
+		expect(currentBlock(editor)).toBe('The fox ran.');
+		expect(editor.view.dom.querySelector('.doc-find-current')?.closest('p')?.textContent).toBe('The fox ran.');
+		expect(editor.view.dom.querySelectorAll('.doc-find-current')).toHaveLength(1);
+
+		// A collaborative update replaces the whole document in one step.
+		const whole = editor.state.tr.replaceWith(
+			0,
+			editor.state.doc.content.size,
+			editor.schema.nodeFromJSON({
+				type: 'doc',
+				content: [{ type: 'paragraph', content: [{ type: 'text', text: 'One more fox.' }] }, ...(editor.getJSON().content ?? [])],
+			}).content,
+		);
+		editor.view.dispatch(whole);
+		expect(findState(editor.state).current).toBe(4);
+		expect(currentBlock(editor)).toBe('The fox ran.');
+
+		// Deleting the current match moves it to the next one.
+		const m = findState(editor.state).matches[4];
+		editor.commands.deleteRange({ from: m.from, to: m.to });
+		expect(currentBlock(editor)).toBe('The fox slept.');
+	});
+
+	it('finds the same matches after an edit as a fresh search does', () => {
+		const editor = findIn('<p>The fox and the hound.</p><p>The hound ran.</p>');
+		setFindQuery(editor.view, 'fox', { caseSensitive: false, regexp: false, wholeWord: true });
+		const check = () => {
+			expect(spans(editor)).toEqual(
+				findMatches(editor.state.doc, 'fox', { caseSensitive: false, regexp: false, wholeWord: true }).map(({ from, to }) => ({ from, to })),
+			);
+			expect(editor.view.dom.querySelectorAll('.doc-find-match')).toHaveLength(findState(editor.state).matches.length);
+		};
+		// A match made one character at a time, then unmade as a word grows.
+		const at = posIn(editor, ' ran');
+		editor.commands.insertContentAt(at, ' fo');
+		check();
+		editor.commands.insertContentAt(at + 3, 'x');
+		check();
+		expect(spans(editor)).toHaveLength(2);
+		editor.commands.insertContentAt(at + 4, 'es');
+		check();
+		expect(spans(editor)).toHaveLength(1);
+		// Two blocks joined into one, and one split in two.
+		editor.commands.setTextSelection(posIn(editor, 'The hound'));
+		editor.commands.joinBackward();
+		check();
+		editor.commands.setTextSelection(posIn(editor, 'and the'));
+		editor.commands.splitBlock();
+		check();
+	});
+
+	it('replaces from the groups a pattern found in the whole block, lookbehind and lookahead included', () => {
+		const regexp = { caseSensitive: false, regexp: true, wholeWord: false };
+		const editor = findIn('<p>The fox and the hound.</p><p>A fox ran.</p>');
+		setFindQuery(editor.view, '(?<=The )fox', regexp);
+		expect(findState(editor.state).matches).toHaveLength(1);
+		expect(replaceAll(editor.view, 'cat')).toBe(1);
+		expect(editor.state.doc.textContent).toBe('The cat and the hound.A fox ran.');
+
+		setFindQuery(editor.view, 'fox(?= ran)', regexp);
+		expect(replaceAll(editor.view, '$&es')).toBe(1);
+		expect(editor.state.doc.textContent).toBe('The cat and the hound.A foxes ran.');
+
+		setFindQuery(editor.view, '(?<animal>cat|hound)', regexp);
+		expect(replaceAll(editor.view, '[$<animal>] $$1')).toBe(2);
+		expect(editor.state.doc.textContent).toBe('The [cat] $1 and the [hound] $1.A foxes ran.');
+	});
+
+	it('reads $1 to $99 as String.prototype.replace does', () => {
+		const m = { from: 0, to: 3, captures: ['fox', 'f', 'o', 'x'] };
+		for (const r of ['$1$2$3', '$&-$0', '$4', '$10', '$$', '$<n>', '$03']) {
+			expect(replacementFor(m, r), r).toBe('fox'.replace(/(f)(o)(x)/, r));
+		}
+		const named = { from: 0, to: 3, captures: ['fox', 'fox'], named: { animal: 'fox', none: undefined } };
+		for (const r of ['$<animal>!', '$<none>', '$<missing>']) {
+			expect(replacementFor(named, r), r).toBe('fox'.replace(/(?<animal>fox)(?<none>z)?/, r));
+		}
+		expect(replacementFor({ from: 0, to: 3 }, '$1')).toBe('$1');
+	});
+
+	it('leaves Escape to the next handler when nothing is being found', () => {
+		// Tiptap runs the keys of a later extension first, so this one, listed
+		// before find, sees Escape only when find passes it on.
+		let next = 0;
+		const before = Extension.create({
+			name: 'escapeAfterFind',
+			addKeyboardShortcuts: () => ({ Escape: () => (next++, true) }),
+		});
+		const editor = track(htmlEditor('<p>The fox and the hound.</p>', [before, find({ onOpen: () => {}, onClose: () => {} })]));
+		const escape = () => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		escape();
+		expect(next).toBe(1);
+		setFindQuery(editor.view, 'fox');
+		escape();
+		expect(next).toBe(1);
+		expect(findState(editor.state).query).toBe('');
+		escape();
+		expect(next).toBe(2);
+	});
 });
 
 describe('the outline, the counts and the registry', () => {
@@ -1207,7 +1496,7 @@ describe('the outline, the counts and the registry', () => {
 	it('counts words, characters, links and media', () => {
 		const editor = track(
 			htmlEditor(
-				'<p>Lunch with <virtues-mention to="/person/person_1" label="Nick"></virtues-mention> at <a href="https://example.com">the <strong>harbour</strong></a>.</p><img src="/api/media/a.png"><virtues-applet ref="sleep-week"></virtues-applet>',
+				'<p>Lunch with <virtues-mention to="/person/person_1" label="Nick"></virtues-mention> at <a href="https://example.com">the <strong>harbour</strong></a>.</p><img src="/api/media/a.png"><virtues-site ref="sleep-week"></virtues-site>',
 			),
 		);
 		// "Lunch with Nick at the harbour."
@@ -1236,7 +1525,7 @@ describe('node views', () => {
 		expect(source).toMatch(/<Ref displayName=\{label\} url=\{to\}/);
 	});
 
-	it('an applet is mounted only once it scrolls into view, and AppletNode draws FaceFrame', async () => {
+	it('a skill is mounted only once it scrolls into view, and SkillNode draws FaceFrame', async () => {
 		const observers: { cb: IntersectionObserverCallback; el?: Element }[] = [];
 		vi.stubGlobal(
 			'IntersectionObserver',
@@ -1255,22 +1544,22 @@ describe('node views', () => {
 		try {
 			const { doc } = pageDoc(FIXTURE);
 			bind(doc);
-			expect(mounted.some((m) => m.name === 'AppletNode')).toBe(false);
-			const applet = observers.find((o) => o.el?.classList.contains('doc-widget-applet'));
-			const placeholder = applet?.el?.querySelector('.doc-applet-placeholder');
+			expect(mounted.some((m) => m.name === 'SkillNode')).toBe(false);
+			const skill = observers.find((o) => o.el?.classList.contains('doc-widget-site'));
+			const placeholder = skill?.el?.querySelector('.doc-site-placeholder');
 			expect(placeholder?.textContent).toBe('sleep-week');
-			// Named once its name is read, as the mounted applet is named, and
+			// Named once its name is read, as the mounted skill is named, and
 			// as it prints if it never mounts.
 			await settle();
 			expect(placeholder?.textContent).toBe('Sleep this week');
-			applet!.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-			const view = mounted.find((m) => m.name === 'AppletNode')?.props.view;
+			skill!.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+			const view = mounted.find((m) => m.name === 'SkillNode')?.props.view;
 			expect(view?.attrs).toMatchObject({ ref: 'sleep-week', height: 200 });
 		} finally {
 			vi.unstubAllGlobals();
 		}
-		const source = fs.readFileSync(path.join(COMPONENTS, 'AppletNode.svelte'), 'utf8');
-		expect(source).toMatch(/<FaceFrame appletId=\{ref\}/);
+		const source = fs.readFileSync(path.join(COMPONENTS, 'SkillNode.svelte'), 'utf8');
+		expect(source).toMatch(/<FaceFrame skillId=\{ref\}/);
 	});
 
 	it('media blocks go to MediaNode by type', () => {
@@ -1765,6 +2054,26 @@ describe('paste', () => {
 		expect(paste(code, clipboard({ 'text/plain': 'const a = 1;\nconst b = 2;', 'text/html': VSCODE(['const a = 1;', 'const b = 2;']) }))).toBe(true);
 		expect(code.getHTML()).toBe('<p>const a = 1;</p><p>const b = 2;</p>');
 		expect(convert).toHaveBeenCalledTimes(1);
+	});
+
+	it('reads markdown in text whose HTML only wraps it, and keeps HTML with formatting of its own', () => {
+		const md = '## Packing\n\n- tent\n- stove';
+		expect(onlyWrapsText('<meta charset="utf-8"><span>## Packing</span><br><br><span>- tent</span><br><span>- stove</span>', md)).toBe(true);
+		expect(onlyWrapsText('<div><p>## Packing</p><p>- tent</p><p>- stove</p></div>', md)).toBe(true);
+		expect(onlyWrapsText('<h2>Packing</h2><ul><li>tent</li><li>stove</li></ul>', md)).toBe(false);
+		expect(onlyWrapsText('<p><span style="font-weight:700">## Packing</span></p><p>- tent</p><p>- stove</p>', md)).toBe(false);
+		expect(onlyWrapsText('<p>## Packing</p><p>- tent</p>', md)).toBe(false);
+
+		const convert = realConvert();
+		const editor = track(htmlEditor('<p></p>', [pasteHandling(convert)]));
+		editor.commands.setTextSelection(1);
+		const html = '<meta charset="utf-8"><span>## Packing</span><br><br><span>- tent</span><br><span>- stove</span>';
+		expect(paste(editor, clipboard({ 'text/plain': md, 'text/html': html }))).toBe(true);
+		expect(editor.getHTML()).toBe('<h2>Packing</h2><ul><li><p>tent</p></li><li><p>stove</p></li></ul>');
+
+		const rich = track(htmlEditor('<p></p>', [pasteHandling(convert)]));
+		rich.commands.setTextSelection(1);
+		expect(paste(rich, clipboard({ 'text/plain': md, 'text/html': '<h2>Packing</h2><ul><li>tent</li></ul>' }))).toBe(false);
 	});
 
 	it("leaves VS Code's own data to the code block paste, unless it says markdown", () => {
@@ -2326,7 +2635,7 @@ describe('media', () => {
 			expect(transfers.map((t) => t.id)).toEqual([id, id]);
 			transfers[1].done();
 			await vi.advanceTimersByTimeAsync(0);
-			expect(get(watchUpload(id))).toMatchObject({ phase: 'done' });
+			expect(phaseOf(id)).toBe('stored');
 			expect(uploadsAtStake()).toBe(0);
 		} finally {
 			vi.useRealTimers();
@@ -2354,7 +2663,7 @@ describe('media', () => {
 			expect(transfers.map((t) => [t.id, t.file.name])).toEqual(Array.from({ length: 6 }, () => [id, 'harbour.png']));
 			transfers[5].done();
 			await vi.advanceTimersByTimeAsync(0);
-			expect(get(watchUpload(id))).toMatchObject({ phase: 'done' });
+			expect(phaseOf(id)).toBe('stored');
 			expect(uploadsAtStake()).toBe(0);
 			expect(editor.getJSON()).toEqual(before);
 		} finally {
@@ -2450,7 +2759,7 @@ describe('media', () => {
 			expect(transfers.map((t) => t.id)).toEqual([id, id]);
 			transfers[1].done();
 			await vi.advanceTimersByTimeAsync(0);
-			expect(get(watchUpload(id))).toMatchObject({ phase: 'done' });
+			expect(phaseOf(id)).toBe('stored');
 			expect(uploadsAtStake()).toBe(0);
 		} finally {
 			unregisterTreeEditor('page_one', one);
@@ -2561,20 +2870,17 @@ describe('media', () => {
 		// the page drew as an image opened as a download, and its ref showed
 		// a file icon.
 		const LIB = path.resolve(HERE, '..');
-		// TODO(2026-10-10): migrate components/RefCard.svelte's extension list
-		// onto kindOfLink and add it here; another edit to that file is in
-		// flight.
-		for (const file of ['components/tabs/views/AssetView.svelte', 'utils/refRoutes.ts']) {
+		for (const file of ['components/tabs/views/AssetView.svelte', 'utils/refRoutes.ts', 'components/RefCard.svelte']) {
 			const source = fs.readFileSync(path.join(LIB, file), 'utf8');
 			expect(source, file).toMatch(/kindOfLink\(/);
 			expect(source, file).not.toMatch(/jpe\?g|\bjpeg\b|\bmp3\b|\bwebm\b|\bheic\b/);
 		}
-		expect(fileIcon({ filename: 'scan.TIF' })).toBe('ri:image-line');
-		expect(fileIcon({ filename: 'memo.opus' })).toBe('ri:music-2-line');
-		expect(fileIcon({ filename: 'clip.m4v' })).toBe('ri:movie-line');
-		expect(fileIcon({ filename: 'Q3 report.PDF' })).toBe('ri:file-pdf-line');
-		expect(fileIcon({ filename: 'notes' })).toBe('ri:file-line');
-		expect(fileIcon({ mimeType: 'audio/mp4', filename: 'notes' })).toBe('ri:music-2-line');
+		expect(fileIcon({ filename: 'scan.TIF' })).toBe('mynaui:image');
+		expect(fileIcon({ filename: 'memo.opus' })).toBe('mynaui:music');
+		expect(fileIcon({ filename: 'clip.m4v' })).toBe('mynaui:film');
+		expect(fileIcon({ filename: 'Q3 report.PDF' })).toBe('mynaui:file-text');
+		expect(fileIcon({ filename: 'notes' })).toBe('mynaui:file');
+		expect(fileIcon({ mimeType: 'audio/mp4', filename: 'notes' })).toBe('mynaui:music');
 	});
 
 	// The contract takes any path, and a block's address can hold a % that
@@ -2599,7 +2905,7 @@ describe('media', () => {
 			new Editor({
 				element,
 				content: '<p>Before.</p><virtues-file src="/drive/%E0%A4%A"></virtues-file><p>After.</p>',
-				extensions: contractExtensions({
+				extensions: pageExtensions({
 					nodes: { file: { addNodeView: () => svelteNodeView(throwing as never, 'div') } },
 				}),
 			}),
@@ -2796,6 +3102,28 @@ describe('code highlighting', () => {
 	});
 });
 
+describe('code highlighting, kept', () => {
+	// A drag dropped where it started, or a block replaced by its copy, makes
+	// a new document equal to the old one: the colours were mapped away, and
+	// with nothing to say the code had changed they were never drawn again.
+	it('is drawn again after a change that puts back the same code', async () => {
+		const html = '<p>Intro</p><pre data-language="rust"><code>fn kept() {}</code></pre>';
+		const editor = track(htmlEditor(html, [codeHighlight(async (code) => [[{ content: code, color: 'rgb(9, 8, 7)', offset: 0 }]])]));
+		const coloured = () => editor.view.dom.querySelectorAll('[style*="rgb(9, 8, 7)"]').length;
+		await settle(250);
+		expect(coloured()).toBeGreaterThan(0);
+		let at = -1;
+		editor.state.doc.forEach((node, offset) => {
+			if (node.type.name === 'codeBlock') at = offset;
+		});
+		const block = editor.state.doc.nodeAt(at)!;
+		editor.view.dispatch(editor.state.tr.replaceWith(at, at + block.nodeSize, block.copy(block.content)));
+		expect(coloured(), 'mapped away by the change').toBe(0);
+		await settle(250);
+		expect(coloured()).toBeGreaterThan(0);
+	});
+});
+
 describe('the assistant on the page', () => {
 	it('flashes the blocks a chat edit wrote, by id, then lets them go', async () => {
 		vi.useFakeTimers();
@@ -2803,7 +3131,7 @@ describe('the assistant on the page', () => {
 			const editor = track(htmlEditor('<p data-id="aaaa0001">One</p><p data-id="aaaa0002">Two</p>', [aiPresence()]));
 			flashBlocks(editor, ['aaaa0002']);
 			expect(flashedBlocks(editor.state)).toEqual(['aaaa0002']);
-			expect(editor.view.dom.querySelectorAll('.doc-flash')).toHaveLength(1);
+			expect(editor.view.dom.querySelectorAll('.lit')).toHaveLength(1);
 			vi.advanceTimersByTime(2000);
 			expect(flashedBlocks(editor.state)).toEqual([]);
 		} finally {
@@ -2979,12 +3307,12 @@ describe('the page moving under a panel, a menu or a picker', () => {
 		expect(toast.error).toHaveBeenCalledOnce();
 	});
 
-	it('an applet picked from the list lands where the Applet command ran', async () => {
+	it('a skill picked from the list lands where the Skill command ran', async () => {
 		const { editor, phone } = twoDevices('<h2>Trip to Lisbon</h2><p>Lunch with Nick on Friday.</p>');
 		await settle();
 		const end = posIn(editor, 'Lunch with Nick on Friday.', 'Lunch with Nick on Friday.'.length);
-		const [sleep] = appletCommands(
-			[{ id: 'sleep-week', name: 'Sleep', description: null, has_face: true } as unknown as Applet],
+		const [sleep] = skillCommands(
+			[{ id: 'sleep-week', name: 'Sleep', description: null, has_face: true } as unknown as Skill],
 			anchorAt(editor.state, end),
 		);
 		await phoneEditsAbove(phone, 'Trip to Lisbon');
@@ -2993,7 +3321,7 @@ describe('the page moving under a panel, a menu or a picker', () => {
 			'paragraph:Added on the phone first.',
 			'heading:Moved: Trip to Lisbon',
 			'paragraph:Lunch with Nick on Friday.',
-			'applet:',
+			'site:',
 		]);
 	});
 
@@ -3326,6 +3654,8 @@ describe('a drag from one page to another', () => {
 		const end = to.state.doc.content.size;
 		to.view.posAtCoords = () => ({ pos: end, inside: -1 });
 		const data = new DataTransfer();
+		// happy-dom draws no drag image, and its `setDragImage` throws.
+		data.setDragImage = () => {};
 		const event = (type: string) => {
 			const e = new DragEvent(type, { bubbles: true, cancelable: true });
 			Object.defineProperty(e, 'dataTransfer', { value: data });
@@ -3379,6 +3709,51 @@ describe('a drag from one page to another', () => {
 		expect(left).toHaveLength(15);
 		expect(left).not.toContain('5.png');
 		expect(blocksOf(b)).toEqual(['Elsewhere', '5.png']);
+	});
+});
+
+describe('a widget dragged on its own page', () => {
+	function blocksOf(editor: Editor): string[] {
+		const out: string[] = [];
+		editor.state.doc.forEach((n) => out.push(n.type.name === 'image' ? String(n.attrs.alt) : n.textContent));
+		return out;
+	}
+
+	// The grip sits in the margin left of the text, and a drop there went
+	// nowhere: the drop cursor and ProseMirror's drop hear only the text.
+	it('dropped in the margin beside the text, lands as it would on the text at that height', async () => {
+		const { editor, element } = bind(pageDoc('<p>First</p><img src="https://images.example.com/1.png" alt="1.png"><p>Last</p>').doc);
+		await settle();
+		const { view } = editor;
+		const image = view.nodeDOM(view.state.doc.child(0).nodeSize) as HTMLElement;
+		view.dom.getBoundingClientRect = () => new DOMRect(100, 0, 500, 400);
+		const end = view.state.doc.content.size;
+		const asked: { left: number; top: number }[] = [];
+		view.posAtCoords = (at) => {
+			asked.push(at);
+			return { pos: end, inside: -1 };
+		};
+		const data = new DataTransfer();
+		// happy-dom draws no drag image, and its `setDragImage` throws.
+		data.setDragImage = () => {};
+		const event = (type: string, at = { clientX: 0, clientY: 0 }) => {
+			const e = new DragEvent(type, { bubbles: true, cancelable: true });
+			Object.defineProperties(e, { dataTransfer: { value: data }, clientX: { value: at.clientX }, clientY: { value: at.clientY } });
+			return e;
+		};
+		image.dispatchEvent(event('dragstart'));
+		// Dimmed where it was, as a block dragged by its grip is.
+		expect(image.classList).toContain('doc-drag-source');
+		const drop = event('drop', { clientX: 40, clientY: 200 });
+		element.dispatchEvent(drop);
+		expect(drop.defaultPrevented).toBe(true);
+		// Read at the text's left edge, level with the pointer.
+		expect(asked.at(-1)).toEqual({ left: 101, top: 200 });
+		image.dispatchEvent(event('dragend'));
+		await settle(60);
+		expect(blocksOf(editor)).toEqual(['First', 'Last', '1.png']);
+		expect((editor.state.selection as NodeSelection).node?.attrs.alt).toBe('1.png');
+		expect(view.dom.querySelector('.doc-drag-source')).toBeNull();
 	});
 });
 
@@ -3689,7 +4064,7 @@ describe('nothing in the editor lands after a wait', () => {
 		await settle();
 		expect(updates).toHaveLength(0);
 		expect(editor.state.doc.toJSON()).toEqual(before);
-		expect(transfers.slice(0, 3).map((t) => get(watchUpload(t.id))?.phase)).toEqual(['uploading', 'done', 'done']);
+		expect(transfers.slice(0, 3).map((t) => phaseOf(t.id))).toEqual(['uploading', 'stored', 'stored']);
 	});
 
 	const photos = (...names: string[]) => names.map((n) => new File(['x'], n, { type: 'image/png' }));
@@ -3722,12 +4097,255 @@ describe('nothing in the editor lands after a wait', () => {
 		editor.destroy();
 		transfers[0].done();
 		await settle();
-		expect(get(watchUpload(transfers[0].id))).toMatchObject({ phase: 'done' });
+		expect(phaseOf(transfers[0].id)).toBe('stored');
 		const after = htmlEditor('<p>x</p>');
 		track(after);
 		const tree = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(contract.fragment), after.schema);
 		expect(tree.lastChild?.type.name).toBe('image');
 		expect(tree.lastChild?.attrs.src).toBe(src);
 		expect(`/drive/${transfers[0].id}`).toBe(src);
+	});
+});
+
+describe('keys a writer reaches for', () => {
+	const apple = () => /Mac|iP(hone|[oa]d)/.test(navigator.platform);
+
+	/** Press `key` in the editor, as the browser delivers it; whether the editor took it. */
+	function press(editor: Editor, key: string, mods: { shift?: boolean; mod?: boolean } = {}): boolean {
+		const event = new KeyboardEvent('keydown', {
+			key,
+			code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
+			shiftKey: !!mods.shift,
+			metaKey: !!mods.mod && apple(),
+			ctrlKey: !!mods.mod && !apple(),
+			bubbles: true,
+			cancelable: true,
+		});
+		editor.view.dom.dispatchEvent(event);
+		return event.defaultPrevented;
+	}
+
+	// The stock link is inclusive while autolink is on: every word typed
+	// after a link went into it.
+	it('typing just after a link is not part of it', () => {
+		const editor = track(htmlEditor('<p>See <a href="https://example.com/a">the notes</a>. Then</p>'));
+		editor.commands.setTextSelection(posIn(editor, 'the notes', 9));
+		typeIn(editor, 'x');
+		const at = posIn(editor, 'notesx', 5);
+		expect(editor.state.doc.nodeAt(at)?.text).toContain('x');
+		expect(editor.state.doc.nodeAt(at)?.marks.map((m) => m.type.name)).toEqual([]);
+		expect(editor.state.doc.nodeAt(at - 1)?.marks.map((m) => m.type.name)).toEqual(['link']);
+	});
+
+	// Tab in a code block, and on an item with none above it to nest under,
+	// was nobody's: the browser moved the focus to the next control.
+	it('Tab and Shift-Tab indent code and nest list items, and never send the focus out of the page', async () => {
+		const { doc } = pageDoc('<ul><li><p>First</p></li><li><p>Second</p></li></ul><pre><code>a = 1</code></pre><p>Plain</p>');
+		const { editor } = bind(doc);
+		await settle();
+		editor.commands.setTextSelection(posIn(editor, 'a = 1'));
+		expect(press(editor, 'Tab')).toBe(true);
+		expect(editor.state.selection.$from.parent.textContent).toBe('  a = 1');
+		expect(press(editor, 'Tab', { shift: true })).toBe(true);
+		expect(editor.state.selection.$from.parent.textContent).toBe('a = 1');
+
+		const before = editor.getJSON();
+		editor.commands.setTextSelection(posIn(editor, 'First', 2));
+		expect(press(editor, 'Tab'), 'the first item, which cannot nest').toBe(true);
+		expect(editor.getJSON()).toEqual(before);
+		editor.commands.setTextSelection(posIn(editor, 'Second', 2));
+		expect(press(editor, 'Tab')).toBe(true);
+		expect(editor.state.doc.firstChild?.childCount).toBe(1);
+		expect(press(editor, 'Tab', { shift: true })).toBe(true);
+		expect(editor.state.doc.firstChild?.childCount).toBe(2);
+
+		editor.commands.setTextSelection(posIn(editor, 'Plain', 2));
+		expect(press(editor, 'Tab'), 'a paragraph leaves Tab to the browser').toBe(false);
+	});
+
+	it('Cmd-A in a code block selects its code, and pressed again the page', async () => {
+		const { doc } = pageDoc('<p>Intro</p><pre><code>a = 1\nb = 2</code></pre>');
+		const { editor } = bind(doc);
+		await settle();
+		editor.commands.setTextSelection(posIn(editor, 'b = 2'));
+		press(editor, 'a', { mod: true });
+		const { from, to } = editor.state.selection;
+		expect(editor.state.doc.textBetween(from, to, '|')).toBe('a = 1\nb = 2');
+		press(editor, 'a', { mod: true });
+		expect(editor.state.selection.from).toBe(0);
+		expect(editor.state.selection.to).toBe(editor.state.doc.content.size);
+	});
+
+	// UniqueID gives the block a rule made its id in a change of its own,
+	// which Tiptap took for the next edit: Backspace emptied the line.
+	it('Backspace right after a typed shortcut gives back what was typed, the block keeping its id', async () => {
+		for (const [typed, made] of [
+			['# ', 'heading'],
+			['- ', 'bulletList'],
+			['1. ', 'orderedList'],
+			['> ', 'blockquote'],
+			['[] ', 'taskList'],
+		]) {
+			const { doc } = pageDoc('<p>Intro</p><p></p>');
+			const { editor } = bind(doc);
+			await settle();
+			const id = editor.state.doc.child(1).attrs[contract.id.attr];
+			editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+			typeIn(editor, typed);
+			expect(editor.state.doc.child(1).type.name, typed).toBe(made);
+			expect(press(editor, 'Backspace'), typed).toBe(true);
+			const line = editor.state.doc.child(1);
+			expect([line.type.name, line.textContent], typed).toEqual(['paragraph', typed]);
+			expect(line.attrs[contract.id.attr], typed).toBe(id);
+			// The next Backspace is the browser's own, deleting a character.
+			expect(press(editor, 'Backspace'), typed).toBe(false);
+		}
+	});
+
+	it('a shortcut is final once more is typed', async () => {
+		const { doc } = pageDoc('<p>Intro</p><p></p>');
+		const { editor } = bind(doc);
+		await settle();
+		editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+		typeIn(editor, '# T');
+		expect(press(editor, 'Backspace')).toBe(false);
+		expect(editor.state.doc.child(1).type.name).toBe('heading');
+		expect(editor.state.doc.child(1).textContent).toBe('T');
+	});
+
+	// The item went out of the list whole: its nested list and the items
+	// after it were two lists side by side, which export as two.
+	it('Backspace on a first item that holds a nested list leaves one list after it', async () => {
+		for (const [html, kind] of [
+			['<ul><li><p>First</p><ul><li><p>Child</p></li></ul></li><li><p>Second</p></li></ul>', 'bulletList'],
+			[
+				'<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>First</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Child</p></li></ul></li><li data-type="taskItem" data-checked="false"><p>Second</p></li></ul>',
+				'taskList',
+			],
+		]) {
+			const { doc } = pageDoc(html);
+			const { editor } = bind(doc);
+			await settle();
+			const list = editor.state.doc.child(0);
+			const ids = [list.child(0).child(1).child(0), list.child(1)].map((item) => item.attrs[contract.id.attr]);
+			editor.commands.setTextSelection(posIn(editor, 'First'));
+			expect(press(editor, 'Backspace'), kind).toBe(true);
+			await settle();
+			const top = editor.state.doc;
+			expect(top.childCount, kind).toBe(2);
+			expect([top.child(0).type.name, top.child(0).textContent], kind).toEqual(['paragraph', 'First']);
+			const after = top.child(1);
+			expect(after.type.name, kind).toBe(kind);
+			expect(after.attrs[contract.id.attr], kind).toBe(list.attrs[contract.id.attr]);
+			expect(
+				Array.from({ length: after.childCount }, (_, i) => [after.child(i).textContent, after.child(i).attrs[contract.id.attr]]),
+				kind,
+			).toEqual([
+				['Child', ids[0]],
+				['Second', ids[1]],
+			]);
+		}
+	});
+
+	// Tiptap's to-do rule joins only an item of the type it wraps in, and
+	// the node beside a new to-do is a list: each typed to-do was a list.
+	it('a to-do typed under a to-do list joins it', async () => {
+		for (const typed of ['[] ', '- [ ] ']) {
+			const { doc } = pageDoc('<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Book seats</p></li></ul><p></p>');
+			const { editor } = bind(doc);
+			await settle();
+			const id = editor.state.doc.child(0).attrs[contract.id.attr];
+			editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+			typeIn(editor, typed);
+			typeIn(editor, 'Pack');
+			await settle();
+			const top = editor.state.doc;
+			expect(top.childCount, typed).toBe(1);
+			expect(top.child(0).type.name, typed).toBe('taskList');
+			expect(top.child(0).attrs[contract.id.attr], typed).toBe(id);
+			expect([top.child(0).child(0).textContent, top.child(0).child(1).textContent], typed).toEqual(['Book seats', 'Pack']);
+			expect(new Set([top.child(0).child(0).attrs[contract.id.attr], top.child(0).child(1).attrs[contract.id.attr]]).size, typed).toBe(2);
+		}
+	});
+
+	it('a to-do typed over a to-do list joins it, and Backspace takes it back', async () => {
+		const { doc } = pageDoc('<p>Intro</p><p></p><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Pack</p></li></ul>');
+		const { editor } = bind(doc);
+		await settle();
+		const id = editor.state.doc.child(2).attrs[contract.id.attr];
+		editor.commands.setTextSelection(posIn(editor, 'Intro', 5) + 2);
+		typeIn(editor, '[] ');
+		const list = editor.state.doc.child(1);
+		expect(editor.state.doc.childCount).toBe(2);
+		expect([list.type.name, list.childCount, list.attrs[contract.id.attr]]).toEqual(['taskList', 2, id]);
+		expect(press(editor, 'Backspace')).toBe(true);
+		expect(editor.state.doc.childCount).toBe(3);
+		expect([editor.state.doc.child(1).type.name, editor.state.doc.child(1).textContent]).toEqual(['paragraph', '[] ']);
+		expect(editor.state.doc.child(2).attrs[contract.id.attr]).toBe(id);
+	});
+
+	it('the caret keeps lines of the page around it as it nears the scroller\'s edge', () => {
+		const { doc } = pageDoc('<p>Intro</p>');
+		const { editor } = bind(doc);
+		const margin = editor.view.someProp('scrollMargin');
+		const threshold = editor.view.someProp('scrollThreshold');
+		expect(margin).toBeGreaterThanOrEqual(48);
+		expect(threshold).toBeGreaterThanOrEqual(48);
+	});
+});
+
+describe("the caret plugin's awareness (othersOnly)", () => {
+	it("hides changes to this device's own cursor and passes other devices' changes", () => {
+		const mine = new Awareness(new Y.Doc());
+		const theirs = new Awareness(new Y.Doc());
+		const seen: number[][] = [];
+		const listener = (changes: { added: number[]; updated: number[]; removed: number[] }) =>
+			seen.push([...changes.added, ...changes.updated, ...changes.removed]);
+		const quiet = othersOnly(mine);
+		quiet.on('change', listener);
+
+		// Moving this device's caret: no redraw is asked for.
+		mine.setLocalStateField('cursor', { anchor: 1, head: 1 });
+		mine.setLocalStateField('cursor', { anchor: 2, head: 2 });
+		expect(seen).toEqual([]);
+
+		// Another device arrives and moves: both reach the plugin.
+		theirs.setLocalStateField('cursor', { anchor: 5, head: 5 });
+		applyAwarenessUpdate(mine, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'remote');
+		theirs.setLocalStateField('cursor', { anchor: 6, head: 6 });
+		applyAwarenessUpdate(mine, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'remote');
+		expect(seen).toEqual([[theirs.clientID], [theirs.clientID]]);
+
+		// Everything else is the awareness itself.
+		expect(quiet.clientID).toBe(mine.clientID);
+		expect(quiet.getLocalState()?.cursor).toEqual({ anchor: 2, head: 2 });
+
+		// Off takes the listener away.
+		quiet.off('change', listener);
+		theirs.setLocalStateField('cursor', { anchor: 7, head: 7 });
+		applyAwarenessUpdate(mine, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'remote');
+		expect(seen).toHaveLength(2);
+		mine.destroy();
+		theirs.destroy();
+	});
+});
+
+describe('the Yjs binding on a caret move', () => {
+	it('opens no Yjs transaction when only the selection moved, and still writes typed text', async () => {
+		const { doc } = pageDoc(FIXTURE);
+		const { editor } = bind(doc);
+		await settle(50);
+		let transactions = 0;
+		const count = () => transactions++;
+		doc.on('beforeTransaction', count);
+		for (let i = 0; i < 10; i++) editor.commands.setTextSelection(2 + i);
+		expect(transactions).toBe(0);
+
+		const before = doc.getXmlFragment(contract.fragment).toString();
+		editor.commands.insertContent('Zq');
+		expect(transactions).toBeGreaterThan(0);
+		expect(doc.getXmlFragment(contract.fragment).toString()).not.toBe(before);
+		expect(doc.getXmlFragment(contract.fragment).toString()).toContain('Zq');
+		doc.off('beforeTransaction', count);
 	});
 });

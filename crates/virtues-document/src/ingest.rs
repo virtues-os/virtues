@@ -225,7 +225,7 @@ const FRAME: &[&str] = &["html", "head", "body"];
 
 /// What the source says that the parsed tree cannot.
 struct Scan {
-    /// Non-void tags written self-closed (`<virtues-applet .../>`), each
+    /// Non-void tags written self-closed (`<virtues-site .../>`), each
     /// named once. HTML ignores that slash, so the element stays open and
     /// swallows what follows.
     self_closed: Vec<String>,
@@ -1846,10 +1846,10 @@ mod tests {
     fn self_closed_is_refused_even_with_nothing_after_it() {
         // Nothing follows to be swallowed, so the tree looks fine; the next
         // write that appends after it would not.
-        let o = strict("<p>Chart:</p><virtues-applet ref=\"sleep-week\"/>");
+        let o = strict("<p>Chart:</p><virtues-site ref=\"sleep-week\"/>");
         assert_eq!(o.errors.len(), 1, "{:?}", o.errors);
         assert!(
-            o.errors[0].message.contains("<virtues-applet/>"),
+            o.errors[0].message.contains("<virtues-site/>"),
             "{:?}",
             o.errors
         );

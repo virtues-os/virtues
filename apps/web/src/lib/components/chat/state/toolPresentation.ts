@@ -10,9 +10,11 @@
  *
  * DEPTH is how far a call goes, in ThinkingMark's dots: 3 reasons in place
  * with what is loaded, 4 goes out to something (the record, the web, a file,
- * an applet), 5 is the fan-out itself. The WORDS say what kind of work it is.
+ * a skill), 5 is the fan-out itself. The WORDS say what kind of work it is.
  * Keeping those orthogonal is what stops this needing twenty states.
  */
+
+import { wordForSetup } from "$lib/skills/words";
 
 export interface ToolPart {
 	type: string;
@@ -66,10 +68,22 @@ interface Presentation {
 	say: [string, string] | Describe;
 }
 
+/** The skill tool's line for each `action`, `[live, done]`. */
+const SKILL_SAY: Record<string, [string, string]> = {
+	list: ["Checking what's set up", "Checked what's set up"],
+	get: ["Checking what's set up", "Checked what's set up"],
+	guide: ["Reading how to set things up", "Read how to set things up"],
+	setup: ["Setting it up", "Set it up"],
+	edit: ["Changing what's set up", "Changed what's set up"],
+	run: ["Running it", "Ran it"],
+	delete: ["Removing it", "Removed it"],
+};
+
 const TOOLS: Record<string, Presentation> = {
 	// Rendered as its own thought in the list, never as a described call.
 	think: { noun: "thinking", depth: 3, say: ["Planning", "Planned"] },
-	code_interpreter: {
+	// A command in the sandbox: usually Python working something out.
+	shell: {
 		noun: "a calculation",
 		depth: 3,
 		say: ["Working something out", "Worked something out"],
@@ -131,18 +145,31 @@ const TOOLS: Record<string, Presentation> = {
 		depth: 4,
 		say: ["Writing to your records", "Wrote to your records"],
 	},
-	shell: {
-		noun: "your server",
+	// Drawn in the reply as the deletion itself (DeletionCard); this is its
+	// line in the thinking block. The call only proposes, so it never says
+	// "deleted".
+	delete_data: {
+		noun: "your data",
 		depth: 4,
-		// The command itself, not a paraphrase: in sudo mode this line is the
-		// owner's record of what ran on their server.
-		say: (input, live, short) => {
-			const command = ((input.command as string) || "").trim().split("\n")[0];
-			if (!command) return live ? "Running a command" : "Ran a command";
-			return `${live ? "Running" : "Ran"} ${short ? clip(command) : clip(command, 90)}`;
+		say: (input, live) => {
+			if (typeof input.deletion_id === "string" && input.deletion_id.trim()) {
+				return live ? "Checking on a deletion" : "Checked on a deletion";
+			}
+			return live ? "Working out what to delete" : "Asked you before deleting";
 		},
 	},
 	read_asset: { noun: "a file", depth: 4, say: ["Opening a file", "Opened a file"] },
+	// A service the owner connected over MCP, such as Linear. The chat hands
+	// it a whole task; a worker with only that service's tools does it.
+	connection: {
+		noun: "a connected service",
+		depth: 4,
+		say: (input, live) => {
+			const name = String(input.name ?? "").trim();
+			const service = name ? name.charAt(0).toUpperCase() + name.slice(1) : "a connected service";
+			return `${live ? "Using" : "Used"} ${service}`;
+		},
+	},
 	// The owner's browser, a window in the Mac app. The chat hands it a whole
 	// task; the steps are the browsing agent's, and show in the Browser's
 	// Activity row. The browser_* entries below are chats from before that.
@@ -188,6 +215,83 @@ const TOOLS: Record<string, Presentation> = {
 			return "You took a step in the browser";
 		},
 	},
+	// Drawn in the reply as the message itself (SentMessageCard); this is
+	// its line in the thinking block.
+	send_imessage: {
+		noun: "Messages",
+		depth: 4,
+		say: (input, live, short) => {
+			const to = typeof input.to === "string" ? input.to.trim() : "";
+			const later = typeof input.at === "string" && input.at.trim() !== "";
+			const verb = later ? (live ? "Scheduling" : "Scheduled") : live ? "Sending" : "Sent";
+			return to ? `${verb} a message to ${fit(to, short)}` : `${verb} a message`;
+		},
+	},
+	// Drawn in the reply as the tasks themselves (TaskCard); these are their
+	// lines in the thinking block.
+	email_archive: {
+		noun: "Gmail",
+		depth: 4,
+		say: (input, live) => {
+			const n = Array.isArray(input.emails) ? input.emails.length : 1;
+			const what = n === 1 ? "an email" : `${n} emails`;
+			if (input.undo === true) return live ? `Moving ${what} back to your inbox` : `Moved ${what} back to your inbox`;
+			return live ? `Archiving ${what}` : `Archived ${what}`;
+		},
+	},
+	email_label: {
+		noun: "Gmail",
+		depth: 4,
+		say: (input, live) => {
+			const n = Array.isArray(input.emails) ? input.emails.length : 1;
+			const what = n === 1 ? "an email" : `${n} emails`;
+			return live ? `Labeling ${what}` : `Labeled ${what}`;
+		},
+	},
+	email_draft: {
+		noun: "Gmail",
+		depth: 4,
+		say: (input, live) => {
+			const reply = typeof input.reply_to === "string" && input.reply_to.trim() !== "";
+			const what = reply ? "a reply" : "an email";
+			return live ? `Drafting ${what}` : `Drafted ${what}`;
+		},
+	},
+	calendar_event: {
+		noun: "Calendar",
+		depth: 4,
+		say: (input, live, short) => {
+			const title = typeof input.title === "string" ? input.title.trim() : "";
+			const named = title ? ` ${fit(title, short)}` : " an event";
+			if (input.action === "delete") return live ? "Deleting an event" : "Deleted an event";
+			if (input.action === "update") return live ? `Changing${named}` : `Changed${named}`;
+			return live ? `Adding${named} to your calendar` : `Added${named} to your calendar`;
+		},
+	},
+	create_task: {
+		noun: "Tasks",
+		depth: 4,
+		say: (input, live) => {
+			const n = Array.isArray(input.tasks) ? input.tasks.length : 1;
+			const what = n === 1 ? "a task" : `${n} tasks`;
+			return live ? `Adding ${what}` : `Added ${what}`;
+		},
+	},
+	update_task: {
+		noun: "Tasks",
+		depth: 4,
+		say: (input, live) => {
+			const status = typeof input.status === "string" ? input.status : "";
+			if (status === "done") return live ? "Finishing a task" : "Finished a task";
+			if (status === "dismissed") return live ? "Dismissing a task" : "Dismissed a task";
+			if (status === "active") return live ? "Starting on a task" : "Started on a task";
+			return live ? "Updating a task" : "Updated a task";
+		},
+	},
+	add_note: { noun: "a note", depth: 4, say: ["Keeping a note", "Kept a note"] },
+	answer_in_chat: { noun: "a question", depth: 4, say: ["Passing on a question", "Passed on a question"] },
+	suggest_task: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },
+	tell_skill: { noun: "a skill", depth: 4, say: ["Passing a request to a skill", "Passed a request to a skill"] },
 	get_page_content: { noun: "a page", depth: 4, say: ["Reading a page", "Read a page"] },
 	create_page: { noun: "a new page", depth: 4, say: ["Writing a new page", "Wrote a new page"] },
 	edit_page: { noun: "a page", depth: 4, say: ["Editing a page", "Edited a page"] },
@@ -200,42 +304,42 @@ const TOOLS: Record<string, Presentation> = {
 	generate_image: { noun: "an image", depth: 4, say: ["Making an image", "Made an image"] },
 	// Drawn in the reply; listed here only when a call failed.
 	show: { noun: "a figure", depth: 4, say: ["Drawing a figure", "Drew a figure"] },
-	update_memory: {
-		noun: "memory",
-		depth: 4,
-		say: ["Noting something to remember", "Noted something to remember"],
-	},
 	get_project_item: {
 		noun: "a project",
 		depth: 4,
 		say: ["Opening something you're working on", "Opened something you're working on"],
 	},
-	record_introductions: {
-		noun: "the introductions",
+	skill: {
+		noun: "what's set up",
 		depth: 4,
-		say: ["Writing the introductions", "Wrote the introductions"],
+		say: (input, live) => {
+			// Chats from before 2026-10-28 called setup with `{guide: true}`,
+			// which only read the authoring guide and set nothing up.
+			const key = input.action === "setup" && input.guide === true ? "guide" : String(input.action ?? "");
+			// A setup names what it makes when its own keys say: a site or a skill.
+			const word = key === "setup" ? wordForSetup(input) : null;
+			if (word) return live ? `Setting up a ${word}` : `Set up a ${word}`;
+			const [now, then] = SKILL_SAY[key] ?? ["Working on what's set up", "Worked on what's set up"];
+			return live ? now : then;
+		},
 	},
-	skip_step: { noun: "setup", depth: 4, say: ["Skipping a setup step", "Skipped a setup step"] },
-	list_applets: { noun: "applets", depth: 4, say: ["Checking what's set up", "Checked what's set up"] },
-	get_applet: { noun: "an applet", depth: 4, say: ["Checking what's set up", "Checked what's set up"] },
-	setup_applet: {
-		noun: "an applet",
+	// A skill's instructions loaded into the turn, or one of its files.
+	use_skill: {
+		noun: "a skill",
 		depth: 4,
-		// `{guide: true}` only reads the authoring guide; it sets nothing up.
-		say: (input, live) =>
-			input.guide === true
-				? live
-					? "Reading how applets work"
-					: "Read how applets work"
-				: live
-					? "Setting up an applet"
-					: "Set up an applet",
+		say: (input, live) => {
+			const name = typeof input.name === "string" && input.name ? input.name : "a skill";
+			if (typeof input.file === "string" && input.file) {
+				return live ? `Reading ${input.file} from ${name}` : `Read ${input.file} from ${name}`;
+			}
+			return live ? `Using ${name}` : `Used ${name}`;
+		},
 	},
-	edit_applet: { noun: "an applet", depth: 4, say: ["Changing an applet", "Changed an applet"] },
-	delete_applet: { noun: "an applet", depth: 4, say: ["Removing an applet", "Removed an applet"] },
-	run_applet: { noun: "an applet", depth: 4, say: ["Running an applet", "Ran an applet"] },
-	update_applet_memory: {
-		noun: "an applet",
+	// Drawn in the reply as a card with one button; listed here only when a
+	// call failed.
+	offer_skill: { noun: "a skill", depth: 4, say: ["Suggesting a skill", "Suggested a skill"] },
+	update_skill_memory: {
+		noun: "its notes",
 		depth: 4,
 		say: ["Noting something for next time", "Noted something for next time"],
 	},
@@ -250,17 +354,30 @@ const TOOLS: Record<string, Presentation> = {
 /** The registry's tool ids this table covers — for the drift test. */
 export const PRESENTED_TOOLS = Object.keys(TOOLS);
 
+/** Tools the box no longer has, which saved chats still hold calls to. Not
+ *  in `PRESENTED_TOOLS`, which matches what the box registers. */
+const RETIRED: Record<string, Presentation> = {
+	// Folded into `shell` on 2026-10-27.
+	code_interpreter: TOOLS.shell,
+	// Folded into the skill tool's `setup` on 2026-10-27.
+	save_skill: { noun: "a skill", depth: 4, say: ["Saving your skill", "Saved your skill"] },
+};
+
+function presentation(name: string): Presentation | undefined {
+	return TOOLS[name] ?? RETIRED[name];
+}
+
 /** A tool this client has no entry for: an older client on a newer box. */
 function unknownWords(name: string): string {
 	return name.replace(/_/g, " ");
 }
 
 export function toolNoun(name: string): string {
-	return TOOLS[name]?.noun ?? unknownWords(name);
+	return presentation(name)?.noun ?? unknownWords(name);
 }
 
 export function toolDepth(name: string): 3 | 4 | 5 {
-	return TOOLS[name]?.depth ?? 4;
+	return presentation(name)?.depth ?? 4;
 }
 
 /**
@@ -270,7 +387,7 @@ export function toolDepth(name: string): 3 | 4 | 5 {
  */
 export function describeTool(part: ToolPart, live: boolean, short = false): string {
 	const name = toolName(part);
-	const say = TOOLS[name]?.say;
+	const say = presentation(name)?.say;
 	if (!say) {
 		const words = unknownWords(name);
 		return words.charAt(0).toUpperCase() + words.slice(1);

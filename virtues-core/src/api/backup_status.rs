@@ -32,7 +32,7 @@ pub struct VolumeStatus {
     pub last_error: Option<String>,
 }
 
-/// Past this, a backup is stale enough to say so. The nightly applet runs at
+/// Past this, a backup is stale enough to say so. The nightly skill runs at
 /// 04:00, so two missed nights — not one — is the threshold, because a single
 /// skipped run is the normal consequence of an unplugged drive and crying about
 /// it teaches people to ignore the signal.
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn freshness_is_measured_against_two_missed_nights_not_one() {
-        // The applet runs at 04:00. One skipped night is the ordinary
+        // The skill runs at 04:00. One skipped night is the ordinary
         // consequence of an unplugged drive; crying about it teaches people to
         // ignore the signal, so the threshold sits past the second.
         assert_eq!(derive_state(1, false, Some(HOUR)), "ok");

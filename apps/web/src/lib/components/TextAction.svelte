@@ -4,8 +4,8 @@
 	/**
 	 * A text action: a verb you can press, with no box around it.
 	 *
-	 * design-grammar.md §6 has always had the rule — "Everything else is a
-	 * quiet link in `--color-primary` at 14px/500 sans" — and on 2026-09-16
+	 * design.md, "Primitives" has always had the rule — "Everything else is a
+	 * quiet link in `--color-primary` at 14px sans" — and on 2026-09-16
 	 * nothing in the tree obeyed it. A sweep found **18 independent
 	 * definitions** of this one affordance (seven of them literally named
 	 * `.linkish`, in seven files, disagreeing with each other), spanning:
@@ -30,7 +30,7 @@
 	 * and an enum would need all four of their combinations:
 	 *
 	 *   inline   11 of the ~23 call sites sit mid-sentence — inside a `<p>`,
-	 *            a `<dd>`, a table cell — where §6's 14px/500 sans would
+	 *            a `<dd>`, a table cell — where §6's 14px sans would
 	 *            break the line it sits in. Those keep `font: inherit` and
 	 *            take only the color and the underline. The other 12 stand on
 	 *            their own line and get §6's rule exactly. An inline action is
@@ -38,9 +38,7 @@
 	 *            44pt box around a word in a paragraph reaches into the lines
 	 *            above and below and swallows their taps.
 	 *   quiet    the way back, the second thought — "Back", "Not now",
-	 *            "Cancel". `Act.svelte` reached the same conclusion
-	 *            independently and calls it `plain`; 6 of its 16 call sites
-	 *            use it, four of them the same "Back".
+	 *            "Cancel".
 	 *
 	 * The underline is not decoration and is not optional: color alone must
 	 * never be the only thing marking a control, and §5 allows a colored
@@ -98,6 +96,9 @@
 		title,
 		href,
 		type = "button",
+		expanded,
+		haspopup,
+		controls,
 		onclick,
 		class: className = "",
 		children,
@@ -124,6 +125,12 @@
 		/** Renders an `<a>` instead of a `<button>`. For real navigation only. */
 		href?: string;
 		type?: "button" | "submit" | "reset";
+		/** For a disclosure or popover trigger: renders `aria-expanded`. */
+		expanded?: boolean;
+		/** For a popover trigger: renders `aria-haspopup`. */
+		haspopup?: "menu" | "listbox" | "tree" | "grid" | "dialog" | true;
+		/** The id of what the trigger opens: renders `aria-controls`. */
+		controls?: string;
 		onclick?: (e: MouseEvent) => void;
 		class?: string;
 		children: Snippet;
@@ -155,6 +162,9 @@
 		disabled={disabled || loading}
 		aria-busy={loading || undefined}
 		{onclick}
+		aria-expanded={expanded}
+		aria-haspopup={haspopup}
+		aria-controls={controls}
 	>
 		{#if loading && loadingLabel}
 			{loadingLabel}
@@ -171,10 +181,11 @@
 		padding: 0;
 		border: none;
 		background: none;
-		/* §6: a quiet link in --color-primary at 14px/500 sans. */
+		/* A quiet link in --color-primary at 14px sans. Regular weight, like
+		   all sans text: the color and underline mark it as pressable. */
 		font-family: var(--font-sans);
 		font-size: 14px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-primary);
 		text-align: inherit;
 		cursor: pointer;
@@ -186,8 +197,8 @@
 		text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 		-webkit-tap-highlight-color: transparent;
 		transition:
-			color 120ms ease,
-			text-decoration-color 120ms ease;
+			color var(--motion-exit) ease,
+			text-decoration-color var(--motion-exit) ease;
 	}
 
 	.v-textaction:hover:not(:disabled) {
@@ -204,13 +215,6 @@
 	.v-textaction[aria-busy="true"]:disabled {
 		opacity: 1;
 		cursor: progress;
-	}
-
-	/* Keyboard only. A mouse press should not leave a ring behind it. */
-	.v-textaction:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
-		border-radius: 6px;
 	}
 
 	/* The way back. Muted ink, so "Cancel" beside "Send a link" reads as the

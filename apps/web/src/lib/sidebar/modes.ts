@@ -4,7 +4,7 @@
  * A mode swaps the sidebar's contents wholesale: the normal destinations slide
  * out to the left and the mode's own rows slide in. You leave through the path
  * mast — `∴ Virtues / Settings`, root clickable — not a bespoke exit row.
- * Home's panel is its own; Settings, Wiki and Drive are the consumers.
+ * Home's panel is its own; Settings and Wiki are the consumers.
  *
  * Deliberately a *sidebar* state and not derived from which tab has focus.
  * Deriving it would be incoherent with split panes — settings in the left pane
@@ -13,6 +13,8 @@
  */
 
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
+import { LANDING } from '$lib/settings';
+import { isIOS, isMacOS } from '$lib/utils/platform';
 
 export interface ModeRow {
 	id: string;
@@ -64,118 +66,74 @@ export interface SidebarMode {
 	rows: ModeRow[];
 }
 
+/** Each Settings page's glyph in the crumb menus, and the Remix name kept beside it. */
+const SETTINGS_ICONS: Record<string, { icon: string; glyph?: string }> = {
+	'/virtues/assistant': { icon: 'mynaui:sparkles', glyph: 'assistant' },
+	'/virtues/assistant/tools': { icon: 'mynaui:tag' },
+	'/virtues/assistant/spending': { icon: 'mynaui:dollar-circle' },
+	'/virtues/assistant/spending/cost': { icon: 'mynaui:chart-bar' },
+	'/virtues/data': { icon: 'mynaui:database' },
+	'/virtues/profile': { icon: 'mynaui:user', glyph: 'profile' },
+	'/virtues/appearance': { icon: 'mynaui:sun' },
+	'/virtues/billing': { icon: 'mynaui:credit-card', glyph: 'billing' },
+	'/virtues/system': { icon: 'mynaui:servers', glyph: 'system' },
+	'/sources': { icon: 'atlas:sources', glyph: 'sources' },
+	'/virtues/devices': { icon: 'mynaui:mobile', glyph: 'devices' },
+	'/virtues/updates': { icon: 'mynaui:refresh' },
+	'/virtues/devices/this': { icon: 'mynaui:desktop' },
+	'/virtues/backup': { icon: 'mynaui:archive' },
+	'/virtues/search': { icon: 'mynaui:search', glyph: 'search' },
+	'/virtues/server-tasks': { icon: 'atlas:skills', glyph: 'skills' },
+	'/virtues/move': { icon: 'mynaui:arrow-left-right' },
+	'/virtues/developer/terminal': { icon: 'mynaui:terminal' },
+};
+
+function settingsRow(href: string, label: string, group: string): ModeRow {
+	// Sources sits outside /virtues, so its id is its own path.
+	const id = href.replace(/^\/(virtues\/)?/, '').replace(/\//g, '-');
+	return { id, label, href, group, ...(SETTINGS_ICONS[href] ?? { icon: 'mynaui:cog' }) };
+}
+
 /**
- * Settings: every room that is the server's plumbing rather than the record,
- * under four headings, the way the wiki asks Time and Subjects.
+ * Settings' pages, for the crumbs on those pages and the menus the crumbs
+ * open. They come from the landing page's site map (LANDING in lib/settings),
+ * so a page sits under the same heading in both: Assistant, Account,
+ * Server, This device.
  *
- *   ACCOUNT — you, your assistant, what AI costs you.
- *   SERVER — the machine, the devices paired to it, the screen on it.
- *   SOURCES — what fills the record. Its own rail door until 2026-10-05; the
- *     rail now holds only what you read (Home, Wiki, Timeline, Drive), and
- *     connecting a source is a setting you make, then leave.
- *   DEVELOPER — the SQL and terminal consoles. Tools, not preferences, which
- *     is why they sit under their own heading at the foot rather than mixed
- *     into the rows above.
- *
- * Sources and the consoles keep their routes (`/sources/*`,
- * `/virtues/developer/*`); only the door moved. The Settings room owns both
- * prefixes in `rooms.ts`, so either lights its tile.
+ * One row per page, under its line's name. A site-map link that names
+ * a row on a page points at a page another link already lists, so the page
+ * goes under its plain link where it has one, and otherwise under its
+ * group's name.
  */
+function settingsRows(): ModeRow[] {
+	// Named as the landing page names it (`deviceLanding`).
+	const thisDevice = isMacOS && !isIOS ? 'This Mac' : 'This device';
+	const rows: ModeRow[] = [];
+	for (const group of LANDING) {
+		for (const { route } of group.links) {
+			if (rows.some((r) => r.href === route)) continue;
+			const plain = LANDING.flatMap((g) => g.links.filter((l) => l.route === route && !l.setting).map((l) => ({ g, l })))[0];
+			if (plain && plain.g !== group) continue;
+			rows.push(settingsRow(route, plain?.l.label ?? group.title, group.title));
+		}
+	}
+	// Pages another page links to rather than the site map: Search, Server
+	// tasks, Move your server and Terminal (from Server). This device's line appears only on a device with a page of
+	// its own, so its row is here rather than in LANDING.
+	rows.push(
+		settingsRow('/virtues/search', 'Search', 'Server'),
+		settingsRow('/virtues/server-tasks', 'Server tasks', 'Server'),
+		settingsRow('/virtues/move', 'Move your server', 'Server'),
+		settingsRow('/virtues/developer/terminal', 'Terminal', 'Server'),
+		settingsRow('/virtues/devices/this', thisDevice, thisDevice),
+	);
+	return rows;
+}
+
 export const SETTINGS_MODE: SidebarMode = {
 	id: 'settings',
 	title: 'Settings',
-	rows: [
-		// "Profile", not "You": the wiki has the other "You", the narrative
-		// identity, and two rows with one label in two rooms is a question the
-		// user has to answer by clicking both.
-		{ id: 'you', label: 'Profile', icon: 'ri:user-line', glyph: 'profile', href: '/virtues/you', group: 'Account' },
-		{
-			id: 'assistant',
-			label: 'Assistant',
-			icon: 'ri:sparkling-line',
-			glyph: 'assistant',
-			href: '/virtues/assistant',
-			group: 'Account',
-		},
-		// What AI costs and how it gets paid for: standing, balance, routing and
-		// the call log on one page, because each answers the others.
-		{
-			id: 'billing',
-			label: 'Billing',
-			icon: 'ri:bank-card-line',
-			glyph: 'billing',
-			href: '/virtues/billing',
-			group: 'Account',
-		},
-		// The machine itself and what is physically attached to it: its readings,
-		// its network (/virtues/system/network).
-		{ id: 'system', label: 'System', icon: 'ri:server-line', glyph: 'system', href: '/virtues/system', group: 'Server' },
-		// Where search runs (NPU, CPU, or the owner's server) and what it covers.
-		{ id: 'search', label: 'Search', icon: 'ri:search-line', glyph: 'search', href: '/virtues/search', group: 'Server' },
-		// Every participant, the server first: the release it runs is a fact
-		// about a device.
-		{
-			id: 'devices',
-			label: 'Devices',
-			icon: 'ri:device-line',
-			glyph: 'devices',
-			href: '/virtues/devices',
-			group: 'Server',
-		},
-		// Every link the owner has shared, live or ended, with revoke.
-		{
-			id: 'shared',
-			label: 'Shared links',
-			icon: 'ri:share-forward-line',
-			glyph: 'shared',
-			href: '/virtues/shared',
-			group: 'Server',
-		},
-		// The screen on the server: what it shows, its hours, other screens.
-		{
-			id: 'display',
-			label: 'Display',
-			icon: 'ri:tv-2-line',
-			glyph: 'display',
-			href: '/virtues/display',
-			group: 'Server',
-		},
-		// In the order the questions get asked: is anything broken right now,
-		// what can I plug in, and what has actually been running.
-		{ id: 'sources', label: 'Overview', icon: 'ri:dashboard-line', glyph: 'overview', href: '/sources', group: 'Sources' },
-		{
-			id: 'catalog',
-			label: 'Catalog',
-			icon: 'ri:apps-line',
-			glyph: 'catalog',
-			href: '/sources/catalog',
-			group: 'Sources',
-		},
-		{
-			id: 'activity',
-			label: 'Activity',
-			icon: 'ri:history-line',
-			glyph: 'history',
-			href: '/sources/activity',
-			group: 'Sources',
-		},
-		{
-			id: 'sql',
-			label: 'SQL',
-			icon: 'ri:terminal-box-line',
-			glyph: 'sql',
-			href: '/virtues/developer/sql',
-			group: 'Developer',
-		},
-		{
-			id: 'terminal',
-			label: 'Terminal',
-			icon: 'ri:terminal-line',
-			glyph: 'terminal',
-			href: '/virtues/developer/terminal',
-			group: 'Developer',
-		},
-	],
+	rows: settingsRows(),
 };
 
 /**
@@ -185,7 +143,7 @@ export const SETTINGS_MODE: SidebarMode = {
  * TWO AXES, NAMED. Eleven rows in one flat list was the rail's own problem
  * moved a level down: the rail was cut from ten tiles to six because "a rail of
  * ten indistinguishable glyphs is a memorisation tax rather than a contents
- * page" (see `rooms.ts`), and the wiki panel then grew to eleven. A list that
+ * page", and the wiki's list then grew to eleven. A list that
  * long is not read, it is scanned for the word you already wanted.
  *
  * The record only ever answers two questions, so the panel asks them in the
@@ -195,6 +153,12 @@ export const SETTINGS_MODE: SidebarMode = {
  *   SUBJECTS — who and what it involved. You first, because the narrative
  *     identity is a subject of this wiki like any other, and because the
  *     owner is the subject every other one is oriented around.
+ *
+ * DRIVE sits under them: the files, media, bookmarks and passwords you
+ * kept, and Recently deleted. It had its own rail door until 2026-10-21.
+ * Recently deleted is last because it is the one section you walk to on
+ * purpose: everything deleted anywhere in the app (chats, pages, projects,
+ * files) waits there 30 days.
  *
  * WHAT ALSO LEFT: "History", the log of every edit the record made to its own
  * prose (`/wiki/history`, still there, still linked from an article). It sat
@@ -226,7 +190,7 @@ export const WIKI_MODE: SidebarMode = {
 		{
 			id: 'today',
 			label: 'Today',
-			icon: 'ri:sun-line',
+			icon: 'mynaui:sun',
 			glyph: 'day',
 			// Not `/day/<date>`: `/day` resolves to the current day on its own,
 			// and a date baked in here would be stale by morning.
@@ -237,11 +201,11 @@ export const WIKI_MODE: SidebarMode = {
 				route === '/day' || route === `/day/day_${getLocalDateSlug(new Date())}`,
 			group: 'Time',
 		},
-		{ id: 'days', label: 'Days', icon: 'ri:calendar-line', glyph: 'calendar', href: '/wiki/days', group: 'Time' },
+		{ id: 'days', label: 'Days', icon: 'mynaui:calendar', glyph: 'calendar', href: '/wiki/days', group: 'Time' },
 		{
 			id: 'years',
 			label: 'Years',
-			icon: 'ri:calendar-2-line',
+			icon: 'mynaui:calendar',
 			glyph: 'years',
 			href: '/wiki/years',
 			group: 'Time',
@@ -252,7 +216,7 @@ export const WIKI_MODE: SidebarMode = {
 		{
 			id: 'chapters',
 			label: 'Chapters',
-			icon: 'ri:contacts-book-2-line',
+			icon: 'mynaui:book-user',
 			glyph: 'chapters',
 			href: '/wiki/chapters',
 			group: 'Time',
@@ -262,7 +226,7 @@ export const WIKI_MODE: SidebarMode = {
 			// "You", not "Narrative Identity": that is the name of the artifact,
 			// not the name of the subject, and the room is the owner's own page.
 			label: 'You',
-			icon: 'ri:user-star-line',
+			icon: 'mynaui:user-circle',
 			glyph: 'identity',
 			href: '/wiki/identity',
 			group: 'Subjects',
@@ -270,7 +234,7 @@ export const WIKI_MODE: SidebarMode = {
 		{
 			id: 'people',
 			label: 'People',
-			icon: 'ri:user-line',
+			icon: 'mynaui:user',
 			glyph: 'people',
 			href: '/wiki/people',
 			group: 'Subjects',
@@ -278,7 +242,7 @@ export const WIKI_MODE: SidebarMode = {
 		{
 			id: 'places',
 			label: 'Places',
-			icon: 'ri:map-pin-line',
+			icon: 'mynaui:map-pin',
 			glyph: 'places',
 			href: '/wiki/places',
 			group: 'Subjects',
@@ -288,47 +252,91 @@ export const WIKI_MODE: SidebarMode = {
 			// the only abbreviation in a product that writes in sentences.
 			id: 'orgs',
 			label: 'Organizations',
-			icon: 'ri:building-line',
+			icon: 'mynaui:building',
 			glyph: 'organizations',
 			href: '/wiki/orgs',
 			group: 'Subjects',
 		},
-		// A subject, not a span — which is exactly what `api/stories.rs` says
-		// separates a story from a chapter: "Sailing" is a thing the
-		// record is about, "the Berlin years" is a stretch of it. Both are named
-		// by the person rather than derived, which is why they used to sit
-		// together; the two axes split them, and the split is the right one.
+		// What goes on in a life and the person named: "Sailing", "The garden".
+		// A subject like a person or a place, with one difference: nothing in
+		// the record resolves to it, so only the person adds one.
 		{
-			id: 'stories',
-			label: 'Stories',
-			icon: 'ri:book-2-line',
-			glyph: 'stories',
-			href: '/wiki/stories',
+			id: 'things',
+			label: 'Objects',
+			icon: 'mynaui:box',
+			glyph: 'things',
+			href: '/wiki/things',
 			group: 'Subjects',
 		},
 	],
 };
 
 /**
- * Drive's panel: the Storage room's sections as rows, plus Bookmarks, which
- * folded into Drive when the rail went to six rooms. Trash is last because it
- * is the one section you walk to on purpose — everything deleted anywhere in
- * the app (chats, pages, projects, files) waits there 30 days.
+ * Storage: what your server keeps that you file or save, apart from the
+ * wiki's story of your life. Its door opens the front page at `/storage`,
+ * which links to these rows.
  */
-export const DRIVE_MODE: SidebarMode = {
-	id: 'drive',
-	title: 'Drive',
+export const STORAGE_MODE: SidebarMode = {
+	id: 'storage',
+	title: 'Storage',
 	rows: [
-		{ id: 'files', label: 'Files', icon: 'ri:hard-drive-2-line', glyph: 'files', href: '/storage' },
-		{ id: 'streams', label: 'Streams', icon: 'ri:database-2-line', glyph: 'streams', href: '/storage/streams' },
-		{ id: 'media', label: 'App Media', icon: 'ri:image-2-line', glyph: 'media', href: '/storage/media' },
-		{ id: 'bookmarks', label: 'Bookmarks', icon: 'ri:bookmark-line', glyph: 'bookmarks', href: '/bookmarks' },
-		{ id: 'trash', label: 'Recently deleted', icon: 'ri:delete-bin-line', glyph: 'trash', href: '/storage/trash' },
+		{
+			id: 'files',
+			label: 'Files',
+			icon: 'mynaui:hard-drive',
+			glyph: 'files',
+			href: '/storage/drive',
+		},
+		{
+			id: 'bookmarks',
+			label: 'Bookmarks',
+			icon: 'mynaui:bookmark',
+			glyph: 'bookmarks',
+			href: '/bookmarks',
+			activeWhen: (route) => route === '/bookmarks' || route.startsWith('/bookmark/'),
+		},
+		// The photos the owner favorited on their iPhone, and nothing else from
+		// the photo library.
+		{
+			id: 'photos',
+			label: 'Photo favorites',
+			icon: 'mynaui:image',
+			glyph: 'media',
+			href: '/photos',
+			activeWhen: (route) => route === '/photos' || route.startsWith('/photo/'),
+		},
+		{ id: 'media', label: 'App Media', icon: 'mynaui:image', glyph: 'media', href: '/storage/media' },
+		// Saved logins. Kept on the box and never read by the assistant
+		// (api/passwords.rs); API keys stay in Settings → Keys.
+		{
+			id: 'passwords',
+			label: 'Passwords',
+			icon: 'mynaui:lock-password',
+			glyph: 'passwords',
+			href: '/passwords',
+		},
+		{
+			id: 'trash',
+			label: 'Recently deleted',
+			icon: 'mynaui:trash',
+			glyph: 'trash',
+			href: '/storage/trash',
+		},
 	],
 };
 
-export const SIDEBAR_MODES: Record<string, SidebarMode> = {
-	drive: DRIVE_MODE,
-	settings: SETTINGS_MODE,
-	wiki: WIKI_MODE,
-};
+/**
+ * The row a route belongs to, or null: a row's own rule if it has one, else
+ * its href and everything under it. Longest match wins, so
+ * `/virtues/developer/terminal` is Terminal, not a shorter prefix.
+ */
+export function rowForRoute(mode: SidebarMode, route: string | null | undefined): ModeRow | null {
+	if (!route) return null;
+	const path = route.split('?')[0];
+	let best: ModeRow | null = null;
+	for (const row of mode.rows) {
+		const hit = row.activeWhen ? row.activeWhen(path) : path === row.href || path.startsWith(row.href + '/');
+		if (hit && (!best || row.href.length > best.href.length)) best = row;
+	}
+	return best;
+}

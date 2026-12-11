@@ -6,7 +6,7 @@
 //! of thousands of rows across all lanes and grows without bound. So the
 //! server buckets and the client draws densities.
 //!
-//! **Lanes come from the registry's `lane` field**, declared per ontology. They
+//! **Lanes come from the registry's `lane` field**, declared per record type. They
 //! keep the names the data already uses — location, health, communication,
 //! activity, financial — because a lane called "Place" or "Attention" reads
 //! well and matches nothing you could grep for.
@@ -93,10 +93,10 @@ pub struct MeasureInfo {
 /// thing that works before a lane's shape is known.
 const RECORDS: &str = "records";
 
-fn kind_str(k: virtues_registry::ontologies::MeasureKind) -> &'static str {
+fn kind_str(k: virtues_registry::record_types::MeasureKind) -> &'static str {
     match k {
-        virtues_registry::ontologies::MeasureKind::Total => "total",
-        virtues_registry::ontologies::MeasureKind::Rate => "rate",
+        virtues_registry::record_types::MeasureKind::Total => "total",
+        virtues_registry::record_types::MeasureKind::Rate => "rate",
     }
 }
 
@@ -105,7 +105,7 @@ fn lanes_from_registry() -> Vec<(String, Vec<(&'static str, &'static str)>)> {
     use std::collections::BTreeMap;
     let mut by_domain: BTreeMap<String, Vec<(&'static str, &'static str)>> = BTreeMap::new();
 
-    for o in virtues_registry::ontologies::registered_ontologies() {
+    for o in virtues_registry::record_types::registered_record_types() {
         // One declaration, in the registry, visible to every consumer — rather
         // than a blocklist here that the next new domain walks straight past.
         let Some(lane) = o.lane else { continue };
@@ -115,7 +115,7 @@ fn lanes_from_registry() -> Vec<(String, Vec<(&'static str, &'static str)>)> {
             .push((o.table_name, o.timestamp_column));
     }
 
-    // One table can appear under two ontologies; count it once per lane.
+    // One table can appear under two record types; count it once per lane.
     for members in by_domain.values_mut() {
         members.sort();
         members.dedup_by(|a, b| a.0 == b.0);
@@ -181,7 +181,7 @@ pub async fn get_lifeline(
     expand: Option<Vec<String>>,
     measures: Option<Vec<String>>,
 ) -> Result<Lifeline> {
-    use virtues_registry::ontologies::{measures_for_lane, LaneMeasure};
+    use virtues_registry::record_types::{measures_for_lane, LaneMeasure};
 
     if to <= from {
         return Err(Error::InvalidInput("`to` must be after `from`".into()));
@@ -374,136 +374,15 @@ pub async fn get_lifeline(
 // switches modes as you zoom; the window narrows and the feed sharpens.
 //
 // **The registry already knew how to render every row.** `DaySourceConfig`
-// declares `label_sql`, `preview_sql` and `id_sql` per ontology because the day
-// pipeline needed exactly this: one line a person can read. Eighteen ontologies
+// declares `label_sql`, `preview_sql` and `id_sql` per record type because the day
+// pipeline needed exactly this: one line a person can read. Eighteen record types
 // carry it. Writing a second rendering table here would have meant two
 // descriptions of one row, drifting apart.
 //
-// **Continuous ontologies are excluded on purpose.** Heart rate has 22,911 rows
+// **Continuous record types are excluded on purpose.** Heart rate has 22,911 rows
 // and not one of them is a thing that happened; a feed of `72 bpm` repeated
 // forever is noise wearing the costume of detail. `TemporalType` already draws
 // that line, so this reads it rather than guessing.
-
-#[derive(Debug, Serialize, sqlx::FromRow)]
-pub struct Record {
-    pub id: String,
-    pub ontology: String,
-    pub lane: String,
-    /// The day pipeline's `source_type` — `message:imessage`, `transaction`.
-    pub kind: String,
-    pub label: Option<String>,
-    pub preview: Option<String>,
-    pub at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Feed {
-    pub records: Vec<Record>,
-    /// Whether another page exists, learned by asking for one more row than
-    /// wanted. A true count means counting 169k rows to render 50.
-    pub has_more: bool,
-}
-
-/// Hard ceiling on one page.
-const MAX_FEED: i64 = 200;
-
-/// Ontologies that produce rows a person would read, in lanes.
-fn feedable() -> Vec<virtues_registry::ontologies::OntologyDescriptor> {
-    use virtues_registry::ontologies::TemporalType;
-    virtues_registry::ontologies::registered_ontologies()
-        .into_iter()
-        .filter(|o| {
-            o.lane.is_some()
-                && o.day_source.is_some()
-                && matches!(o.temporal_type, TemporalType::Discrete)
-        })
-        .collect()
-}
-
-pub async fn get_feed(
-    pool: &PgPool,
-    from: chrono::DateTime<chrono::Utc>,
-    to: chrono::DateTime<chrono::Utc>,
-    only: Option<Vec<String>>,
-    limit: i64,
-    offset: i64,
-) -> Result<Feed> {
-    if to <= from {
-        return Err(Error::InvalidInput("`to` must be after `from`".into()));
-    }
-    let limit = limit.clamp(1, MAX_FEED);
-    let offset = offset.max(0);
-    let wanted = only.unwrap_or_default();
-
-    let mut branches: Vec<String> = Vec::new();
-    for o in feedable() {
-        let lane = o.lane.unwrap();
-        if !wanted.is_empty() && !wanted.contains(&lane.to_string()) {
-            continue;
-        }
-        let d = o.day_source.as_ref().unwrap();
-        let ts = o.timestamp_column;
-        // `extra_where` carries its own leading `AND` on two of the eighteen
-        // (`AND t.is_open = false`) and not on the rest. Strip it and add our
-        // own, so both spellings survive and the clause is still parenthesised
-        // — an unbracketed `a OR b` appended to a range filter would widen the
-        // window instead of narrowing it.
-        let and = d
-            .extra_where
-            .map(|w| {
-                let w = w.trim();
-                let w = w.strip_prefix("AND ").or_else(|| w.strip_prefix("and ")).unwrap_or(w);
-                format!(" AND ({w})")
-            })
-            .unwrap_or_default();
-
-        // Each branch is ordered and cut on its OWN index before the union
-        // sorts. Without this the planner reads every row in the window from
-        // all eighteen tables — 169k messages to show fifty — and a wide
-        // selection takes seconds.
-        branches.push(format!(
-            "(SELECT ({id})::text AS id, '{name}' AS ontology, '{lane}' AS lane, \
-                     ({kind})::text AS kind, ({label})::text AS label, \
-                     ({preview})::text AS preview, t.{ts} AS at \
-              FROM {table} t \
-              WHERE t.{ts} >= $1 AND t.{ts} < $2{and} \
-              ORDER BY t.{ts} DESC LIMIT $3)",
-            id = d.id_sql,
-            name = o.name,
-            kind = d.source_type_sql.unwrap_or("''"),
-            label = d.label_sql,
-            preview = d.preview_sql,
-            table = o.table_name,
-            ts = ts,
-        ));
-    }
-
-    if branches.is_empty() {
-        return Ok(Feed { records: Vec::new(), has_more: false });
-    }
-
-    // One extra row, purely to answer "is there more".
-    let want = limit + 1;
-    let sql = format!(
-        "SELECT id, ontology, lane, kind, label, preview, at FROM ({}) u \
-         ORDER BY at DESC OFFSET $4 LIMIT $5",
-        branches.join(" UNION ALL ")
-    );
-
-    let mut records: Vec<Record> = sqlx::query_as(&sql)
-        .bind(from)
-        .bind(to)
-        .bind(offset + want)
-        .bind(offset)
-        .bind(want)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| Error::Database(format!("lifeline feed: {e}")))?;
-
-    let has_more = records.len() as i64 > limit;
-    records.truncate(limit as usize);
-    Ok(Feed { records, has_more })
-}
 
 // ───────────────────────────────────────────────────────────────────────────
 // The day-clock — a life as its own rhythm
@@ -526,103 +405,6 @@ pub async fn get_feed(
 //
 // **Only activation signals.** See `activity_sources`: a watch samples a pulse
 // all night, and including it would fill the exact rows the band is made of.
-
-#[derive(Debug, Serialize)]
-pub struct Clock {
-    pub from: chrono::DateTime<chrono::Utc>,
-    pub to: chrono::DateTime<chrono::Utc>,
-    pub columns: i32,
-    /// `columns * 24`, row-major by column: `cells[col * 24 + hour]`.
-    ///
-    /// Flat, because 28,800 numbers as `{col,hour,n}` objects is a quarter of a
-    /// megabyte of punctuation for the same information.
-    pub cells: Vec<i32>,
-    /// The busiest single cell — the ceiling for a global scale.
-    pub peak: i32,
-    /// The busiest cell within each column, so a client can normalise a day
-    /// against its own shape without a second pass. A quiet Sunday and a loud
-    /// Monday should show the same rhythm at different volumes; scaling
-    /// everything to the global peak would render the Sunday as empty.
-    pub column_peak: Vec<i32>,
-    /// Which zone the hours are in, echoed back for the axis labels.
-    pub timezone: String,
-}
-
-/// Wider than this and a column is thinner than a pixel.
-const MAX_COLUMNS: i32 = 1_400;
-
-pub async fn get_clock(
-    pool: &PgPool,
-    from: chrono::DateTime<chrono::Utc>,
-    to: chrono::DateTime<chrono::Utc>,
-    columns: i32,
-    timezone: &str,
-) -> Result<Clock> {
-    if to <= from {
-        return Err(Error::InvalidInput("`to` must be after `from`".into()));
-    }
-    let columns = columns.clamp(1, MAX_COLUMNS);
-
-    // A bad zone name would abort the query at run time; a bad zone name that
-    // reached the string below would do it inside interpolated SQL. Bound as a
-    // parameter and validated first, so neither can happen.
-    let known: bool = sqlx::query_scalar!(
-        r#"SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name = $1) AS "e!""#,
-        timezone
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| Error::Database(format!("timezone check: {e}")))?;
-    let tz = if known { timezone } else { "UTC" };
-
-    let sources = virtues_registry::ontologies::activity_sources();
-    let unions: Vec<String> = sources
-        .iter()
-        .map(|s| {
-            let and = s.filter.map(|f| format!(" AND ({f})")).unwrap_or_default();
-            format!(
-                "SELECT {ts} AS ts FROM {table} WHERE {ts} >= $1 AND {ts} < $2{and}",
-                ts = s.timestamp_column,
-                table = s.table
-            )
-        })
-        .collect();
-
-    let sql = format!(
-        "SELECT width_bucket(EXTRACT(EPOCH FROM ts), \
-                             EXTRACT(EPOCH FROM $1::timestamptz), \
-                             EXTRACT(EPOCH FROM $2::timestamptz), $3) AS col, \
-                EXTRACT(HOUR FROM ts AT TIME ZONE $4)::int AS hr, \
-                count(*)::int AS n \
-         FROM ({}) x GROUP BY 1, 2",
-        unions.join(" UNION ALL ")
-    );
-
-    let rows: Vec<(i32, i32, i32)> = sqlx::query_as(&sql)
-        .bind(from)
-        .bind(to)
-        .bind(columns)
-        .bind(tz)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| Error::Database(format!("clock: {e}")))?;
-
-    let mut cells = vec![0i32; (columns as usize) * 24];
-    let mut column_peak = vec![0i32; columns as usize];
-    let mut peak = 0i32;
-    for (col, hr, n) in rows {
-        // width_bucket returns 0 and columns+1 for the edges, which the WHERE
-        // already excludes; clamping means a boundary row can never panic.
-        let c = (col - 1).clamp(0, columns - 1) as usize;
-        let h = hr.clamp(0, 23) as usize;
-        let v = &mut cells[c * 24 + h];
-        *v += n;
-        column_peak[c] = column_peak[c].max(*v);
-        peak = peak.max(*v);
-    }
-
-    Ok(Clock { from, to, columns, cells, peak, column_peak, timezone: tz.to_string() })
-}
 
 /// How many days before a day page its numbers are compared with.
 pub const BASELINE_DAYS: i64 = 30;
@@ -650,9 +432,11 @@ pub struct DayMeasure {
     pub label: String,
     pub unit: String,
     pub kind: String,
-    /// The registry ontology it reads (`health_sleep`) and that ontology's
+    /// The registry record type it reads (`health_sleep`) and that record type's
     /// display name: where the number comes from.
-    pub ontology: String,
+    // The wire name stays `ontology`: released apps and stored chats read it.
+    #[serde(rename = "ontology")]
+    pub record_type: String,
     pub source: String,
     /// The day's value. `None` when nothing was collected that day, which is
     /// not the same as zero.
@@ -701,7 +485,7 @@ pub async fn day_measures(
     date: chrono::NaiveDate,
     pins: &[String],
 ) -> Result<DayMeasures> {
-    use virtues_registry::ontologies::{lane_measures, registered_ontologies, MeasureKind};
+    use virtues_registry::record_types::{lane_measures, registered_record_types, MeasureKind};
 
     let mut starts = Vec::new();
     let mut ends = Vec::new();
@@ -713,7 +497,7 @@ pub async fn day_measures(
         ends.push(end);
     }
 
-    let ontologies = registered_ontologies();
+    let record_types = registered_record_types();
     let mut catalog = Vec::new();
     for m in lane_measures() {
         // Table, column, aggregate, filter and coverage are registry
@@ -776,8 +560,8 @@ pub async fn day_measures(
             .map_err(|e| Error::Database(format!("day measure {}:{}: {e}", m.lane, m.id)))?;
         let value = values.pop().flatten();
         // `every_measure_points_at_a_real_lane_table` holds this lookup to a
-        // registered ontology; the table name is only a fallback for a reader.
-        let (ontology, source) = ontologies
+        // registered record type; the table name is only a fallback for a reader.
+        let (record_type, source) = record_types
             .iter()
             .find(|o| o.table_name == m.table && o.lane == Some(m.lane))
             .map(|o| (o.name, o.display_name))
@@ -788,7 +572,7 @@ pub async fn day_measures(
             label: m.label.to_string(),
             unit: m.unit.to_string(),
             kind: kind_str(m.kind).to_string(),
-            ontology: ontology.to_string(),
+            record_type: record_type.to_string(),
             source: source.to_string(),
             value,
             before: values,
@@ -909,7 +693,7 @@ mod tests {
         }
     }
 
-    /// A table registered under two ontologies must not be counted twice.
+    /// A table registered under two record types must not be counted twice.
     #[test]
     fn a_table_appears_once_per_lane() {
         for (domain, members) in lanes_from_registry() {
@@ -926,8 +710,8 @@ mod tests {
     /// into SQL, so a typo here is a 500 at request time and nowhere earlier.
     #[test]
     fn every_measure_points_at_a_real_lane_table() {
-        let all = virtues_registry::ontologies::registered_ontologies();
-        for m in virtues_registry::ontologies::lane_measures() {
+        let all = virtues_registry::record_types::registered_record_types();
+        for m in virtues_registry::record_types::lane_measures() {
             let o = all
                 .iter()
                 .find(|o| o.table_name == m.table && o.lane == Some(m.lane))
@@ -945,7 +729,7 @@ mod tests {
     #[test]
     fn measure_ids_are_unique_within_a_lane() {
         for (lane, _) in lanes_from_registry() {
-            let ms = virtues_registry::ontologies::measures_for_lane(&lane);
+            let ms = virtues_registry::record_types::measures_for_lane(&lane);
             let mut ids: Vec<&str> = ms.iter().map(|m| m.id).collect();
             let before = ids.len();
             ids.sort();
@@ -958,8 +742,8 @@ mod tests {
     /// would silently make "heart rate" grow with the zoom level.
     #[test]
     fn rates_aggregate_with_avg() {
-        use virtues_registry::ontologies::MeasureKind;
-        for m in virtues_registry::ontologies::lane_measures() {
+        use virtues_registry::record_types::MeasureKind;
+        for m in virtues_registry::record_types::lane_measures() {
             if m.kind == MeasureKind::Rate {
                 assert!(
                     m.agg.starts_with("avg("),
@@ -997,7 +781,7 @@ mod tests {
     async fn every_measure_executes(pool: PgPool) {
         let to = chrono::Utc::now();
         let from = to - chrono::Duration::days(30);
-        for m in virtues_registry::ontologies::lane_measures() {
+        for m in virtues_registry::record_types::lane_measures() {
             let out = get_lifeline(
                 &pool,
                 from,
@@ -1166,74 +950,11 @@ mod tests {
         assert_eq!(lane.measure, RECORDS);
     }
 
-    /// A feed of `72 bpm` repeated 22,911 times is noise dressed as detail.
-    #[test]
-    fn the_feed_carries_only_rows_a_person_would_read() {
-        let names: Vec<&str> = feedable().iter().map(|o| o.name).collect();
-        for sampled in [
-            "health_heart_rate",
-            "health_hrv",
-            "health_steps",
-            "location_point",
-        ] {
-            assert!(
-                !names.contains(&sampled),
-                "{sampled} is a measurement, not an event — it has no readable row"
-            );
-        }
-        for eventful in ["communication_message", "financial_transaction", "location_visit"] {
-            assert!(names.contains(&eventful), "{eventful} dropped out of the feed");
-        }
-    }
-
-    /// Every branch is generated SQL over `label_sql`/`preview_sql`/`id_sql`
-    /// strings that nothing else executes as a SELECT list. An empty database
-    /// still parses and plans all eighteen, which is the half that breaks.
-    #[sqlx::test]
-    async fn every_feed_branch_parses(pool: PgPool) {
-        let to = chrono::Utc::now();
-        let feed = get_feed(&pool, to - chrono::Duration::days(365), to, None, 50, 0)
-            .await
-            .expect("feed failed to build");
-        assert!(feed.records.is_empty());
-        assert!(!feed.has_more);
-    }
-
-    /// Narrowing to one lane must not silently return everything.
-    #[sqlx::test]
-    async fn the_feed_can_be_narrowed_to_a_lane(pool: PgPool) {
-        let to = chrono::Utc::now();
-        for lane in ["communication", "financial", "location", "health", "activity"] {
-            get_feed(
-                &pool,
-                to - chrono::Duration::days(30),
-                to,
-                Some(vec![lane.to_string()]),
-                10,
-                0,
-            )
-            .await
-            .unwrap_or_else(|e| panic!("lane {lane} failed: {e}"));
-        }
-        // A lane nobody has heard of yields nothing rather than everything.
-        let none = get_feed(
-            &pool,
-            to - chrono::Duration::days(30),
-            to,
-            Some(vec!["invented".into()]),
-            10,
-            0,
-        )
-        .await
-        .unwrap();
-        assert!(none.records.is_empty());
-    }
-
     /// The band is made of sleep. A stream that fires while you are asleep
     /// fills exactly the rows the band is made of, and the picture is gone.
     #[test]
     fn the_clock_reads_no_stream_that_runs_while_you_sleep() {
-        let tables: Vec<&str> = virtues_registry::ontologies::activity_sources()
+        let tables: Vec<&str> = virtues_registry::record_types::activity_sources()
             .iter()
             .map(|s| s.table)
             .collect();
@@ -1253,34 +974,11 @@ mod tests {
     /// An arriving text says nothing about whether anyone was awake to read it.
     #[test]
     fn only_outbound_messages_count_as_being_awake() {
-        let msg = virtues_registry::ontologies::activity_sources()
+        let msg = virtues_registry::record_types::activity_sources()
             .into_iter()
             .find(|s| s.table == "data_communication_message")
             .expect("messages dropped out of the clock");
         assert_eq!(msg.filter, Some("metadata->>'is_from_me' = 'true'"));
-    }
-
-    #[sqlx::test]
-    async fn the_clock_is_a_full_dense_raster(pool: PgPool) {
-        let to = chrono::Utc::now();
-        let c = get_clock(&pool, to - chrono::Duration::days(30), to, 40, "America/Chicago")
-            .await
-            .unwrap();
-        assert_eq!(c.columns, 40);
-        assert_eq!(c.cells.len(), 40 * 24, "every hour of every column, zeros included");
-        assert_eq!(c.column_peak.len(), 40);
-        assert_eq!(c.timezone, "America/Chicago");
-    }
-
-    /// A zone name arrives from a browser and is interpolated nowhere, but it
-    /// still reaches Postgres — an unknown one must degrade, not 500.
-    #[sqlx::test]
-    async fn an_unknown_timezone_falls_back_to_utc(pool: PgPool) {
-        let to = chrono::Utc::now();
-        let c = get_clock(&pool, to - chrono::Duration::days(2), to, 8, "Mars/Olympus")
-            .await
-            .unwrap();
-        assert_eq!(c.timezone, "UTC");
     }
 
     #[sqlx::test]
@@ -1339,7 +1037,7 @@ mod tests {
         assert_eq!(sent.before[27], Some(0.0), "no messages, after collection began: a real zero");
         assert_eq!(sent.before[24], None, "before collection began: not a zero");
         assert_eq!(sent.before[0], None, "nothing collected: not a zero");
-        assert_eq!(sent.ontology, "communication_message");
+        assert_eq!(sent.record_type, "communication_message");
         assert_eq!(sent.source, "Messages");
         assert_eq!(d.unusual, None, "nothing is picked when `unusual` isn't pinned");
     }
@@ -1360,7 +1058,7 @@ mod tests {
         let keys: Vec<&str> = d.measures.iter().map(|m| m.key.as_str()).collect();
         assert_eq!(keys, ["communication:sent", "health:steps"]);
         assert_eq!(d.measures[1].before.len(), BASELINE_DAYS as usize);
-        assert_eq!(d.available.len(), virtues_registry::ontologies::lane_measures().len());
+        assert_eq!(d.available.len(), virtues_registry::record_types::lane_measures().len());
         assert!(d.available.iter().any(|m| m.key == "health:sleep"));
 
         let json = serde_json::to_value(&d).unwrap();
@@ -1377,12 +1075,12 @@ mod tests {
     async fn every_measure_executes_for_a_day(pool: PgPool) {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 9, 23).unwrap();
         let d = day_measures(&pool, date, &[UNUSUAL.to_string()]).await.unwrap();
-        let all = virtues_registry::ontologies::lane_measures();
+        let all = virtues_registry::record_types::lane_measures();
         assert_eq!(d.catalog.len(), all.len());
         for (cell, m) in d.catalog.iter().zip(all) {
             assert_eq!(cell.key, format!("{}:{}", m.lane, m.id), "registry order");
             assert_eq!(cell.before.len(), BASELINE_DAYS as usize, "{}", cell.key);
-            assert_ne!(cell.source, m.table, "{} found no ontology", cell.key);
+            assert_ne!(cell.source, m.table, "{} found no record type", cell.key);
         }
         assert_eq!(d.unusual, None, "an empty record has nothing unusual");
     }
@@ -1563,7 +1261,7 @@ mod tests {
             label: key.into(),
             unit: String::new(),
             kind: "total".into(),
-            ontology: String::new(),
+            record_type: String::new(),
             source: String::new(),
             value,
             before: days,
@@ -1634,8 +1332,8 @@ mod tests {
     /// nothing is no reading, never zero.
     #[test]
     fn a_rate_is_never_zero() {
-        use virtues_registry::ontologies::MeasureKind;
-        for m in virtues_registry::ontologies::lane_measures() {
+        use virtues_registry::record_types::MeasureKind;
+        for m in virtues_registry::record_types::lane_measures() {
             if m.kind == MeasureKind::Rate {
                 assert!(!m.empty_is_zero, "{} is a rate but reads an empty day as zero", m.id);
             }

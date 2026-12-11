@@ -43,7 +43,7 @@
 //! # Why the door carries its own rate limit
 //!
 //! The box rate-limits `consume` on the socket peer to defend the 6-digit code
-//! space — and explicitly exempts loopback. Requests arriving over iroh carry
+//! space, with every loopback address sharing one budget. Requests arriving over iroh carry
 //! no `ConnectInfo` at all (the server stamps `ProvenPeer` and nothing else),
 //! so **the box's limiter does not run on anything this door forwards**. That
 //! is harmless for the loopback proxy, where the only callers are already
@@ -79,7 +79,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ATTEMPTS: u32 = 10;
 
 /// How an admitted request reaches the box. Concrete callers pass the warm
-/// iroh client's `request`; tests pass a stub, which is what lets the refusal
+/// iroh client's `request` (the MCP bridge in `mcp.rs` also passes a loopback
+/// connection); tests pass a stub, which is what lets the refusal
 /// rules below be verified over a real socket without a box on the other end.
 pub trait Forwarder: Send + Sync + 'static {
     fn forward(

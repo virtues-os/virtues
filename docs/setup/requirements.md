@@ -1,131 +1,157 @@
 ---
-title: What to run it on
-description: The machine Virtues needs - OS, memory, disk, and the accelerator question. What actually decides whether it feels fast, and which corners are safe to cut.
-updated: 2026-09-03
+title: System requirements
+description: What your server needs to run Virtues - operating system, RAM, storage, GPU and network - and what affects its speed.
+updated: 2026-12-08
+reviewed: 2026-12-08
 ---
 
-The short answer: a Linux machine with 8 GB of RAM, a real SSD, and an
-ordinary internet connection. **No GPU is required.**
+## Hardware
 
-## The machine
+- **8 GB of RAM.**
+- **At least 128 GB of free space for your data.** Your server keeps
+  everything it collects: recordings, photos, documents, mail and messages.
+  With an iPhone, a Mac and Google connected, a server uses about 50 GB a
+  year. At that rate, 128 GB lasts about two years and 256 GB about five.
+- **An SSD (recommended).** The disk type affects search speed more than
+  anything else. For what each type means, see
+  [How Virtues uses storage](#how-virtues-uses-storage).
+- **A 64-bit processor:** `x86_64` or `aarch64` on Linux, or Apple silicon
+  (M1 or later) on a Mac. An Intel Mac can't run the server.
+- **No GPU is required.** To make search faster with a GPU or NPU, follow
+  [GPU and NPU acceleration](/docs/setup/accelerators).
 
-- **Linux**, `x86_64` or `aarch64`, with **systemd** and root.
-- **Debian or Ubuntu**, or **Fedora**. The installer drives `apt` on the
-  first two - adding the PGDG repository where the distribution's own
-  packages ship an older PostgreSQL than the one Virtues needs - and `dnf` on
-  Fedora, whose PostgreSQL is recent enough as shipped.
-- **Not macOS or Windows.** Installing needs root, a native PostgreSQL
-  cluster, and systemd units of its own. The Mac and iPhone apps are
-  *clients* that talk to a server; neither is one.
-- A **virtual machine is fine**. A Docker or LXC container generally is not:
-  the installer writes systemd units and expects to own the machine's
-  services.
+Your server can be an old laptop, a mini PC, a Mac mini, a rack server you
+already have, or a single-board computer with enough RAM. Whichever you
+choose, keep it on 24/7. Your server writes your day pages at night, and your
+devices send it data all day.
 
-An old laptop, a NUC-class mini PC, a rack server you already have, or a
-capable single-board computer all qualify. What separates a pleasant server from
-a miserable one is almost entirely memory and disk, in that order.
+## Operating system
 
-## Memory
+- **On Linux: Ubuntu 22.04 or later.** We test Virtues on Ubuntu 22.04, and
+  haven't tested 26.04 yet.
+- **On a Mac: macOS 26.2 or later,** the version the Virtues app needs.
 
-Eight gigabytes is the floor, and here is where it goes. PostgreSQL and the
-Virtues server itself want a couple of gigabytes between them. The embedding
-model server, when it runs on this machine, sits at roughly a gigabyte of
-resident memory with the flags Virtues starts it under: one request slot, no
-prompt cache, a 2048-token context. Started with a model server's own
-defaults it would take about two and a half gigabytes, which is the
-difference between fitting and swapping on an 8 GB board. While search moves
-to a new model, the old and new servers run side by side for a while, so
-plan for a second gigabyte then.
+## How to check each requirement
 
-If you run the model on a different machine - see
-[Setting up inference](/docs/inference) - then 8 GB here is roomy rather than
-tight.
+### On Linux
 
-## Disk
+Run these on the machine that will become your server:
 
-Installing wants **about 4 GB free on `/`**: PostgreSQL, the binaries, the
-local models if they live here, and working room. After that the record grows
-for as long as you feed it, in two places under `/var/lib/virtues` - the
-PostgreSQL cluster and the file store that holds raw attachments, recordings,
-and documents.
+- **Memory:** run `free -h` and read the `total` column of the `Mem` row. A
+  machine with 8 GB shows a little under 8, such as `7.6Gi` or `7.7Gi`,
+  because the system reserves some RAM. That's enough.
+- **Free space:** run `df -h /` and read the `Avail` column.
+- **Processor:** run `uname -m`.
+- **Ubuntu version:** run `cat /etc/os-release` and read the `VERSION` line.
+- **Disk type:** the installer reports it before it installs anything.
 
-**The medium matters more than the capacity.** Vector search is random-read
-heavy and the write-ahead log is fsync heavy, so storage is the single
-loudest determinant of whether searching your own life feels instant. The
-installer classifies and measures the disk under the data directory *before*
-it provisions anything, and tells you which tier you're on:
+### On a Mac
 
-| What it finds | What it says |
+- **Chip, memory and macOS version:** open the Apple menu, choose **About This
+  Mac**, and read the **Chip**, **Memory** and **macOS** lines.
+- **Free space:** open **System Settings → General → Storage**.
+
+## Devices you connect with
+
+To use Virtues, open the app on one of these devices. For the first pairing,
+your device must be on the same network as your server.
+
+- **A Mac with macOS 26.2 or later**, with the Virtues desktop app.
+- **An iPhone with iOS 26.2 or later**, with the Virtues app.
+
+A web browser on another computer can't connect to your server. Use the app
+instead. To pair one, follow the steps for your [Mac](/docs/setup/devices/mac) or
+[iPhone](/docs/setup/devices/iphone).
+
+## Next steps
+
+When your machine meets these requirements, continue with
+[Install Virtues on Linux](/docs/setup/install) or
+[Install Virtues on a Mac mini](/docs/setup/install-mac-mini).
+
+---
+
+## How Virtues uses RAM
+
+| Process | RAM |
 |---|---|
-| NVMe, or a SATA/other SSD | Great - this is the intended case |
-| eMMC | Workable to around a hundred thousand items; large index builds are slow and the flash wears |
-| microSD | Searches will feel slow and the card will wear out under database load |
-| USB-attached | Works, but some USB bridges don't honor cache flushes, which risks corruption on power loss |
-| Spinning disk | Expect multi-second searches |
-| NFS or SMB | Don't. PostgreSQL on a network filesystem is a known corruption risk |
+| PostgreSQL and the Virtues server | About 2 GB together |
+| Embedding model server, on the same machine | About 2 GB, and on Linux never more than 3 GB |
+| A second embedding model server, while search switches to a new model | The same again, until the switch finishes |
+
+Virtues starts the embedding model server with one request slot, no prompt
+cache and a 2048-token context. A model server's own defaults reserve memory
+for more slots and a prompt cache, which an 8 GB server can't spare.
+
+On Linux, the embedding model server runs at a low CPU priority, so the rest
+of Virtues comes first when both need the processor, and indexing still uses
+idle cores. Linux stops and restarts it if it ever uses more than 3 GB, so it can't take the
+memory the rest of your server needs. On a Mac, it runs without these limits.
+
+If your embedding server runs on another computer, your Virtues server needs
+about 2 GB less RAM once the CPU engine Virtues installed is stopped. If you
+chose your own server during the install, Virtues never starts that engine.
+If you switch later, `virtues configure-inference` prints the command that
+stops it.
+
+## How Virtues uses the network
+
+- **Outgoing connections only.** Virtues doesn't need any incoming port, so
+  there's no port forwarding to set up on your router. Your paired devices
+  reach your server by its key. For how, see
+  [Reaching your server](/docs/operate/reach).
+- **Two sites during the install.** The installer looks up the newest release
+  at `virtues.com`, then downloads it from `github.com`. PostgreSQL comes
+  inside the release. The installer checks that it can reach `github.com`
+  before it changes anything. On a network that only allows sites by name,
+  allow both.
+
+## How search uses the GPU
+
+- **The model that writes your day pages and answers your questions doesn't
+  run on your server,** so it needs no GPU. It runs in the cloud, through our
+  gateway, which asks every model provider for zero data retention, except for
+  models marked as not zero retention. If you bring your own AI key, your
+  provider's own terms apply.
+- **The CPU engine doesn't offload to the GPU.** The model's math overflows
+  16-bit arithmetic, which some GPU paths use. If you set up your own GPU
+  server, Virtues checks it when you connect it.
+- **Search doesn't use a reranker**, a second model that re-sorts results. The
+  small rerankers we tested sorted results worse than search alone, so search
+  runs one model.
+- **Search speed also depends on how fast your embedding server answers.** If
+  you choose your own embedding server, the installer measures its median
+  (p50) latency and grades it: under 100 ms, searches feel instant. Up to 400
+  ms, they feel a little slow. Above that, every search has a noticeable wait.
+
+## How Virtues uses storage
+
+- **Installing.** Virtues uses about 4 GB on `/`, for PostgreSQL, the Virtues
+  programs, the search model and working space.
+- **Ongoing storage.** Virtues stores your data in two places: the PostgreSQL
+  database, under `/var/lib/virtues-postgres`, and a file store for
+  attachments, recordings and documents, under `/var/lib/virtues`. On a Mac,
+  they're under `/usr/local/var/virtues-postgres` and `/usr/local/var/virtues`.
+  If you install with `DATA_DIR=<folder>`, the installer puts the file store
+  in that folder instead, for example on another disk. The database stays
+  where it is. The command is under
+  [Alternate ways to install](/docs/setup/install#alternate-ways-to-install).
+
+**Search speed depends on your disk's type, such as SSD or microSD, not on its
+size.** To check your disk type on Linux, read the **Storage** line the
+installer prints before it installs anything. It names one of the types below
+and warns you about a slow or unsafe disk, without stopping the install. On a
+Mac, your data goes on the Mac's built-in SSD, the fastest type.
+
+| Disk type | What to expect |
+|---|---|
+| NVMe or SATA SSD | The fastest type. Virtues is designed for it. |
+| eMMC | Works up to about 100,000 items. Building a large search index is slow, and the storage wears out over time. |
+| microSD | Search feels slow, and the card wears out under the database's constant writes. |
+| USB-attached disk | Works, but some USB adapters report data as saved before it is, so a power cut can corrupt it. |
+| Hard disk | Each search takes several seconds. |
+| NFS or SMB network share | Unsafe. PostgreSQL on a network share can corrupt your data. |
 
 Note: some disks confirm a write before the data is physically saved, so a
-power cut can still lose it. The installer times `fsync` to catch this and
-flags a disk whose numbers are impossible for its medium.
-
-None of these warnings block the install; they inform it. `virtues doctor`
-re-reports storage later. To put the data somewhere other than
-`/var/lib/virtues`, set `DATA_DIR` when you run the installer, and point it
-at a **local** disk.
-
-## The accelerator question
-
-This is where people overbuy, so it's worth being precise about which models
-run where.
-
-**The model that writes does not run on your server.** Composing an account of
-your day, answering a question, transcribing a recording - that work goes to
-a model provider, through our gateway by default or through an endpoint you
-choose. So there is no VRAM budget to plan for it.
-
-**What runs locally is retrieval:** one embedding model, which turns your
-record into vectors. It runs on the CPU by default, and for everyday use that
-is enough. A GPU or NPU can make every search and the first index of your
-history faster, so if the machine has one, consider setting it up after
-installing:
-[Faster search on a GPU or NPU](/docs/setup/accelerators).
-
-- **The CPU engine keeps GPU offload off, on purpose.** The model's math
-  overflows 16-bit arithmetic, which some GPU paths use. A GPU server you set
-  up yourself gets checked when you point Virtues at it.
-- **Search doesn't use a reranker.** The small rerankers we tested ranked
-  results worse than search without them, so there is no second model to plan
-  hardware for.
-
-**Most NPUs need their vendor's runtime.** They reach Virtues through any
-server that offers the embedding contract, which is what bring-your-own
-inference is for. On a Radxa Dragon, Virtues runs search on the NPU itself.
-
-**The number to care about is embedding latency.** The installer measures the
-p50 of your endpoint and grades it: under 100 ms and searches feel instant, up
-to 400 ms and they feel a little slow, past that every search in the product
-waits on it. That measurement, not a spec sheet, is the answer to "is this
-machine fast enough".
-
-## Network
-
-Outbound only. Virtues doesn't open **any inbound port** and needs no forwarding
-rule; a paired device reaches the server by key, over paths described in
-[Reaching your server](/docs/operate/reach). During the install it needs to
-reach `github.com` for the release and `apt.postgresql.org` for PostgreSQL,
-and it probes both before touching anything.
-
-Locally it binds three ports: `8000` for the server, `5432` for PostgreSQL,
-and `18181` for the embedding endpoint when that runs on the same machine. The installer warns if something already holds them.
-
-## What we actually test
-
-`x86_64` Debian and Ubuntu servers, and our own `aarch64` board. Everything
-else is yours to measure - which is a real answer rather than a dodge,
-because the tools to measure it ship with the installer: the storage verdict
-and the embedding-latency verdict during setup, then `virtues doctor` on the
-running server.
-
-Next: [Setting up inference](/docs/inference), which is the one piece worth
-standing up *before* you install, and then
-[Installing](/docs/setup/install).
+power cut can still lose it. The installer times `fsync` to catch this, and
+warns you when a disk's numbers are impossible for its type.

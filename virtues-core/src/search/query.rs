@@ -31,7 +31,9 @@ use super::bm25;
 /// ranking.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
-    pub ontology: String,
+    // The wire name stays `ontology`: released apps and stored chats read it.
+    #[serde(rename = "ontology", alias = "record_type")]
+    pub record_type: String,
     pub record_id: String,
     pub score: f64,
     pub title: Option<String>,
@@ -93,7 +95,7 @@ const HNSW_EF_SEARCH: i64 = CANDIDATE_POOL + CANDIDATE_POOL / 4;
 const PROJECT_BOOST: f64 = 1.0;
 
 /// How an active project shapes retrieval (user-facing: "Open" vs "Scoped"
-/// chat — see researcher-plan decision 2).
+/// chat — see agents/record/researcher.md decision 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScopeMode {
     /// Open: search everything; project members get the additive z-boost.
@@ -111,13 +113,32 @@ pub enum ScopeMode {
 /// `recall_and_fuse` does no I/O of its own.
 #[derive(Debug, Clone, Default)]
 pub struct SearchFilters {
-    pub ontologies: Vec<String>,
+    pub record_types: Vec<String>,
     pub date_after: Option<String>,
     pub date_before: Option<String>,
     pub entities: Vec<String>,
     pub nb_records: Vec<String>,
     pub nb_entities: Vec<String>,
     pub scope_mode: ScopeMode,
+    /// The additive boost for the project's members under `Weighted`. `None`
+    /// is [`PROJECT_BOOST`]; `prepare_filters` sets it from the project's
+    /// `answers_from`.
+    pub project_boost: Option<f64>,
+}
+
+/// How far a project's chats reach, from `app_projects.answers_from` (0 to 1):
+/// near 0 only the project's items (`Exclusive`), near 1 everything with no
+/// boost, and between them the boost runs from twice [`PROJECT_BOOST`] down to
+/// none, with 0.5, the default, at exactly [`PROJECT_BOOST`].
+fn reach(answers_from: f32, asked: ScopeMode) -> (ScopeMode, f64) {
+    let a = f64::from(answers_from.clamp(0.0, 1.0));
+    if asked == ScopeMode::Exclusive || a <= 0.05 {
+        return (ScopeMode::Exclusive, PROJECT_BOOST);
+    }
+    if a >= 0.95 {
+        return (ScopeMode::Weighted, 0.0);
+    }
+    (ScopeMode::Weighted, 2.0 * (1.0 - a) * PROJECT_BOOST)
 }
 
 /// A search request as callers state it, before scope resolution. What
@@ -126,8 +147,8 @@ pub struct SearchFilters {
 /// `Default` = search everything, top 10.
 #[derive(Debug, Clone, Default)]
 pub struct SearchOptions {
-    /// Restrict to these ontologies. Empty = all.
-    pub ontologies: Vec<String>,
+    /// Restrict to these record types. Empty = all.
+    pub record_types: Vec<String>,
     pub date_after: Option<String>,
     pub date_before: Option<String>,
     /// Resolved entity IDs (person/place/org). When set, only rows whose
@@ -164,7 +185,7 @@ fn finalize(mut candidates: Vec<SearchResult>, limit: usize) -> Vec<SearchResult
 /// Reciprocal Rank Fusion constant. A document's fused weight is
 /// `Σ 1/(RRF_K + rank)` across the lists it appears in; the standard `k=60`
 /// damps how much any single list's top ranks dominate.
-const RRF_K: f64 = 60.0;
+pub(crate) const RRF_K: f64 = 60.0;
 
 /// How many fused candidates the multi-phrasing merge keeps. Wider than one
 /// query's recall (multiple variants contribute), but still a shortlist.
@@ -177,11 +198,11 @@ const RRF_POOL: usize = 30;
 /// several variants rank highly rises; the surviving `SearchResult` keeps its
 /// first-seen fields. The returned `score` is the RRF weight, replaced by
 /// `finalize`'s normalization.
-fn rrf_merge(lists: Vec<Vec<SearchResult>>, k: f64, pool: usize) -> Vec<SearchResult> {
+pub(crate) fn rrf_merge(lists: Vec<Vec<SearchResult>>, k: f64, pool: usize) -> Vec<SearchResult> {
     let mut acc: HashMap<(String, String), (f64, SearchResult)> = HashMap::new();
     for list in lists {
         for (rank, hit) in list.into_iter().enumerate() {
-            let key = (hit.ontology.clone(), hit.record_id.clone());
+            let key = (hit.record_type.clone(), hit.record_id.clone());
             let entry = acc.entry(key).or_insert_with(|| (0.0, hit.clone()));
             entry.0 += 1.0 / (k + rank as f64 + 1.0);
         }
@@ -276,21 +297,34 @@ impl SemanticSearchEngine {
             Some(nb) => self.resolve_project_scope(nb).await?,
             None => (Vec::new(), Vec::new()),
         };
+        // The project's own setting decides how far its chats reach. A project
+        // that is gone reads as the default.
+        let (scope_mode, boost) = match &opts.project_id {
+            Some(nb) => {
+                let answers_from: Option<f32> =
+                    sqlx::query_scalar("SELECT answers_from FROM app_projects WHERE id = $1")
+                        .bind(nb)
+                        .fetch_optional(self.pool.as_ref())
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Failed to read the project's reach: {e}"))?;
+                // absent-ok: a project that is gone reads as the default reach; the query's own error is `?` above.
+                reach(answers_from.unwrap_or(0.5), opts.scope_mode)
+            }
+            None => (opts.scope_mode, PROJECT_BOOST),
+        };
         let project_scoped = !nb_records.is_empty() || !nb_entities.is_empty();
-        if opts.project_id.is_some()
-            && opts.scope_mode == ScopeMode::Exclusive
-            && !project_scoped
-        {
+        if opts.project_id.is_some() && scope_mode == ScopeMode::Exclusive && !project_scoped {
             return Ok(None);
         }
         Ok(Some(SearchFilters {
-            ontologies: opts.ontologies.clone(),
+            record_types: opts.record_types.clone(),
             date_after: opts.date_after.clone(),
             date_before: opts.date_before.clone(),
             entities: opts.entities.clone(),
             nb_records,
             nb_entities,
-            scope_mode: opts.scope_mode,
+            scope_mode,
+            project_boost: Some(boost),
         }))
     }
 
@@ -381,19 +415,20 @@ impl SemanticSearchEngine {
 
         let project_scoped =
             !filters.nb_records.is_empty() || !filters.nb_entities.is_empty();
-        let project_boost = project_scoped;
+        let boost = filters.project_boost.unwrap_or(PROJECT_BOOST);
+        let project_boost = project_scoped && (filters.scope_mode == ScopeMode::Exclusive || boost > 0.0);
 
         // Shared filters (applied to both arms). $1 = query vector, $2 = query
         // terms; filter placeholders start at $3; the final placeholder is the
         // recall limit.
         let mut filter_sql = String::new();
         let mut next = 3usize;
-        if !filters.ontologies.is_empty() {
-            let ph: Vec<String> = (0..filters.ontologies.len())
+        if !filters.record_types.is_empty() {
+            let ph: Vec<String> = (0..filters.record_types.len())
                 .map(|i| format!("${}", next + i))
                 .collect();
-            filter_sql.push_str(&format!(" AND se.ontology IN ({})", ph.join(",")));
-            next += filters.ontologies.len();
+            filter_sql.push_str(&format!(" AND se.record_type IN ({})", ph.join(",")));
+            next += filters.record_types.len();
         }
         if filters.date_after.is_some() {
             filter_sql.push_str(&format!(
@@ -417,7 +452,7 @@ impl SemanticSearchEngine {
                 " AND (EXISTS (SELECT 1 FROM wiki_refs er \
                   WHERE er.source_table = se.source_table AND er.source_id = se.record_id \
                   AND er.entity_id = ANY(${next})) \
-                  OR (se.ontology = 'wiki_article' AND EXISTS (SELECT 1 FROM wiki_articles wa \
+                  OR (se.record_type = 'wiki_article' AND EXISTS (SELECT 1 FROM wiki_articles wa \
                   WHERE wa.page_id = se.record_id AND wa.subject_id = ANY(${next}))))",
             ));
             next += 1;
@@ -452,7 +487,7 @@ impl SemanticSearchEngine {
                   AND er2.entity_id = ANY(${e})) THEN {boost} ELSE 0 END",
                 r = p_nb_rec,
                 e = p_nb_ent,
-                boost = PROJECT_BOOST,
+                boost = boost,
             )
         } else {
             String::new()
@@ -495,13 +530,13 @@ impl SemanticSearchEngine {
                FROM sc \
              ), best AS ( \
                SELECT DISTINCT ON (se.record_id) \
-                      se.ontology, se.record_id, se.title, se.preview, se.author, \
+                      se.record_type, se.record_id, se.title, se.preview, se.author, \
                       to_char(se.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as ts, \
                       ({wd}*z.dz + {wl}*z.bz{boost})::float8 AS s \
                FROM z JOIN search_embeddings se ON se.id = z.id \
                ORDER BY se.record_id, s DESC, se.id \
              ) \
-             SELECT ontology, record_id, title, preview, author, ts, s \
+             SELECT record_type, record_id, title, preview, author, ts, s \
              FROM best ORDER BY s DESC, record_id LIMIT ${lim}",
             f = filter_sql,
             pool = CANDIDATE_POOL,
@@ -532,7 +567,7 @@ impl SemanticSearchEngine {
         .bind(query_vector)
         .bind(terms);
 
-        for ont in &filters.ontologies {
+        for ont in &filters.record_types {
             db_query = db_query.bind(ont);
         }
         if let Some(da) = &filters.date_after {
@@ -568,7 +603,7 @@ impl SemanticSearchEngine {
         // Keep scanning the graph when the WHERE clause throws candidates away.
         //
         // The dense arm post-filters: HNSW returns `ef_search` nearest rows,
-        // and only then does `AND se.ontology IN (…)` / `AND se.occurred_at >= $n`
+        // and only then does `AND se.record_type IN (…)` / `AND se.occurred_at >= $n`
         // discard whatever does not match. So a narrow filter — "what did I do
         // last March?" — could leave the dense arm returning a handful of rows
         // instead of a full pool, and the hybrid would quietly degrade to
@@ -588,7 +623,7 @@ impl SemanticSearchEngine {
         Ok(rows
             .into_iter()
             .map(|row| SearchResult {
-                ontology: row.0,
+                record_type: row.0,
                 record_id: row.1,
                 title: row.2,
                 preview: row.3,
@@ -602,11 +637,13 @@ impl SemanticSearchEngine {
     /// Resolve an active project's members into the two buckets the search
     /// scope understands: direct record_ids (page/day/source/chat, plus the
     /// document CHUNKS of `/drive/file_` members — the uploaded_document
-    /// ontology indexes per-chunk) and entity_ids (person/place/org —
-    /// matched via `wiki_refs`). Filters to `role='library'` (= grounds
+    /// record type indexes per-chunk) and entity_ids (person/place/org, and
+    /// the project itself for the records linked to it — matched via
+    /// `wiki_refs`). Filters to `role='library'` (= grounds
     /// chat; nav-only 'pin' rows are ignored, and 'manuscript' rows are the
     /// user's own draft — retrieving them would cite their unfinished prose
-    /// back at them as a source). External URLs and nested projects aren't
+    /// back at them as a source). A link is searched through the bookmark it
+    /// was saved as. Nested projects aren't
     /// indexed and are skipped.
     async fn resolve_project_scope(&self, project_id: &str) -> Result<(Vec<String>, Vec<String>)> {
         let urls: Vec<String> = sqlx::query_scalar(
@@ -618,13 +655,20 @@ impl SemanticSearchEngine {
         let mut records = Vec::new();
         let mut entities = Vec::new();
         let mut file_ids = Vec::new();
+        let mut links: Vec<String> = Vec::new();
         for url in urls {
             // One grammar, one parser: `refs::split_ref` is the same split the
             // prompt's member resolver uses. This chain used to be a third
             // hand-rolled copy of it. (No "thing" arm — wiki_things was
             // dropped by migration 0071 and its stored urls swept.)
+            if url.starts_with("https://") || url.starts_with("http://") {
+                // A link is saved as a bookmark when it joins a project
+                // (`projects::add_project_item`), and the bookmark is indexed.
+                links.push(url);
+                continue;
+            }
             let Some((kind, id)) = crate::api::refs::split_ref(&url) else {
-                continue; // external https://, /home → not indexed
+                continue; // /home → not indexed
             };
             match kind {
                 "page" | "day" | "source" | "chat" => records.push(id.to_string()),
@@ -638,6 +682,14 @@ impl SemanticSearchEngine {
                 _ => {} // /project/ → not indexed
             }
         }
+        if !links.is_empty() {
+            let bookmark_ids: Vec<String> =
+                sqlx::query_scalar("SELECT id FROM data_content_bookmark WHERE url = ANY($1)")
+                    .bind(&links)
+                    .fetch_all(self.pool.as_ref())
+                    .await?;
+            records.extend(bookmark_ids);
+        }
         if !file_ids.is_empty() {
             let chunk_ids: Vec<String> = sqlx::query_scalar(
                 "SELECT id FROM extracted_document_chunks WHERE file_id = ANY($1)",
@@ -647,6 +699,10 @@ impl SemanticSearchEngine {
             .await?;
             records.extend(chunk_ids);
         }
+        // The records linked to the project are `wiki_refs` rows about it, as
+        // a linked person's are about them, so the project is one more
+        // subject whose records are in scope.
+        entities.push(project_id.to_string());
         Ok((records, entities))
     }
 
@@ -703,9 +759,46 @@ impl SemanticSearchEngine {
 mod tests {
     use super::*;
 
-    fn sr(ontology: &str, record_id: &str) -> SearchResult {
+    /// The app reads a hit's kind as `ontology`. The Rust field was renamed
+    /// to `record_type`, and when the wire name went with it every search
+    /// result failed to draw in apps that were already released.
+    #[test]
+    fn a_search_result_keeps_its_wire_name() {
+        let hit = SearchResult {
+            record_type: "content_bookmark".into(),
+            record_id: "b1".into(),
+            score: 1.0,
+            title: None,
+            preview: None,
+            author: None,
+            timestamp: None,
+        };
+        let json = serde_json::to_value(&hit).unwrap();
+        assert_eq!(json["ontology"], "content_bookmark");
+        assert!(json.get("record_type").is_none());
+        // What a server wrote while the name was wrong still reads.
+        let old: SearchResult =
+            serde_json::from_value(serde_json::json!({ "record_type": "x", "record_id": "1", "score": 0.5 })).unwrap();
+        assert_eq!(old.record_type, "x");
+    }
+    /// The slider's ends and middle: only the project at the left, today's
+    /// boost in the middle, no boost at the right.
+    #[test]
+    fn reach_follows_the_slider() {
+        assert_eq!(super::reach(0.0, super::ScopeMode::Weighted).0, super::ScopeMode::Exclusive);
+        let (mode, boost) = super::reach(0.5, super::ScopeMode::Weighted);
+        assert_eq!(mode, super::ScopeMode::Weighted);
+        assert!((boost - super::PROJECT_BOOST).abs() < 1e-9);
+        assert_eq!(super::reach(1.0, super::ScopeMode::Weighted).1, 0.0);
+        assert!(super::reach(0.25, super::ScopeMode::Weighted).1 > super::PROJECT_BOOST);
+        assert_eq!(super::reach(0.9, super::ScopeMode::Exclusive).0, super::ScopeMode::Exclusive);
+    }
+
+    use super::*;
+
+    fn sr(record_type: &str, record_id: &str) -> SearchResult {
         SearchResult {
-            ontology: ontology.to_string(),
+            record_type: record_type.to_string(),
             record_id: record_id.to_string(),
             score: 0.0,
             title: None,
@@ -800,13 +893,14 @@ mod live_filter_matrix {
                 for ent in &ents {
                     for (nb_r, nb_e, mode) in &scopes {
                         let filters = SearchFilters {
-                            ontologies: ont.clone(),
+                            record_types: ont.clone(),
                             date_after: date.clone(),
                             date_before: date.clone(),
                             entities: ent.clone(),
                             nb_records: nb_r.clone(),
                             nb_entities: nb_e.clone(),
                             scope_mode: *mode,
+                            project_boost: None,
                         };
                         engine
                             .recall_and_fuse(&qv, &terms, &filters, 5)
@@ -863,7 +957,7 @@ mod entity_filter_tests {
                VALUES ('art-david', 'person', 'person_david', 'page-david'),
                       ('art-nick', 'person', 'person_nick', 'page-nick')",
             "INSERT INTO search_embeddings
-               (id, ontology, record_id, model, chunk_index, content, source_table, bm25_len, doc_hash)
+               (id, record_type, record_id, model, chunk_index, content, source_table, bm25_len, doc_hash)
              VALUES ('wiki_article:page-david:0', 'wiki_article', 'page-david', 'test-model', 0,
                      'David writes most mornings.', 'app_pages', 4, 'h'),
                     ('wiki_article:page-nick:0', 'wiki_article', 'page-nick', 'test-model', 0,
@@ -890,13 +984,14 @@ mod entity_filter_tests {
 
         let engine = SemanticSearchEngine::new(Arc::new(pool));
         let filters = SearchFilters {
-            ontologies: vec![],
+            record_types: vec![],
             date_after: None,
             date_before: None,
             entities: vec!["person_david".into()],
             nb_records: vec![],
             nb_entities: vec![],
             scope_mode: ScopeMode::Weighted,
+            project_boost: None,
         };
         let hits = engine
             .recall_and_fuse(&qv, &["writes".to_string()], &filters, 10)

@@ -13,7 +13,7 @@
  * `--cat-*` tokens. So the dot a pin got for free was muted cloth and the dot
  * they chose was bright candy, in the same column, and neither could be
  * reached from the other. Worse, bookcloth was pure TypeScript: six literal
- * hexes that ignored all sixteen themes, which is exactly the failure the
+ * hexes that ignored the themes, which is exactly the failure the
  * token rule exists to prevent.
  *
  * Now there is one palette: `--cat-*`, nine hues, authored per theme with a
@@ -22,29 +22,32 @@
  * the same language.
  */
 
-/** The nine, in spectrum order — this is also the picker's order. */
+/**
+ * The nine, in spectrum order — this is also the picker's order. Keys are
+ * the stored values (app_pins.color and friends) and never change; the
+ * labels name the muted hues the tokens draw (themes.css, `--cat-*`).
+ */
 export const PIN_COLORS: { key: string; label: string }[] = [
 	{ key: 'rose', label: 'Rose' },
-	{ key: 'orange', label: 'Orange' },
-	{ key: 'yellow', label: 'Yellow' },
-	{ key: 'emerald', label: 'Emerald' },
-	{ key: 'cyan', label: 'Cyan' },
+	{ key: 'orange', label: 'Clay' },
+	{ key: 'yellow', label: 'Ochre' },
+	{ key: 'emerald', label: 'Sage' },
+	{ key: 'cyan', label: 'Teal' },
 	// Key stays `indigo` — it's the value stored in app_pins.color,
 	// app_pages.icon_color and friends — but the hue is a true blue now, so
 	// the label says what the user actually sees.
 	{ key: 'indigo', label: 'Blue' },
 	{ key: 'violet', label: 'Violet' },
 	{ key: 'purple', label: 'Purple' },
-	{ key: 'pink', label: 'Pink' },
+	{ key: 'pink', label: 'Mauve' },
 ];
 
 const KEYS = PIN_COLORS.map((c) => c.key);
 
 /**
- * The automatic color for a thing that hasn't chosen one: a stable hash of its
- * id into the same nine. No schema and no migration — the same pin gets the
- * same hue on every device — and because it lands on a token rather than a
- * literal, it adapts per theme like everything else.
+ * A chart color for a project that hasn't chosen one: a stable hash of its id
+ * into the same nine. The same project gets the same hue on every device, and
+ * because it lands on a token rather than a literal, it adapts per theme.
  */
 export function pinColor(id: string): string {
 	let h = 0;
@@ -106,7 +109,7 @@ if (typeof window !== 'undefined') {
 	});
 }
 
-function isDarkTheme(): boolean {
+export function isDarkTheme(): boolean {
 	if (darkCache !== null) return darkCache;
 	if (typeof document === 'undefined') return false;
 	const flag = getComputedStyle(document.documentElement)
@@ -184,24 +187,11 @@ export function accentCss(value: string | null | undefined): string | null {
 }
 
 /**
- * The color for a pinned thing: its chosen one if it has one, otherwise the
- * hash of its url.
- *
- * Keyed on the URL, not on a species. Anything with a route can be pinned —
- * a project, an applet, a PDF in Drive, a single day, a person, an external
- * link — so asking "what kind of thing is this?" would be both fragile and
- * beside the point. The url IS the identity.
- */
-export function clothFor(pin: { url: string; color?: string | null }): string {
-	return accentCss(pin.color) ?? `var(--cat-${pinColor(pin.url)})`;
-}
-
-/**
- * A project's color: the one it was given, otherwise the same hash a pin of it
- * gets (keyed on its route), so every project has one and a pinned project
- * wears the color its own row does. Every surface that tints a project reads
- * this; none reads `accent_color` directly.
+ * A project's color in a chart: the one it was given, otherwise a hash of its
+ * route, so the week chart and the project lines can tell projects apart.
+ * Icons don't use this. A project with no color draws its icon in the text
+ * color around it (`ProjectGlyph`).
  */
 export function projectColor(project: { id: string; accent_color?: string | null }): string {
-	return clothFor({ url: `/project/${project.id}`, color: project.accent_color });
+	return accentCss(project.accent_color) ?? `var(--cat-${pinColor(`/project/${project.id}`)})`;
 }

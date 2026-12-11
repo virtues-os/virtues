@@ -5,7 +5,7 @@
  * Backend wiki pages are views of entities/narratives.
  */
 
-import { apiGet, apiSend, deadline, request } from '$lib/api/client';
+import { ApiError, apiGet, apiSend, deadline, request } from '$lib/api/client';
 import type { NoteAnchor } from './dayNotes';
 
 // ============================================================================
@@ -28,12 +28,13 @@ export interface WikiPersonApi {
 	died_precision: string | null;
 	/** The authored line about what this person means — one sentence, verbatim. */
 	bond: string | null;
+	/** An animal, not a human: a pet is a person's row too. A server older than this field leaves it out. */
+	is_animal?: boolean;
 	instagram: string | null;
 	facebook: string | null;
 	linkedin: string | null;
 	x: string | null;
 	relationship_category: string | null;
-	nickname: string | null;
 	notes: string | null;
 	/** Surfaces this entity also answers to (migration 0037). */
 	aliases: string[];
@@ -96,6 +97,10 @@ export interface WikiDayApi {
 	start_timezone: string | null;
 	/** The day's prose, from wiki_day_prose. The article page is its only home (0106). */
 	article?: string | null;
+	/** When you removed this day's page; null or absent when you haven't, or from an older server. */
+	page_removed_at?: string | null;
+	/** The removed page, while Recently deleted still has it and it can be put back. */
+	removed_page_id?: string | null;
 	new_entity_count: number;
 	new_topic_count: number;
 	created_at: string;
@@ -138,17 +143,67 @@ export interface WikiOrganizationListItem {
 // API Functions
 // ============================================================================
 
-type FetchFn = typeof fetch;
+type Query = Record<string, string | number | boolean | null | undefined>;
+
+/**
+ * GET something that may not exist. A 404 means there is none, so it reads as
+ * `null`; any other failure throws the shared {@link ApiError}, so a broken
+ * server is not mistaken for an empty page.
+ */
+async function getOrNull<T>(path: string, query?: Query): Promise<T | null> {
+	try {
+		return (await apiGet<T>(path, query)) ?? null;
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 404) return null;
+		throw e;
+	}
+}
+
+/** GET a list. A 404 (a server without the route) reads as empty; any other failure throws. */
+async function listOrEmpty<T>(path: string, query?: Query): Promise<T[]> {
+	return (await getOrNull<T[]>(path, query)) ?? [];
+}
+
+/**
+ * Send a write. On failure it throws an {@link ApiError} with `message`, or
+ * with the server's own message when `serverMessage` is set and the server
+ * gave one, keeping the status and request id either way.
+ */
+async function send<T>(
+	method: string,
+	path: string,
+	body: unknown,
+	message: string,
+	opts: { serverMessage?: boolean } = {}
+): Promise<T> {
+	try {
+		return await apiSend<T>(method, path, body);
+	} catch (e) {
+		if (!(e instanceof ApiError)) throw e;
+		const said = e.body as { error?: unknown; message?: unknown } | null;
+		const fromServer = typeof said === 'object' && said !== null && (said.error ?? said.message);
+		const text = opts.serverMessage && typeof fromServer === 'string' ? fromServer : message;
+		throw new ApiError(e.status, text, e.body, e.requestId);
+	}
+}
+
+/**
+ * A save whose caller shows its own message when it fails: the saved record,
+ * or `null` when the server refused it.
+ */
+async function saveOrNull<T>(method: string, path: string, body: unknown): Promise<T | null> {
+	try {
+		return (await apiSend<T>(method, path, body)) ?? null;
+	} catch (e) {
+		if (e instanceof ApiError) return null;
+		throw e;
+	}
+}
 
 // --- Person ---
 
-export async function getPersonById(
-	id: string,
-	fetchFn: FetchFn = fetch
-): Promise<WikiPersonApi | null> {
-	const res = await fetchFn(`/api/wiki/person/${encodeURIComponent(id)}`);
-	if (!res.ok) return null;
-	return res.json();
+export function getPersonById(id: string): Promise<WikiPersonApi | null> {
+	return getOrNull<WikiPersonApi>(`/wiki/person/${encodeURIComponent(id)}`);
 }
 
 /**
@@ -157,102 +212,19 @@ export async function getPersonById(
  * Returns the new org route — the person route stops resolving the moment this
  * succeeds, so callers must navigate or reload rather than keep the old id.
  */
-export async function reclassifyPersonAsOrg(
-	id: string,
-	fetchFn: FetchFn = fetch
-): Promise<{ id: string; route: string }> {
-	const res = await fetchFn(`/api/entities/people/${id}/reclassify-as-org`, { method: 'POST' });
-	if (!res.ok) throw new Error(`Failed to reclassify: ${res.statusText}`);
-	return res.json();
-}
-
-/**
- * Whether merging two buckets adds their values.
- *
- * `total` grows with the zoom level and stands on zero; `rate` is an average
- * and floats between its own floor and ceiling. The distinction decides both
- * the arithmetic and the drawing.
- */
-export type MeasureKind = 'total' | 'rate';
-
-/** One entry in a lane's measure menu. */
-export interface MeasureInfo {
-	id: string;
-	label: string;
-	unit: string;
-	kind: MeasureKind;
-}
-
-/** One lane of the lifeline: a registry domain and its per-bucket series. */
-export interface LifelineLane {
-	id: string;
-	sources: string[];
-	density: number[];
-	peak: number;
-	/** Smallest non-empty bucket — the baseline a `rate` is drawn against. */
-	floor: number;
-	/** When this lane started collecting. Before it, the lane wasn't watching. */
-	first_seen: string | null;
-	/** Which measure produced `density`; `records` when none was chosen. */
-	measure: string;
-	measure_label: string;
-	unit: string;
-	kind: MeasureKind;
-	available: MeasureInfo[];
-}
-
-export interface LifelineData {
-	from: string;
-	to: string;
-	buckets: number;
-	lanes: LifelineLane[];
-}
-
-/** Per-lane series over a window. The server buckets; the client only draws. */
-export async function getLifeline(
-	buckets: number,
-	from?: string,
-	to?: string,
-	expand?: string[],
-	measures?: Record<string, string>,
-	fetchFn: FetchFn = fetch
-): Promise<LifelineData | null> {
-	const p = new URLSearchParams({ buckets: String(buckets) });
-	// Omitting the window asks the server for the whole record. A lifeline
-	// defaulted to the last year is not a lifeline — a record can reach back years.
-	if (from) p.set('from', from);
-	if (to) p.set('to', to);
-	if (expand?.length) p.set('expand', expand.join(','));
-	const pairs = Object.entries(measures ?? {}).map(([lane, id]) => `${lane}:${id}`);
-	if (pairs.length) p.set('measures', pairs.join(','));
-	const res = await fetchFn(`/api/wiki/lifeline?${p}`);
-	if (!res.ok) return null;
-	return res.json();
+export function reclassifyPersonAsOrg(id: string): Promise<{ id: string; route: string }> {
+	return send('POST', `/entities/people/${id}/reclassify-as-org`, undefined, 'Your server couldn\'t file that person as an organization. Try again.');
 }
 
 /** Create a person by hand — the record only ever discovered them before. */
-export async function createPerson(name: string, fetchFn: FetchFn = fetch): Promise<{ id: string; route: string }> {
-	const res = await fetchFn('/api/entities/people', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ name })
-	});
-	if (!res.ok) throw new Error('Could not create that person');
-	return res.json();
+export function createPerson(name: string): Promise<{ id: string; route: string }> {
+	return send('POST', '/entities/people', { name }, 'Could not create that person');
 }
 
 /** Delete an entity, and everything that pointed at it. */
-export async function deleteEntity(
-	entityType: 'person' | 'place' | 'org',
-	id: string,
-	fetchFn: FetchFn = fetch
-): Promise<void> {
+export async function deleteEntity(entityType: 'person' | 'place' | 'org', id: string): Promise<void> {
 	const path = entityType === 'person' ? 'people' : entityType === 'org' ? 'orgs' : 'places';
-	const res = await fetchFn(`/api/entities/${path}/${id}`, { method: 'DELETE' });
-	if (!res.ok) {
-		const body = await res.json().catch(() => null);
-		throw new Error(body?.error ?? body?.message ?? 'Could not delete that');
-	}
+	await send('DELETE', `/entities/${path}/${id}`, undefined, 'Could not delete that', { serverMessage: true });
 }
 
 /** A note in the margin of a subject. */
@@ -271,45 +243,28 @@ export interface WikiNote {
 }
 
 /** Open notes on a subject. */
-export async function listNotes(
-	subjectType: string,
-	subjectId: string,
-	fetchFn: FetchFn = fetch
-): Promise<WikiNote[]> {
-	const res = await fetchFn(`/api/wiki/notes/${subjectType}/${subjectId}`);
-	if (!res.ok) return [];
-	return res.json();
+export function listNotes(subjectType: string, subjectId: string): Promise<WikiNote[]> {
+	return listOrEmpty<WikiNote>(`/wiki/notes/${subjectType}/${subjectId}`);
 }
 
 /** Leave a note yourself. Human notes need no citation — you were there. */
-export async function createNote(
+export function createNote(
 	subjectType: string,
 	subjectId: string,
 	body: string,
-	opts: { kind?: string; anchor?: NoteAnchor } = {},
-	fetchFn: FetchFn = fetch
+	opts: { kind?: string; anchor?: NoteAnchor } = {}
 ): Promise<WikiNote> {
-	const res = await fetchFn(`/api/wiki/notes/${subjectType}/${subjectId}`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ body, kind: opts.kind ?? 'memo', anchor: opts.anchor ?? null })
-	});
-	if (!res.ok) throw new Error('Could not save that note');
-	return res.json();
+	return send(
+		'POST',
+		`/wiki/notes/${subjectType}/${subjectId}`,
+		{ body, kind: opts.kind ?? 'memo', anchor: opts.anchor ?? null },
+		'Could not save that note'
+	);
 }
 
 /** Close a note. Accepting hands the editing back to you. */
-export async function resolveNote(
-	id: number,
-	resolution: 'accepted' | 'dismissed',
-	fetchFn: FetchFn = fetch
-): Promise<void> {
-	const res = await fetchFn(`/api/wiki/notes/${id}/resolve`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ resolution })
-	});
-	if (!res.ok) throw new Error('Could not close that note');
+export async function resolveNote(id: number, resolution: 'accepted' | 'dismissed'): Promise<void> {
+	await send('PUT', `/wiki/notes/${id}/resolve`, { resolution }, 'Could not close that note');
 }
 
 /** The article join row for a subject. `page_id` is what the editor opens. */
@@ -323,24 +278,8 @@ export interface WikiArticleApi {
 }
 
 /** A subject's article row, or null when no article exists yet. */
-export async function getArticle(
-	subjectType: string,
-	subjectId: string,
-	fetchFn: FetchFn = fetch
-): Promise<WikiArticleApi | null> {
-	const res = await fetchFn(
-		`/api/wiki/articles/${subjectType}/${encodeURIComponent(subjectId)}`
-	);
-	if (!res.ok) return null;
-	return res.json();
-}
-
-/** Open notes across the whole record — the Overview's what-changed count. */
-export async function countOpenNotes(fetchFn: FetchFn = fetch): Promise<number> {
-	const res = await fetchFn('/api/wiki/notes-open-count');
-	if (!res.ok) return 0;
-	const j = await res.json();
-	return typeof j.open === 'number' ? j.open : 0;
+export function getArticle(subjectType: string, subjectId: string): Promise<WikiArticleApi | null> {
+	return getOrNull<WikiArticleApi>(`/wiki/articles/${subjectType}/${encodeURIComponent(subjectId)}`);
 }
 
 /**
@@ -385,24 +324,13 @@ export function editKey(e: { before_version: number | null; version_number: numb
 }
 
 /** Every recent edit to any article, newest first. */
-export async function listHistory(
-	limit = 50,
-	fetchFn: FetchFn = fetch
-): Promise<HistoryEntry[]> {
-	const res = await fetchFn(`/api/wiki/history?limit=${limit}`);
-	if (!res.ok) return [];
-	return res.json();
+export function listHistory(limit = 50): Promise<HistoryEntry[]> {
+	return listOrEmpty<HistoryEntry>('/wiki/history', { limit });
 }
 
 /** One article's edit history, with diffs. */
-export async function getArticleHistory(
-	subjectType: string,
-	subjectId: string,
-	fetchFn: FetchFn = fetch
-): Promise<ArticleRevision[]> {
-	const res = await fetchFn(`/api/wiki/articles/${subjectType}/${subjectId}/history`);
-	if (!res.ok) return [];
-	return res.json();
+export function getArticleHistory(subjectType: string, subjectId: string): Promise<ArticleRevision[]> {
+	return listOrEmpty<ArticleRevision>(`/wiki/articles/${subjectType}/${subjectId}/history`);
 }
 
 /** One piece of prose that mentions a subject. */
@@ -415,33 +343,19 @@ export interface SubjectBacklink {
 }
 
 /** Everything whose prose links to this subject. Derived at read time. */
-export async function getSubjectBacklinks(
-	subjectType: string,
-	subjectId: string,
-	fetchFn: FetchFn = fetch
-): Promise<SubjectBacklink[]> {
-	const res = await fetchFn(`/api/wiki/subjects/${subjectType}/${subjectId}/backlinks`);
-	if (!res.ok) return [];
-	return res.json();
+export function getSubjectBacklinks(subjectType: string, subjectId: string): Promise<SubjectBacklink[]> {
+	return listOrEmpty<SubjectBacklink>(`/wiki/subjects/${subjectType}/${subjectId}/backlinks`);
 }
 
 /**
- * Write a subject's first article, now.
- *
- * Synchronous by design — one model call the user is waiting on. Returns the
- * created article; the caller should re-fetch the entity to pick up the prose.
+ * Ask for a subject's first article. The server keeps the request and starts
+ * its wiki maintainer, which writes the article in about a minute. The caller
+ * asks for the article (`getArticle`) until it exists.
  */
-export async function writeArticle(
-	subjectType: string,
-	subjectId: string,
-	fetchFn: FetchFn = fetch
-): Promise<{ id: string; page_id: string }> {
-	const res = await fetchFn(`/api/wiki/articles/${subjectType}/${subjectId}`, { method: 'POST' });
-	if (!res.ok) {
-		const body = await res.json().catch(() => null);
-		throw new Error(body?.error ?? body?.message ?? `Could not write the article`);
-	}
-	return res.json();
+export function writeArticle(subjectType: string, subjectId: string): Promise<{ requested: boolean }> {
+	return send('POST', `/wiki/articles/${subjectType}/${subjectId}`, undefined, 'Could not write the article', {
+		serverMessage: true
+	});
 }
 
 /** Turn maintenance on or off. Off means the AI never touches this article. */
@@ -457,14 +371,16 @@ export interface MeApi {
 	years: number[];
 }
 
-export async function getMe(fetchFn: FetchFn = fetch): Promise<MeApi | null> {
-	const res = await fetchFn('/api/wiki/me');
-	if (!res.ok) return null;
-	return res.json();
+export function getMe(): Promise<MeApi | null> {
+	return getOrNull<MeApi>('/wiki/me');
 }
 
-/** A subject the person named because it mattered. Not a span. */
-export interface StoryApi {
+/**
+ * A thing: something in the person's life that goes on and cannot be
+ * finished, named by them. Not a person, a place or an organization.
+ * Projects and tasks can sit under one.
+ */
+export interface ThingApi {
 	id: string;
 	title: string;
 	summary: string | null;
@@ -475,68 +391,64 @@ export interface StoryApi {
 	has_article: boolean;
 }
 
-export async function listStories(fetchFn: FetchFn = fetch): Promise<StoryApi[]> {
-	const res = await fetchFn('/api/wiki/stories');
-	if (!res.ok) return [];
-	return res.json();
+export async function listThings(): Promise<ThingApi[]> {
+	try {
+		return (await apiGet<ThingApi[]>('/wiki/objects')) ?? [];
+	} catch (e) {
+		// A server from before things has no such route.
+		if (e instanceof ApiError && e.status === 404) {
+			throw new ApiError(404, "Your server doesn't have objects yet. Update it to use them.", e.body, e.requestId);
+		}
+		if (e instanceof ApiError) {
+			throw new ApiError(e.status, "Your server couldn't load your objects. Try again.", e.body, e.requestId);
+		}
+		throw e;
+	}
 }
 
-/** Only the person starts one — the editor may not create a subject. */
-export async function createStory(title: string, fetchFn: FetchFn = fetch): Promise<StoryApi> {
-	const res = await fetchFn('/api/wiki/stories', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ title })
-	});
-	if (!res.ok) throw new Error('Could not start that');
-	return res.json();
+/** A thing as its page reads it: the row, and its article's prose when it has one. */
+export interface ThingDetailApi extends ThingApi {
+	article: string | null;
+	article_updated_at: string | null;
+	article_maintained: boolean;
 }
 
-export async function updateStory(
+export function getThing(id: string): Promise<ThingDetailApi | null> {
+	return getOrNull<ThingDetailApi>(`/wiki/object/${encodeURIComponent(id)}`);
+}
+
+/** Only the person names one. The editor may not create a subject. */
+export function createThing(title: string): Promise<ThingApi> {
+	return send('POST', '/wiki/objects', { title }, 'Could not name that');
+}
+
+export function updateThing(
 	id: string,
-	fields: Partial<Pick<StoryApi, 'title' | 'summary' | 'started_at' | 'ended_at'>>,
-	fetchFn: FetchFn = fetch
-): Promise<void> {
-	const res = await fetchFn(`/api/wiki/story/${id}`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(fields)
-	});
-	if (!res.ok) throw new Error('Could not save that');
+	fields: Partial<Pick<ThingApi, 'title' | 'summary' | 'started_at' | 'ended_at'>>
+): Promise<ThingApi> {
+	return send('PUT', `/wiki/object/${encodeURIComponent(id)}`, fields, 'Could not save that');
 }
 
-export async function deleteStory(id: string, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/wiki/story/${id}`, { method: 'DELETE' });
-	if (!res.ok) throw new Error('Could not remove that');
+export async function deleteThing(id: string): Promise<void> {
+	await send('DELETE', `/wiki/object/${encodeURIComponent(id)}`, undefined, 'Could not remove that');
 }
 
-/** Give a story a page, seeded with their words for the editor to fill. */
-export async function startStoryArticle(id: string, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/wiki/story/${id}/article`, { method: 'POST' });
-	if (!res.ok) throw new Error('Could not start that page');
+/** Give a thing a page, seeded with their words for the editor to fill. */
+export async function startThingArticle(id: string): Promise<void> {
+	await send('POST', `/wiki/object/${encodeURIComponent(id)}/article`, undefined, 'Could not start that page');
 }
 
 /** Correct a chapter — a boundary, a name, or the sentence about why it ended. */
 export async function updateChapter(
 	id: string,
-	fields: { title?: string; started_at?: string; ended_at?: string; changepoint?: string; summary?: string },
-	fetchFn: FetchFn = fetch
+	fields: { title?: string; started_at?: string; ended_at?: string; changepoint?: string; summary?: string }
 ): Promise<void> {
-	const res = await fetchFn(`/api/wiki/chapter/${id}`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(fields)
-	});
-	if (!res.ok) {
-		const body = await res.json().catch(() => null);
-		throw new Error(body?.error ?? 'Could not save that');
-	}
+	await send('PUT', `/wiki/chapter/${id}`, fields, 'Could not save that', { serverMessage: true });
 }
 
-/** Unname a chapter. The years it covered stay, as an unnamed stretch. */
-export async function deleteChapter(id: string, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/wiki/chapter/${id}`, { method: 'DELETE' });
-	if (!res.ok) throw new Error('Could not remove that');
+/** Remove a chapter's name. The years it covered stay, as an unnamed stretch. */
+export async function deleteChapter(id: string): Promise<void> {
+	await send('DELETE', `/wiki/chapter/${id}`, undefined, 'Could not remove that');
 }
 
 /** One day of a year, with the line the year reads. */
@@ -566,37 +478,22 @@ export interface YearApi {
 export type YearSummaryApi = Omit<YearApi, 'days' | 'article' | 'state'>;
 
 /** Every year of the life, newest first. Reading this writes nothing. */
-export async function listYears(fetchFn: FetchFn = fetch): Promise<YearSummaryApi[]> {
-	const res = await fetchFn('/api/wiki/years');
-	if (!res.ok) return [];
-	return res.json();
+export function listYears(): Promise<YearSummaryApi[]> {
+	return listOrEmpty<YearSummaryApi>('/wiki/years');
 }
 
-export async function getYear(year: number, fetchFn: FetchFn = fetch): Promise<YearApi | null> {
-	const res = await fetchFn(`/api/wiki/year/${year}`);
-	if (!res.ok) return null;
-	return res.json();
+export function getYear(year: number): Promise<YearApi | null> {
+	return getOrNull<YearApi>(`/wiki/year/${year}`);
 }
 
 /** The two things only the person can say about a year. */
-export async function updateYear(
-	year: number,
-	fields: { title?: string; summary?: string },
-	fetchFn: FetchFn = fetch
-): Promise<void> {
-	const res = await fetchFn(`/api/wiki/year/${year}`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(fields)
-	});
-	if (!res.ok) throw new Error('Could not save that');
+export async function updateYear(year: number, fields: { title?: string; summary?: string }): Promise<void> {
+	await send('PUT', `/wiki/year/${year}`, fields, 'Could not save that');
 }
 
 /** Write the year's first article. Refused for a year with no narrated day. */
-export async function writeYearArticle(year: number, fetchFn: FetchFn = fetch): Promise<string> {
-	const res = await fetchFn(`/api/wiki/year/${year}/article`, { method: 'POST' });
-	if (!res.ok) throw new Error('Could not write that article');
-	return res.json();
+export function writeYearArticle(year: number): Promise<string> {
+	return send('POST', `/wiki/year/${year}/article`, undefined, 'Could not write that article');
 }
 
 /**
@@ -618,16 +515,14 @@ export interface RevertOutcome {
 export async function revertArticle(
 	subjectType: string,
 	subjectId: string,
-	versionNumber: number,
-	fetchFn: FetchFn = fetch
+	versionNumber: number
 ): Promise<RevertOutcome> {
-	const res = await fetchFn(`/api/wiki/articles/${subjectType}/${subjectId}/revert`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ version_number: versionNumber })
-	});
-	if (!res.ok) throw new Error('Could not revert that');
-	const body = await res.json().catch(() => null);
+	const body = await send<{ changed?: boolean; saved?: boolean; message?: unknown } | undefined>(
+		'POST',
+		`/wiki/articles/${subjectType}/${subjectId}/revert`,
+		{ version_number: versionNumber },
+		'Could not revert that'
+	);
 	return {
 		changed: body?.changed !== false,
 		saved: body?.saved !== false,
@@ -649,35 +544,17 @@ export type Maintenance = 'auto' | 'never';
 export async function setArticleMaintenance(
 	subjectType: string,
 	subjectId: string,
-	maintenance: Maintenance,
-	fetchFn: FetchFn = fetch
+	maintenance: Maintenance
 ): Promise<void> {
-	const res = await fetchFn(`/api/wiki/articles/${subjectType}/${subjectId}/maintenance`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ maintenance })
-	});
-	if (!res.ok) throw new Error('Could not change that');
+	await send('PUT', `/wiki/articles/${subjectType}/${subjectId}/maintenance`, { maintenance }, 'Could not change that');
 }
 
-export async function listPeople(fetchFn: FetchFn = fetch): Promise<WikiPersonListItem[]> {
-	const res = await fetchFn("/api/wiki/people");
-	if (!res.ok) return [];
-	return res.json();
+export function listPeople(): Promise<WikiPersonListItem[]> {
+	return listOrEmpty<WikiPersonListItem>('/wiki/people');
 }
 
-export async function updatePerson(
-	id: string,
-	data: Partial<WikiPersonApi>,
-	fetchFn: FetchFn = fetch
-): Promise<WikiPersonApi | null> {
-	const res = await fetchFn(`/api/wiki/person/${id}`, {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-	if (!res.ok) return null;
-	return res.json();
+export function updatePerson(id: string, data: Partial<WikiPersonApi>): Promise<WikiPersonApi | null> {
+	return saveOrNull<WikiPersonApi>('PUT', `/wiki/person/${id}`, data);
 }
 
 /** Someone else who holds one of this person's numbers or addresses. */
@@ -691,109 +568,50 @@ export interface SamePersonApi {
 }
 
 /** The people who share a number or address with this one, as "Same as…?" choices. */
-export async function samePeople(id: string, fetchFn: FetchFn = fetch): Promise<SamePersonApi[]> {
-	const res = await fetchFn(`/api/entities/people/${encodeURIComponent(id)}/same`);
-	if (!res.ok) return [];
-	return res.json();
+export function samePeople(id: string): Promise<SamePersonApi[]> {
+	return listOrEmpty<SamePersonApi>(`/entities/people/${encodeURIComponent(id)}/same`);
 }
 
 /** Fold person `id` into `into`, which keeps its name and page. */
-export async function mergePerson(id: string, into: string, fetchFn: FetchFn = fetch): Promise<boolean> {
-	const res = await fetchFn(`/api/entities/people/${encodeURIComponent(id)}/merge`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ into }),
-	});
-	return res.ok;
+export async function mergePerson(id: string, into: string): Promise<boolean> {
+	try {
+		await apiSend('POST', `/entities/people/${encodeURIComponent(id)}/merge`, { into });
+		return true;
+	} catch (e) {
+		if (e instanceof ApiError) return false;
+		throw e;
+	}
 }
 
 // --- Place ---
 
-export async function getPlaceById(
-	id: string,
-	fetchFn: FetchFn = fetch
-): Promise<WikiPlaceApi | null> {
-	const res = await fetchFn(`/api/wiki/place/${encodeURIComponent(id)}`);
-	if (!res.ok) return null;
-	return res.json();
+export function getPlaceById(id: string): Promise<WikiPlaceApi | null> {
+	return getOrNull<WikiPlaceApi>(`/wiki/place/${encodeURIComponent(id)}`);
 }
 
-export async function listPlaces(fetchFn: FetchFn = fetch): Promise<WikiPlaceListItem[]> {
-	const res = await fetchFn("/api/wiki/places");
-	if (!res.ok) return [];
-	return res.json();
+export function listPlaces(): Promise<WikiPlaceListItem[]> {
+	return listOrEmpty<WikiPlaceListItem>('/wiki/places');
 }
 
-export async function updatePlace(
-	id: string,
-	data: Partial<WikiPlaceApi>,
-	fetchFn: FetchFn = fetch
-): Promise<WikiPlaceApi | null> {
-	const res = await fetchFn(`/api/wiki/place/${id}`, {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-	if (!res.ok) return null;
-	return res.json();
-}
-
-/** A named place close enough to be the same one, offered as "Same as…". */
-export interface NearbyPlace {
-	id: string;
-	name: string;
-	meters: number;
-}
-
-/** The named places within 150 m of a place, nearest first. */
-export async function getNearbyPlaces(id: string, fetchFn: FetchFn = fetch): Promise<NearbyPlace[]> {
-	const res = await fetchFn(`/api/entities/places/${encodeURIComponent(id)}/nearby`);
-	if (!res.ok) return [];
-	return res.json();
-}
-
-/** Fold place `id` into `into`: its visits, pins and notes move, and `id` is
- *  deleted. Returns false when the server refused. */
-export async function mergePlace(id: string, into: string, fetchFn: FetchFn = fetch): Promise<boolean> {
-	const res = await fetchFn(`/api/entities/places/${encodeURIComponent(id)}/merge`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ into }),
-	});
-	return res.ok;
+export function updatePlace(id: string, data: Partial<WikiPlaceApi>): Promise<WikiPlaceApi | null> {
+	return saveOrNull<WikiPlaceApi>('PUT', `/wiki/place/${id}`, data);
 }
 
 // --- Organization ---
 
-export async function getOrganizationById(
-	id: string,
-	fetchFn: FetchFn = fetch
-): Promise<WikiOrganizationApi | null> {
-	const res = await fetchFn(`/api/wiki/organization/${encodeURIComponent(id)}`);
-	if (!res.ok) return null;
-	return res.json();
+export function getOrganizationById(id: string): Promise<WikiOrganizationApi | null> {
+	return getOrNull<WikiOrganizationApi>(`/wiki/organization/${encodeURIComponent(id)}`);
 }
 
-export async function listOrganizations(
-	fetchFn: FetchFn = fetch
-): Promise<WikiOrganizationListItem[]> {
-	const res = await fetchFn("/api/wiki/organizations");
-	if (!res.ok) return [];
-	return res.json();
+export function listOrganizations(): Promise<WikiOrganizationListItem[]> {
+	return listOrEmpty<WikiOrganizationListItem>('/wiki/organizations');
 }
 
-export async function updateOrganization(
+export function updateOrganization(
 	id: string,
-	data: Partial<WikiOrganizationApi>,
-	fetchFn: FetchFn = fetch
+	data: Partial<WikiOrganizationApi>
 ): Promise<WikiOrganizationApi | null> {
-	const res = await fetchFn(`/api/wiki/organization/${id}`, {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-	if (!res.ok) return null;
-	return res.json();
+	return saveOrNull<WikiOrganizationApi>('PUT', `/wiki/organization/${id}`, data);
 }
 
 // --- Telos ---
@@ -810,13 +628,8 @@ export async function updateOrganization(
 
 // --- Day ---
 
-export async function getDayByDate(
-	date: string,
-	fetchFn: FetchFn = fetch
-): Promise<WikiDayApi | null> {
-	const res = await fetchFn(`/api/wiki/day/${encodeURIComponent(date)}`);
-	if (!res.ok) return null;
-	return res.json();
+export function getDayByDate(date: string): Promise<WikiDayApi | null> {
+	return getOrNull<WikiDayApi>(`/wiki/day/${encodeURIComponent(date)}`);
 }
 
 /**
@@ -878,38 +691,68 @@ export function rewriteDay(
 	});
 }
 
-/** How the day's pictures are made: `ui_preferences.day_pictures`, oil when unset. */
-export type DayPictureStyle = 'oil' | 'watercolor' | 'pencil' | 'gouache';
+/**
+ * Ask your server to write a day's page after you removed it. It answers at
+ * once and writes in the background, which takes a few minutes. Throws
+ * `not_removed` when the day's page was not removed.
+ */
+export function writeDayAgain(date: string): Promise<{ state: 'running' }> {
+	return apiSend('POST', `/wiki/day/${encodeURIComponent(date)}/page/write-again`);
+}
+
+/** Where a day's Write it again stands. `code` is how it ended: `written`, `not_enough`, or another that did not write. */
+export type DayWriteAgainStatus =
+	| { state: 'idle' }
+	| { state: 'running' }
+	| { state: 'ended'; code: string };
+
+/** Ask your server where a day's Write it again stands. */
+export function getDayWriteAgain(date: string): Promise<DayWriteAgainStatus> {
+	return apiSend('GET', `/wiki/day/${encodeURIComponent(date)}/page/write-again`);
+}
+
+/** One of the subjects the day's scout kept for its cover, as your server sends it and takes it back. */
+export interface DayPicturePick {
+	candidate: number;
+	scene: string;
+	caption: string;
+}
+
+/** Another subject a day's cover could be painted as: its label's first line (`⟦veiled⟧`) and the pick to paint it. */
+export interface DayPictureSubject {
+	label: string;
+	pick: DayPicturePick;
+}
+
+/** Up to three other subjects for a day's cover, from the ones the day's scout kept. No model call. */
+export async function dayPictureSubjects(date: string): Promise<DayPictureSubject[]> {
+	const r = await apiGet<{ subjects: DayPictureSubject[] }>(`/wiki/day/${encodeURIComponent(date)}/picture/subjects`);
+	return r?.subjects ?? [];
+}
 
 /**
- * Ask your server to paint a past day: one picture of a place the page
- * names, set into the page. It answers when it is done, in about twenty
- * seconds. `reason` is nothing_to_paint, busy (another writer holds the
- * day), billing or failed; only `painted: true` changed the page.
+ * Ask your server to paint a past day: one wide picture of a subject from
+ * the page, set into the page as its cover. Without a choice your server paints the first of
+ * the day's subjects that passes its checks;
+ * `pick` paints one `dayPictureSubjects` offered, and `ask` a subject you
+ * typed. It answers when it is done, in about twenty seconds. `reason` is
+ * nothing_to_paint, not_paintable (what you typed names a person), busy
+ * (another writer holds the day), billing or failed; only `painted: true`
+ * changed the page.
  */
 export function paintDay(
 	date: string,
-	style?: DayPictureStyle
+	choice?: { pick?: DayPicturePick; ask?: string }
 ): Promise<{
 	painted: boolean;
-	reason?: 'nothing_to_paint' | 'busy' | 'billing' | 'failed';
+	reason?: 'nothing_to_paint' | 'not_paintable' | 'busy' | 'billing' | 'failed';
 }> {
-	return apiSend('POST', `/wiki/day/${encodeURIComponent(date)}/picture`, style ? { style } : {});
+	return apiSend('POST', `/wiki/day/${encodeURIComponent(date)}/picture`, choice ?? {});
 }
 
 
-export async function listDays(
-	startDate?: string,
-	endDate?: string,
-	fetchFn: FetchFn = fetch
-): Promise<WikiDayApi[]> {
-	const params = new URLSearchParams();
-	if (startDate) params.set("start_date", startDate);
-	if (endDate) params.set("end_date", endDate);
-	const query = params.toString() ? `?${params}` : "";
-	const res = await fetchFn(`/api/wiki/days${query}`);
-	if (!res.ok) return [];
-	return res.json();
+export function listDays(startDate?: string, endDate?: string): Promise<WikiDayApi[]> {
+	return listOrEmpty<WikiDayApi>('/wiki/days', { start_date: startDate, end_date: endDate });
 }
 
 /** One heatmap cell: how much recorded life a day holds. */
@@ -919,16 +762,8 @@ export interface DayActivityApi {
 	narrated: boolean;
 }
 
-export async function listDayActivity(
-	startDate: string,
-	endDate: string,
-	fetchFn: FetchFn = fetch
-): Promise<DayActivityApi[]> {
-	const res = await fetchFn(
-		`/api/wiki/activity?start_date=${startDate}&end_date=${endDate}`
-	);
-	if (!res.ok) return [];
-	return res.json();
+export function listDayActivity(startDate: string, endDate: string): Promise<DayActivityApi[]> {
+	return listOrEmpty<DayActivityApi>('/wiki/activity', { start_date: startDate, end_date: endDate });
 }
 
 /** One raw record linked to an entity via refs — the entity page's evidence feed. */
@@ -962,40 +797,36 @@ export async function getEntityRecordsPage(
 		search?: string;
 		/** Raw source_types to include; empty = all. */
 		types?: string[];
-		dir?: "asc" | "desc";
-	},
-	fetchFn: FetchFn = fetch
+		dir?: 'asc' | 'desc';
+	}
 ): Promise<EntityRecordsPageApi> {
-	const params = new URLSearchParams();
-	params.set("offset", String(opts.offset));
-	params.set("limit", String(opts.limit));
-	if (opts.search) params.set("search", opts.search);
-	if (opts.types?.length) params.set("types", opts.types.join(","));
-	if (opts.dir) params.set("dir", opts.dir);
 	// no-store: this endpoint predates some deployed boxes, whose SPA fallback
 	// used to answer unknown /api paths with cacheable HTML — never let a
-	// poisoned cache entry shadow the real data.
-	const res = await fetchFn(
-		`/api/wiki/entity/${encodeURIComponent(entityId)}/records?${params}`,
-		{ cache: "no-store" }
-	);
-	if (!res.ok) {
-		// A server error is not an empty history — let the caller show it.
-		throw new Error(`Failed to load entity records (${res.status})`);
-	}
-	return res.json();
+	// poisoned cache entry shadow the real data. A server error is not an
+	// empty history, so it throws for the caller to show.
+	return request<EntityRecordsPageApi>(`/wiki/entity/${encodeURIComponent(entityId)}/records`, {
+		query: {
+			offset: opts.offset,
+			limit: opts.limit,
+			search: opts.search || undefined,
+			types: opts.types?.length ? opts.types.join(',') : undefined,
+			dir: opts.dir
+		},
+		cache: 'no-store'
+	});
 }
 
-export async function getEntityRecordFacets(
-	entityId: string,
-	fetchFn: FetchFn = fetch
-): Promise<EntityRecordFacetApi[]> {
-	const res = await fetchFn(
-		`/api/wiki/entity/${encodeURIComponent(entityId)}/records/facets`,
-		{ cache: "no-store" }
-	);
-	if (!res.ok) return [];
-	return res.json();
+export async function getEntityRecordFacets(entityId: string): Promise<EntityRecordFacetApi[]> {
+	try {
+		return (
+			(await request<EntityRecordFacetApi[]>(`/wiki/entity/${encodeURIComponent(entityId)}/records/facets`, {
+				cache: 'no-store'
+			})) ?? []
+		);
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 404) return [];
+		throw e;
+	}
 }
 
 /** A past year's entry sharing today's month and day. */
@@ -1007,34 +838,8 @@ export interface OnThisDayApi {
 	event_count: number;
 }
 
-export async function listOnThisDay(
-	date?: string,
-	fetchFn: FetchFn = fetch
-): Promise<OnThisDayApi[]> {
-	const query = date ? `?date=${encodeURIComponent(date)}` : "";
-	const res = await fetchFn(`/api/wiki/on-this-day${query}`);
-	if (!res.ok) return [];
-	return res.json();
-}
-
-// --- Narrative identity ---
-
-/** The "In your own words" document, read from its page. Read-only here —
- *  editing happens on the page itself (`page_id`); the writable abridged copy
- *  this used to front was retired 2026-09-01. */
-export interface NarrativeIdentityApi {
-	content: string;
-	updated_at: string;
-	/** The document's page; empty until the interview has been written up. */
-	page_id: string;
-}
-
-export async function getNarrativeIdentity(
-	fetchFn: FetchFn = fetch
-): Promise<NarrativeIdentityApi | null> {
-	const res = await fetchFn(`/api/wiki/narrative-identity`);
-	if (!res.ok) return null;
-	return res.json();
+export function listOnThisDay(date?: string): Promise<OnThisDayApi[]> {
+	return listOrEmpty<OnThisDayApi>('/wiki/on-this-day', { date });
 }
 
 /** One chapter of the life — authored in the interview, never inferred. */
@@ -1049,11 +854,9 @@ export interface ChapterApi {
 	summary: string | null;
 }
 
-export async function getChapters(fetchFn: FetchFn = fetch): Promise<ChapterApi[]> {
-	const res = await fetchFn(`/api/wiki/chapters`);
-	if (!res.ok) return [];
-	const body = await res.json();
-	return body.chapters ?? [];
+export async function getChapters(): Promise<ChapterApi[]> {
+	const body = await getOrNull<{ chapters?: ChapterApi[] }>('/wiki/chapters');
+	return body?.chapters ?? [];
 }
 
 // ============================================================================
@@ -1100,31 +903,6 @@ export interface TemporalEventApi {
 	updated_at: string;
 }
 
-export interface CreateTemporalEventRequest {
-	day_id: string;
-	start_time: string;
-	end_time: string;
-	auto_label?: string;
-	auto_location?: string;
-	user_label?: string;
-	user_location?: string;
-	user_notes?: string;
-	source_ontologies?: unknown;
-	is_unknown?: boolean;
-	is_transit?: boolean;
-	is_user_added?: boolean;
-	is_user_edited?: boolean;
-}
-
-export interface UpdateTemporalEventRequest {
-	start_time?: string;
-	end_time?: string;
-	user_label?: string;
-	user_location?: string;
-	user_notes?: string;
-	is_user_edited?: boolean;
-}
-
 // ============================================================================
 // Temporal Event API Functions
 // ============================================================================
@@ -1133,63 +911,12 @@ export interface UpdateTemporalEventRequest {
  * Get events for a specific day by date.
  * @param date - The date in YYYY-MM-DD format
  */
-export async function getDayEvents(
-	date: string,
-	fetchFn: FetchFn = fetch
-): Promise<TemporalEventApi[]> {
-	const res = await fetchFn(`/api/wiki/day/${encodeURIComponent(date)}/events`);
-	if (!res.ok) return [];
-	return res.json();
-}
-
-/**
- * Create a temporal event.
- */
-export async function createTemporalEvent(
-	data: CreateTemporalEventRequest,
-	fetchFn: FetchFn = fetch
-): Promise<TemporalEventApi | null> {
-	const res = await fetchFn("/api/wiki/events", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-	if (!res.ok) return null;
-	return res.json();
-}
-
-/**
- * Update a temporal event.
- */
-export async function updateTemporalEvent(
-	eventId: string,
-	data: UpdateTemporalEventRequest,
-	fetchFn: FetchFn = fetch
-): Promise<TemporalEventApi | null> {
-	const res = await fetchFn(`/api/wiki/events/${eventId}`, {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-	if (!res.ok) return null;
-	return res.json();
-}
-
-/**
- * Delete a temporal event.
- */
-export async function deleteTemporalEvent(
-	eventId: string,
-	fetchFn: FetchFn = fetch
-): Promise<boolean> {
-	const res = await fetchFn(`/api/wiki/events/${eventId}`, {
-		method: "DELETE",
-	});
-	return res.ok;
+export function getDayEvents(date: string): Promise<TemporalEventApi[]> {
+	return listOrEmpty<TemporalEventApi>(`/wiki/day/${encodeURIComponent(date)}/events`);
 }
 
 // ============================================================================
-// Day Sources Types (Ontology records for a day)
+// Day Sources Types (Records for a day)
 // ============================================================================
 
 export interface DaySourceApi {
@@ -1204,22 +931,16 @@ export interface DaySourceApi {
 }
 
 /**
- * Get all ontology data sources for a specific date.
+ * Get all data sources for a specific date.
  * Returns calendar events, emails, location visits, workouts, etc.
  * @param date - The date in YYYY-MM-DD format
  */
-export async function getDaySources(
-	date: string,
-	fetchFn: FetchFn = fetch
-): Promise<DaySourceApi[]> {
+export function getDaySources(date: string): Promise<DaySourceApi[]> {
 	// Pass the viewing device's IANA zone so an in-progress "today" is anchored to
 	// where the owner currently is (see agents/record/timezone-model.md). Harmless for past
 	// days — the server prefers the day's locked start_timezone.
 	const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	const qs = tz ? `?tz=${encodeURIComponent(tz)}` : "";
-	const res = await fetchFn(`/api/wiki/day/${encodeURIComponent(date)}/sources${qs}`);
-	if (!res.ok) return [];
-	return res.json();
+	return listOrEmpty<DaySourceApi>(`/wiki/day/${encodeURIComponent(date)}/sources`, { tz: tz || undefined });
 }
 
 // ============================================================================
@@ -1271,12 +992,14 @@ export interface DayFactsApi {
 	coverage: [string, string][];
 	/** How long the day was in minutes; a server older than this field leaves it out. */
 	day_minutes?: number;
+	/** The kinds of record your server was collecting around the day, and
+	 *  whether each has anything on the day. A server older than this field
+	 *  leaves it out. */
+	sources?: { source_type: string; present: boolean }[];
 }
 
-export async function getDayFacts(date: string, fetchFn: FetchFn = fetch): Promise<DayFactsApi | null> {
-	const res = await fetchFn(`/api/wiki/day/${encodeURIComponent(date)}/facts`);
-	if (!res.ok) return null;
-	return res.json();
+export function getDayFacts(date: string): Promise<DayFactsApi | null> {
+	return getOrNull<DayFactsApi>(`/wiki/day/${encodeURIComponent(date)}/facts`);
 }
 
 /** A person as of one day: the facts behind a day page's gloss card. */
@@ -1288,7 +1011,7 @@ export interface PersonGlossApi {
 	/** Their picture as stored, usually a box path; none draws initials. A server older than this field leaves it out. */
 	picture?: string | null;
 	first_message_on: string | null;
-	/** Whether that first message was in a group thread. */
+	/** Whether that first message was in a group conversation. */
 	first_message_in_group: boolean | null;
 	last_message_before_on: string | null;
 	/** The days just before `date` that `days_in_window` counts over. */
@@ -1316,61 +1039,6 @@ export function getDayFirsts(date: string): Promise<DayFirstsApi> {
 	return apiGet<DayFirstsApi>(`/wiki/day/${encodeURIComponent(date)}/firsts`);
 }
 
-/** One number a day page can show: the day's value and the days before it. */
-export interface DayMeasureApi {
-	/** `lane:id`, the form a pin is stored in. */
-	key: string;
-	label: string;
-	unit: string;
-	kind: 'total' | 'rate';
-	/** Null when nothing was collected that day, which is not zero. */
-	value: number | null;
-	/** The 30 days before, oldest first; null the same way. */
-	before: (number | null)[];
-}
-
-/** A measure in the catalog: also where it comes from. */
-export interface CatalogMeasureApi extends DayMeasureApi {
-	lane: string;
-	/** The registry ontology it reads (`health_sleep`) and its display name. */
-	ontology: string;
-	source: string;
-}
-
-/** A measure a day can pin, without its days. */
-export interface MeasureListingApi {
-	key: string;
-	lane: string;
-	label: string;
-	unit: string;
-	kind: 'total' | 'rate';
-}
-
-/**
- * The apps carry their own copy of this page and update apart from the
- * server, so a newer page can meet an older server. That server answers with
- * `measures` and `available` alone: no `catalog`, no `unusual`.
- */
-export interface DayMeasuresApi {
-	date: string;
-	/** Your pinned measures, in pin order. */
-	measures: DayMeasureApi[];
-	available: MeasureListingApi[];
-	/** Every measure a day can show, with its days, in registry order. */
-	catalog?: CatalogMeasureApi[];
-	/** With an `unusual` pin: the `lane:id` furthest from its usual today,
-	 *  from a lane the other pins don't show. Null when nothing stood out. */
-	unusual?: string | null;
-}
-
-/** The pin for whichever number sat furthest from its usual today. */
-export const UNUSUAL_PIN = 'unusual';
-
-/** Asks by `keys`, the name every server reads. An older server skips `unusual`. */
-export function getDayMeasures(date: string, pins: string[]): Promise<DayMeasuresApi> {
-	return apiGet<DayMeasuresApi>(`/wiki/day/${encodeURIComponent(date)}/measures`, { keys: pins.join(',') });
-}
-
 /** A day whose page reads like this one's. */
 export interface SimilarDayApi {
 	date: string;
@@ -1379,23 +1047,16 @@ export interface SimilarDayApi {
 	similarity: number;
 }
 
-export async function getSimilarDays(date: string, fetchFn: FetchFn = fetch): Promise<SimilarDayApi[]> {
-	const res = await fetchFn(`/api/wiki/day/${encodeURIComponent(date)}/similar`);
-	if (!res.ok) return [];
-	return res.json();
+export function getSimilarDays(date: string): Promise<SimilarDayApi[]> {
+	return listOrEmpty<SimilarDayApi>(`/wiki/day/${encodeURIComponent(date)}/similar`);
 }
 
 /**
  * Get the chunked timeline view for a day (location stops, transit, gaps).
  * @param date - The date in YYYY-MM-DD format
  */
-export async function getDayTimeline(
-	date: string,
-	fetchFn: FetchFn = fetch,
-): Promise<TimelineDayView | null> {
-	const res = await fetchFn(`/api/timeline/day/${encodeURIComponent(date)}`);
-	if (!res.ok) return null;
-	return res.json();
+export function getDayTimeline(date: string): Promise<TimelineDayView | null> {
+	return getOrNull<TimelineDayView>(`/timeline/day/${encodeURIComponent(date)}`);
 }
 
 // ============================================================================
@@ -1411,12 +1072,7 @@ export interface UnnamedPlace {
 }
 
 /** Places visited but never named — the home "name this place" ask. */
-export async function getUnnamedPlaces(
-	limit = 3,
-	fetchFn: FetchFn = fetch,
-): Promise<UnnamedPlace[]> {
-	const res = await fetchFn(`/api/places/unnamed?limit=${limit}`);
-	if (!res.ok) return [];
-	return res.json();
+export function getUnnamedPlaces(limit = 3): Promise<UnnamedPlace[]> {
+	return listOrEmpty<UnnamedPlace>('/places/unnamed', { limit });
 }
 

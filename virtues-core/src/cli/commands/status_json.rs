@@ -8,13 +8,13 @@
 //! What's in here:
 //!   - Binary version + uptime
 //!   - Last applied schema migration ID
-//!   - Applet subprocess health (running / errored / stopped per action)
-//!   - Last 10 `app_auth_event` rows (paired / revoked / sudo events)
+//!   - Skill subprocess health (running / errored / stopped per action)
+//!   - Last 10 `app_auth_event` rows (paired / revoked / key events)
 //!   - Subscription link state (api_key present? account linked?)
 //!   - Wallet snapshot (read locally — full wallet balance lives in
 //!     virtues-api but we expose what we know from the last 402/200)
 //!   - BYO key status (provider + model — never the key itself)
-//!   - Pending sudo / pair token counts
+//!   - Pending pair token counts
 //!   - Diagnostic opt-in state
 //!
 //! Intentionally NOT in here:
@@ -36,10 +36,9 @@ struct StatusJson {
     diag_enabled: bool,
     box_id: String,
     auth: AuthSection,
-    sudo: SudoSection,
     pair: PairSection,
     billing: BillingSection,
-    actions: AppletsSection,
+    actions: SkillsSection,
     network: NetworkSection,
     recent_events: Vec<EventRow>,
 }
@@ -47,12 +46,6 @@ struct StatusJson {
 #[derive(Debug, Serialize)]
 struct AuthSection {
     devices_paired: i64,
-}
-
-#[derive(Debug, Serialize)]
-struct SudoSection {
-    pending: i64,
-    consumed_24h: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,7 +65,7 @@ struct BillingSection {
 }
 
 #[derive(Debug, Serialize)]
-struct AppletsSection {
+struct SkillsSection {
     total: i64,
     enabled: i64,
     last_run_status_counts: serde_json::Value,
@@ -112,10 +105,9 @@ async fn collect(pool: &PgPool) -> Result<StatusJson> {
         diag_enabled: super::super::diag::enabled(),
         box_id: super::super::diag::box_id(),
         auth: collect_auth(pool).await,
-        sudo: collect_sudo(pool).await,
         pair: collect_pair(pool).await,
         billing: collect_billing(pool).await,
-        actions: collect_applets(pool).await,
+        actions: collect_skills(pool).await,
         network: collect_network(),
         recent_events: collect_recent_events(pool).await,
     })
@@ -154,29 +146,6 @@ async fn collect_auth(pool: &PgPool) -> AuthSection {
     .flatten();
     AuthSection {
         devices_paired: devices.map(|(n,)| n).unwrap_or(0),
-    }
-}
-
-async fn collect_sudo(pool: &PgPool) -> SudoSection {
-    let pending: Option<(i64,)> = sqlx::query_as(
-        "SELECT COUNT(*) FROM app_sudo_request \
-         WHERE status = 'pending' AND expires_at > now()",
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
-    let consumed: Option<(i64,)> = sqlx::query_as(
-        "SELECT COUNT(*) FROM app_sudo_request \
-         WHERE status = 'consumed' AND consumed_at > now() - interval '24 hours'",
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
-    SudoSection {
-        pending: pending.map(|(n,)| n).unwrap_or(0),
-        consumed_24h: consumed.map(|(n,)| n).unwrap_or(0),
     }
 }
 
@@ -220,7 +189,7 @@ async fn collect_billing(pool: &PgPool) -> BillingSection {
 
     let byo: Option<(serde_json::Value,)> = sqlx::query_as(
         "SELECT metadata FROM credentials \
-         WHERE source_id = $1 AND status = 'active' LIMIT 1",
+         WHERE kind = 'source' AND key = $1 AND status = 'active' LIMIT 1",
     )
     .bind(crate::api::settings_byo::BYO_SOURCE_ID)
     .fetch_optional(pool)
@@ -245,25 +214,25 @@ async fn collect_billing(pool: &PgPool) -> BillingSection {
     }
 }
 
-async fn collect_applets(pool: &PgPool) -> AppletsSection {
+async fn collect_skills(pool: &PgPool) -> SkillsSection {
     let total: Option<(i64,)> =
-        sqlx::query_as("SELECT COUNT(*) FROM app_applets")
+        sqlx::query_as("SELECT COUNT(*) FROM app_skills")
             .fetch_optional(pool)
             .await
             .ok()
             .flatten();
     let enabled: Option<(i64,)> =
-        sqlx::query_as("SELECT COUNT(*) FROM app_applets WHERE enabled = TRUE")
+        sqlx::query_as("SELECT COUNT(*) FROM app_skills WHERE enabled = TRUE")
             .fetch_optional(pool)
             .await
             .ok()
             .flatten();
     let counts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT status, COUNT(*) FROM ( \
-            SELECT DISTINCT ON (applet_id) status \
-            FROM app_applet_runs \
-            WHERE applet_id IS NOT NULL \
-            ORDER BY applet_id, created_at DESC \
+            SELECT DISTINCT ON (skill_id) status \
+            FROM app_skill_runs \
+            WHERE skill_id IS NOT NULL \
+            ORDER BY skill_id, created_at DESC \
          ) recent GROUP BY status",
     )
     .fetch_all(pool)
@@ -273,7 +242,7 @@ async fn collect_applets(pool: &PgPool) -> AppletsSection {
     for (status, n) in counts {
         by.insert(status, serde_json::Value::Number(n.into()));
     }
-    AppletsSection {
+    SkillsSection {
         total: total.map(|(n,)| n).unwrap_or(0),
         enabled: enabled.map(|(n,)| n).unwrap_or(0),
         last_run_status_counts: serde_json::Value::Object(by),

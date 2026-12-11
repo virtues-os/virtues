@@ -22,12 +22,12 @@ pub(crate) fn default_port() -> u16 {
 /// subcommand that touches the database, add it here and to the one that
 /// sets its noise floor.
 ///
-/// Deliberately absent: the root-only lifecycle verbs (`upgrade`, `prepare`,
-/// `activate`, `auto-update`, `rollback`, `deprovision`, `uninstall`,
-/// `image-check`, `bringup`), which drive systemd and must not drop
+/// Deliberately absent: the root-only lifecycle verbs (`update`, `prepare`,
+/// `activate`, `auto-update`, `rollback`, `uninstall`, `bringup`), which
+/// drive systemd and must not drop
 /// privilege.
 pub const RUNS_AS_SERVICE_USER: &[&str] = &[
-    "init", "pair", "link", "login", "subscribe", "sudo", "backup", "reset", "status",
+    "init", "pair", "link", "login", "subscribe", "backup", "reset", "status",
     "migrate",
     // `doctor` reads the env file (inference mode) and the DB (reach legs),
     // both `virtues`-owned. Run as another user it can read neither, so it
@@ -40,13 +40,15 @@ pub const RUNS_AS_SERVICE_USER: &[&str] = &[
     "reindex",
     "configure-inference",
     "lake-adopt",
+    // Reads every table and the lake, both `virtues`-owned.
+    "export",
     "volumes",
     // The data verbs (`cli::data`) ride the shared pool too.
     "query",
     "search",
     "schema",
     "write",
-    "applet",
+    "skill",
     "page",
     // The move to blocks: `--dry-run` reads every page through
     // `DATABASE_URL`, and `--apply` names that database to the server.
@@ -62,11 +64,13 @@ pub const DATA_VERBS: &[&str] = &[
     "search",
     "schema",
     "write",
-    "applet",
+    "skill",
     "page",
     "pages",
     "agent-key",
     "agent-exec",
+    // Its stdout is the MCP stream; the floor keeps stderr quiet too.
+    "mcp",
 ];
 
 #[derive(Parser)]
@@ -103,7 +107,7 @@ pub enum AgentKeyCmd {
     /// Let an agent (Claude Code, Codex) reach this box with a key.
     ///
     /// The key goes to its own user, `virtues-agent`, and can run only the
-    /// data verbs: query, search, schema, write, applet, page. No shell, no
+    /// data verbs: query, search, schema, write, skill, page. No shell, no
     /// forwarding, nothing else. Run with sudo.
     Add {
         /// The public key file (`.pub`), or `-` for stdin.
@@ -124,35 +128,35 @@ pub enum AgentKeyCmd {
     },
 }
 
-/// `virtues applet <action>` — read and change the box's applets.
+/// `virtues skill <action>` — read and change the box's skills.
 #[derive(Subcommand)]
-pub enum AppletCmd {
-    /// List applets, with each one's last run.
+pub enum SkillCmd {
+    /// List skills, with each one's last run.
     #[command(alias = "list")]
     Ls {
-        /// Include archived applets (their `until` has been met).
+        /// Include archived skills (their `until` has been met).
         #[arg(long)]
         all: bool,
         #[command(flatten)]
         out: OutputArgs,
     },
 
-    /// Show one applet and its last ten runs.
+    /// Show one skill and its last ten runs.
     Get {
-        /// The applet id, as `virtues applet ls` shows it.
+        /// The skill id, as `virtues skill ls` shows it.
         id: String,
         #[command(flatten)]
         out: OutputArgs,
     },
 
-    /// Create or update an applet from a folder, and turn it on.
+    /// Create or update a skill from a folder, and turn it on.
     ///
     /// Runs the check first and creates nothing when it finds anything. A
-    /// scheduled applet is turned on unless `--off`; one with a prompt and no
+    /// scheduled skill is turned on unless `--off`; one with a prompt and no
     /// daily spend limit gets `max_llm_cost_per_day = 1.00`. Needs the virtues
     /// server running on this machine.
     Put {
-        /// The applet folder, or `-` for `setup_applet`'s JSON on stdin.
+        /// The skill folder, or `-` for skill setup's JSON on stdin.
         path: String,
         /// Leave it turned off.
         #[arg(long)]
@@ -161,35 +165,35 @@ pub enum AppletCmd {
         out: OutputArgs,
     },
 
-    /// Turn an applet on.
+    /// Turn a skill on.
     On {
         id: String,
     },
 
-    /// Turn an applet off.
+    /// Turn a skill off.
     Off {
         id: String,
     },
 
-    /// Run an applet now. Count limits do not apply; spend limits do.
+    /// Run a skill now. Count limits do not apply; spend limits do.
     Run {
         id: String,
-        /// For an applet that works on one day: YYYY-MM-DD.
+        /// For a skill that works on one day: YYYY-MM-DD.
         #[arg(long)]
         date: Option<String>,
         #[command(flatten)]
         out: OutputArgs,
     },
 
-    /// Check an applet against this box without creating anything.
+    /// Check a skill against this box without creating anything.
     ///
-    /// The same check chat runs before it creates an applet: cron shape, SQL
+    /// The same check chat runs before it creates a skill: cron shape, SQL
     /// conditions EXPLAINed, schema DDL dry-run and drift, table names in the
-    /// prompt, limit keys. Takes an applet folder (`manifest.toml`,
-    /// `face/index.html`, `schema/NNNN_*.sql`) or `-` for `setup_applet`'s
+    /// prompt, limit keys. Takes a skill folder (`manifest.toml`,
+    /// `face/index.html`, `schema/NNNN_*.sql`) or `-` for skill setup's
     /// JSON arguments on stdin. Exits 1 when there are findings.
     Check {
-        /// The applet folder, or `-` for JSON on stdin.
+        /// The skill folder, or `-` for JSON on stdin.
         path: String,
         #[command(flatten)]
         out: OutputArgs,
@@ -352,44 +356,30 @@ pub enum Commands {
     #[command(hide = true)]
     Init,
 
-    /// Pair a device with your box: print the standing code to type into the
-    /// app, then wait until it's used.
+    /// Pair a device with your server: print a code to enter in the app, then
+    /// wait until a device pairs.
     ///
-    /// Prints the box's multi-use standing code (minting one if none is live),
-    /// NOT a fresh one-time token, and NOT a URL or QR — a browser cannot pair
-    /// (it holds no iroh key) and the desktop app has no camera, so the code is
-    /// typed by hand. No `.env` touching, no prompts. Idempotent — run as often
-    /// as needed. THE one human verb for connecting a device to the box
-    /// (agents/build/onboarding.md). `login` and `link` survive as aliases (this used
-    /// to be `virtues login`).
+    /// Before the first device pairs this is the server's standing code, which
+    /// rotates (minted if none is live). Once a device has
+    /// paired it is a fresh one-time code. Either way it prints how long the
+    /// code lasts, the server's addresses beside it, and a QR code of the
+    /// address and code for the iPhone app. A browser cannot pair (it holds no
+    /// iroh key). No `.env` touching, no
+    /// prompts. Run it as often as needed. THE one human verb for connecting a
+    /// device (agents/build/onboarding.md). `login` and `link` are aliases.
     #[command(alias = "login", alias = "link")]
     Pair {
         /// Print the code and exit immediately instead of waiting for it
         /// to be used (scripts, copy-paste workflows).
         #[arg(long)]
         no_wait: bool,
-    },
 
-    /// Approve a pending sudo request from the box.
-    ///
-    /// A "sudo request" is the confirmation step a paired web client triggers
-    /// when it wants to do one of the 5 high-sensitivity actions (export all
-    /// data, swap BYO AI key, wipe the box, revoke the last remaining other
-    /// device, install a third party's applet package — that last one runs
-    /// their code on this box). Running `virtues sudo` proves physical access
-    /// — a thief with your laptop can't do it from outside, but you can sit
-    /// at the box and approve.
-    ///
-    /// With no args: lists open requests and prompts for each.
-    /// With `--id <REQ>`: targets one specific request id (scripting hook).
-    Sudo {
-        /// Approve a specific request id directly (skip the interactive list).
+        /// Print one JSON object on stdout and nothing else:
+        /// `{"code":"123456","addresses":["http://<lan ip>:8000",...],"expires_at":"<rfc3339>"}`.
+        /// For the installer, which hands the code to the Mac app at the end
+        /// of an install. Never waits, with or without `--no-wait`.
         #[arg(long)]
-        id: Option<String>,
-
-        /// Deny instead of approve.
-        #[arg(long, conflicts_with = "id")]
-        deny: bool,
+        json: bool,
     },
 
     /// Manage the devices allowed to reach this box.
@@ -407,7 +397,7 @@ pub enum Commands {
     Migrate {
         /// Check lineage only — apply NOTHING. Diffs the DB's applied
         /// migrations against this binary's embedded set and exits non-zero
-        /// on divergence (applied-but-missing or checksum drift). The upgrade
+        /// on divergence (applied-but-missing or checksum drift). The update
         /// preflight runs this under the STAGED binary before any swap, so a
         /// lineage mismatch is a clean refusal instead of a mid-swap brick.
         #[arg(long)]
@@ -417,7 +407,7 @@ pub enum Commands {
     /// Snapshot the box's state into a single tarball.
     ///
     /// Includes the Postgres database (full `pg_dump`), the data-lake (action
-    /// stream archives + drive files at `/var/lib/virtues/lake/`), and the env
+    /// stream archives + drive files in `lake/` under the state root), and the env
     /// file holding the encryption key — required to decrypt credentials in
     /// the DB. Refuses to produce a backup when no env file can be found,
     /// since the result would be an undecryptable dump.
@@ -426,7 +416,8 @@ pub enum Commands {
     /// the box itself**. Store backups with the same care.
     Backup {
         /// Output path. Defaults to
-        /// `/var/lib/virtues/backups/virtues-<utc-iso>.tar.gz.age` — the
+        /// `backups/virtues-<utc-iso>.tar.gz.age` under the state root
+        /// (`/var/lib/virtues` on Linux, `/usr/local/var/virtues` on a Mac) — the
         /// archive is `tar -> gzip -> age`, so the `.age` is not decoration.
         #[arg(long)]
         output: Option<std::path::PathBuf>,
@@ -449,6 +440,15 @@ pub enum Commands {
         /// nobody is reading produces archives nobody can ever open.
         #[arg(long, conflicts_with_all = ["verify", "volume", "output"])]
         init_key: bool,
+
+        /// Replace this box's backup key with a new, post-quantum one and
+        /// print its recovery secret.
+        ///
+        /// For a box whose key predates post-quantum keys, or whose recovery
+        /// key may have leaked. Archives already written still open only with
+        /// the previous recovery key, so keep both.
+        #[arg(long, conflicts_with_all = ["verify", "volume", "output", "init_key"])]
+        rotate_key: bool,
 
         /// Verify an existing archive instead of writing one: decrypt it,
         /// re-hash every member, and compare against its manifest.
@@ -475,8 +475,8 @@ pub enum Commands {
     ///
     /// Destructive. The current Postgres DB is dropped + recreated; the lake
     /// directory is replaced; the env file is overwritten. Refuses to run if
-    /// `systemctl is-active virtues` returns active (unless `--force`), or
-    /// if the tarball was produced by a binary newer than this one (upgrade
+    /// the server is running (unless `--force`), or
+    /// if the tarball was produced by a binary newer than this one (update
     /// the binary first; we never restore-into-older-schema).
     Restore {
         /// Path to the archive. Omit when using `--from-volume`.
@@ -507,6 +507,22 @@ pub enum Commands {
         key_file: Option<std::path::PathBuf>,
     },
 
+    /// The Postgres this server runs on.
+    Postgres {
+        #[command(subcommand)]
+        cmd: PostgresCmd,
+    },
+
+    /// Show or change where this server keeps its state: the lake, authored
+    /// skills, models and the other state folders.
+    ///
+    /// A location set here is written to install.json and the env file
+    /// together, so root commands and the server agree. Requires root.
+    Storage {
+        #[command(subcommand)]
+        cmd: StorageCmd,
+    },
+
     /// Register and inspect backup destinations.
     Volumes {
         #[command(subcommand)]
@@ -520,13 +536,13 @@ pub enum Commands {
     /// hostname. Shared infra (Postgres server, Avahi) stays; the inference
     /// sidecars (llama-server + units) are ours and go.
     Uninstall {
-        /// Keep all data: /var/lib/virtues (env + ENCRYPTION KEY + lake),
+        /// Keep all data: the state root (env + ENCRYPTION KEY + lake),
         /// the Postgres db/role, and the system user. A later reinstall
         /// picks the box back up. This is the dev-loop tier.
         #[arg(long)]
         keep_data: bool,
 
-        /// Also remove the downloaded GGUF models (/var/lib/virtues/models)
+        /// Also remove the downloaded GGUF models (`models` in the state root)
         /// when using --keep-data. They re-download on reinstall.
         #[arg(long)]
         purge_models: bool,
@@ -563,44 +579,6 @@ pub enum Commands {
         force: bool,
     },
 
-    /// Strip every per-unit identity so this box's disk can be imaged and
-    /// cloned. The LAST command before a box ships or its boot card is `dd`'d.
-    ///
-    /// Not a reset and not an uninstall — the software stays installed and
-    /// configured. It removes only what must be unique per unit: the database
-    /// (which holds the iroh secret that IS the box's network identity), the
-    /// lake, `VIRTUES_ENCRYPTION_KEY`, machine-id, SSH host keys, and saved
-    /// wifi. Each clone re-mints them on first boot.
-    ///
-    /// Cloning without this ships every unit as the same box: one EndpointId
-    /// across the fleet, and one data-at-rest key. Neither is visible on the
-    /// bench and neither is fixable in the field.
-    #[command(hide = true)]
-    Deprovision {
-        /// Skip the typed-hostname confirmation (scripts/CI).
-        #[arg(long)]
-        yes: bool,
-
-        /// Bypass the "service is running" check.
-        #[arg(long)]
-        force: bool,
-    },
-
-    /// Is this disk safe to image and clone? Read-only; changes nothing.
-    ///
-    /// The gate between `virtues deprovision` and `dd`. Deprovision reports
-    /// success and tells you to power off, and until now that was the whole
-    /// assurance — nothing ever re-checked the result. A per-unit secret that
-    /// survived into a master image is invisible on the bench and catastrophic
-    /// in the field: the iroh secret IS the box's identity, so clones of an
-    /// un-deprovisioned master are literally the same box, and one leaked
-    /// encryption key decrypts every unit ever shipped.
-    ///
-    /// Exits non-zero on any finding, so it can be the last line of a
-    /// manufacturing script. See agents/build/appliance-image.md.
-    #[command(name = "image-check")]
-    ImageCheck,
-
     /// Self-update from the latest GitHub Release, via atomic release slots.
     ///
     /// Stages the whole release into `releases/<slot>/`, preflights it (the
@@ -608,7 +586,10 @@ pub enum Commands {
     /// then activates by flipping the `current` symlink — binary + web +
     /// actions move together. Failures before the flip leave the box
     /// untouched; failures after flip straight back.
-    Upgrade {
+    // `upgrade` is a hidden alias: releases before the rename only know that
+    // name, and the Mac updater an installer laid down still runs it.
+    #[command(alias = "upgrade")]
+    Update {
         /// Report the available version without changing anything.
         #[arg(long)]
         check: bool,
@@ -617,7 +598,7 @@ pub enum Commands {
         #[arg(long)]
         version: Option<String>,
 
-        /// Track the staging channel: upgrade to the newest *prerelease* instead
+        /// Track the staging channel: update to the newest *prerelease* instead
         /// of the latest stable. (Once staging tags are marked prerelease, the
         /// default `latest` follows stable; `--pre` opts into staging.)
         #[arg(long)]
@@ -640,11 +621,11 @@ pub enum Commands {
     /// Show or set the release channel this box follows.
     ///
     /// With no argument, prints the current channel. With one, persists it to
-    /// the state root, so `virtues upgrade` follows that line from then on
+    /// the state root, so `virtues update` follows that line from then on
     /// without needing `--pre` every time — which is the whole point: `--pre`
     /// is a one-off override and forgets itself, so a box meant to track
     /// staging silently drifted back to stable the first time anyone typed a
-    /// bare `virtues upgrade`.
+    /// bare `virtues update`.
     ///
     /// Accepts `stable` or `prerelease` (`pre`, `edge` and `nightly` are taken
     /// as prerelease — they are what people actually type).
@@ -655,14 +636,14 @@ pub enum Commands {
 
     /// Flip back to the previous release slot and restart.
     ///
-    /// The atomic inverse of `upgrade`: one symlink flip restores binary +
+    /// The atomic inverse of `update`: one symlink flip restores binary +
     /// web + actions together. Schema is not rolled back (migrations only go
     /// forward); the previous binary tolerates a newer schema.
     Rollback,
 
     /// Download, verify, and preflight the newest release — without installing.
     ///
-    /// The first half of `upgrade`, on its own: the release is staged into its
+    /// The first half of `update`, on its own: the release is staged into its
     /// slot and made to prove itself (`--version` smoke + `migrate --check`),
     /// but `current` is not touched, so the box is byte-identical afterwards
     /// whether this succeeds or fails. `virtues activate` installs the result.
@@ -676,7 +657,7 @@ pub enum Commands {
         ///
         /// Does NOT re-stage the release this box is already RUNNING: that
         /// resolves to the live slot, and staging starts by deleting it. Use
-        /// `upgrade --force` to reinstall in place, which restarts into the
+        /// `update --force` to reinstall in place, which restarts into the
         /// result rather than leaving it half-written underneath a live box.
         #[arg(long)]
         force: bool,
@@ -684,7 +665,7 @@ pub enum Commands {
 
     /// Install the release `prepare` staged: flip, migrate, restart.
     ///
-    /// The second half of `upgrade`. Preflights the staged release again first,
+    /// The second half of `update`. Preflights the staged release again first,
     /// because the box's schema may have moved since it was prepared. Fails
     /// cleanly if nothing is staged.
     Activate,
@@ -772,9 +753,9 @@ pub enum Commands {
         out: OutputArgs,
     },
 
-    /// Insert, update or delete rows in an applet's own tables.
+    /// Insert, update or delete rows in a skill's own tables.
     ///
-    /// Runs as the applet writer role: `applet_*` schemas only, never your
+    /// Runs as the skill writer role: `skill_*` schemas only, never your
     /// record. Pass `-` to read the SQL from stdin. Needs the virtues server
     /// running on this machine.
     Write {
@@ -790,6 +771,14 @@ pub enum Commands {
         cmd: AgentKeyCmd,
     },
 
+    /// Serve this box's MCP tools on stdio, for an AI agent.
+    ///
+    /// Each message is relayed to the server's `/api/mcp` on this machine.
+    /// An agent elsewhere reaches it over SSH with an agent key, for example
+    /// `ssh virtues-agent@<box> mcp` as its MCP command. Needs the virtues
+    /// server running here.
+    Mcp,
+
     /// The forced command behind an agent key. sshd runs it; never by hand.
     #[command(hide = true)]
     AgentExec {
@@ -798,10 +787,10 @@ pub enum Commands {
         key: String,
     },
 
-    /// Read and change the box's applets.
-    Applet {
+    /// Read and change the box's skills.
+    Skill {
         #[command(subcommand)]
-        cmd: AppletCmd,
+        cmd: SkillCmd,
     },
 
     /// Read and write pages.
@@ -822,9 +811,10 @@ pub enum Commands {
     /// `$EXIT_CODE` from the unit environment, tails the last 50 journal
     /// lines, and POSTs JSON to `https://atlas.virtues.com/diag/crash`.
     /// Honors `VIRTUES_DIAG=off` in the env file systemd loads
-    /// (`/var/lib/virtues/virtues.env` on installer-built boxes) — when
+    /// (`virtues.env` in the state root on installer-built boxes) — when
     /// disabled, exits silently with code 0 so systemd doesn't log a failed
-    /// post-stop.
+    /// post-stop. A Mac has no such hook; there the server reports the
+    /// previous run's crash at its next start.
     ///
     /// Never run this by hand. Service-internal hook.
     #[command(hide = true)]
@@ -835,29 +825,24 @@ pub enum Commands {
     #[command(hide = true)]
     Bringup,
 
-    /// Connect this box to a paid Virtues subscription (device-authorization
-    /// flow). Prints a QR + URL and waits for you to complete checkout on a
-    /// phone or browser; the box never holds a Stripe key.
+    /// Link this box to a Virtues account, then open a subscription checkout
+    /// for it. Prints a QR + URL for the email sign-in, waits for the box to
+    /// be linked, then prints the checkout URL; the box never holds a Stripe key.
     ///
     /// A power-user hatch for re-subscribing or dev iteration. In the normal
-    /// flow the app carries the account grant to the box over Bluetooth and
-    /// nobody runs this. (It used to point at `virtues init` as the "full
+    /// flow the app's Setup links the account and nobody runs this. (It used to point at `virtues init` as the "full
     /// first-run wizard: config + subscribe + migrate" — init has been
     /// plumbing-only since the account conversation left the TTY.)
     #[command(alias = "claim", hide = true)]
     Subscribe,
 
-    /// Attach this box to an existing Virtues subscription via the
+    /// Connect this server to an existing Virtues subscription via the
     /// magic-link login flow. Standalone, for retries.
     ///
     /// Hidden power-user command, and the distinction it turns on is worth
     /// keeping straight: `virtues pair` attaches a DEVICE to this box, this
-    /// attaches this box to an ACCOUNT. In the normal flow the app carries the
-    /// account grant over Bluetooth (agents/build/onboarding-paradigm.md §7) and
-    /// neither is typed.
-    ///
-    /// (It used to describe itself as pairing with `virtues init`'s "[1] Log
-    /// in" branch — a menu that no longer exists.)
+    /// attaches this box to an ACCOUNT. In the normal flow the app's
+    /// subscription step links the account and neither is typed.
     #[command(name = "account-login", hide = true)]
     AccountLogin,
 
@@ -873,7 +858,8 @@ pub enum Commands {
     #[command(name = "configure-inference")]
     ConfigureInference {
         /// Switch search to this embedding server (an OpenAI-style
-        /// /v1/embeddings endpoint on this machine, your LAN, or your VPN).
+        /// /v1/embeddings endpoint on this machine, your LAN, or your VPN; a
+        /// public address needs HTTPS and asks before your text goes there).
         #[arg(long)]
         embed_url: Option<String>,
         /// Model name sent with every request; Ollama routes by it.
@@ -890,6 +876,19 @@ pub enum Commands {
         /// keeps using your server until the index is rebuilt. Needs sudo.
         #[arg(long, conflicts_with_all = ["embed_url", "embed_model"])]
         recommended: bool,
+    },
+
+    /// Write everything your server holds about you as readable files: each
+    /// kind of record as JSON lines, pages as Markdown, and the lake's files.
+    /// Keys, passwords and sign-ins stay out. The folder is not encrypted.
+    Export {
+        /// Where to write; it must be new or empty. Defaults to
+        /// `exports/virtues-export-<utc>` under the state root on a box.
+        folder: Option<std::path::PathBuf>,
+
+        /// Leave out the lake's files (recordings, photos, documents, raw streams).
+        #[arg(long)]
+        skip_files: bool,
     },
 
     /// Adopt orphaned media into the lake: recordings written before the lake
@@ -928,17 +927,73 @@ pub enum Commands {
     ComputeAutonomic,
 
     /// Annotate events from their own time windows: avg_hr, entities,
-    /// source_ontologies. Backfills history; safe to re-run (idempotent).
+    /// source_record_types. Backfills history; safe to re-run (idempotent).
     #[command(hide = true)]
     AnnotateEvents,
 
-    /// Roll a day's 5-minute audio chunks up into coherent context sessions
-    /// (changepoint on loudness + speaker count). Idempotent per day.
+    /// Roll a day's 5-minute audio chunks up into conversations, each a run of
+    /// speech ended by a pause, and the quiet stretches between them.
+    /// Idempotent per day.
     #[command(hide = true)]
     SessionizeAudio {
         /// Date to sessionize (YYYY-MM-DD). Omit for all days with audio.
         #[arg(long)]
         date: Option<String>,
+    },
+
+    /// Cut every message conversation into conversation-days and exchanges
+    /// again, from its first message. The background pass does this on its own;
+    /// this is for a first run or after a change to the rules. Ids carry over.
+    #[command(hide = true)]
+    SessionizeMessages,
+
+    /// Read the message, email and AI chat conversations that are due, on the
+    /// Lite slot, the newest of them in the order they happened: their titles,
+    /// summaries and exchange headings, the projects they belong in, and the
+    /// tasks they hold, which are offered in the Inbox. Due means quiet for an
+    /// hour and not read since it last grew. The `semantic-resolution` skill
+    /// does the last two weeks by itself; this reaches further back. Each
+    /// conversation is one call, which sends its words to the Lite slot's
+    /// provider.
+    #[command(hide = true)]
+    SummarizeConversations {
+        /// Conversations that ended in the last this many days.
+        #[arg(long, default_value_t = 14)]
+        days: i64,
+        /// At most this many conversations.
+        #[arg(long, default_value_t = 100)]
+        limit: i64,
+    },
+
+    /// Check this server's messages against the hypotheses message
+    /// conversations rest on: grouping keys per source, the shape of the gaps
+    /// between messages, and how much of it recorded sleep covers. Prints
+    /// aggregate counts only.
+    #[command(hide = true)]
+    SessionCheck {
+        /// Only the last this many days. Omit for everything.
+        #[arg(long)]
+        days: Option<i32>,
+    },
+
+    /// Label gaps between messages as the same conversation or a new one. Shows
+    /// message text on this terminal and keeps the labels on this server.
+    #[command(hide = true)]
+    LabelGaps {
+        /// How many gaps to label this time.
+        #[arg(long, default_value_t = 50)]
+        count: u32,
+    },
+
+    /// Score search against the question set kept on this server.
+    #[command(hide = true)]
+    SearchEval {
+        /// The question set. Defaults to `evals/questions.jsonl` in the state root.
+        #[arg(long)]
+        set: Option<std::path::PathBuf>,
+        /// How many results count.
+        #[arg(long, default_value_t = 10)]
+        k: u32,
     },
 
     /// Generate the day's page and 24h event timeline for a date.
@@ -995,6 +1050,40 @@ pub enum Commands {
     },
 }
 
+/// `virtues postgres <action>`.
+#[derive(Subcommand)]
+pub enum PostgresCmd {
+    /// Move this Linux box from the distro's Postgres 18 onto the Postgres
+    /// the release bundles, which new installs run. Requires root.
+    ///
+    /// The server stops, its database is copied into a new cluster and checked
+    /// table by table, and it starts on the new one. The distro's Postgres is
+    /// left in place, stopped and turned off.
+    MoveToBundled {
+        /// Switch back to the distro's Postgres while its cluster is still
+        /// there. What the server wrote since the move stays in the bundled
+        /// cluster.
+        #[arg(long)]
+        undo: bool,
+    },
+}
+
+/// `virtues storage <action>`.
+#[derive(Subcommand)]
+pub enum StorageCmd {
+    /// Each location, and whether root takes it from install.json or the
+    /// default.
+    Show,
+
+    /// Point one location somewhere else. Nothing is moved on disk.
+    SetPath {
+        /// The location, by env key (`STORAGE_PATH`) or by name (`lake`).
+        key: String,
+        /// Its new absolute path.
+        path: std::path::PathBuf,
+    },
+}
+
 /// `virtues volumes <action>` — the backup destinations, as a CLI.
 #[derive(Subcommand)]
 pub enum VolumesCmd {
@@ -1022,6 +1111,25 @@ pub enum VolumesCmd {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// `virtues skill` is the command.
+    #[test]
+    fn the_skill_command_parses() {
+        let cli = <Cli as clap::Parser>::try_parse_from(["virtues", "skill", "ls"]);
+        assert!(cli.is_ok(), "{:?}", cli.err());
+    }
+
+    /// `virtues update` is the command, and `upgrade` still parses to it:
+    /// older releases, the Mac updater and people's scripts use that name.
+    #[test]
+    fn update_parses_under_both_names() {
+        for name in ["update", "upgrade"] {
+            let cli = <Cli as clap::Parser>::try_parse_from(["virtues", name, "--check"]);
+            assert!(matches!(cli, Ok(Cli { command: Some(Commands::Update { check: true, .. }), .. })), "{name}");
+        }
+    }
+
     use super::*;
     use clap::CommandFactory;
 

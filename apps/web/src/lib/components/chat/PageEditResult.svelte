@@ -21,19 +21,19 @@
 
 	const config = $derived({
 		page_created: {
-			icon: 'ri:file-add-line',
+			icon: 'mynaui:file-plus',
 			label: 'Created page',
 			colorClass: 'result-created',
 			showOpenButton: true
 		},
 		edit_applied: {
-			icon: 'ri:check-line',
+			icon: 'mynaui:check',
 			label: 'Edit applied',
 			colorClass: 'result-success',
 			showOpenButton: false
 		},
 		edit_failed: {
-			icon: 'ri:error-warning-line',
+			icon: 'mynaui:danger-circle',
 			label: 'Edit failed',
 			colorClass: 'result-error',
 			showOpenButton: false
@@ -67,8 +67,7 @@
 		{#if config.showOpenButton && pageId}
 			<Button
 				variant="ghost"
-				size="sm"
-				icon="ri:external-link-line"
+				icon="mynaui:external-link"
 				onclick={handleOpenPage}
 			>
 				Open
@@ -84,7 +83,7 @@
 		justify-content: space-between;
 		gap: 0.75rem;
 		padding: 0.625rem 0.875rem;
-		border-radius: 0.5rem;
+		border-radius: var(--radius-lg);
 		margin: 0.5rem 0;
 		font-size: 0.8125rem;
 		border: 1px solid;
@@ -99,7 +98,7 @@
 	}
 
 	.result-label {
-		font-weight: 500;
+		font-weight: 400;
 		flex-shrink: 0;
 	}
 

@@ -3,11 +3,11 @@
 	(lib/document). Mount it once the binding has synced; it writes nothing on
 	mount.
 
-	It drives the page's existing pieces: RefPicker on `@`, SlashMenu on `/`,
+	It drives the page's existing pieces: MentionMenu on `@`, SlashMenu on `/`,
 	SelectionToolbar on a selection (lib/document/toolbar.ts says when and
 	where; in a code block it offers Ask AI alone), AiPromptPopover on ⌘J,
-	`/ai` and Ask AI, the link panel on ⌘K (claimed from the app's own ⌘K
-	while there is a link or text to link), FindBar on ⌘F, TableMenu in a
+	`/ai` and Ask AI, the link panel from the toolbar's Link, FindBar on ⌘F,
+	TableMenu in a
 	table (Alt-F10 takes the keyboard there), SuggestionBar in a proposal.
 	It reports what the page around it shows: the status bar's counts
 	(`onDocChange`, 300 ms after the last change, saying whether any of it
@@ -20,23 +20,27 @@
 
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
+	import { reducedMotion } from "$lib/stores/motion.svelte";
 	import type { Editor } from "@tiptap/core";
 	import { Extension } from "@tiptap/core";
 	import { isChangeOrigin } from "@tiptap/extension-collaboration";
 	import { TextSelection } from "@tiptap/pm/state";
 	import type { EditorView } from "@tiptap/pm/view";
+	import type { Node as PmNode } from "@tiptap/pm/model";
+	import { contract, isRoute } from "$lib/document/schema";
 	import { toast } from "svelte-sonner";
 	import "$lib/document/document.css";
 	import { codeAt, createPageEditor, setPageEditorState, type EditorBinding, type TreeAiDriver } from "$lib/document/editor";
-	import { appletCommands, insertEntity, treeCommands, type TreeCommand } from "$lib/document/commands";
-	import { closeTrigger, pickedRange, putBackQuery, triggerState, triggers } from "$lib/document/triggers";
+	import { skillCommands, insertEntity, treeCommands, type TreeCommand } from "$lib/document/commands";
+	import { closeTrigger, openTrigger, pickedRange, setTriggerHint, triggerState, triggers } from "$lib/document/triggers";
+	import { markLanding } from "$lib/document/landing";
 	import { find } from "$lib/document/find";
 	import { focusMode, setFocusMode } from "$lib/document/focus";
 	import { codeHighlight } from "$lib/document/code";
 	import { pasteHandling } from "$lib/document/paste";
 	import { addFiles, mediaUploads } from "$lib/document/media";
 	import { anchorAt, anchorRange, pinAt, placeOf, resolveRange, type Anchor, type AnchoredRange, type Pinned } from "$lib/document/anchor";
-	import { canEditLinkAtSelection, editLinkAtSelection, linkContext, links, openLinkBeside, previewType } from "$lib/document/links";
+	import { editLinkAtSelection, linkContext, links, openLink, previewType } from "$lib/document/links";
 	import { cellAt, selectionForCellMenu, tableActions, tableBarAnchor, tableMenuItems } from "$lib/document/tables";
 	import { aiPresence } from "$lib/document/presence";
 	import {
@@ -59,16 +63,24 @@
 	import type { DocStats } from "$lib/components/pages/stats";
 	import type { OutlineNav, PageHeading } from "$lib/components/pages/outline";
 	import type { AiIntent } from "$lib/ai/inlineComplete";
-	import { listApplets } from "$lib/api/client";
+	import { listSkills } from "$lib/api/client";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import { veil } from "$lib/stores/veil.svelte";
-	import RefPicker, { type EntityResult } from "$lib/components/RefPicker.svelte";
+	import MentionMenu from "$lib/components/pages/MentionMenu.svelte";
+	import type { MentionRow } from "$lib/mentions/menu";
+	import { warmRefs } from "$lib/mentions/search";
 	import RefPreview from "$lib/components/RefPreview.svelte";
+	import RecordCard from "$lib/components/RecordCard.svelte";
+	import { RECORD_CITE, recordCards, type RecordCiteDetail } from "$lib/utils/recordCards.svelte";
+	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import SlashMenu from "$lib/components/SlashMenu.svelte";
 	import SelectionToolbar from "$lib/components/SelectionToolbar.svelte";
 	import AiPromptPopover from "$lib/components/pages/AiPromptPopover.svelte";
 	import FindBar from "$lib/components/pages/FindBar.svelte";
+	import { portal } from "$lib/actions/portal";
+	import { fade, fly } from "$lib/utils/transitions";
+	import { cubicOut } from "svelte/easing";
 	import TableMenu from "$lib/components/pages/TableMenu.svelte";
 	import SuggestionBar from "$lib/components/pages/SuggestionBar.svelte";
 
@@ -85,6 +97,8 @@
 		 */
 		article?: boolean;
 		editable: boolean;
+		/** The page is drawn as an A4 sheet (stores/pageWidth.svelte.ts). */
+		sheet?: boolean;
 		placeholder?: string;
 		/** The inline writer; without one, Ask AI is not offered. */
 		ai?: TreeAiDriver;
@@ -93,6 +107,13 @@
 		onOutline?: (headings: PageHeading[]) => void;
 		onOutlineNav?: (nav: OutlineNav | null) => void;
 		onEditorReady?: (editor: Editor | null) => void;
+		/**
+		 * Where the find bar docks: the page's top bar, where it takes the
+		 * toolbar's place in the row. Without one it floats at the top of the text.
+		 */
+		findHost?: HTMLElement | null;
+		/** Told when the find bar docks in `findHost` and when it leaves, so the toolbar can step aside. */
+		onFindOpen?: (open: boolean) => void;
 	}
 
 	let {
@@ -101,12 +122,15 @@
 		pageTitle,
 		article = false,
 		editable,
+		sheet = false,
 		placeholder = "Start writing, or press / for commands…",
 		ai,
 		onDocChange,
 		onOutline,
 		onOutlineNav,
 		onEditorReady,
+		findHost = null,
+		onFindOpen,
 	}: Props = $props();
 
 	const DOC_CHANGE_MS = 300;
@@ -122,8 +146,8 @@
 	let slashPos = $state({ x: 0, y: 0 });
 	let slashQuery = $state("");
 	let slashFrom = 0;
-	/** The applets to insert, when the Applet command asked for them; otherwise the commands. */
-	let appletList = $state<TreeCommand[] | null>(null);
+	/** The skills to insert, when the Skill command asked for them; otherwise the commands. */
+	let skillList = $state<TreeCommand[] | null>(null);
 	/** Where the menus over the page opened, held to the page as it scrolls (`placeMenus`). */
 	let slashPin: Pinned | null = null;
 	let pickerPin: Pinned | null = null;
@@ -131,8 +155,15 @@
 
 	let pickerOpen = $state(false);
 	let pickerPos = $state({ x: 0, y: 0 });
-	/** What was typed after the `@` before the picker opened: its first search. */
-	let pickerQuery = $state("");
+	/** What is typed after the `@`: the menu's query. */
+	let mentionQuery = $state("");
+	/** The routes the page mentions as the menu opens: they come first in it. */
+	let mentionInPage = $state<Set<string>>(new Set());
+	/**
+	 * Counts the `@` menu's openings. Each one gets a fresh menu: one still
+	 * fading out from the last pick would otherwise come back as it was.
+	 */
+	let mentionOpens = $state(0);
 	/**
 	 * What the mention replaces when the `@` is no longer open: the `@`, or
 	 * nothing at a position. Anchored, so edits made while the picker is
@@ -157,6 +188,10 @@
 	let aiIntent = $state<AiIntent>("continue");
 
 	let findOpen = $state(false);
+	$effect(() => onFindOpen?.(findOpen && !!findHost));
+	/** A motion's length, or none when the person asks for reduced motion. */
+	const motion = (ms: number) =>
+		reducedMotion() ? 0 : ms;
 	let findInitial = $state("");
 
 	let tableAnchor = $state<{ x: number; y: number; width: number } | null>(null);
@@ -173,6 +208,10 @@
 	let hover = $state<{ anchor: HTMLElement; href: string; label: string } | null>(null);
 	let hoverHide: ReturnType<typeof setTimeout> | null = null;
 
+	// The record card: a mention of a record or a link to one opens it, and
+	// ← and → step through the page's records in order (lib/utils/recordCards).
+	const cards = recordCards(() => frame, { mark: false });
+
 	let fileInput: HTMLInputElement;
 	let fileAccept = $state("*/*");
 	/** Where the files the file dialog returns go: anchored while it is open. */
@@ -188,7 +227,22 @@
 		const local = changedHere;
 		changedHere = false;
 		onDocChange?.(treeStats(editor.state.doc), local);
-		onOutline?.(treeHeadings(editor.state.doc));
+		reportOutline(editor.state.doc);
+	}
+
+	/**
+	 * The outline, only when its headings changed. A new array on every
+	 * report made the outline rail measure itself again after each pause in
+	 * typing, though the words typed were almost never in a heading.
+	 */
+	let outlineKey: string | null = null;
+	function reportOutline(doc: PmNode) {
+		if (!onOutline) return;
+		const headings = treeHeadings(doc);
+		const key = JSON.stringify(headings);
+		if (key === outlineKey) return;
+		outlineKey = key;
+		onOutline(headings);
 	}
 
 	function scheduleReport(local: boolean) {
@@ -214,33 +268,31 @@
 			// The accept change must reach the input before it opens.
 			queueMicrotask(() => fileInput?.click());
 		},
-		async pickApplet(pos: number) {
+		async pickSkill(pos: number) {
 			if (!editor) return;
 			const at = coordsAt(editor.view, pos);
 			const pin = pinAt(editor.view, pos, at);
 			try {
-				const list = appletCommands(await listApplets(), pin.at);
+				const list = skillCommands(await listSkills(), pin.at);
 				if (!list.length) {
-					toast("No applet on your server has a face to show in a page yet.");
+					toast("You have no site to show in a page yet. Ask for one in chat.");
 					return;
 				}
-				appletList = list;
+				skillList = list;
 				slashPin = pin;
 				slashPos = placeOf(editor.view, pin) ?? at;
 				slashOpen = true;
 			} catch (err) {
-				toast.error("Couldn't load your applets", {
+				toast.error("Couldn't load your sites", {
 					description: err instanceof Error ? err.message : String(err),
 				});
 			}
 		},
+		// The insert menu's Mention writes the `@`, so the menu reads what is typed after it.
 		mention(pos: number) {
 			if (!editor) return;
-			pickerRange = anchorRange(editor.state, pos, pos);
-			pickerQuery = "";
-			pickerPos = coordsAt(editor.view, pos);
-			pickerPin = pinAt(editor.view, pos, pickerPos);
-			pickerOpen = true;
+			openTrigger(editor.view, "@", pos);
+			editor.commands.focus();
 		},
 		askAi(pos: number) {
 			if (!editor || !ai) return;
@@ -250,16 +302,16 @@
 
 	const allCommands = treeCommands(commandHost);
 	const commands = $derived.by(() => {
-		if (appletList) return appletList;
+		if (skillList) return skillList;
 		const list = ai ? allCommands : allCommands.filter((c) => c.label !== "Ask AI");
 		return filterCommands(list, slashQuery);
 	});
 
 	function handleSlashSelect(cmd: TreeCommand) {
 		if (!editor) return;
-		const listing = appletList !== null;
+		const listing = skillList !== null;
 		slashOpen = false;
-		appletList = null;
+		skillList = null;
 		if (listing) {
 			cmd.run(editor, { from: 0, to: 0 });
 			return;
@@ -273,36 +325,44 @@
 
 	function handleSlashClose() {
 		slashOpen = false;
-		appletList = null;
+		skillList = null;
 		if (editor) {
 			closeTrigger(editor.view, "/");
 			editor.commands.focus();
 		}
 	}
 
-	function handleEntity(entity: EntityResult) {
+	function handleMention(row: MentionRow) {
 		if (!editor) return;
 		pickerOpen = false;
 		const caret = editor.state.selection.from;
 		const at = (pickerRange && resolveRange(pickerRange)) ?? { from: caret, to: caret };
 		const range = pickedRange(editor.state, "@", at);
 		closeTrigger(editor.view, "@");
-		insertEntity(editor, range, entity);
+		if (isRoute(row.url)) markLanding(row.url);
+		insertEntity(editor, range, { name: row.label, url: row.url, entity_type: row.kind, mime_type: row.mimeType });
 	}
 
-	/** The picker closed; with nothing picked, what was typed in its box goes back after the `@`. */
-	function handlePickerClose(typed?: string) {
+	/** The menu closed with nothing picked: what was typed after the `@` stays as text. */
+	function handleMentionClose() {
 		pickerOpen = false;
 		if (!editor) return;
-		if (typed) {
-			const caret = editor.state.selection.from;
-			const at = (pickerRange && resolveRange(pickerRange)) ?? { from: caret, to: caret };
-			putBackQuery(editor.view, "@", typed, pickerQuery, at);
-		} else {
-			closeTrigger(editor.view, "@");
-		}
+		closeTrigger(editor.view, "@");
 		editor.commands.focus();
 	}
+
+	/** The routes the page mentions or links to. */
+	function mentionedRoutes(node: PmNode): Set<string> {
+		const out = new Set<string>();
+		node.descendants((n) => {
+			if (n.type.name === "mention" && n.attrs.to) out.add(String(n.attrs.to));
+			for (const m of n.marks) if (m.type.name === "link" && isRoute(String(m.attrs.href ?? ""))) out.add(String(m.attrs.href));
+		});
+		return out;
+	}
+
+	/** The card beside the menu needs room beside it, and the veil keeps a record's words off the screen. */
+	const menuPeeks = () => !veil.hiding && !coarse() && !matchMedia("(max-width: 40rem)").matches;
 
 	function handleFiles(e: Event) {
 		const input = e.target as HTMLInputElement;
@@ -419,7 +479,7 @@
 	}
 
 	/**
-	 * The menus opened at a place in the page (the `/` menu, the applet
+	 * The menus opened at a place in the page (the `/` menu, the skill
 	 * list, the `@` picker, the inline writer's prompt) go where that place
 	 * is now: each is placed once, by screen coordinates, and the page
 	 * scrolls under it.
@@ -454,10 +514,58 @@
 		const p = proposalAt(view.state, at.pos);
 		if (!p) return false;
 		contextMenu.show({ x: at.x, y: at.y }, [
-			{ id: "accept", label: "Accept", icon: "ri:check-line", action: () => void acceptProposal(e, p.id) },
-			{ id: "reject", label: "Reject", icon: "ri:close-line", action: () => void rejectProposal(e, p.id) },
+			{ id: "accept", label: "Accept", icon: "mynaui:check", action: () => void acceptProposal(e, p.id) },
+			{ id: "reject", label: "Reject", icon: "mynaui:x", action: () => void rejectProposal(e, p.id) },
 		]);
 		return true;
+	};
+
+	// A heading's level mark (Flat headings) opens this: the levels the
+	// contract allows up to 3, any deeper one the heading already has, and Text.
+	const headingMenu = (view: EditorView, pos: number, at: { x: number; y: number }) => {
+		const node = view.state.doc.nodeAt(pos);
+		if (!node || node.type.name !== "heading") return;
+		const current = Number(node.attrs.level);
+		const levels = [1, 2, 3];
+		if (current > 3) levels.push(current);
+		const id = node.attrs[contract.id.attr];
+		// Where the heading is when a level is picked: another device or the
+		// writer may have edited the page while the menu was open.
+		const headingNow = (): { at: number; heading: typeof node } | null => {
+			const { doc } = view.state;
+			const same = doc.nodeAt(pos);
+			if (same === node) return { at: pos, heading: same };
+			if (!id) return null;
+			let found: { at: number; heading: typeof node } | null = null;
+			doc.descendants((n, p) => {
+				if (found) return false;
+				if (n.type.name === "heading" && n.attrs[contract.id.attr] === id) found = { at: p, heading: n };
+				return !n.isTextblock;
+			});
+			return found;
+		};
+		const setLevel = (level: number) => {
+			const now = headingNow();
+			if (now) view.dispatch(view.state.tr.setNodeMarkup(now.at, undefined, { ...now.heading.attrs, level }));
+		};
+		const toText = () => {
+			const now = headingNow();
+			if (!now) return;
+			const paragraph = view.state.schema.nodes.paragraph;
+			view.dispatch(view.state.tr.setNodeMarkup(now.at, paragraph, id ? { [contract.id.attr]: id } : null));
+		};
+		contextMenu.show(at, [
+			...levels.map((level) => ({
+				id: `heading-${level}`,
+				label: `Heading ${level}`,
+				shortcut: "#".repeat(level),
+				checked: level === current,
+				role: "menuitemradio" as const,
+				action: () => setLevel(level),
+			})),
+			{ id: "heading-text", label: "Text", dividerBefore: true, action: toText },
+		]);
+		view.focus();
 	};
 
 	const tableContext: ContextHandler = (view, at) => {
@@ -472,6 +580,25 @@
 	};
 
 	// ── Link previews ────────────────────────────────────────────────────
+	// A mention of a record is a `Ref`, which asks the page for its card.
+	$effect(() => {
+		const el = frame;
+		if (!el) return;
+		const onCite = (e: Event) => {
+			const { route, focus } = (e as CustomEvent<RecordCiteDetail>).detail;
+			e.preventDefault();
+			cards.show(route, e.target as HTMLElement, focus);
+		};
+		el.addEventListener(RECORD_CITE, onCite);
+		return () => el.removeEventListener(RECORD_CITE, onCite);
+	});
+
+	function openRecordBeside(ref: string) {
+		const label = cards.open?.anchor.textContent ?? undefined;
+		cards.close();
+		windowShellStore.openRouteBeside(ref, label);
+	}
+
 	function showPreview(anchor: HTMLElement, href: string, label: string) {
 		if (hoverHide) clearTimeout(hoverHide);
 		hover = { anchor, href, label };
@@ -487,10 +614,6 @@
 		name: "pageKeys",
 		addKeyboardShortcuts() {
 			return {
-				"Mod-k": ({ editor: e }) => {
-					const c = coordsAt(e.view, e.state.selection.from);
-					return editLinkAtSelection(e, c);
-				},
 				// The table's bar, from the keyboard (as Alt-F10 reaches a toolbar elsewhere).
 				"Alt-F10": ({ editor: e }) => {
 					if (!cellAt(e.state) || !tableMenu) return false;
@@ -519,6 +642,8 @@
 	let cleanup: (() => void) | null = null;
 
 	onMount(() => {
+		// The first `@` opens with rows: the empty query's answer is asked for now.
+		if (editable) warmRefs();
 		const e = createPageEditor({
 			element: host,
 			doc,
@@ -526,6 +651,7 @@
 			placeholder,
 			label: pageTitle,
 			spellcheck: pageDisplay.spellcheck,
+			headingMenu,
 			plugins: [
 				triggers([
 					{
@@ -534,26 +660,30 @@
 							slashFrom = from;
 							slashPos = coords;
 							slashPin = editor ? pinAt(editor.view, from, coords) : null;
-							appletList = null;
+							skillList = null;
 							slashOpen = true;
 						},
 						onQuery: (q) => (slashQuery = q),
 						onClose: () => {
 							slashQuery = "";
-							if (!appletList) slashOpen = false;
+							if (!skillList) slashOpen = false;
 						},
 					},
 					{
 						char: "@",
+						token: "doc-mention-typing",
 						onOpen: (coords, from) => {
-							pickerRange = editor ? anchorRange(editor.state, from, from + 1) : null;
-							pickerQuery = editor ? triggerState(editor.state, "@").query : "";
+							if (!editor) return;
+							pickerRange = anchorRange(editor.state, from, from + 1);
+							mentionQuery = triggerState(editor.state, "@").query;
+							mentionInPage = mentionedRoutes(editor.state.doc);
 							pickerPos = coords;
-							pickerPin = editor ? pinAt(editor.view, from, coords) : null;
+							pickerPin = pinAt(editor.view, from, coords);
+							mentionOpens++;
 							pickerOpen = true;
 						},
-						onQuery: () => {},
-						onClose: () => {},
+						onQuery: (q) => (mentionQuery = q),
+						onClose: () => (pickerOpen = false),
 					},
 				]),
 				find({
@@ -569,7 +699,7 @@
 				codeHighlight(),
 				pasteHandling(),
 				mediaUploads(),
-				links({ onHover: showPreview, onLeave: hidePreview }),
+				links({ onHover: showPreview, onLeave: hidePreview, onCite: (el, href) => cards.show(href, el) }),
 				aiPresence(),
 				contextGesture([linkContext(() => editor), proposalContext, tableContext]),
 				proposalKeys(),
@@ -592,6 +722,7 @@
 				updateToolbar(e);
 				updateTable(e);
 				updateSuggestion(e);
+				cards.reattach();
 			});
 		};
 		toolbarTimer = toolbarTiming(e.view, follow);
@@ -606,12 +737,6 @@
 		// anything else that takes it hides the menus that need it.
 		e.on("blur", follow);
 
-		// The person typing over the inline writer stops it.
-		const onInput = () => {
-			if (ai?.isActive()) ai.abortIn(e);
-		};
-		e.view.dom.addEventListener("beforeinput", onInput);
-
 		// Everything over the page follows it when it scrolls: the table's
 		// bar, the toolbar, Accept and Reject, and the menus opened at a place.
 		// The document's own scroller reports its scrolling on the window.
@@ -625,14 +750,8 @@
 		};
 		scroller.addEventListener("scroll", onScroll, { passive: true });
 
-		// ⌘K is the app's (Ask or search) everywhere but here, where it links
-		// the selection or edits the link at the caret, when there is one.
-		const releaseLinkKey = shortcuts.claim(e.view.dom, "mod+k", () => canEditLinkAtSelection(e.state));
-
 		cleanup = () => {
-			e.view.dom.removeEventListener("beforeinput", onInput);
 			scroller.removeEventListener("scroll", onScroll);
-			releaseLinkKey();
 			toolbarTimer?.destroy();
 			toolbarTimer = null;
 		};
@@ -641,7 +760,8 @@
 		onEditorReady?.(e);
 		onOutlineNav?.(treeOutlineNav(e));
 		onDocChange?.(treeStats(e.state.doc), false);
-		onOutline?.(treeHeadings(e.state.doc));
+		outlineKey = null;
+		reportOutline(e.state.doc);
 	});
 
 	$effect(() => {
@@ -677,13 +797,26 @@
 <div
 	bind:this={frame}
 	class="document-editor"
-	class:doc-page-view={pageDisplay.widthMode === "page"}
+	class:prose--article={pageDisplay.article}
+	class:prose--flat-headings={pageDisplay.headingMode === "flat"}
+	class:doc-page-view={sheet}
 	class:doc-veiled={veil.hiding}
-	style:--editor-font-family={pageDisplay.fontFamily}
-	style:--editor-font-size={pageDisplay.fontSize}
-	style:--editor-line-height={pageDisplay.lineHeight}
+	style:--prose-family={pageDisplay.fontFamily}
+	style:--prose-size={pageDisplay.fontSize}
+	style:--prose-lh={pageDisplay.lineHeight}
+	style:--prose-scale={pageDisplay.scale}
 >
-	{#if findOpen && editor}
+	{#if findOpen && editor && findHost}
+		<!-- In from the right, where the toolbar's icons were; out as they come back. -->
+		<div
+			class="find-dock"
+			use:portal={findHost}
+			in:fly={{ x: 16, duration: motion(160), easing: cubicOut }}
+			out:fade={{ duration: motion(100) }}
+		>
+			<FindBar editor={editor} initial={findInitial} {revision} docked onClose={() => (findOpen = false)} />
+		</div>
+	{:else if findOpen && editor}
 		<FindBar editor={editor} initial={findInitial} {revision} onClose={() => (findOpen = false)} />
 	{/if}
 
@@ -692,7 +825,18 @@
 
 	{#if editor}
 		{#if pickerOpen}
-			<RefPicker position={pickerPos} initialQuery={pickerQuery} onSelect={handleEntity} onClose={handlePickerClose} />
+			{#key mentionOpens}
+				<MentionMenu
+					query={mentionQuery}
+					position={pickerPos}
+					inPage={mentionInPage}
+					self="/page/{pageId}"
+					peeks={menuPeeks()}
+					onSelect={handleMention}
+					onClose={handleMentionClose}
+					onHint={(hint) => editor && setTriggerHint(editor.view, "@", hint)}
+				/>
+			{/key}
 		{/if}
 
 		{#if slashOpen}
@@ -745,6 +889,20 @@
 			/>
 		{/if}
 
+		{#if cards.open}
+			<RecordCard
+				anchor={cards.open.anchor}
+				sources={[{ ref: cards.open.route }]}
+				sentence={cards.open.sentence}
+				mode={cards.open.mode}
+				position={cards.open.position}
+				focus={cards.open.focus}
+				onopen={openRecordBeside}
+				onstep={(by) => cards.step(by)}
+				onclose={(back) => cards.close(back)}
+			/>
+		{/if}
+
 		{#if hover}
 			<RefPreview
 				anchor={hover.anchor}
@@ -754,7 +912,7 @@
 				onOpen={() => {
 					const h = hover;
 					hover = null;
-					if (h) openLinkBeside(h.href, h.label);
+					if (h) openLink(h.href, h.label);
 				}}
 				oncardenter={() => hoverHide && clearTimeout(hoverHide)}
 				oncardleave={hidePreview}
@@ -764,6 +922,19 @@
 </div>
 
 <style>
+	/* In the page toolbar's cell of the top bar's grid (.page-topbar), at its
+	   right edge and 12px in, as the toolbar's own padding is. */
+	.find-dock {
+		grid-row: 1;
+		grid-column: 3;
+		justify-self: end;
+		align-self: center;
+		position: relative;
+		z-index: var(--z-sticky);
+		width: min(360px, calc(100% - 24px));
+		margin-right: 12px;
+	}
+
 	.document-editor {
 		position: relative;
 	}

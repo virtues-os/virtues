@@ -7,12 +7,10 @@
 //! hashes line up.
 //!
 //! Gated to `ENVIRONMENT=dev` by the caller, so it can never run in
-//! production. The metering path it unlocks is otherwise fully real — the
-//! `$20/day` ceiling and `$5/call` cap in [`crate::entitlement::charge`] still
-//! apply.
+//! production. The metering path it unlocks is otherwise fully real: AI calls
+//! settle against this wallet through [`crate::entitlement::settle`].
 
 use anyhow::Result;
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::entitlement::{self, CreditMode};
@@ -26,7 +24,7 @@ const DEV_ACCOUNT_ID: &str = "dev-local-account";
 
 /// Balance to fund the dev account with ($10 in micros). Kept small so a
 /// runaway dev loop can't burn much; re-set to this on every boot, so a
-/// restart tops it back up. The per-call cap still bounds actual spend.
+/// restart tops it back up.
 const DEV_BALANCE_MICROS: i64 = 10_000_000;
 
 /// Seed a funded account + device key for the dev api_key. Idempotent enough:
@@ -37,7 +35,7 @@ pub async fn seed_dev_account(pool: &PgPool) -> Result<()> {
         .filter(|k| !k.is_empty())
         .unwrap_or_else(|| DEFAULT_DEV_KEY.to_string());
 
-    let key_hash = Sha256::digest(api_key.as_bytes()).to_vec();
+    let key_hash = crate::bearer_auth::key_hash(&api_key);
 
     // Fund the account (set), then register the device key against it.
     entitlement::credit(

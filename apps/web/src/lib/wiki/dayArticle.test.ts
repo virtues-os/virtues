@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
 	abstractOf,
+	abstractSentences,
+	sensitiveSentence,
 	clockMinutes,
 	dayStartIn,
 	figureRefs,
 	parseDayArticle,
 	placeMarks,
-	recordingGaps,
-	timeRange,
+	runInBlock,
 	veilMarks,
 	type FirstMark,
 } from "./dayArticle";
@@ -307,39 +308,6 @@ describe("the day's clock", () => {
 		expect(clockMinutes(at("2026-04-18T14:17:00Z"), ZONE, end)).toBe(9 * 60 + 17);
 		expect(clockMinutes(end, ZONE, end)).toBe(1440);
 	});
-
-	it("writes a range with one AM/PM when both ends share it", () => {
-		expect(timeRange(at("2026-04-18T05:40:00Z"), at("2026-04-18T14:17:00Z"), ZONE)).toBe("12:40–9:17 AM");
-		expect(timeRange(at("2026-04-18T16:20:00Z"), at("2026-04-18T18:05:00Z"), ZONE)).toBe("11:20 AM–1:05 PM");
-	});
-});
-
-describe("recordingGaps", () => {
-	const start = dayStartIn("2026-04-18", ZONE);
-	const end = dayStartIn("2026-04-19", ZONE);
-	const later = end + 86_400_000;
-
-	it("finds every silence of half an hour or more, the day's edges included", () => {
-		const gaps = recordingGaps(
-			[
-				["2026-04-18T05:00:00Z", "2026-04-18T05:40:00Z"],
-				["2026-04-18T14:17:00Z", "2026-04-18T14:40:00Z"],
-				["2026-04-18T15:00:00Z", "2026-04-18T23:48:00Z"],
-			],
-			start,
-			end,
-			later,
-		);
-		expect(gaps.map((g) => timeRange(g.start, g.end, ZONE))).toEqual(["12:40–9:17 AM", "6:48 PM–12:00 AM"]);
-	});
-
-	it("stops at now on a day still going, and says nothing without coverage", () => {
-		const now = at("2026-04-18T20:00:00Z");
-		const gaps = recordingGaps([["2026-04-18T05:00:00Z", "2026-04-18T19:45:00Z"]], start, end, now);
-		expect(gaps).toEqual([]);
-		expect(recordingGaps([], start, end, later)).toEqual([]);
-		expect(recordingGaps(null, start, end, later)).toEqual([]);
-	});
 });
 
 describe("placeMarks", () => {
@@ -360,33 +328,14 @@ describe("placeMarks", () => {
 		rank,
 	});
 
-	it("puts a gap beside the first paragraph whose evidence starts at or after it ends", () => {
-		const m = placeMarks(page.blocks, [
-			{ end: 7 * 60 + 55, label: "12:10–7:55 AM" },
-			{ end: 19 * 60 + 35, label: "4:40–7:35 PM" },
-		], []);
-		expect(m.get(morning)).toEqual([{ kind: "gap", spans: ["12:10–7:55 AM"] }]);
-		expect(m.get(evening)).toEqual([{ kind: "gap", spans: ["4:40–7:35 PM"] }]);
-	});
-
-	it("merges gaps that land on one paragraph, and sends a late gap to the last", () => {
-		const m = placeMarks(page.blocks, [
-			{ end: 10 * 60 + 45, label: "10:30–10:45 AM" },
-			{ end: 11 * 60 + 20, label: "11:00–11:20 AM" },
-			{ end: 23 * 60 + 30, label: "9:15–11:30 PM" },
-		], []);
-		expect(m.get(market)).toEqual([{ kind: "gap", spans: ["10:30–10:45 AM", "11:00–11:20 AM"] }]);
-		expect(m.get(evening)).toEqual([{ kind: "gap", spans: ["9:15–11:30 PM"] }]);
-	});
-
 	it("puts a first beside the paragraph spanning its moment, else the next one", () => {
-		const m = placeMarks(page.blocks, [], [first(9 * 60, 0, "The Glass House"), first(14 * 60)]);
+		const m = placeMarks(page.blocks, [first(9 * 60, 0, "The Glass House"), first(14 * 60)]);
 		expect(m.get(morning)).toEqual([{ kind: "first", title: "The Glass House", line: "First visit in your record", veil: [] }]);
 		expect(m.get(evening)?.[0]).toMatchObject({ kind: "first", title: null });
 	});
 
 	it("shows one first to a paragraph and three to a page, the lowest rank first", () => {
-		const m = placeMarks(page.blocks, [], [
+		const m = placeMarks(page.blocks, [
 			first(8 * 60 + 30, 1),
 			first(8 * 60 + 40, 0, "Named"),
 			first(11 * 60 + 30, 1),
@@ -398,13 +347,93 @@ describe("placeMarks", () => {
 	});
 
 	it("says an unnamed first visit once a section", () => {
-		const m = placeMarks(page.blocks, [], [first(8 * 60 + 30), first(11 * 60 + 30), first(19 * 60)]);
+		const m = placeMarks(page.blocks, [first(8 * 60 + 30), first(11 * 60 + 30), first(19 * 60)]);
 		expect(m.get(morning)?.[0]).toMatchObject({ kind: "first", title: null });
 		expect(m.get(market)).toBeUndefined();
 		expect(m.get(evening)?.[0]).toMatchObject({ kind: "first", title: null });
 	});
 
 	it("has nowhere to go without a paragraph", () => {
-		expect(placeMarks(parseDayArticle("Lede.\n\n## Only a heading").blocks, [{ end: 60, label: "x" }], []).size).toBe(0);
+		expect(placeMarks(parseDayArticle("Lede.\n\n## Only a heading").blocks, [first(60)]).size).toBe(0);
+	});
+});
+
+describe("runInBlock", () => {
+	it("is the one paragraph of a page with no headings", () => {
+		expect(runInBlock(parseDayArticle("A quiet Sunday.\n\nYou set dinner with Nick for six thirty.").blocks)).toBe(0);
+	});
+
+	it("is none when a figure comes first, so the Abstract stays above it", () => {
+		const page = parseDayArticle("A quiet Sunday.\n\n```figure\nkind: route\n```\n\nYou set dinner with Nick for six thirty.");
+		expect(page.blocks.map((b) => b.kind)).toEqual(["figure", "paragraph"]);
+		expect(runInBlock(page.blocks)).toBe(-1);
+	});
+
+	it("still runs in when a figure follows the paragraph", () => {
+		const page = parseDayArticle("A quiet Sunday.\n\nYou set dinner with Nick for six thirty.\n\n```figure\nkind: route\n```");
+		expect(runInBlock(page.blocks)).toBe(0);
+	});
+
+	it("is none on a page with a heading, with two paragraphs, or with none", () => {
+		expect(runInBlock(parseDayArticle("Lede.\n\n## Dinner at the Foxglove\n\nYou ate late.").blocks)).toBe(-1);
+		expect(runInBlock(parseDayArticle("Lede.\n\nYou ate late.\n\nYou walked home.").blocks)).toBe(-1);
+		expect(runInBlock(parseDayArticle("Lede.").blocks)).toBe(-1);
+	});
+});
+
+describe("the cover", () => {
+	const COVER = "```figure\nkind: picture\nsrc: /api/drive/files/f_1/download\ncaption: Rain at ⟦the Ashgrove Museum⟧.\nstyle: band:oil\n```";
+
+	it("is the picture before the first section, and leaves the story", () => {
+		const a = parseDayArticle(`A day at the museum.\n\n${COVER}\n\n## The museum\n\nYou stayed until it closed.`);
+		expect(a.cover).toMatchObject({ kind: "picture", src: "/api/drive/files/f_1/download", caption: "Rain at ⟦the Ashgrove Museum⟧." });
+		expect(a.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph"]);
+	});
+
+	it("leaves a short page its one paragraph, so the Abstract still runs in", () => {
+		const a = parseDayArticle(`A quiet Sunday.\n\n${COVER}\n\nYou set dinner with Nick for six thirty.`);
+		expect(a.cover?.src).toBe("/api/drive/files/f_1/download");
+		expect(runInBlock(a.blocks)).toBe(0);
+	});
+
+	it("is not a card from before covers were bands, which leaves the story undrawn", () => {
+		const card = COVER.replace("style: band:oil", "style: watercolor\nground: clear");
+		const a = parseDayArticle(`A day at the museum.\n\n${card}\n\n## The museum\n\nYou stayed until it closed.`);
+		expect(a.cover).toBeNull();
+		expect(a.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph"]);
+	});
+
+	it("is not a picture inside a section, which stays in the story", () => {
+		const a = parseDayArticle(`A day at the museum.\n\n## The museum\n\nYou stayed until it closed.\n\n${COVER}`);
+		expect(a.cover).toBeNull();
+		expect(a.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph", "figure"]);
+	});
+});
+
+describe("sensitiveSentence", () => {
+	it("finds a sentence about a sensitive matter and leaves an ordinary one", () => {
+		expect(sensitiveSentence("You saw the doctor about your knee.")).toBe(true);
+		expect(sensitiveSentence("The talk with [⟦Nick⟧](/person/person_n) got tense near the end.")).toBe(true);
+		expect(sensitiveSentence("You and ⟦Nick⟧ talked late about faith.")).toBe(true);
+		expect(sensitiveSentence("You baked a pie and watched a film.")).toBe(false);
+		expect(sensitiveSentence("You walked to ⟦Ashgrove Museum⟧ in the rain.")).toBe(false);
+	});
+
+	it("reads whole words, so a word inside another is not a match", () => {
+		expect(sensitiveSentence("You fixed the courtyard gate.")).toBe(false);
+		expect(sensitiveSentence("You sent the still photos.")).toBe(false);
+	});
+});
+
+describe("abstractSentences", () => {
+	it("keeps the space after the lead word on the first sentence", () => {
+		expect(abstractSentences(" spent the day at home. Then a walk.")).toEqual([" spent the day at home.", "Then a walk."]);
+	});
+
+	it("cuts the Abstract into its sentences", () => {
+		expect(abstractSentences("A quiet Sunday at home. You saw Dr. Okafor about your knee.")).toEqual([
+			"A quiet Sunday at home.",
+			"You saw Dr. Okafor about your knee.",
+		]);
 	});
 });

@@ -4,7 +4,7 @@ use axum::{
     extract::{FromRef, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json,
     Router,
 };
@@ -21,9 +21,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         // Local content search — the ⌘K palette. Never leaves the box.
         .route("/api/search/local", post(search_local_handler))
-        // Raw record viewer — one life-graph row by (ontology, id)
+        // Raw record viewer — one life-graph row by (record type, id)
         .route(
-            "/api/records/:ontology/:record_id",
+            "/api/records/:record_type/:record_id",
             get(get_record_handler),
         )
         .merge(page_routes())
@@ -46,6 +46,8 @@ where
             "/api/pages/search/refs",
             get(search_refs_handler),
         )
+        // The pages the server made for its owner once, by key.
+        .route("/api/default-pages", get(list_default_pages_handler))
         .route(
             "/api/pages/:id",
             get(get_page_handler)
@@ -62,6 +64,7 @@ where
         .route("/api/pages/:id/append", post(append_page_handler))
         // The page's markdown from its live document, either format.
         .route("/api/pages/:id/markdown", get(get_page_markdown_handler))
+        .route("/api/pages/:id/layout", put(set_page_layout_handler))
         // Page Versions API
         .route(
             "/api/pages/:id/versions",
@@ -101,6 +104,14 @@ pub async fn list_pages_handler(
 ) -> Response {
     // Note: workspace_id filter removed - views handle filtering now
     api_response(crate::api::pages::list_pages(&pool, query.limit, query.offset).await)
+}
+
+/// GET /api/default-pages - the pages the server made for its owner once
+/// (`api::default_pages`) that still exist, as `[{ key, page_id, title }]`.
+/// A trashed or purged one is left out. Released apps' Setup reads it to
+/// link the founder's letter; current apps don't, so it stays for them.
+pub async fn list_default_pages_handler(State(pool): State<PgPool>) -> Response {
+    api_response(crate::api::default_pages::list(&pool).await)
 }
 
 /// A page, with the document contract it is written under and the one this
@@ -167,12 +178,12 @@ pub async fn get_page_handler(
     .into_response()
 }
 
-/// GET /api/records/:ontology/:record_id - fetch one raw life-graph record.
+/// GET /api/records/:record type/:record_id - fetch one raw life-graph record.
 pub async fn get_record_handler(
     State(state): State<AppState>,
-    Path((ontology, record_id)): Path<(String, String)>,
+    Path((record_type, record_id)): Path<(String, String)>,
 ) -> Response {
-    api_response(crate::api::records::get_record(state.db.pool(), &ontology, &record_id).await)
+    api_response(crate::api::records::get_record(state.db.pool(), &record_type, &record_id).await)
 }
 
 /// POST /api/pages - Create a new page, in the format the request names or
@@ -197,6 +208,16 @@ pub async fn update_page_handler(
     api_response(crate::api::pages::update_page(&pool, &id, request).await)
 }
 
+/// PUT /api/pages/:id/layout - How a page is laid out: its paper, columns
+/// and masthead. What the request leaves out keeps its value.
+pub async fn set_page_layout_handler(
+    State(pool): State<PgPool>,
+    Path(id): Path<String>,
+    Json(layout): Json<crate::api::pages::PageLayout>,
+) -> Response {
+    api_response(crate::api::pages::set_layout(&pool, &id, &layout).await)
+}
+
 /// DELETE /api/pages/:id - Delete a page
 pub async fn delete_page_handler(
     State(pool): State<PgPool>,
@@ -210,7 +231,7 @@ pub async fn delete_page_handler(
 
 /// POST /api/pages/:id/append — append a markdown block to a page THROUGH Yjs.
 ///
-/// The synthesis-bridge write path (researcher-plan D4): sending a highlight
+/// The synthesis-bridge write path (agents/record/researcher.md D4): sending a highlight
 /// into a page must not clobber an editor that's currently open on it, so this
 /// goes through the authoritative Yjs doc (transaction + broadcast) rather than
 /// a REST content replace.
@@ -287,6 +308,11 @@ pub async fn get_page_backlinks_handler(
 #[derive(Debug, Deserialize)]
 pub struct EntitySearchQuery {
     pub q: String,
+    /// Comma-separated entity types, e.g. `page,chat`. Absent keeps every type.
+    pub kinds: Option<String>,
+    /// RFC 3339 instant; only rows created at or after it.
+    pub created_after: Option<chrono::DateTime<chrono::Utc>>,
+    pub limit: Option<i64>,
 }
 
 /// GET /api/pages/search/refs - Search entities for autocomplete
@@ -294,7 +320,18 @@ pub async fn search_refs_handler(
     State(pool): State<PgPool>,
     Query(query): Query<EntitySearchQuery>,
 ) -> Response {
-    api_response(crate::api::pages::search_refs(&pool, &query.q).await)
+    let filter = crate::api::pages::RefSearchFilter {
+        kinds: query.kinds.as_deref().map(|k| {
+            k.split(',')
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(String::from)
+                .collect()
+        }),
+        created_after: query.created_after,
+        limit: query.limit,
+    };
+    api_response(crate::api::pages::search_refs(&pool, &query.q, &filter).await)
 }
 
 // ============================================================================
@@ -834,5 +871,30 @@ mod tests {
             call(&mut app, Method::GET, &format!("/api/pages/{}/markdown", article.page_id), None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body, json!({ "format": "tree", "markdown": "R\\&B night.\n" }));
+    }
+
+    /// The default pages answer by key, and a trashed one is left out.
+    #[sqlx::test]
+    async fn default_pages_list_the_ones_that_still_exist(pool: PgPool) {
+        let (mut app, _) = app(&pool);
+        crate::api::default_pages::ensure(&pool).await.unwrap();
+
+        let (status, body) = call(&mut app, Method::GET, "/api/default-pages", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let keys: Vec<&str> = body.as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, ["founders_letter", "about_virtues", "how_to_use"]);
+        assert_eq!(body[0]["title"], "A note from us");
+
+        let letter = body[0]["page_id"].as_str().unwrap().to_string();
+        let (status, _) = call(&mut app, Method::DELETE, &format!("/api/pages/{letter}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = call(&mut app, Method::GET, "/api/default-pages", None).await;
+        assert_eq!(
+            body,
+            json!([
+                { "key": "about_virtues", "page_id": body[0]["page_id"], "title": "About Virtues" },
+                { "key": "how_to_use", "page_id": body[1]["page_id"], "title": "How to use Virtues" },
+            ])
+        );
     }
 }

@@ -3,7 +3,7 @@ name = "virtues-reach-client"
 version = "0.1.0"
 edition = "2021"
 authors = ["Virtues Team <team@virtues.com>"]
-description = "Transport-agnostic reach client: pair a device to a Virtues box and serve it over iroh. Shared by the desktop `virtues-client` sidecar and the mobile (Tauri) in-process reach plugin. Credential storage is injected via the BoxStore trait so each host provides its own keystore."
+description = "Transport-agnostic reach client: pair a device to a Virtues box and serve it over iroh. Used in process by the Tauri app's reach plugin on desktop and mobile. Credential storage is injected via the BoxStore trait so each host provides its own keystore."
 license.workspace = true
 repository = "https://github.com/virtues-os/virtues"
 
@@ -11,9 +11,6 @@ repository = "https://github.com/virtues-os/virtues"
 # iroh reach: dial the box by EndpointId, splice loopback connections / send
 # raw HTTP requests over bi-streams. Shared box/relay reach layer.
 virtues-iroh = { path = "../virtues-iroh" }
-# The owner-proof message format, shared with the box that verifies it.
-# Protocol only (default features): no Bluetooth stack comes with it.
-virtues-improv = { path = "../virtues-improv" }
 
 # Device iroh key generation (seed) + hex encoding for storage.
 rand = "0.9"
@@ -39,3 +36,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v5"] }
 # Enumerate local interfaces to pick the private /24 to scan for boxes.
 local-ip-address = "0.6"
+
+[dev-dependencies]
+# An in-process server on `virtues/pair/1` for the relay fallback's tests.
+axum = "0.7"

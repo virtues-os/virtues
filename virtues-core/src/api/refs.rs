@@ -16,6 +16,7 @@
 //! at a deleted row, and a missing name is a cosmetic loss — never an error
 //! worth failing a chat turn over.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -25,9 +26,11 @@ use std::collections::HashMap;
 pub struct ResolvedRef {
     /// The URL this resolves, echoed back so callers can key on it.
     pub url: String,
-    /// `person` | `place` | `org` | `page` | `drive` | `day` | `year` | `web`
+    /// `person` | `place` | `org` | `thing` | `page` | `drive` | `day` | `year` | `web`
     pub kind: String,
-    /// Display name. Never empty — falls back to the id, then the URL.
+    /// Display name. Never empty — falls back to the id, then the URL. A
+    /// link is called by the page's own title once it has been saved and
+    /// fetched as a bookmark, and by its host and path until then.
     pub title: String,
     /// Drive files only: the stored mime type, when known.
     pub mime: Option<String>,
@@ -67,11 +70,6 @@ fn text_state(extraction_status: &str) -> &'static str {
 pub(crate) fn split_ref(url: &str) -> Option<(&str, &str)> {
     let rest = url.strip_prefix('/')?;
     let (kind, id) = rest.split_once('/')?;
-    // `/notebook/{id}` is the pre-rename spelling of `/project/{id}` (migration
-    // 0029). Old chat messages, citations and wiki refs still carry it, and
-    // rewriting stored JSON on live boxes is not worth a word — so the grammar
-    // accepts both and every consumer sees one kind.
-    let kind = if kind == "notebook" { "project" } else { kind };
     // Viewer params and fragments (`?page=3`, `#hl`) ride on stored routes —
     // the file viewer writes them into project members and citations — but
     // they are never part of an id. Stripping here, at the grammar, is what
@@ -168,19 +166,56 @@ pub async fn resolve_refs(pool: &PgPool, urls: &[String]) -> HashMap<String, Res
         }
     }
 
+    // A link saved as a bookmark has the page's own title once the page has
+    // been fetched. Two links from one site read the same without it.
+    let links: Vec<String> = out.values().filter(|r| r.kind == "web").map(|r| r.url.clone()).collect();
+    if !links.is_empty() {
+        let saved = sqlx::query_as::<_, (String, String)>(
+            "SELECT url, btrim(title) FROM data_content_bookmark
+              WHERE url = ANY($1) AND btrim(title) <> '' AND deleted_at_source IS NULL",
+        )
+        .bind(&links)
+        .fetch_all(pool)
+        .await;
+        match saved {
+            Ok(rows) => {
+                for (url, title) in rows {
+                    if let Some(r) = out.get_mut(&url) {
+                        r.title = title;
+                    }
+                }
+            }
+            // A missing name is a cosmetic loss (see the module note): the
+            // links keep their host and path.
+            Err(e) => tracing::warn!("[refs] saved link titles failed: {}", e),
+        }
+    }
+
     out
 }
 
-/// Hostname for an external link — `www.` stripped, since it is noise in a
-/// list and never the distinguishing part. Parsed with the `url` crate rather
-/// than by hand: the hand-rolled split kept userinfo (`https://user@host/…`
-/// titled as `user@host`, leaking credentials-shaped text into the prompt)
-/// and ports. Unparseable input falls back to itself.
+/// The longest a link's host and path run before they are cut.
+const WEB_TITLE_CHARS: usize = 80;
+
+/// What an external link is called before its page title is known: its host
+/// and path, so two links from one site read apart. `www.` is stripped, since
+/// it is noise in a list. The query and fragment are left out: they are where
+/// tokens and tracking ids sit. Parsed with the `url` crate rather than by
+/// hand: the hand-rolled split kept userinfo (`https://user@host/…` titled as
+/// `user@host`, leaking credentials-shaped text into the prompt) and ports.
+/// Unparseable input falls back to itself.
 fn web_title(url_str: &str) -> String {
-    match url::Url::parse(url_str).ok().and_then(|u| u.host_str().map(str::to_string)) {
-        Some(host) => host.strip_prefix("www.").unwrap_or(&host).to_string(),
-        None => url_str.to_string(),
+    let Some(parsed) = url::Url::parse(url_str).ok().filter(|u| u.host_str().is_some()) else {
+        return url_str.to_string();
+    };
+    // absent-ok: the filter above keeps only a url with a host.
+    let host = parsed.host_str().unwrap_or_default();
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let title = format!("{host}{}", parsed.path().trim_end_matches('/'));
+    if title.chars().count() <= WEB_TITLE_CHARS {
+        return title;
     }
+    format!("{}…", title.chars().take(WEB_TITLE_CHARS).collect::<String>())
 }
 
 /// One batched lookup for a single ref type.
@@ -188,11 +223,83 @@ fn web_title(url_str: &str) -> String {
 /// Returns `(id, title, mime, extraction_status)`. Only drive files populate
 /// the last two. A database error resolves to no rows rather than propagating:
 /// see the module note on why a missing name must not fail the caller.
+/// A record with no title column, named by what it is and when it started,
+/// for the record types a person meets as a link: a task made from something
+/// you said cites the recording as "What you said Monday morning". Other
+/// untitled records stay unnamed, and the page writes its own fallback.
+async fn untitled_name(pool: &PgPool, table: &str, at: Option<DateTime<Utc>>) -> Option<String> {
+    let what = match table {
+        "data_communication_transcription" => "What you said",
+        _ => return None,
+    };
+    match crate::api::conversations::label_at(pool, at?).await {
+        Ok(when) => Some(format!("{what} {when}")),
+        Err(e) => {
+            tracing::warn!("[refs] could not find the day's zone for a record: {}", e);
+            None
+        }
+    }
+}
+
 async fn fetch_names(
     pool: &PgPool,
     kind: &str,
     ids: &[String],
 ) -> Vec<(String, String, Option<String>, Option<String>)> {
+    // A record's id is `<record_type>/<id>`, and each record type is its own
+    // table with its own title column (`api::record_refs`).
+    if kind == "record" {
+        let keyed: Vec<((String, String), &String)> = ids
+            .iter()
+            .filter_map(|id| crate::api::record_refs::record_table(id).map(|key| (key, id)))
+            .collect();
+        let keys: Vec<(String, String)> = keyed.iter().map(|(key, _)| key.clone()).collect();
+        return match crate::api::record_refs::record_facts(pool, &keys).await {
+            Ok(facts) => {
+                let mut named = Vec::with_capacity(keyed.len());
+                for (key, id) in keyed {
+                    let Some(f) = facts.get(&key) else { continue };
+                    let title = match f.title.clone().filter(|t| !t.trim().is_empty()) {
+                        Some(t) => t,
+                        None => match untitled_name(pool, &key.0, f.at).await {
+                            Some(n) => n,
+                            None => continue,
+                        },
+                    };
+                    named.push((id.clone(), title, None, None));
+                }
+                named
+            }
+            Err(e) => {
+                tracing::warn!("[refs] record lookup failed: {}", e);
+                Vec::new()
+            }
+        };
+    }
+
+    // A run of browsing is named "Browsing, Tuesday evening" until you name it.
+    if kind == "browsing" {
+        return match crate::api::browsing::labels(pool, ids).await {
+            Ok(labels) => labels.into_iter().map(|(id, label)| (id, label, None, None)).collect(),
+            Err(e) => {
+                tracing::warn!("[refs] browsing lookup failed: {}", e);
+                Vec::new()
+            }
+        };
+    }
+
+    // A conversation with no title yet is named by its day and part of day,
+    // in that day's zone (`api::conversations::labels`).
+    if kind == "conversation" {
+        return match crate::api::conversations::labels(pool, ids).await {
+            Ok(labels) => labels.into_iter().map(|(id, label)| (id, label, None, None)).collect(),
+            Err(e) => {
+                tracing::warn!("[refs] conversation lookup failed: {}", e);
+                Vec::new()
+            }
+        };
+    }
+
     // Drive files carry two extra columns, so they get their own query rather
     // than a lowest-common-denominator shape shared with the entity tables.
     if kind == "drive" {
@@ -232,16 +339,14 @@ async fn fetch_names(
     // the id — it looks like a rendering bug.
     let sql = match kind {
         "person" => {
-            "SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, ''), id) \
+            "SELECT id, COALESCE(NULLIF(name, ''), id) \
              FROM wiki_people WHERE id = ANY($1)"
         }
         "place" => "SELECT id, COALESCE(NULLIF(name, ''), id) FROM wiki_places WHERE id = ANY($1)",
         "org" => {
             "SELECT id, COALESCE(NULLIF(name, ''), id) FROM wiki_orgs WHERE id = ANY($1)"
         }
-        // No "thing" arm: migration 0071 dropped wiki_things and swept every
-        // stored /thing/ url. An unknown kind resolves to nothing, which is
-        // the right answer for a retired paradigm's stragglers.
+        "object" => "SELECT id, COALESCE(NULLIF(title, ''), id) FROM wiki_objects WHERE id = ANY($1)",
         "page" => {
             "SELECT id, COALESCE(NULLIF(title, ''), 'Untitled page') \
              FROM app_pages WHERE id = ANY($1)"
@@ -296,7 +401,7 @@ pub struct RefIdentity {
 /// that can be trashed.
 const OWNED: [&str; 3] = ["chat", "page", "project"];
 /// Kinds `fetch_names` can look up, so a miss means the record is gone.
-const LOOKED_UP: [&str; 4] = ["person", "place", "org", "drive"];
+const LOOKED_UP: [&str; 5] = ["person", "place", "org", "object", "drive"];
 
 /// Resolve many URLs to identities. Chats, pages and projects are read here,
 /// with icon, color and trash state, and a database error is returned; every
@@ -413,6 +518,23 @@ mod tests {
 
     /// Live, trashed and gone for the owned kinds; a wiki name; an app screen
     /// as unknown.
+    /// A recording has no title, so a task made from it cites it by when it
+    /// was said. Its route is never its name.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_recording_is_named_by_when_it_was_said(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_n1', 'Virtues, remind me to water the ferns.', '2026-12-07T15:14:00Z', 'rec_1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let url = "/record/communication_transcription/tr_n1".to_string();
+        let refs = resolve_refs(&pool, std::slice::from_ref(&url)).await;
+        let title = &refs[&url].title;
+        assert!(title.starts_with("What you said Monday "), "{title}");
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn identities_say_what_is_there(pool: PgPool) {
         sqlx::query("INSERT INTO app_pages (id, title) VALUES ('page_l', 'Live'), ('page_t', 'Binned')")
@@ -421,24 +543,34 @@ mod tests {
             .unwrap();
         sqlx::query("UPDATE app_pages SET deleted_at = now() WHERE id = 'page_t'").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_i1', 'Nick')").execute(&pool).await.unwrap();
-        let urls: Vec<String> = ["/page/page_l", "/page/page_t", "/page/page_gone", "/person/person_i1", "/settings/display"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        sqlx::query("INSERT INTO wiki_objects (id, title) VALUES ('thing_i1', 'The garden')").execute(&pool).await.unwrap();
+        let urls: Vec<String> = [
+            "/page/page_l",
+            "/page/page_t",
+            "/page/page_gone",
+            "/person/person_i1",
+            "/object/thing_i1",
+            "/object/object_gone",
+            "/settings/display",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         let got = resolve_identities(&pool, &urls).await.unwrap();
         let state = |u: &str| (got[u].state, got[u].title.clone());
         assert_eq!(state("/page/page_l"), ("live", "Live".into()));
         assert_eq!(state("/page/page_t").0, "trashed");
         assert_eq!(state("/page/page_gone").0, "gone");
         assert_eq!(state("/person/person_i1"), ("live", "Nick".into()));
+        assert_eq!(state("/object/thing_i1"), ("live", "The garden".into()));
+        assert_eq!(state("/object/object_gone").0, "gone");
         assert_eq!(state("/settings/display").0, "unknown");
     }
 
     #[test]
-    fn legacy_notebook_url_parses_as_project() {
+    fn project_url_parses_without_its_viewer_params() {
         assert_eq!(split_ref("/project/nb_abc"), Some(("project", "nb_abc")));
-        assert_eq!(split_ref("/notebook/nb_abc"), Some(("project", "nb_abc")));
-        assert_eq!(split_ref("/notebook/nb_abc?page=2"), Some(("project", "nb_abc")));
+        assert_eq!(split_ref("/project/nb_abc?page=2"), Some(("project", "nb_abc")));
     }
 
     #[test]
@@ -468,13 +600,41 @@ mod tests {
     }
 
     #[test]
-    fn web_titles_are_bare_hostnames() {
-        assert_eq!(web_title("https://www.example.com/a/b?c=1"), "example.com");
+    fn web_titles_are_the_host_and_path() {
+        assert_eq!(web_title("https://www.example.com/a/b?c=1#top"), "example.com/a/b");
         assert_eq!(web_title("http://example.com"), "example.com");
+        assert_eq!(web_title("http://example.com/"), "example.com");
         // Userinfo and ports are not part of a title — the hand parser this
         // replaced surfaced `user@example.com`.
-        assert_eq!(web_title("https://user:pw@example.com/x"), "example.com");
-        assert_eq!(web_title("https://example.com:8443/x"), "example.com");
+        assert_eq!(web_title("https://user:pw@example.com/x"), "example.com/x");
+        assert_eq!(web_title("https://example.com:8443/x"), "example.com/x");
+        assert_eq!(web_title("not a url"), "not a url");
+        let long = format!("https://example.com/{}", "a".repeat(200));
+        assert_eq!(web_title(&long).chars().count(), WEB_TITLE_CHARS + 1, "cut, with an ellipsis");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_saved_link_is_called_by_its_page_title(pool: PgPool) {
+        let bookmark = |id: &'static str, url: &'static str, title: &'static str| {
+            sqlx::query(
+                "INSERT INTO data_content_bookmark
+                   (id, url, title, occurred_at, source_stream_id, source_table, source_provider)
+                 VALUES ($1, $2, $3, now(), $1, 'test', 'test')",
+            )
+            .bind(id)
+            .bind(url)
+            .bind(title)
+        };
+        bookmark("b1", "https://example.com/tides", "How tides work").execute(&pool).await.unwrap();
+        bookmark("b2", "https://example.com/moon", "  ").execute(&pool).await.unwrap();
+
+        let urls: Vec<String> =
+            ["https://example.com/tides", "https://example.com/moon", "https://example.com/unsaved"].map(String::from).into();
+        let got = resolve_refs(&pool, &urls).await;
+        assert_eq!(got["https://example.com/tides"].title, "How tides work");
+        assert_eq!(got["https://example.com/moon"].title, "example.com/moon", "a blank title is no title");
+        assert_eq!(got["https://example.com/unsaved"].title, "example.com/unsaved");
+        assert!(got.values().all(|r| r.kind == "web"));
     }
 }
 

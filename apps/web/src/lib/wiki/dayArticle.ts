@@ -71,6 +71,10 @@ export interface ArticleBlock {
 export interface DayArticle {
 	/** The first paragraph, markers removed. Empty when the page has none. */
 	abstract: string;
+	/** The page's cover: the fields of a picture figure that comes before the
+	 *  first section and is a band. Null when the page has none. */
+	cover: Record<string, string> | null;
+	/** The story's blocks, without the Abstract and the cover. */
 	blocks: ArticleBlock[];
 }
 
@@ -168,8 +172,9 @@ export function figureRefs(fields: Record<string, string>): string[] {
 
 /**
  * A paragraph that only says what wasn't recorded ("Nothing was recorded
- * between 7:41 and 12:39.") is the margin's to say: its gap mark is computed
- * from the day's coverage, so the paragraph goes.
+ * between 7:41 and 12:39.") is the day line's to say: the bare track and the
+ * list under the story (DayHours) show the unrecorded hours, so the
+ * paragraph goes.
  */
 const PROSE_TIME = String.raw`\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\.?)?`;
 const GAP_PARAGRAPH = new RegExp(
@@ -265,7 +270,17 @@ export function parseDayArticle(markdown: string): DayArticle {
 
 	const first = blocks.findIndex((b) => b.kind === "paragraph");
 	const abstract = first === 0 ? blocks[0].markdown : "";
-	return { abstract, blocks: first === 0 ? blocks.slice(1) : blocks };
+	const story = first === 0 ? blocks.slice(1) : blocks;
+	// The cover: a picture before the first section (your server sets it after
+	// the Abstract). Your server marks a cover as a band in its style. A
+	// picture there without the mark is a card from before covers were bands:
+	// it leaves the story and is not drawn. A picture inside a section is an
+	// older page's and stays where it is.
+	const heading = story.findIndex((b) => b.kind === "heading");
+	const at = story.findIndex((b, i) => (heading < 0 || i < heading) && b.kind === "figure" && b.fields?.kind === "picture" && !!b.fields.src);
+	const fields = at >= 0 ? (story[at].fields ?? null) : null;
+	const cover = fields?.style?.toLowerCase().startsWith("band") ? fields : null;
+	return { abstract, cover, blocks: at >= 0 ? story.filter((_, i) => i !== at) : story };
 }
 
 /**
@@ -285,6 +300,48 @@ export function veilMarks(markdown: string, drawn: "markdown" | "text" = "markdo
 	return { markdown: out, phrases };
 }
 
+/**
+ * Words that put a sentence about a sensitive matter: health and the body,
+ * death and grief, money trouble, a fight or a breakup, sex and intimacy,
+ * faith, drink and drugs, and the law. With the veil on, a sentence that
+ * names one is hidden whole, as the writer's ⟦marked⟧ phrases are, so a page
+ * read with someone in the room shows neither who nor what was hard.
+ *
+ * It reads the page's own words, so it hides more than it needs to rather
+ * than less: "the talk got tense" is hidden along with a diagnosis.
+ */
+const SENSITIVE = new RegExp(
+	"\\b(" +
+		[
+			"diagnos\\w*", "doctors?", "hospital\\w*", "clinic", "therap\\w*", "surger\\w*", "medication\\w*", "prescri\\w*", "pills?",
+			"ill(ness)?", "sick", "symptoms?", "injur\\w*", "pregnan\\w*", "miscarr\\w*", "cancer", "depress\\w*", "anxi\\w*",
+			"panic", "mental health", "died", "dies", "death", "dying", "funeral", "grie\\w*", "passed away", "debts?", "overdra\\w*",
+			"bankrupt\\w*", "loans?", "owe[sd]?", "afford", "evict\\w*", "argu\\w*", "fight\\w*", "fought", "broke up", "break ?up",
+			"divorc\\w*", "cheat\\w*", "affair", "jealous\\w*", "tense", "upset", "cried", "cry(ing)?", "tears", "angry", "hurt",
+			"sex\\w*", "intima\\w*", "faith", "pray\\w*", "religio\\w*", "drunk", "hungover", "hangover", "weed", "cannabis",
+			"cocaine", "drugs?", "sober\\w*", "relapse\\w*", "rehab", "lawyers?", "lawsuit", "arrest\\w*", "police", "court",
+		].join("|") +
+		")\\b",
+	"i",
+);
+
+/** A sentence, as markdown, that names a sensitive matter. */
+export function sensitiveSentence(markdown: string): boolean {
+	return SENSITIVE.test(plainText(veilMarks(markdown).markdown));
+}
+
+/**
+ * The Abstract cut into its sentences, so the veil can hide one and leave the
+ * rest. The space it opens with stays on its first sentence: it is what
+ * parts the semibold lead word from the next ("You| spent").
+ */
+export function abstractSentences(markdown: string): string[] {
+	const text = readHardBreaks(markdown).replace(/\s*\n\s*/g, " ");
+	const parts = splitSentences(text.trim()).filter((x) => x.length > 0);
+	const lead = /^\s/.test(text) ? " " : "";
+	return parts.length ? [lead + parts[0], ...parts.slice(1)] : [];
+}
+
 /** The Abstract of another day's page as plain text, for a previous / next card: links as their words, escapes read. */
 export function abstractOf(markdown: string | null | undefined): string {
 	if (!markdown) return "";
@@ -293,8 +350,18 @@ export function abstractOf(markdown: string | null | undefined): string {
 
 // ── The margin's computed marks ──────────────────────────────────────────
 
-/** A silence shorter than this gets no mark. */
-export const GAP_MIN_MINUTES = 30;
+/**
+ * The one paragraph of a short page, which the Abstract runs into so the day
+ * reads as one entry: block 0 when the page opens on its only paragraph and
+ * has no heading, else -1. A page that opens on a figure or a table keeps
+ * the Abstract above it, so the Abstract is still read first.
+ */
+export function runInBlock(blocks: ArticleBlock[]): number {
+	if (blocks[0]?.kind !== "paragraph") return -1;
+	if (blocks.some((b) => b.kind === "heading")) return -1;
+	return blocks.filter((b) => b.kind === "paragraph").length === 1 ? 0 : -1;
+}
+
 /** No more than this many "new" marks on a page. */
 export const FIRSTS_PER_PAGE = 3;
 
@@ -314,46 +381,10 @@ export function clockMinutes(t: number, zone: string, dayEnd: number): number {
 	return ((local % 1440) + 1440) % 1440;
 }
 
-/** "12:25–10:22 AM", or "11:20 AM–1:05 PM" across noon, on the day's clock. */
-export function timeRange(start: number, end: number, zone: string): string {
-	const fmt = (t: number) =>
-		new Date(t).toLocaleTimeString("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).replace(/\s+/g, " ");
-	const [a, b] = [fmt(start), fmt(end)];
-	const [time, half] = a.split(" ");
-	return half === b.split(" ")[1] ? `${time}–${b}` : `${a}–${b}`;
-}
-
-/**
- * The silences in a day's recording: every stretch of at least
- * `GAP_MIN_MINUTES` between `start` and `end` (or now, on a day still going)
- * that no recorded span covers. No coverage at all is not a mark: the day had
- * no recording to have gaps in.
- */
-export function recordingGaps(
-	coverage: [string, string][] | null,
-	start: number,
-	end: number,
-	now = Date.now(),
-): { start: number; end: number }[] {
-	if (!coverage?.length) return [];
-	const until = Math.min(end, now);
-	const spans = coverage.map(([s, e]) => [Date.parse(s), Date.parse(e)] as const).sort((x, y) => x[0] - y[0]);
-	const out: { start: number; end: number }[] = [];
-	let at = start;
-	for (const [s, e] of spans) {
-		const to = Math.min(s, until);
-		if (to - at >= GAP_MIN_MINUTES * MINUTE) out.push({ start: at, end: to });
-		at = Math.max(at, e);
-	}
-	if (until - at >= GAP_MIN_MINUTES * MINUTE) out.push({ start: at, end: until });
-	return out;
-}
-
-/** What the margin says beside a paragraph, besides your notes. */
-export type MarginMark =
-	| { kind: "gap"; spans: string[] }
-	/** `title` is what's new when it has a name; `veil` is what the veil hides. */
-	| { kind: "first"; title: string | null; line: string; veil: string[] };
+/** What the margin says beside a paragraph, besides your notes: the first
+ *  time a place or a person is in the record. `title` is what's new when it
+ *  has a name; `veil` is what the veil hides. */
+export type MarginMark = { kind: "first"; title: string | null; line: string; veil: string[] };
 
 /** A first, ready to place: its moment on the day's clock, and how much it matters. */
 export interface FirstMark {
@@ -382,9 +413,7 @@ function evidenceMinutes(block: ArticleBlock): number[] {
 /**
  * Where each computed mark goes, by block index: only beside paragraphs.
  *
- * A gap goes beside the first paragraph whose first evidence is at or after
- * the gap's end (before all the evidence, the first paragraph; after it, the
- * last), and gaps that land on one paragraph share one mark. A first goes
+ * A first goes
  * beside the paragraph whose evidence spans its moment, else the next one
  * after it; one to a paragraph, `FIRSTS_PER_PAGE` to a page, lowest rank
  * first. A first with no name (a place nobody named) shows once a section:
@@ -392,28 +421,15 @@ function evidenceMinutes(block: ArticleBlock): number[] {
  * "First visit in your record" under one heading only repeats the first.
  * Times are minutes on the day's clock.
  */
-export function placeMarks(
-	blocks: ArticleBlock[],
-	gaps: { end: number; label: string }[],
-	firsts: FirstMark[],
-): Map<number, MarginMark[]> {
+export function placeMarks(blocks: ArticleBlock[], firsts: FirstMark[]): Map<number, MarginMark[]> {
 	const out = new Map<number, MarginMark[]>();
 	const paragraphs = blocks.flatMap((b, i) => (b.kind === "paragraph" ? [{ i, times: evidenceMinutes(b) }] : []));
 	if (!paragraphs.length) return out;
 	const timed = paragraphs
 		.filter((p) => p.times.length)
-		.map((p) => ({ i: p.i, first: p.times[0], lo: Math.min(...p.times), hi: Math.max(...p.times) }));
-	const earliest = Math.min(...timed.map((p) => p.lo));
-	const firstParagraph = paragraphs[0].i;
+		.map((p) => ({ i: p.i, lo: Math.min(...p.times), hi: Math.max(...p.times) }));
 	const lastParagraph = paragraphs[paragraphs.length - 1].i;
 	const add = (i: number, mark: MarginMark) => out.set(i, [...(out.get(i) ?? []), mark]);
-
-	for (const g of gaps) {
-		const home = g.end <= earliest ? firstParagraph : (timed.find((p) => p.first >= g.end)?.i ?? lastParagraph);
-		const there = out.get(home)?.find((m) => m.kind === "gap");
-		if (there?.kind === "gap") there.spans.push(g.label);
-		else add(home, { kind: "gap", spans: [g.label] });
-	}
 
 	const sectionOf = (i: number) => blocks.slice(0, i).filter((b) => b.kind === "heading").length;
 	let shown = 0;

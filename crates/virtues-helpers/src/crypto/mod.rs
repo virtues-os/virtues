@@ -5,8 +5,20 @@
 //! env var (base64-encoded 32 bytes). Sub-purpose peppers are derived from
 //! the master key with a fixed domain separator — no second env var.
 //!
-//! This module is the **only** home for HMAC and AES primitives in the
-//! workspace. CI lints reject `Hmac::<Sha256>` outside this path.
+//! This module holds the workspace's AES primitives and all but one of its
+//! HMAC uses. The exception is `virtues-core/src/database/restricted.rs`,
+//! which derives the Postgres login passwords with its own HMAC-SHA256 keyed
+//! on the base64 text of `VIRTUES_ENCRYPTION_KEY`, or on the `DATABASE_URL`
+//! password in dev and CI, where there is no box key. [`TokenEncryptor`]'s
+//! peppers key on the decoded bytes instead. Moving that derivation here has
+//! to keep its output unchanged. Otherwise every box's restricted logins stop
+//! matching until the repair sets them again, and until then the SQL those
+//! logins confine (faces, `sql_query`, `sql_write`) runs without its own
+//! login. `restricted::begin` says what it falls back to.
+//!
+//! `tools/arch-lint.sh` (Lint 3) checks for HMAC outside this path, and it
+//! reports `restricted.rs`. No CI workflow, Makefile target or git hook runs
+//! that script, so nothing enforces the rule.
 
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -16,12 +28,10 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use thiserror::Error;
 
-const NONCE_LENGTH: usize = 12;
+pub mod apns;
+pub mod sigv4;
 
-/// Domain separator for deriving the credential-lookup HMAC pepper. Bumping
-/// the version invalidates all existing `secret_lookup_hash` values, so
-/// don't bump it casually.
-const LOOKUP_PEPPER_DOMAIN: &[u8] = b"credentials.lookup.v1";
+const NONCE_LENGTH: usize = 12;
 
 /// Domain separator for deriving the OAuth-state signing pepper. Bumping the
 /// version invalidates any in-flight OAuth state tokens (10-min window) but
@@ -126,21 +136,6 @@ impl TokenEncryptor {
             .map_err(|_| CryptoError::Hmac("HMAC key length error".to_string()))?;
         mac.update(domain);
         Ok(mac.finalize().into_bytes().into())
-    }
-
-    /// Compute a stable HMAC-SHA256 hash over a plaintext bearer token, used
-    /// for O(1) lookup of `secret_lookup_hash` rows in the `credentials`
-    /// table. The pepper is derived from the master key, so rotating the
-    /// master key invalidates all existing lookup hashes (currently out of
-    /// scope per the charter).
-    ///
-    /// Returns hex-encoded for stable column representation.
-    pub fn lookup_hash(&self, plaintext: &str) -> Result<String> {
-        let pepper = self.derive_pepper(LOOKUP_PEPPER_DOMAIN)?;
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&pepper)
-            .map_err(|_| CryptoError::Hmac("HMAC pepper length error".to_string()))?;
-        mac.update(plaintext.as_bytes());
-        Ok(hex::encode(mac.finalize().into_bytes()))
     }
 
     /// Sign an OAuth state payload, producing a self-contained CSRF state
@@ -753,16 +748,5 @@ mod tests {
     fn aes_256_gcm_wrong_key_fails() {
         let sealed = seal_aes_256_gcm(&[1u8; 32], b"secret").unwrap();
         assert!(open_aes_256_gcm(&[2u8; 32], &sealed).is_err());
-    }
-
-    #[test]
-    fn lookup_hash_is_stable() {
-        let enc = test_encryptor();
-        let h1 = enc.lookup_hash("device-token-abc").unwrap();
-        let h2 = enc.lookup_hash("device-token-abc").unwrap();
-        let h3 = enc.lookup_hash("different-token").unwrap();
-        assert_eq!(h1, h2);
-        assert_ne!(h1, h3);
-        assert_eq!(h1.len(), 64);
     }
 }

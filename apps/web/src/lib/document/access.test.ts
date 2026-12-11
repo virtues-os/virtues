@@ -22,7 +22,7 @@ vi.mock('svelte', async (orig) => ({
 // The node views' components cannot be compiled here (no Svelte plugin in vitest.config.ts).
 vi.mock('$lib/components/pages/nodes/MentionNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/MediaNode.svelte', () => ({ default: () => {} }));
-vi.mock('$lib/components/pages/nodes/AppletNode.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/CalloutNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/CodeBlockNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/FootnoteNode.svelte', () => ({ default: () => {} }));
@@ -30,16 +30,16 @@ vi.mock('$lib/components/pages/nodes/FigureNode.svelte', () => ({ default: () =>
 vi.mock('$lib/stores/contextMenu.svelte', () => ({ contextMenu: { show: vi.fn(), reachFirstRow: vi.fn() } }));
 vi.mock('$lib/stores/linkEditor.svelte', () => ({ linkEditor: { show: vi.fn() } }));
 vi.mock('$lib/stores/window-shell.svelte', () => ({
-	windowShellStore: { openRouteBeside: vi.fn(), navigate: vi.fn() },
+	windowShellStore: { openRouteBeside: vi.fn(), openTabFromRoute: vi.fn(), openInNewTab: vi.fn() },
 }));
 vi.mock('svelte-sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('$lib/api/client', async (orig) => ({
 	...(await orig<typeof import('$lib/api/client')>()),
-	getApplet: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
+	getSkill: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
 }));
 
 import { computePosition } from '@floating-ui/dom';
-import { Extension, type Editor } from '@tiptap/core';
+import { type Editor } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -51,7 +51,7 @@ import { inComposition } from '$lib/utils/ime';
 import { listenForMenuKeys, type MenuKeyTarget } from '$lib/components/contextMenu/keys';
 import { holdsActiveDescendant, pointFocusAt } from '$lib/components/contextMenu/activeDescendant';
 import { floatingMiddleware } from '$lib/floating/core/middleware';
-import { onContextGesture } from '$lib/codemirror/extensions/long-press';
+import { onContextGesture } from '$lib/components/contextMenu/gesture';
 import { filterCommands } from '$lib/components/menuCommand';
 import { codeAt, createPageEditor, editorAttributes, setPageEditorState } from './editor';
 import { contract, contractExtensions } from './schema';
@@ -98,7 +98,7 @@ afterEach(() => {
 	vi.mocked(contextMenu.show).mockClear();
 	vi.mocked(contextMenu.reachFirstRow).mockClear();
 	vi.mocked(linkEditor.show).mockClear();
-	vi.mocked(windowShellStore.navigate).mockClear();
+	vi.mocked(windowShellStore.openTabFromRoute).mockClear();
 	vi.mocked(windowShellStore.openRouteBeside).mockClear();
 });
 
@@ -271,16 +271,20 @@ describe('assistive technology', () => {
 	// arrows moved was never read.
 	it('the @ picker’s Enter picks the row Tab reached, and its input points at the row the arrows reach', () => {
 		const picker = read('../components/RefPicker.svelte');
-		const row = picker.match(/<button\s+class="result-item"[\s\S]*?type="button"\s*>/)?.[0] ?? '';
-		expect(row).toMatch(/onfocus=\{\(\) => \(selectedIndex = globalIndex\)\}/);
-		expect(row).toMatch(/id=\{optionId\(globalIndex\)\}\s+role="option"\s+aria-selected=/);
-		expect(picker).toMatch(/if \(e\.key === 'Enter'\) \{\s+e\.preventDefault\(\);\s+const item = flatResults\[selectedIndex\];/);
-		expect(picker).toMatch(/id=\{LIST_ID\}\s+role="listbox"/);
+		const list = read('../components/MentionList.svelte');
+		// A row takes the highlight as it takes the focus, and Enter picks the highlighted row.
+		const row = list.match(/<button\s+type="button"\s+class="row"[\s\S]*?onclick=/)?.[0] ?? '';
+		expect(row).toMatch(/onfocus=\{\(\) => select\(i, "key"\)\}/);
+		expect(row).toMatch(/id=\{optionId\(i\)\}\s+role="option"\s+aria-selected=/);
+		expect(picker).toMatch(/if \(e\.key === 'Enter'\) \{\s+e\.preventDefault\(\);\s+list\.pick\(\);/);
+		expect(list).toMatch(/\{id\}\s+role="listbox"/);
+		expect(picker).toMatch(/id=\{LIST_ID\}/);
 		const input = picker.match(/<input[\s\S]*?\/>/)?.[0] ?? '';
 		expect(input).toMatch(/role="combobox"/);
 		expect(input).toMatch(/aria-label=\{placeholder\}/);
 		expect(input).toMatch(/aria-controls=\{LIST_ID\}/);
-		expect(input).toMatch(/aria-activedescendant=\{flatResults\.length \? optionId\(selectedIndex\) : undefined\}/);
+		expect(input).toMatch(/aria-activedescendant=\{activeOption \?\? undefined\}/);
+		expect(picker).toMatch(/onHighlight=\{\(_, optionId\) => \(activeOption = optionId\)\}/);
 	});
 
 	// Proposals were told apart by colour and strikethrough alone, and the bar
@@ -378,23 +382,20 @@ describe('⌘K', () => {
 		return search;
 	}
 
-	// The app's ⌘K (Ask or search) listens first, on the window: the editor
-	// claims it only while it has something to link.
-	it('links the selection in a page, and is the app’s search everywhere else', () => {
+	// ⌘K is the app's Ask or search everywhere, a page's editor included:
+	// with text selected it opens search and leaves the link panel shut.
+	it('is the app’s search in a page, with text selected or not', () => {
 		const search = withSearch();
-		const linked = vi.fn(() => true);
-		const linkKey = Extension.create({ name: 'linkKey', addKeyboardShortcuts: () => ({ 'Mod-k': linked }) });
-		const editor = bound('<p>See the docs today.</p>', [linkKey]);
-		cleanups.push(shortcuts.claim(editor.view.dom, 'mod+k', () => canEditLinkAtSelection(editor.state)));
+		const editor = bound('<p>See the docs today.</p>');
 		const from = posIn(editor, 'docs');
 		editor.commands.setTextSelection({ from, to: from + 4 });
 		press(editor, 'k', { mod: true });
-		expect(linked).toHaveBeenCalledOnce();
-		expect(search).not.toHaveBeenCalled();
+		expect(search).toHaveBeenCalledOnce();
+		expect(linkEditor.show).not.toHaveBeenCalled();
 
 		editor.commands.setTextSelection(from);
 		press(editor, 'k', { mod: true });
-		expect(search).toHaveBeenCalledOnce();
+		expect(search).toHaveBeenCalledTimes(2);
 	});
 
 	it('never rewrites a selected widget, or a range holding one, as text', () => {
@@ -474,14 +475,14 @@ describe('links', () => {
 		const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
 		a.dispatchEvent(click);
 		expect(click.defaultPrevented).toBe(true);
-		expect(windowShellStore.navigate).toHaveBeenCalledWith('/person/person_1', { label: 'Nick' });
+		expect(windowShellStore.openTabFromRoute).toHaveBeenCalledWith('/person/person_1', { label: 'Nick' });
 
 		editor.view.posAtCoords = () => ({ pos: posIn(editor, 'Nick', 1), inside: -1 });
 		const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 });
 		a.dispatchEvent(menu);
 		expect(menu.defaultPrevented).toBe(true);
 		const items = vi.mocked(contextMenu.show).mock.calls[0][1].map((i) => i.id);
-		expect(items).toEqual(['open', 'open-beside', 'copy-link']);
+		expect(items).toEqual(['open', 'open-new-tab', 'open-beside', 'copy-link']);
 	});
 });
 
@@ -509,6 +510,16 @@ describe('a click with ⌘ or Ctrl', () => {
 			|| editor.view.dispatch(editor.state.tr.insertText('a', at, at));
 		expect(editor.state.doc.child(1).textContent).toBe('Seconda line with a link inside.');
 		expect(editor.state.doc.child(0).textContent).toBe('First paragraph, kept.');
+	});
+
+	it('on a ref opens it in a new tab beside this one, leaving this tab where it was', () => {
+		vi.mocked(windowShellStore.openInNewTab).mockClear();
+		vi.mocked(windowShellStore.openTabFromRoute).mockClear();
+		const editor = bound('<p>Ask <a href="/person/person_1">Nick</a> today.</p>', [links()]);
+		const at = posIn(editor, 'Nick', 1);
+		modClick(editor, editor.view.dom.querySelector('a')!, at, -1);
+		expect(windowShellStore.openInNewTab).toHaveBeenCalledWith('/person/person_1', 'Nick');
+		expect(windowShellStore.openTabFromRoute).not.toHaveBeenCalled();
 	});
 
 	it('on a widget selects it, as a plain click does', () => {
@@ -614,10 +625,16 @@ describe('the selection toolbar', () => {
 	// reader read Bold the same whether the words were bold or not.
 	it('each mark button says whether its mark is on, and names its key as the keyboard does', () => {
 		const source = read('../components/SelectionToolbar.svelte');
-		expect(source).toMatch(/aria-pressed=\{activeMarks\[btn\.mark\]\}/);
-		expect(source).toMatch(/aria-label=\{btn\.label\}/);
-		expect(source).toMatch(/title=\{btn\.shortcut \? `\$\{btn\.label\} \(\$\{shortcuts\.format\(btn\.shortcut\)\}\)` : btn\.label\}/);
+		expect(source).toMatch(/pressed=\{!!activeMarks\[btn\.mark\]\}/);
+		expect(source).toMatch(/label=\{btn\.label\}/);
+		expect(source).toMatch(/shortcut=\{btn\.shortcut \? shortcuts\.format\(btn\.shortcut\) : undefined\}/);
 		expect(source).not.toMatch(/Cmd\+/);
+		// IconButton says the state and the key, and keeps the name the verb alone.
+		const button = read('../components/IconButton.svelte');
+		expect(button).toMatch(/aria-pressed=\{pressed\}/);
+		expect(button).toMatch(/aria-label=\{label\}/);
+		expect(button).toMatch(/aria-keyshortcuts=\{shortcut\}/);
+		expect(button).toMatch(/title=\{shortcut \? `\$\{label\} \(\$\{shortcut\}\)` : label\}/);
 		expect(shortcuts.format('mod+shift+s')).toBe(isAppleKeyboard ? '⌘⇧S' : 'Ctrl+Shift+S');
 	});
 
@@ -633,6 +650,27 @@ describe('the selection toolbar', () => {
 		expect(timing.ready()).toBe(false);
 		window.dispatchEvent(new PointerEvent('pointerup', { button: 0 }));
 		expect(show).toHaveBeenCalledOnce();
+		expect(timing.ready()).toBe(true);
+	});
+
+	// Browsers end the press with a pointercancel as a drag of the words
+	// starts, which read as a release put the bar over the words in hand.
+	it('stays away while words are dragged and over what the drop put in, until the next press or key', () => {
+		const editor = track(htmlEditor('<p>Drag these words</p>'));
+		const show = vi.fn();
+		const timing = toolbarTiming(editor.view, show);
+		cleanups.push(timing.destroy);
+		const text = editor.view.dom.querySelector('p')!;
+		text.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+		text.dispatchEvent(new DragEvent('dragstart', { bubbles: true }));
+		window.dispatchEvent(new PointerEvent('pointercancel', { button: 0 }));
+		expect(timing.ready()).toBe(false);
+		text.dispatchEvent(new DragEvent('drop', { bubbles: true }));
+		const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, 5)).setMeta('uiEvent', 'drop');
+		editor.view.dispatch(tr);
+		timing.note(tr);
+		expect(timing.ready()).toBe(false);
+		editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
 		expect(timing.ready()).toBe(true);
 	});
 
@@ -667,10 +705,12 @@ describe('the selection toolbar', () => {
 	// the 44pt bar covered the selection's last line and its end handle.
 	it('on touch the bar itself clears the selection and the handle under it', async () => {
 		const bar = read('../components/SelectionToolbar.svelte');
-		expect(bar).toMatch(/@media \(pointer: coarse\) \{\s+\.toolbar-btn \{\s+width: 44px;\s+height: 44px;/);
-		expect(bar).toMatch(/\.selection-toolbar \{[^}]*padding: 3px;[^}]*border: 1px solid/);
+		const buttons = bar.match(/<IconButton[^>]*>/g) ?? [];
+		expect(buttons.length).toBe(2);
+		for (const b of buttons) expect(b).toMatch(/size=\{touch \? "touch" : "control"\}/);
+		expect(bar).toMatch(/\.selection-toolbar \{[^}]*padding: 4px;[^}]*border: 1px solid/);
 		expect(bar).toMatch(/placement: 'top', offset: TOOLBAR_OFFSET/);
-		expect(TOUCH_TOOLBAR_HEIGHT).toBeGreaterThanOrEqual(44 + 2 * 3 + 2 * 1);
+		expect(TOUCH_TOOLBAR_HEIGHT).toBeGreaterThanOrEqual(44 + 2 * 4 + 2 * 1);
 
 		const end = { left: 110, bottom: 420 };
 		const anchor = selectionToolbarAt({ left: 10, top: 400 }, end, { coarse: true, bottom: 800 });
@@ -809,7 +849,7 @@ describe('keyboard paths', () => {
 		expect(sizeByKey('a', 300, range)).toBeNull();
 		for (const [file, label] of [
 			['../components/pages/nodes/MediaNode.svelte', 'Image width'],
-			['../components/pages/nodes/AppletNode.svelte', 'Applet height'],
+			['../components/pages/nodes/SkillNode.svelte', 'Site height'],
 		]) {
 			const source = read(file);
 			expect(source, file).toMatch(/role="slider"\s+tabindex="0"/);
@@ -817,8 +857,8 @@ describe('keyboard paths', () => {
 			expect(source, file).toMatch(/aria-valuenow=/);
 			expect(source, file).toMatch(/onkeydown=\{resizeByKey\}/);
 		}
-		// An applet's height has a way that is no drag at all.
-		expect(read('../components/pages/nodes/AppletNode.svelte')).toMatch(/id: "height-short"/);
+		// A skill's height has a way that is no drag at all.
+		expect(read('../components/pages/nodes/SkillNode.svelte')).toMatch(/id: "height-short"/);
 	});
 
 	it('a drag on a size handle resizes along its axis only: a swipe across it, or one the browser took, writes nothing', () => {
@@ -839,11 +879,27 @@ describe('keyboard paths', () => {
 		expect(drag([[101, 90], [102, 40], [103, -100]])).toEqual({ sizes: [], wrote: null });
 		// The browser took the gesture.
 		expect(drag([[140, 100]], 'pointercancel')).toEqual({ sizes: [340], wrote: null });
+		// Escape mid-drag: back to where it started, nothing written, and the
+		// Escape goes no further.
+		{
+			const sizes: number[] = [];
+			let wrote: number | null | undefined;
+			const down = new PointerEvent('pointerdown', { clientX: 100, clientY: 100, pointerId: 1, bubbles: true, cancelable: true });
+			dragToResize(handle, down, { axis: 'x', start: 300, min: 48, max: 600, onSize: (n) => sizes.push(n), onEnd: (n) => (wrote = n) });
+			handle.dispatchEvent(new PointerEvent('pointermove', { clientX: 140, clientY: 100, pointerId: 1 }));
+			const heard = vi.fn();
+			document.addEventListener('keydown', heard);
+			handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+			document.removeEventListener('keydown', heard);
+			handle.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+			expect({ sizes, wrote }).toEqual({ sizes: [340], wrote: null });
+			expect(heard).not.toHaveBeenCalled();
+		}
 
 		// On touch a handle takes the pointer only on a selected widget.
 		for (const [file, selected] of [
 			['../components/pages/nodes/MediaNode.svelte', '.doc-media.selected .doc-image-handle'],
-			['../components/pages/nodes/AppletNode.svelte', '.doc-applet.selected .doc-applet-handle'],
+			['../components/pages/nodes/SkillNode.svelte', '.doc-site.selected .doc-site-handle'],
 		]) {
 			const source = read(file);
 			const coarse = source.slice(source.indexOf('@media (pointer: coarse)'));
@@ -1013,7 +1069,7 @@ describe('keyboard paths', () => {
 });
 
 describe('on a phone', () => {
-	const host: TreeCommandHost = { pickFiles: () => {}, pickApplet: () => {}, mention: () => {}, askAi: () => {} };
+	const host: TreeCommandHost = { pickFiles: () => {}, pickSkill: () => {}, mention: () => {}, askAi: () => {} };
 	const LIST = '<ul><li><p>One</p></li><li><p>Two</p></li></ul>';
 	/** Whether "Two" is nested under "One": the first item holds its text and a list. */
 	const nested = (editor: Editor) => {
@@ -1060,13 +1116,17 @@ describe('on a phone', () => {
 			expect(source, file).toMatch(/<IconButton /);
 			expect(source, file).not.toMatch(/<button/);
 		}
-		const css = read('document.css');
-		expect(css).toMatch(/@media \(pointer: coarse\) \{\s+\.doc-prose ul\[data-type='taskList'\] > li > label \{/);
+		const css = read('../styles/prose.css');
+		expect(css).toMatch(/@media \(pointer: coarse\) \{\s+\.prose ul\[data-type='taskList'\] > li > label \{/);
 		expect(css).toMatch(/width: 44px;\s+height: 44px;/);
-		for (const file of ['../components/pages/nodes/MediaNode.svelte', '../components/pages/nodes/AppletNode.svelte']) {
+		for (const file of ['../components/pages/nodes/MediaNode.svelte', '../components/pages/nodes/SkillNode.svelte']) {
 			expect(read(file), file).toMatch(/@media \(pointer: coarse\) \{[^}]*handle[^}]*::after|@media \(pointer: coarse\) \{[\s\S]*?handle::after/);
 		}
-		expect(read('../components/pages/SuggestionBar.svelte')).toMatch(/@media \(pointer: coarse\) \{\s+\.sb-btn \{\s+height: 44px;/);
+		// SuggestionBar's actions are Buttons, which are 44px tall on touch.
+		const bar = read('../components/pages/SuggestionBar.svelte');
+		expect(bar).toMatch(/<Button /);
+		expect(bar).not.toMatch(/<button/);
+		expect(read('../components/Button.svelte')).toMatch(/@media \(pointer: coarse\) \{\s+\.v-btn \{\s+height: var\(--control-touch-h\);/);
 	});
 
 	// A 28px button's grown hit area reaches 8px into a neighbour that touches
@@ -1075,11 +1135,12 @@ describe('on a phone', () => {
 		const bar = read('../components/pages/TableMenu.svelte');
 		const buttons = bar.match(/<IconButton [^>]*>/g) ?? [];
 		expect(buttons.length).toBeGreaterThan(0);
-		for (const b of buttons) expect(b).toMatch(/size=\{touch \? "touch" : "md"\}/);
+		for (const b of buttons) expect(b).toMatch(/size=\{touch \? "touch" : "control"\}/);
 		expect(bar).toMatch(/const touch = typeof window !== "undefined" && !!window\.matchMedia\?\.\("\(pointer: coarse\)"\)\.matches;/);
-		expect(read('../components/SelectionToolbar.svelte')).toMatch(
-			/@media \(pointer: coarse\) \{\s+\.toolbar-btn \{\s+width: 44px;\s+height: 44px;/,
-		);
+		const selection = read('../components/SelectionToolbar.svelte');
+		const selectionButtons = selection.match(/<IconButton[^>]*>/g) ?? [];
+		expect(selectionButtons.length).toBeGreaterThan(0);
+		for (const b of selectionButtons) expect(b).toMatch(/size=\{touch \? "touch" : "control"\}/);
 	});
 
 	// The selection toolbar's Ask AI and `/ai` open the prompt on a phone,
@@ -1087,12 +1148,14 @@ describe('on a phone', () => {
 	it('the Ask AI prompt’s actions and the link panel’s buttons are 44pt on touch', () => {
 		const coarse = read('../components/pages/AiPromptPopover.svelte').match(/@media \(pointer: coarse\) \{([\s\S]*?)\n\t\}/g) ?? [];
 		expect(coarse.some((block) => block.includes('.ai-prompt-action {') && /min-height: 44px;/.test(block))).toBe(true);
+		// A Button is 44px on a touch screen by itself (design.md, "Controls"),
+		// so the panel's two buttons need no size of their own.
 		const panel = read('../components/pages/LinkEditorPopover.svelte');
 		const buttons = panel.match(/<Button [^>]*>/g) ?? [];
 		expect(buttons).toHaveLength(2);
-		for (const b of buttons) expect(b).toMatch(/size=\{touch \? "lg" : "sm"\}/);
-		expect(panel).toMatch(/const touch = typeof window !== "undefined" && !!window\.matchMedia\?\.\("\(pointer: coarse\)"\)\.matches;/);
-		expect(read('../components/Button.svelte')).toMatch(/\.v-btn\[data-size="lg"\] \{\s+height: 48px;/);
+		for (const b of buttons) expect(b).not.toMatch(/size=/);
+		expect(read('../components/Button.svelte')).toMatch(/@media \(pointer: coarse\) \{\s+\.v-btn \{\s+height: var\(--control-touch-h\);/);
+		expect(read('../../themes.css')).toMatch(/--control-touch-h: 44px;/);
 	});
 
 	// A long press opens these menus on a phone; `/` and `@` open the others.
@@ -1100,8 +1163,8 @@ describe('on a phone', () => {
 		for (const [file, selector] of [
 			['../components/MenuItem.svelte', '.v-menuitem'],
 			['../components/SlashMenu.svelte', '.command-item'],
-			['../components/RefPicker.svelte', '.result-item'],
-			['../components/pages/nodes/CodeBlockNode.svelte', 'select.doc-code-language'],
+			['../components/MentionList.svelte', '.row'],
+			['../components/pages/nodes/CodeBlockNode.svelte', 'span.doc-code-language :global(.v-select)'],
 		]) {
 			const coarse = read(file).match(/@media \(pointer: coarse\) \{([\s\S]*?)\n\t\}/g) ?? [];
 			expect(coarse.some((block) => block.includes(`${selector} {`) && /min-height: 44px;/.test(block)), file).toBe(true);
@@ -1109,7 +1172,7 @@ describe('on a phone', () => {
 		const find = read('../components/pages/FindBar.svelte');
 		const buttons = find.match(/<IconButton [^>]*>/g) ?? [];
 		expect(buttons.length).toBeGreaterThan(0);
-		for (const b of buttons) expect(b).toMatch(/size=\{touch \? "touch" : "md"\}/);
+		for (const b of buttons) expect(b).toMatch(/size=\{touch \? "touch" : "control"\}/);
 		expect(find).toMatch(/const touch = typeof window !== "undefined" && !!window\.matchMedia\?\.\("\(pointer: coarse\)"\)\.matches;/);
 	});
 
@@ -1246,7 +1309,7 @@ describe('on a phone', () => {
 		// The next tap is a tap.
 		document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 		expect(backdrop).toHaveBeenCalledOnce();
-		for (const file of ['../components/contextMenu/ContextMenuProvider.svelte', '../codemirror/extensions/long-press.ts']) {
+		for (const file of ['../components/contextMenu/ContextMenuProvider.svelte', '../components/contextMenu/gesture.ts']) {
 			expect(read(file), file).toMatch(/swallowLift\(\);/);
 		}
 	});
@@ -1256,8 +1319,8 @@ describe('on a phone', () => {
 		const table = editor.view.dom.querySelector('table')!;
 		const wrapper = table.parentElement!;
 		expect(wrapper.classList.contains('tableWrapper')).toBe(true);
-		const css = read('document.css');
-		expect(css).toMatch(/\.doc-prose \.tableWrapper \{\s+overflow-x: auto;\s+\}/);
+		const css = read('../styles/prose.css');
+		expect(css).toMatch(/\.prose \.tableWrapper \{\s+overflow-x: auto;\s+\}/);
 		// The bar sits over the box the table scrolls in, not the table's full width.
 		expect(read('../components/pages/DocumentEditor.svelte')).toMatch(/const dom = e\.view\.nodeDOM\(at\.tablePos\) as HTMLElement \| null;/);
 		expect(editor.view.nodeDOM(0)).toBe(wrapper);
@@ -1272,7 +1335,7 @@ describe('on a phone', () => {
 	});
 
 	it('a to-do’s hit area grows away from its text, so a tap at the text’s start places the caret', () => {
-		const css = read('document.css');
+		const css = read('../styles/prose.css');
 		const after = css.match(/ul\[data-type='taskList'\] > li > label::after \{([^}]*)\}/)![1];
 		// It ends at the 14px box's right edge; the text starts 8px past it.
 		expect(after).toMatch(/right: 0;/);
@@ -1495,9 +1558,10 @@ describe('printing', () => {
 		for (const name of ['primary', 'success', 'error']) expect(token(name), name).toMatch(/^color-mix\(in srgb, \w+ \d+%, black\)$/);
 		for (const name of ['success-subtle', 'error-subtle']) expect(token(name), name).toMatch(/, white\)$/);
 		// What reads them: the mark, the link, the proposals.
+		const prose = read('../styles/prose.css');
+		expect(prose).toMatch(/\.prose mark \{[^}]*background: var\(--color-highlight\);\s+color: var\(--color-highlight-foreground, inherit\);/);
+		expect(prose).toMatch(/\.prose a:where\(:not\(\.ref-link\):not\(\.ref-pill\)\) \{\s+color: var\(--color-primary\);/);
 		const css = read('document.css');
-		expect(css).toMatch(/\.doc-prose mark \{[^}]*background: var\(--color-highlight\);\s+color: var\(--color-highlight-foreground, inherit\);/);
-		expect(css).toMatch(/\.doc-prose a \{\s+color: var\(--color-primary\);/);
 		expect(css).toMatch(/border-bottom: 1px solid var\(--color-success\);/);
 		expect(css).toMatch(/text-decoration-color: var\(--color-error\);/);
 	});
@@ -1516,7 +1580,7 @@ describe('printing', () => {
 		]) {
 			expect(read(file), file).toMatch(/<FloatingContent\b/);
 		}
-		expect(read('../floating/core/FloatingContent.svelte')).toMatch(/class="floating-content \{className\}"/);
+		expect(read('../floating/core/FloatingContent.svelte')).toMatch(/class="floating-content [^"]*\{className\}"/);
 	});
 
 	// The print dialog drops backgrounds by default: a done to-do printed as
@@ -1528,8 +1592,8 @@ describe('printing', () => {
 		expect(css).toMatch(/\.doc-prose mark \{\s+-webkit-print-color-adjust: exact;\s+print-color-adjust: exact;/);
 	});
 
-	it('an applet that never mounted prints as a box naming it, not the height its frame reserves', () => {
-		expect(printCss()).toMatch(/\.doc-applet-placeholder \{\s+height: auto !important;/);
+	it('a skill that never mounted prints as a box naming it, not the height its frame reserves', () => {
+		expect(printCss()).toMatch(/\.doc-site-placeholder \{\s+height: auto !important;/);
 	});
 
 	it('wraps a long line of code onto the sheet rather than cut it off', () => {
@@ -1650,7 +1714,7 @@ describe('keys a markdown page has', () => {
 	// showed it first.
 	for (const [kind, html] of [
 		['an image', '<img src="/api/media/harbour.png" alt="Harbour">'],
-		['an applet', '<virtues-applet ref="sleep-week" height="200"></virtues-applet>'],
+		['a skill', '<virtues-site ref="sleep-week" height="200"></virtues-site>'],
 		['a file', '<virtues-file src="/api/media/plan.pdf" data-name="plan.pdf"></virtues-file>'],
 		['a rule', '<hr>'],
 	]) {
@@ -1851,8 +1915,8 @@ describe('keys a markdown page has', () => {
 		expect(typedLanguage(OTHER_LANGUAGE)).not.toBe(OTHER_LANGUAGE);
 		expect(LANGUAGE_CHOICES.map(([value]) => value)).not.toContain(OTHER_LANGUAGE);
 		const source = read('../components/pages/nodes/CodeBlockNode.svelte');
-		expect(source).toMatch(/<option value=\{OTHER_LANGUAGE\}>Other…<\/option>/);
-		expect(source).toMatch(/if \(select\.value === OTHER_LANGUAGE\) \{/);
+		expect(source).toMatch(/\{ value: OTHER_LANGUAGE, label: "Other…" \}/);
+		expect(source).toMatch(/if \(next === OTHER_LANGUAGE\) \{/);
 		expect(source).toMatch(/const lang = typedLanguage\(typed\);\s+if \(lang !== language\) view\.setAttrs\(\{ language: lang \|\| null \}\);/);
 		expect(source).toMatch(/<input\s+class="doc-code-language"[\s\S]*?onkeydown=\{onTypedKey\}\s+onblur=\{commit\}\s+aria-label="Language"/);
 	});
@@ -1862,7 +1926,7 @@ describe('keys a markdown page has', () => {
 	// of the app away from the code.
 	it('closing the language field from the keyboard gives the keyboard back to the picker', () => {
 		const source = read('../components/pages/nodes/CodeBlockNode.svelte');
-		expect(source).toMatch(/<select bind:this=\{picker\} class="doc-code-language"/);
+		expect(source).toMatch(/<span class="doc-code-language">\s+<Select bind:this=\{picker\}[^>]*label="Language"/);
 		expect(source).toMatch(/async function backToPicker\(\) \{\s+await tick\(\);\s+picker\?\.focus\(\);\s+\}/);
 		expect(source).toMatch(/if \(e\.key === "Enter"\) \{\s+e\.preventDefault\(\);\s+commit\(\);\s+void backToPicker\(\);/);
 		expect(source).toMatch(/\} else if \(e\.key === "Escape"\) \{\s+e\.preventDefault\(\);\s+typing = false;\s+void backToPicker\(\);/);

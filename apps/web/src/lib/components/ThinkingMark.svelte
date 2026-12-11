@@ -36,6 +36,8 @@
 	 * Rotation is about the CENTROID (12, 13.667) — about the box center
 	 * instead, a 120° turn walks the mark 3.75 units off and you see the wobble.
 	 */
+	import { untrack } from "svelte";
+	import { motion } from "$lib/stores/motion.svelte";
 
 	interface Props {
 		/** 1, 3, 4 or 5 dots. See the table above — this is a claim, not a mood. */
@@ -266,6 +268,9 @@
 
 	let circles = $state<(SVGCircleElement | null)[]>([null, null, null, null, null]);
 
+	/** The least time between two poses: 30 a second. */
+	const PAINT_MS = 1000 / 30 - 1;
+
 	function paint(pose: Dot[]) {
 		for (let i = 0; i < 5; i++) {
 			const c = circles[i];
@@ -284,11 +289,8 @@
 	 * point, since the switch is deliberately held until the loop comes home.
 	 */
 	$effect(() => {
-		const query =
-			typeof window === "undefined"
-				? null
-				: window.matchMedia("(prefers-reduced-motion: reduce)");
-		let reduced = query?.matches ?? false;
+		// Read once; changes come through motion.watch, so the loop is not torn down.
+		let reduced = untrack(() => motion.reduced);
 
 		let frame = 0;
 		let last = performance.now();
@@ -299,6 +301,10 @@
 
 		const step = (now: number) => {
 			frame = requestAnimationFrame(step);
+			// Thirty poses a second reads as smooth for five dots, and the Mac
+			// app's 120 Hz would otherwise repaint every mark four times as
+			// often, in the sidebar row and the tab, over the glass.
+			if (now - last < PAINT_MS) return;
 			const dt = Math.min(0.05, (now - last) / 1000);
 			last = now;
 
@@ -346,8 +352,8 @@
 			frame = 0;
 		};
 
-		const onQuery = (e: MediaQueryListEvent) => {
-			reduced = e.matches;
+		const onQuery = (next: boolean) => {
+			reduced = next;
 			if (reduced) {
 				stopLoop();
 				paint(REST);
@@ -355,14 +361,14 @@
 				startLoop();
 			}
 		};
-		query?.addEventListener("change", onQuery);
+		const unwatch = motion.watch(onQuery);
 
 		if (reduced) paint(REST);
 		else startLoop();
 
 		return () => {
 			stopLoop();
-			query?.removeEventListener("change", onQuery);
+			unwatch();
 		};
 	});
 </script>

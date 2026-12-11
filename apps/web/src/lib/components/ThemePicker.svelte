@@ -1,132 +1,115 @@
 <script lang="ts">
-	import {
-		getAvailableThemes,
-		getThemeDisplayName,
-		setTheme,
-		themeDefaultLabel,
-		themePreviewColors,
-		type Theme
-	} from '$lib/utils/theme';
+	/**
+	 * Light, Dark, Match system or Follow the day (design.md, "Themes"), as
+	 * one row of four swatches. Each is a flat fill in its theme's page
+	 * color: Match system is split corner to corner, and Follow the day
+	 * runs from Light at the top to Dark at the bottom. The two long names
+	 * are shortened under the swatch (`getThemeShortName`); the tooltip has
+	 * the full name, and the spoken name has both.
+	 */
+	import { getAvailableThemes, getThemeDisplayName, getThemeShortName, setTheme, themePreviewColors, type ThemeChoice } from '$lib/utils/theme';
+	import { radioKeys } from '$lib/actions/radioKeys';
+
 	interface Props {
-		value: Theme;
-		onchange?: (theme: Theme) => void;
-		/** Compact mode shows smaller cards in a 2x2 grid */
-		compact?: boolean;
+		value: ThemeChoice;
+		onchange?: (choice: ThemeChoice) => void;
 	}
 
-	let { value, onchange, compact = false }: Props = $props();
+	let { value, onchange }: Props = $props();
 
-	const themes = getAvailableThemes();
+	const choices = getAvailableThemes();
+	const light = themePreviewColors.oxford.surface;
+	const dark = themePreviewColors.asgard.surface;
 
-	async function selectTheme(theme: Theme) {
-		await setTheme(theme);
-		onchange?.(theme);
+	const FILL: Record<ThemeChoice, string> = {
+		oxford: light,
+		asgard: dark,
+		system: `linear-gradient(135deg, ${light} 50%, ${dark} 50%)`,
+		day: `linear-gradient(180deg, ${light}, ${dark})`,
+	};
+
+	// The caller hears of the choice at once; the save follows.
+	function select(choice: ThemeChoice) {
+		onchange?.(choice);
+		void setTheme(choice);
 	}
 </script>
 
-<div class="grid {compact ? 'grid-cols-2 gap-3' : 'grid-cols-4 gap-5'}">
-	{#each themes as theme}
-		{@const colors = themePreviewColors[theme]}
-		{@const isSelected = value === theme}
-
+<div class="choices" role="radiogroup" aria-label="Theme" use:radioKeys>
+	{#each choices as choice (choice)}
+		{@const name = getThemeDisplayName(choice)}
+		{@const short = getThemeShortName(choice)}
 		<button
 			type="button"
-			onclick={() => selectTheme(theme)}
-			class="group flex flex-col items-center gap-3"
+			class="choice"
+			role="radio"
+			aria-checked={value === choice}
+			aria-label={short === name ? undefined : `${short}: ${name}`}
+			data-tip={short === name ? undefined : name}
+			class:selected={value === choice}
+			onclick={() => select(choice)}
 		>
-			<!-- Preview card -->
-			<div
-				class="w-full rounded-xl overflow-hidden border-2 transition-all duration-200
-					{isSelected
-					? 'border-primary ring-2 ring-primary/30'
-					: 'border-border hover:border-primary/50'}"
-			>
-				<!-- Mini preview window - video aspect ratio -->
-				<div
-					class="aspect-video p-2"
-					style="background-color: {colors.background}"
-				>
-					<!-- Window chrome -->
-					<div
-						class="rounded-lg overflow-hidden h-full flex flex-col"
-						style="background-color: {colors.surface}; border: 1px solid {colors.surfaceElevated}"
-					>
-						<!-- Title bar -->
-						<div
-							class="flex items-center gap-1 px-2 py-1.5"
-							style="background-color: {colors.surfaceElevated}"
-						>
-							<div class="w-1.5 h-1.5 rounded-full bg-red-400"></div>
-							<div class="w-1.5 h-1.5 rounded-full bg-yellow-400"></div>
-							<div class="w-1.5 h-1.5 rounded-full bg-green-400"></div>
-						</div>
-
-						<!-- Content area -->
-						<div class="flex flex-1 min-h-0">
-							<!-- Sidebar -->
-							<div
-								class="w-5 flex flex-col gap-1 p-1.5"
-								style="background-color: {colors.surfaceElevated}"
-							>
-								<div
-									class="w-full aspect-square rounded-sm"
-									style="background-color: {colors.primary}"
-								></div>
-								<div
-									class="w-full aspect-square rounded-sm opacity-40"
-									style="background-color: {colors.foregroundMuted}"
-								></div>
-							</div>
-
-							<!-- Main content -->
-							<div class="flex-1 p-2 space-y-1.5">
-								<!-- Text lines -->
-								<div
-									class="h-1 w-3/4 rounded-full"
-									style="background-color: {colors.foreground}"
-								></div>
-								<div
-									class="h-1 w-full rounded-full opacity-60"
-									style="background-color: {colors.foregroundMuted}"
-								></div>
-								<div
-									class="h-1 w-2/3 rounded-full"
-									style="background-color: {colors.primary}"
-								></div>
-							</div>
-						</div>
-					</div>
-				</div>
-			</div>
-
-			<!--
-				Name, then its role if it has one. Two lines for every card, not
-				just the two that carry a role — a caption that appears on some
-				cards and not others shunts the whole row out of alignment, which
-				is a worse cost than a little empty space.
-			-->
-			<span class="theme-caption">
-				<span class="text-sm font-medium {isSelected ? 'text-primary' : 'text-foreground'}">
-					{getThemeDisplayName(theme)}
-				</span>
-				<span class="theme-role">{themeDefaultLabel(theme) ?? ''}</span>
-			</span>
+			<span class="swatch" style:background={FILL[choice]}></span>
+			<span class="name">{short}</span>
 		</button>
 	{/each}
 </div>
 
 <style>
-	.theme-caption {
+	.choices {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 12px;
+	}
+
+	.choice {
 		display: flex;
 		flex-direction: column;
-		align-items: center;
-		gap: 0.125rem;
+		gap: 8px;
+		min-width: 0;
+		padding: 0;
+		background: none;
+		border: none;
+		cursor: pointer;
+		text-align: left;
 	}
-	.theme-role {
-		font-size: 0.6875rem;
-		line-height: 1rem;
-		/* Reserved even when empty, so all captions occupy the same height. */
-		min-height: 1rem;
-		color: var(--color-foreground-subtle, #9ca3af);
+
+	.swatch {
+		display: block;
+		height: 44px;
+		border-radius: var(--radius-lg);
+		/* The selection is the accent edge: the one color a pressable thing
+		   carries. Rest and hover are hairlines, drawn inside the swatch. */
+		outline: 1px solid var(--color-border);
+		outline-offset: -1px;
+		transition: outline-color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.choice:hover .swatch {
+		outline-color: var(--color-foreground-subtle);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	.choice.selected .swatch {
+		outline: 2px solid var(--color-primary);
+		outline-offset: -2px;
+	}
+
+	.name {
+		overflow: hidden;
+		font-size: var(--text-label);
+		color: var(--color-foreground-muted);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.choice.selected .name {
+		color: var(--color-foreground);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.swatch {
+			transition: none;
+		}
 	}
 </style>

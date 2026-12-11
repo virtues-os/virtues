@@ -11,6 +11,7 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import type { OutboxStats } from "$lib/mobile/deviceTypes";
 
 	interface Props {
@@ -64,10 +65,7 @@
 
 <div class="page">
 	<div class="head">
-		<button class="back" type="button" onclick={onBack}>
-			<Icon icon="ri:arrow-left-s-line" width={22} />
-			<span>{backLabel}</span>
-		</button>
+		<Button variant="ghost" icon="mynaui:chevron-left" onclick={onBack}>{backLabel}</Button>
 	</div>
 
 	<div class="body">
@@ -80,9 +78,9 @@
 				</div>
 			</div>
 			{#if action}
-				<button class="act" type="button" onclick={action.onclick} disabled={action.disabled}>
+				<Button variant="secondary" class="act" onclick={action.onclick} disabled={action.disabled}>
 					{action.label}
-				</button>
+				</Button>
 			{/if}
 		</div>
 		{#if statusNote}
@@ -109,7 +107,7 @@
 	.page {
 		position: fixed;
 		inset: 0;
-		z-index: 70;
+		z-index: var(--z-page);
 		display: flex;
 		flex-direction: column;
 		background: var(--color-surface);
@@ -128,17 +126,6 @@
 		padding: max(10px, env(safe-area-inset-top)) 8px 4px;
 		flex: none;
 	}
-	.back {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font-size: 15px;
-		padding: 6px 8px 6px 2px;
-		cursor: pointer;
-	}
 	.body {
 		flex: 1;
 		overflow-y: auto;
@@ -147,7 +134,7 @@
 	}
 	.card {
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		overflow: hidden;
 	}
 	.hero {
@@ -163,7 +150,7 @@
 		width: 40px;
 		height: 40px;
 		flex: none;
-		border-radius: 10px;
+		border-radius: var(--radius-xl);
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 		color: var(--color-foreground-muted);
 	}
@@ -212,19 +199,8 @@
 	.desc.state {
 		color: var(--color-foreground);
 	}
-	.act {
+	.hero :global(.act) {
 		flex: none;
-		border: 1px solid var(--color-primary);
-		color: var(--color-primary);
-		background: transparent;
-		border-radius: 8px;
-		padding: 7px 14px;
-		font-size: 13px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.act:disabled {
-		opacity: 0.5;
 	}
 	.desc {
 		font-size: 13px;

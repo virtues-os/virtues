@@ -10,7 +10,7 @@
 //! search uses the new model.
 //!
 //! A change is under way while `VIRTUES_EMBED_NEXT_URL` is set (with the rest of
-//! an endpoint's settings beside it: see [`EndpointConfig`]). `virtues upgrade`
+//! an endpoint's settings beside it: see [`EndpointConfig`]). `virtues update`
 //! sets it when a release recommends a different model for a box on the
 //! recommended setup; nothing here cares who set it.
 //!
@@ -20,17 +20,19 @@
 //! when it rewrites the chunk, and this picks it up again.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use pgvector::Vector;
 use sqlx::PgPool;
 
 use super::embedder::{EndpointConfig, LocalEmbedder, ENDPOINT_KEYS};
-use super::indexer::IndexerLock;
+use super::indexer::{Embedded, IndexerLock};
 
-/// Chunks read and embedded per round trip to the database.
-const BATCH: i64 = 256;
+/// Chunks read and embedded per round trip to the database. A batch's time
+/// depends on how long its chunks are: 64 short calendar events take about a
+/// minute on a Dragon's CPU, 64 long emails about ten.
+const BATCH: i64 = 64;
 
 /// The share of chunks the new model may refuse before the swap waits. A chunk
 /// the new model can't embed loses its vector, not its words: BM25 still finds
@@ -80,6 +82,7 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
     // A swap whose follow-up was cut off (time limit, a restart): finish it
     // first, whatever the configuration says now.
     if rescore_pending(pool).await? {
+        promote_after_swap(pool).await?;
         finish(pool).await?;
     }
     let Some(cfg) = EndpointConfig::next() else {
@@ -95,7 +98,7 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
     // Nothing built yet, or built with this very model: there is nothing to
     // rebuild. The endpoint just moves.
     match super::indexer::recorded_geometry(pool).await? {
-        Some((m, d)) if m == model && d == dim => {
+        Some((m, d)) if super::indexer::same_model(&m, &model) && d == dim => {
             promote()?;
             return Ok(Progress::Swapped { model, dim });
         }
@@ -109,7 +112,13 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
     begin(pool, &model, dim).await?;
 
     let mut refused: Vec<String> = Vec::new();
+    let mut last_batch = Duration::ZERO;
     loop {
+        if !room_for_another(Instant::now(), deadline, last_batch) {
+            let (done, total) = counts(pool).await?;
+            return Ok(Progress::Building { done, total });
+        }
+        let batch_started = Instant::now();
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT e.id, coalesce(e.content, '') FROM search_embeddings e \
              JOIN search_vectors v ON v.embedding_id = e.id \
@@ -127,16 +136,20 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
 
         let texts: Vec<String> = rows.iter().map(|(_, t)| t.clone()).collect();
         let vectors = super::indexer::embed_all(&next, texts).await;
-        if vectors.iter().all(Option::is_none) {
+        if vectors.iter().all(|v| matches!(v, Embedded::Refused)) {
             return Ok(Progress::Waiting(format!(
                 "the next embedding server refused a whole batch of {} chunks",
                 rows.len()
             )));
         }
+        // Chunks the server never got to are not refused: counting them as
+        // refused would let the swap go ahead with them holding no vector.
+        // Keep what was embedded and wait for the next run.
+        let unavailable = vectors.iter().any(|v| matches!(v, Embedded::Unavailable));
         let mut tx = pool.begin().await?;
         for ((id, _), v) in rows.into_iter().zip(vectors) {
             match v {
-                Some(v) => {
+                Embedded::Vector(v) => {
                     sqlx::query(
                         "INSERT INTO search_vectors_next (embedding_id, embedding) VALUES ($1, $2) \
                          ON CONFLICT (embedding_id) DO UPDATE SET embedding = EXCLUDED.embedding",
@@ -146,15 +159,18 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
                     .execute(&mut *tx)
                     .await?;
                 }
-                None => refused.push(id),
+                Embedded::Refused => refused.push(id),
+                Embedded::Unavailable => {}
             }
         }
         tx.commit().await?;
-
-        if Instant::now() >= deadline {
+        if unavailable {
             let (done, total) = counts(pool).await?;
-            return Ok(Progress::Building { done, total });
+            return Ok(Progress::Waiting(format!(
+                "the next embedding server stopped answering at {done} of {total} chunks; trying again next run"
+            )));
         }
+        last_batch = batch_started.elapsed();
     }
 
     let (done, total) = counts(pool).await?;
@@ -179,6 +195,29 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
     Ok(Progress::Swapped { model, dim })
 }
 
+/// A swap that committed while its `promote()` failed leaves the index
+/// recording the next model and the configuration naming the old one. Every
+/// search, and `finish()`'s rescoring, then fails its geometry check, so the
+/// promotion is retried here. A next endpoint for a different model is a new
+/// change, and is left for `step` to build.
+async fn promote_after_swap(pool: &PgPool) -> Result<()> {
+    let Some(cfg) = EndpointConfig::next() else {
+        return Ok(());
+    };
+    // An unreachable next server can't be compared, so `finish()` goes ahead
+    // as it would without one.
+    let Ok(next) = LocalEmbedder::connect(cfg).await else {
+        return Ok(());
+    };
+    let (model, dim) = (next.model_id(), next.dimension() as i32);
+    let built = super::indexer::recorded_geometry(pool).await?;
+    if built.is_some_and(|(m, d)| super::indexer::same_model(&m, &model) && d == dim) {
+        promote()?;
+        super::embedder::invalidate_embedder().await;
+    }
+    Ok(())
+}
+
 async fn rescore_pending(pool: &PgPool) -> Result<bool> {
     let pending: Option<bool> =
         sqlx::query_scalar("SELECT rescore_pending FROM search_index_meta WHERE singleton")
@@ -189,10 +228,11 @@ async fn rescore_pending(pool: &PgPool) -> Result<bool> {
 }
 
 /// What follows a swap, outside its lock: stamp the chunks with the new model,
-/// forget the old model's event embeddings, resize project centroids, and
-/// rescore every day's events. Safe to run again from the start, and it is,
-/// by every indexer run, until it completes and clears `rescore_pending`.
-/// Whatever invalidates scores must restore them (`dayline::rescore_all_days`).
+/// resize project centroids, and rescore every day's events, whose old
+/// embeddings the swap forgot. Each step is safe to repeat, and rescoring skips
+/// the events a cut-off run already scored, so every indexer run continues it
+/// until it completes and clears `rescore_pending`. Whatever invalidates scores
+/// must restore them (`dayline::rescore_all_days`).
 async fn finish(pool: &PgPool) -> Result<()> {
     let Some((model, dim)) = super::indexer::recorded_geometry(pool).await? else {
         return Err(anyhow!("a model change is finishing but the index records no model"));
@@ -203,7 +243,6 @@ async fn finish(pool: &PgPool) -> Result<()> {
         .bind(&model)
         .execute(pool)
         .await?;
-    sqlx::query(crate::cli::reindex::FORGET_EVENT_EMBEDDINGS).execute(pool).await?;
     resize_centroids(pool, dim).await;
     let (days, scored) = crate::dayline::rescore_all_days(pool)
         .await
@@ -278,6 +317,11 @@ async fn begin(pool: &PgPool, model: &str, dim: i32) -> Result<()> {
         "DROP INDEX IF EXISTS search_vectors_next_hnsw".to_string(),
         // `dim` is a validated integer, so the interpolation is injection-safe.
         format!("ALTER TABLE search_vectors_next ALTER COLUMN embedding TYPE halfvec({dim})"),
+        // On the empty table, so every insert keeps it current and the swap
+        // has nothing to build. Built at the swap instead, a large index on a
+        // Dragon's CPU could outlast the run's time limit, and a killed build
+        // starts over on the next run.
+        crate::database::hnsw_index_sql("search_vectors_next_hnsw", "search_vectors_next", false),
     ] {
         sqlx::query(&stmt).execute(&mut *tx).await?;
     }
@@ -347,6 +391,11 @@ async fn swap(pool: &PgPool, model: &str, dim: i32) -> Result<()> {
         // swap inside it; they are a cache, so emptying them loses nothing.
         "TRUNCATE search_topic_cache".to_string(),
         format!("ALTER TABLE search_topic_cache ALTER COLUMN embedding TYPE halfvec({dim})"),
+        // The old model's event embeddings and the scores that stand on them
+        // go here, with the swap, and so exactly once. Done in `finish`, every
+        // retry wiped what the last one had rescored, and a rescoring longer
+        // than one run never finished.
+        crate::cli::reindex::FORGET_EVENT_EMBEDDINGS.to_string(),
     ] {
         sqlx::query(&stmt).execute(&mut *tx).await?;
     }
@@ -362,9 +411,11 @@ async fn swap(pool: &PgPool, model: &str, dim: i32) -> Result<()> {
     Ok(())
 }
 
-/// The next table's HNSW index, built CONCURRENTLY so that deleting a chunk
-/// (which cascades into this table) doesn't wait minutes on the build. A build
-/// cut off leaves an invalid index behind; drop it and build again.
+/// The next table's HNSW index, for a build begun before [`begin`] created it
+/// on the empty table (a valid index returns at once). Built CONCURRENTLY so
+/// that deleting a chunk (which cascades into this table) doesn't wait minutes
+/// on the build. A build cut off leaves an invalid index behind; drop it and
+/// build again.
 async fn build_next_hnsw(pool: &PgPool) -> Result<()> {
     let valid: Option<bool> = sqlx::query_scalar(
         "SELECT i.indisvalid FROM pg_index i \
@@ -419,10 +470,31 @@ fn promote() -> Result<()> {
     Ok(())
 }
 
+/// Whether another batch fits before `deadline`. The run is killed a few
+/// minutes after the deadline, and a batch killed partway loses its work and
+/// logs no progress. So a batch starts only if one twice as long as the last
+/// would still end in time. Long chunks vary, and the factor covers a batch of
+/// longer ones than the last.
+fn room_for_another(now: Instant, deadline: Instant, last_batch: Duration) -> bool {
+    now + last_batch * 2 <= deadline
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::search::indexer::geometry_tests::{column_types, insert_vector};
+
+    /// A run whose last batch took ten minutes stops with twenty left, and a
+    /// run with no batch yet starts one if any time is left.
+    #[test]
+    fn a_batch_starts_only_if_it_would_end_before_the_deadline() {
+        let now = Instant::now();
+        let min = Duration::from_secs(60);
+        assert!(!room_for_another(now, now + 19 * min, 10 * min));
+        assert!(room_for_another(now, now + 20 * min, 10 * min));
+        assert!(room_for_another(now, now + min, Duration::ZERO));
+        assert!(!room_for_another(now + min, now, Duration::ZERO));
+    }
     use crate::search::indexer::reconcile_index_geometry;
 
     async fn fill_next(pool: &PgPool, dim: usize) {
@@ -443,6 +515,13 @@ mod tests {
         insert_vector(&pool, 384).await.unwrap();
 
         begin(&pool, "n", 768).await.unwrap();
+        let built_at_begin: bool = sqlx::query_scalar(
+            "SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass('search_vectors_next_hnsw')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(built_at_begin, "the index is made on the empty table, so the swap has nothing to build");
         fill_next(&pool, 768).await;
         assert_eq!(counts(&pool).await.unwrap(), (1, 1));
         swap(&pool, "n", 768).await.unwrap();

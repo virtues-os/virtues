@@ -52,6 +52,11 @@ targets:
       - path: assets
         buildPhase: resources
         type: folder
+      # The "Hey Virtues" wake phrase: compiled Core ML models, the tap sound
+      # and their notices (plugins/audio/ios/Sources/WakePhrase.swift).
+      - path: WakeWord
+        buildPhase: resources
+        type: folder
       - path: LaunchScreen.storyboard
     info:
       path: virtues_iOS/Info.plist
@@ -82,23 +87,24 @@ targets:
         NSLocationWhenInUseUsageDescription: "Virtues records your location to build your personal timeline."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Virtues records your location in the background to build your personal timeline, even when the app is closed."
         NSLocationAlwaysUsageDescription: "Virtues records your location in the background to build your personal timeline, even when the app is closed."
-        # HealthKit read access — collected on this device and synced to your box.
-        NSHealthShareUsageDescription: "Virtues reads your health data (heart rate, steps, sleep, and more) to build your personal timeline — stored on your own box, not Virtues' servers."
+        # HealthKit read access, collected on this device and sent to the server.
+        NSHealthShareUsageDescription: "Virtues reads your health data, such as heart rate, steps and sleep, to add it to your timeline."
         # NSHealthUpdateUsageDescription is NOT here — see ../../Info.ios.plist.
         # App Store validation demands it alongside the entitlement, and this
         # file cannot deliver it: xcodegen only runs at `tauri ios init`, so
         # edits here never reach an already-generated project.
         # Calendar (EventKit) read access.
-        NSCalendarsUsageDescription: "Virtues reads your calendar events to build your personal timeline — stored on your own box, not Virtues' servers."
-        NSCalendarsFullAccessUsageDescription: "Virtues reads your calendar events to build your personal timeline — stored on your own box, not Virtues' servers."
+        NSCalendarsUsageDescription: "Virtues reads your calendar events to add them to your timeline."
+        NSCalendarsFullAccessUsageDescription: "Virtues reads your calendar events to add them to your timeline."
         # Contacts read access.
-        NSContactsUsageDescription: "Virtues reads your contacts to build your personal timeline and understand who's in your life — stored on your own box, not Virtues' servers."
-        # Microphone — continuous ambient recording, transcribed on your box.
-        NSMicrophoneUsageDescription: "Virtues records ambient audio to build your personal timeline — the sounds and moments of your day. Recordings and transcripts are stored on your own box, not Virtues' servers."
+        NSContactsUsageDescription: "Virtues reads your contacts so it knows who the people in your messages and calendar are."
+        # Microphone: continuous ambient recording, transcribed after upload.
+        NSMicrophoneUsageDescription: "Virtues records the sound around you through the day and transcribes it, so your timeline can include what was said."
+        NSSpeechRecognitionUsageDescription: "Virtues turns what you say into text in the message box. Recognition runs on your iPhone."
         # FinanceKit read access — without a usage string the API SIGABRTs.
         # Both keys (Apple's documented one + the one the prod app used) for safety.
-        NSFinancialDataUsageDescription: "Virtues reads your Apple Card, Apple Cash, and connected account transactions to build your personal timeline — stored on your own box, not Virtues' servers."
-        NSFinanceUsageDescription: "Virtues reads your Apple Card, Apple Cash, and connected account transactions to build your personal timeline — stored on your own box, not Virtues' servers."
+        NSFinancialDataUsageDescription: "Virtues reads your Apple Card, Apple Cash and connected account transactions to add them to your timeline."
+        NSFinanceUsageDescription: "Virtues reads your Apple Card, Apple Cash and connected account transactions to add them to your timeline."
         UIBackgroundModes:
           - location
           - audio
@@ -112,7 +118,7 @@ targets:
           NSAllowsLocalNetworking: true
         # Reaching the box on the LAN (pair consume + iroh direct dial) trips
         # iOS local-network privacy; without this the connection is blocked.
-        NSLocalNetworkUsageDescription: "Virtues connects to your box on your local network to pair and sync your data."
+        NSLocalNetworkUsageDescription: "Virtues connects to your server on your local network to pair and sync your data."
         # Bonjour service types the app browses to auto-find the box on the LAN.
         NSBonjourServices:
           - _http._tcp
@@ -120,7 +126,12 @@ targets:
       path: virtues_iOS/virtues_iOS.entitlements
       properties:
         com.apple.developer.healthkit: true
-        com.apple.developer.healthkit.access: []
+        # No com.apple.developer.healthkit.access, not even an empty array.
+        # The app reads no clinical or verifiable health records. With the
+        # key present, Xcode 26 signing with an API key tries to enable
+        # "HealthKit Access (Verifiable Health Records)" on the App ID,
+        # cannot, and the export fails. Xcode's capability editor adds the
+        # key back when HealthKit is toggled; take it out again.
         # Must be the ARRAY ["financial-data"] (matching the App ID's registered
         # capability + the prod app's entitlements) — NOT `true`. A bool value
         # mismatches the provisioning profile ("doesn't match the entitlements
@@ -130,6 +141,12 @@ targets:
         # the Control Center override and its mirrors live in this group's
         # defaults. Registered in the portal 2026-10-07.
         com.apple.security.application-groups: [group.com.virtues.app]
+        # Apple push (agents/plan/reminders-plan.md). `development` is right
+        # for a build run from Xcode; exporting for TestFlight or the App
+        # Store re-signs with the distribution profile, which sets
+        # `production`. Push must be on for the App ID in the developer
+        # portal before this key is here, or signing fails.
+        aps-environment: development
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -138,15 +155,11 @@ targets:
       base:
         ENABLE_BITCODE: false
         ARCHS: [arm64]
-        # Network.framework is linked NORMALLY (strongly) on purpose. It was
-        # briefly weak-linked to dodge the iOS 26-only
-        # `nw_path_is_ultra_constrained` symbol, but that only converted a
-        # loud launch-time abort into a null-pointer segfault the moment
-        # netdev enumerated interfaces — the symbol was genuinely being
-        # called. The real fix is the vendored netdev patch (see the
-        # [patch.crates-io] block in ../../Cargo.toml), which resolves that
-        # symbol at runtime. Strong linking is kept so any FUTURE missing
-        # symbol fails immediately and visibly instead of segfaulting later.
+        # Network.framework is linked normally (strongly) on purpose. Weak
+        # linking turns a missing OS symbol into a null-pointer segfault at
+        # the first call instead of a clear abort at launch, so a dependency
+        # that calls an iOS API newer than the deployment target fails
+        # immediately and visibly.
         VALID_ARCHS: arm64 
         LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
         LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
@@ -170,6 +183,10 @@ targets:
       # system_configuration) calls SystemConfiguration for proxy/DNS/interface
       # discovery — must be linked or the app fails at link time.
       - sdk: SystemConfiguration.framework
+      # netdev reads the phone's DNS servers through res_9_ninit and
+      # res_9_getservers. Its #[link(name = "resolv")] does not carry through
+      # the static libapp.a, so the app links libresolv itself.
+      - sdk: libresolv.tbd
       - sdk: UIKit.framework
       - sdk: WebKit.framework
     preBuildScripts:

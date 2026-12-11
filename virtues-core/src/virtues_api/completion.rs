@@ -17,7 +17,7 @@
 //! - `Lite` — the profile's background pin (`get_background_model`), because
 //!   the Lite pin exists FOR background work: it is the owner's one cost lever
 //!   over these jobs (see entity_article_gen's history — a premium chat pin
-//!   once made every applet call premium too). Honoring it here is the point.
+//!   once made every skill call premium too). Honoring it here is the point.
 //! - anything else — the slot default.
 //!
 //! A new background caller goes through [`system_completion`] and never
@@ -102,13 +102,17 @@ pub async fn system_completion_content(
     temperature: f32,
 ) -> Result<String> {
     let model = background_model_for_slot(pool, slot).await?;
-    let byo = crate::api::settings_byo::byo_is_active(pool).await;
+    // Off the gateway (the owner's endpoint, or their ChatGPT plan for a text
+    // slot), only the effort alias is sent.
+    let byo = crate::api::chatgpt_plan::route_for(pool, Some(slot)).await
+        != crate::api::ai_calls::Route::Wallet;
     let facts = crate::api::model_catalog::reasoning_facts(&model);
     let (reasoning, reasoning_effort) = super::request::reasoning_for(thinking, facts.as_ref(), byo);
 
     let client = BearerClient::from_env(pool.clone())
         .with_purpose(Purpose::System)
-        .with_feature(feature);
+        .with_feature(feature)
+        .with_slot(slot);
 
     // An empty system prompt is no system message at all (a title asks in
     // one user turn), not an empty block some providers reject.
@@ -134,10 +138,17 @@ pub async fn system_completion_content(
         .map_err(|e| Error::Network(format!("virtues-api request failed: {e}")))?;
 
     if !response.is_success() {
-        return Err(Error::ExternalApi(match response.status {
-            402 => crate::virtues_api::client::payment_required_message(&response.body, feature),
-            429 => "Rate limited. Please try again later.".to_string(),
-            _ => format!("virtues-api error {}: {}", response.status, response.body),
+        // A ChatGPT plan's refusal carries its own sentence (its usage limit,
+        // a sign-in that ended), which is what the person needs to read.
+        let plan_sentence = (crate::api::chatgpt_plan::route_for(pool, Some(slot)).await
+            == crate::api::ai_calls::Route::ChatgptPlan)
+            .then(|| response.body["error"]["message"].as_str().map(str::to_string))
+            .flatten();
+        return Err(Error::ExternalApi(match (response.status, plan_sentence) {
+            (402, _) => crate::virtues_api::client::payment_required_message(&response.body, feature),
+            (_, Some(sentence)) => format!("{feature}: {sentence}"),
+            (429, None) => "Rate limited. Please try again later.".to_string(),
+            (status, None) => format!("virtues-api error {}: {}", status, response.body),
         }));
     }
 

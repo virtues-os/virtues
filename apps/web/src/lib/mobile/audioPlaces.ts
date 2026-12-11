@@ -9,6 +9,7 @@
  * rows, hand them to the plugin when they differ from what it holds.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { apiGet, apiSend } from "$lib/api/client";
 import { updatePlace } from "$lib/wiki/api";
 
 /** What the native plugin caches (camelCase — see the plugin's models.rs). */
@@ -31,11 +32,9 @@ interface PlaceRow {
 }
 
 /** The box's muted places, in the plugin's shape; null when the box could not be reached. */
-export async function fetchMutedPlaces(fetchFn: typeof fetch = fetch): Promise<MutedPlace[] | null> {
+export async function fetchMutedPlaces(): Promise<MutedPlace[] | null> {
 	try {
-		const res = await fetchFn("/api/entities/places");
-		if (!res.ok) return null;
-		const rows = (await res.json()) as PlaceRow[];
+		const rows = (await apiGet<PlaceRow[]>("/entities/places")) ?? [];
 		return rows
 			.filter((p) => p.is_audio_muted && p.latitude != null && p.longitude != null)
 			.map((p) => ({
@@ -101,21 +100,16 @@ export async function createMutedPlace(
 	latitude: number,
 	longitude: number,
 	formattedAddress = "",
-	fetchFn: typeof fetch = fetch,
 ): Promise<boolean> {
 	try {
-		const res = await fetchFn("/api/entities/places", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				label,
-				formatted_address: formattedAddress,
-				latitude,
-				longitude,
-				is_audio_muted: true,
-			}),
+		await apiSend("POST", "/entities/places", {
+			label,
+			formatted_address: formattedAddress,
+			latitude,
+			longitude,
+			is_audio_muted: true,
 		});
-		return res.ok;
+		return true;
 	} catch {
 		return false;
 	}
@@ -129,15 +123,10 @@ export interface PlaceSuggestion {
 	secondary_text: string;
 }
 
-export async function suggestPlaces(
-	query: string,
-	fetchFn: typeof fetch = fetch,
-): Promise<PlaceSuggestion[]> {
+export async function suggestPlaces(query: string): Promise<PlaceSuggestion[]> {
 	try {
-		const res = await fetchFn(`/api/places/autocomplete?query=${encodeURIComponent(query)}`);
-		if (!res.ok) return [];
-		const body = (await res.json()) as { predictions?: PlaceSuggestion[] };
-		return body.predictions ?? [];
+		const body = await apiGet<{ predictions?: PlaceSuggestion[] }>("/places/autocomplete", { query });
+		return body?.predictions ?? [];
 	} catch {
 		return [];
 	}
@@ -150,14 +139,9 @@ export interface PlaceDetails {
 	longitude: number;
 }
 
-export async function placeDetails(
-	placeId: string,
-	fetchFn: typeof fetch = fetch,
-): Promise<PlaceDetails | null> {
+export async function placeDetails(placeId: string): Promise<PlaceDetails | null> {
 	try {
-		const res = await fetchFn(`/api/places/details?place_id=${encodeURIComponent(placeId)}`);
-		if (!res.ok) return null;
-		return (await res.json()) as PlaceDetails;
+		return (await apiGet<PlaceDetails>("/places/details", { place_id: placeId })) ?? null;
 	} catch {
 		return null;
 	}

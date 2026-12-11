@@ -1,25 +1,76 @@
 //! Background embedding indexer.
 //!
-//! Processes records from searchable ontologies, embeds them through the box's
+//! Processes records from searchable record types, embeds them through the box's
 //! embedding endpoint (`embedder.rs`), and stores them in `search_embeddings` +
 //! `search_vectors` (pgvector `halfvec`, as wide as the model, with an HNSW
 //! cosine index).
+//!
+//! The backlog is worked newest first: every record type's last [`RECENT_DAYS`]
+//! days, then everything older (see [`PASSES`]).
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use pgvector::Vector;
 use sqlx::PgPool;
 use std::collections::HashMap;
+use virtues_registry::record_types::RecordType;
 
-use super::embedder::get_embedder;
+use super::embedder::{get_embedder, LocalEmbedder};
 
-/// Maximum records to process per ontology per batch (memory bound — rows are
+/// Maximum records to process per record type per batch (memory bound — rows are
 /// held in memory while their chunks embed).
 const BATCH_SIZE: i64 = 500;
+
+/// How many days back the first pass reaches. Rows dated in that window are
+/// indexed before anything older, so a new server can search its last month
+/// while years of history wait. A message's id says nothing about its age (a
+/// Mac message's id is a UUIDv5 hash), so the order comes from each
+/// record type's `timestamp_sql`.
+const RECENT_DAYS: i64 = 30;
+
+/// Searchable record types indexed ahead of the rest in each pass: the pages you
+/// wrote, the articles your server writes about days and people, the events a
+/// day is made of, and your chats and highlights. Mail, messages, transcripts,
+/// documents and the rest follow in registry order.
+const INDEXED_FIRST: [&str; 6] = [
+    "app_page",
+    "wiki_article",
+    "wiki_event",
+    "calendar_event",
+    "app_chat",
+    "document_marginalia",
+];
+
+/// A slice of one record type's backlog, cut by the date its `timestamp_sql`
+/// gives each row. The three slices cover every row exactly once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Band {
+    /// Dated on or after the cutoff, which includes what is still to come,
+    /// such as next week's calendar.
+    Recent,
+    /// No date. Of the searchable record types, only wiki articles about
+    /// something other than a day have none, and they describe the present.
+    Undated,
+    /// Dated before the cutoff.
+    Older,
+}
+
+/// The order the drain works in: the recent and undated rows of every
+/// record type, then the older rows of every record type. Within a pass the
+/// record types go in [`INDEXED_FIRST`] order.
+const PASSES: [&[Band]; 2] = [&[Band::Recent, Band::Undated], &[Band::Older]];
+
+/// How much text is embedded before its vectors are written. A run can be
+/// killed at any point (the skill's time limit, a restart), and everything not
+/// yet written is embedded again by the next one. A slice has to be small
+/// enough to finish inside the gap between [`MAX_DRAIN_DURATION`] and that
+/// limit on a CPU-only server: this is about 100 chunks.
+const SLICE_CHARS: usize = 60_000;
 
 /// Wall-clock ceiling for one invocation in drain mode. A fresh corpus drains
 /// in one long run (~200 windows/sec sustained), but a wedged state — embedder
 /// returning instantly-failing results, a table that never shrinks — must not
-/// run forever. Checked between batches, so one batch may overshoot slightly.
+/// run forever. Checked between slices, so one slice may overshoot it.
 const MAX_DRAIN_DURATION: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 
 /// Advisory lock key for the single-flight guard (arbitrary but stable —
@@ -47,7 +98,7 @@ pub(super) async fn recorded_geometry(pool: &PgPool) -> Result<Option<(String, i
 /// index and query vectors would rank it at random, with no error anywhere.
 fn ensure_same_geometry(built: &(String, i32), model: &str, dim: i32) -> Result<()> {
     let (prev_model, prev_dim) = built;
-    if *prev_dim == dim && prev_model == model {
+    if *prev_dim == dim && same_model(prev_model, model) {
         return Ok(());
     }
     Err(anyhow::anyhow!(
@@ -59,6 +110,26 @@ fn ensure_same_geometry(built: &(String, i32), model: &str, dim: i32) -> Result<
          Run `virtues reindex` to rebuild the index with the new model \
          (your source data is untouched — embeddings are a cache)."
     ))
+}
+
+/// Whether two served model ids name the same model.
+///
+/// llama.cpp reports the `-m` path it was started with, so one `.gguf` file
+/// served from two folders gets two ids: a dev checkout's `.data/models/` and an
+/// installed server's models folder both serve the same file on the same port,
+/// and whichever started first decides the id. For `.gguf` ids the file name is
+/// the identity. Other ids (`org/model` names from Ollama, TEI or vLLM) compare
+/// whole, because there the part before the slash is part of the name.
+pub(crate) fn same_model(a: &str, b: &str) -> bool {
+    fn gguf_file(id: &str) -> Option<&str> {
+        id.to_ascii_lowercase()
+            .ends_with(".gguf")
+            .then(|| id.rsplit(['/', '\\']).next().unwrap_or(id))
+    }
+    match (gguf_file(a), gguf_file(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 /// Before searching: is the embedder the one the index was built with? An index
@@ -170,14 +241,29 @@ pub async fn run_embedding_job(pool: &PgPool) -> Result<u64> {
 
 /// Index everything not yet indexed, for a caller holding the indexer lock.
 ///
-/// Drain semantics: for each searchable ontology we loop batches back-to-back
-/// until a short batch signals the backlog is empty (or [`MAX_DRAIN_DURATION`]
-/// trips). One invocation therefore drains an entire onboarding backlog in
-/// hours instead of trickling `BATCH_SIZE` records per 15-minute cron tick.
-/// No sleep between batches — the embed sidecar is the natural rate limiter.
+/// Drain semantics: for each pass, record type and band we loop batches
+/// back-to-back until a short batch signals that slice of the backlog is empty
+/// (or [`MAX_DRAIN_DURATION`] trips). One invocation therefore drains an entire
+/// onboarding backlog in hours instead of trickling `BATCH_SIZE` records per
+/// 15-minute cron tick. No sleep between batches: the embedder paces its own
+/// requests (see `LocalEmbedder::embed_batch_async`).
+///
+/// Nothing about progress is stored. Each run starts again from the newest
+/// rows and finds what is left by the backlog query alone, so a run cut short
+/// by the ceiling or a restart resumes on the next one, and a run with nothing
+/// to do writes nothing.
 pub(crate) async fn drain(pool: &PgPool, _lock: &IndexerLock) -> Result<u64> {
     let embedder = get_embedder().await?;
+    drain_with(pool, &embedder, BATCH_SIZE).await
+}
 
+/// [`drain`] with the embedder and batch size given, so a test can run the
+/// real loop against a stand-in endpoint in small batches.
+async fn drain_with(
+    pool: &PgPool,
+    embedder: &std::sync::Arc<LocalEmbedder>,
+    batch_size: i64,
+) -> Result<u64> {
     // Before writing a single vector: is this the model the index was built with?
     //
     // Two models can share a width and mean entirely different things by it. Mixing
@@ -187,27 +273,29 @@ pub(crate) async fn drain(pool: &PgPool, _lock: &IndexerLock) -> Result<u64> {
     // by this function and read by nobody.
     reconcile_index_geometry(pool, &embedder.model_id(), embedder.dimension() as i32).await?;
 
-    let searchable = virtues_registry::ontologies::registered_ontologies()
-        .into_iter()
-        .filter(|o| o.embedding.is_some())
-        .collect::<Vec<_>>();
+    let searchable = in_index_order(
+        virtues_registry::record_types::registered_record_types()
+            .into_iter()
+            .filter(|o| o.embedding.is_some())
+            .collect(),
+    );
 
-    tracing::debug!("Embedding indexer: checking {} ontologies", searchable.len());
+    tracing::debug!("Embedding indexer: checking {} record types", searchable.len());
 
     let started = std::time::Instant::now();
     let mut total_embedded = 0u64;
 
     // Before any draining, so a run that stops at the drain ceiling still
-    // dates every ontology.
+    // dates every record type.
     if !DATES_BACKFILLED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        for ontology in &searchable {
-            let config = ontology.embedding.as_ref().unwrap();
+        for record_type in &searchable {
+            let config = record_type.embedding.as_ref().unwrap();
             let ts = prefix_col(config.timestamp_sql);
-            match backfill_dates(pool, ontology.name, ontology.table_name, &ts).await {
+            match backfill_dates(pool, record_type.name, record_type.table_name, &ts).await {
                 Ok(0) => {}
-                Ok(n) => tracing::info!(ontology = ontology.name, dated = n, "backfilled chunk dates"),
+                Ok(n) => tracing::info!(record_type = record_type.name, dated = n, "backfilled chunk dates"),
                 Err(e) => tracing::error!(
-                    ontology = ontology.name,
+                    record_type = record_type.name,
                     error = %e,
                     "could not backfill chunk dates"
                 ),
@@ -215,150 +303,103 @@ pub(crate) async fn drain(pool: &PgPool, _lock: &IndexerLock) -> Result<u64> {
         }
     }
 
-    'ontologies: for ontology in &searchable {
-        let config = ontology.embedding.as_ref().unwrap();
-        let table = ontology.table_name;
-        let ont_name = ontology.name;
-
-        // Find unprocessed records via LEFT JOIN (no cursor — always finds gaps)
-        let timestamp_sql = prefix_col(config.timestamp_sql);
-        let title_sql = config
-            .title_sql
-            .map(prefix_col)
-            .unwrap_or_else(|| "NULL".to_string());
-        let preview_sql = prefix_col(config.preview_sql);
-        let author_sql = config
-            .author_sql
-            .map(prefix_col)
-            .unwrap_or_else(|| "NULL".to_string());
-        // The backlog is "never indexed OR indexed from different text".
-        //
-        // It used to be only the former — `WHERE se.id IS NULL` — which meant a
-        // record was embedded once and never reconsidered. Edit a page and search
-        // answered with the version you first wrote; add a message to a chat and
-        // the chat's document froze at whatever it said the first time. That second
-        // one is fatal now that a chat IS a document: its text is its messages, and
-        // messages arrive.
-        //
-        // `doc_hash` is computed by Postgres from the same expression that produces
-        // the text, so the freshness check and the writer cannot disagree about
-        // what the document said. `md5` is change-detection, not security.
-        //
-        // The join pins `chunk_index = 0` so a multi-chunk record is one row here,
-        // not N.
-        //
-        // The timestamp comes back typed. Its text form ('2026-10-02 18:02:52+00')
-        // is not RFC 3339, and parsing it as such stored no date on any chunk, so
-        // every date-filtered search returned nothing.
-        //
-        // The staleness test is PARENTHESISED before `embed_where` is appended,
-        // and that is load-bearing rather than tidy. The test is a disjunction —
-        // never indexed OR indexed from different text — so splicing a scope
-        // onto the end unparenthesised would parse as
-        //   se.id IS NULL OR (doc_hash differs AND kind = 'page')
-        // by operator precedence. Every never-indexed row of the *other*
-        // ontology would satisfy the left branch and get embedded under the
-        // wrong name, which is precisely the double-indexing the scope exists
-        // to prevent — and it would report success while doing it.
-        let sql = format!(
-            "SELECT t.id, \
-             {embed_text} as embed_text, \
-             {title} as title, \
-             {preview} as preview, \
-             {author} as author, \
-             ({timestamp})::timestamptz as ts, \
-             md5(COALESCE({embed_text}, '')) as doc_hash \
-             FROM {table} t \
-             LEFT JOIN search_embeddings se \
-                    ON se.ontology = $1 AND se.record_id = t.id AND se.chunk_index = 0 \
-             WHERE ({embed_text_is_stale}) {scope} \
-             ORDER BY t.id ASC \
-             LIMIT $2",
-            embed_text = config.embed_text_sql,
-            embed_text_is_stale = format!(
-                "se.id IS NULL OR se.doc_hash IS DISTINCT FROM md5(COALESCE({}, ''))",
-                config.embed_text_sql
+    // Rows that have LEFT the scope, evicted before the drain.
+    //
+    // `embed_where` is a scope, and a scope can be left: a bookmark is
+    // tombstoned when the browser it came from drops it, a page's `kind`
+    // changes, a record's text is emptied. The backlog query only ever
+    // finds rows to ADD, so the index could grow into a scope and never
+    // leave it. On 2026-09-21 four bookmarks the owner had deleted in
+    // their browser were still being returned to chat and to ⌘K, while
+    // the room that owns them hid all four.
+    //
+    // Deliberately narrow: this evicts rows that still EXIST and no longer
+    // qualify. A record deleted outright is somebody else's job — trash
+    // clears its own index rows eagerly, and orphaned document chunks have
+    // their own sweep — because "the row is gone" and "the row moved out
+    // of scope" fail differently and should not share one blunt DELETE.
+    for record_type in &searchable {
+        let Some(scope) = record_type.embedding.as_ref().and_then(|c| c.embed_where) else {
+            continue;
+        };
+        match evict_out_of_scope(pool, record_type.name, record_type.table_name, scope).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(
+                record_type = record_type.name,
+                evicted = n,
+                "records left the record type's scope; their embeddings are gone"
             ),
-            scope = config.embed_where.unwrap_or(""),
-            title = title_sql,
-            preview = preview_sql,
-            author = author_sql,
-            timestamp = timestamp_sql,
-            table = table,
-        );
-
-        // Rows that have LEFT the scope, evicted before the drain.
-        //
-        // `embed_where` is a scope, and a scope can be left: a bookmark is
-        // tombstoned when the browser it came from drops it, a page's `kind`
-        // changes, a record's text is emptied. The backlog query only ever
-        // finds rows to ADD, so the index could grow into a scope and never
-        // leave it. On 2026-09-21 four bookmarks the owner had deleted in
-        // their browser were still being returned to chat and to ⌘K, while
-        // the room that owns them hid all four.
-        //
-        // Deliberately narrow: this evicts rows that still EXIST and no longer
-        // qualify. A record deleted outright is somebody else's job — trash
-        // clears its own index rows eagerly, and orphaned document chunks have
-        // their own sweep — because "the row is gone" and "the row moved out
-        // of scope" fail differently and should not share one blunt DELETE.
-        if let Some(scope) = config.embed_where {
-            match evict_out_of_scope(pool, ont_name, table, scope).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(
-                    ontology = ont_name,
-                    evicted = n,
-                    "records left the ontology's scope; their embeddings are gone"
-                ),
-                // An eviction failure must not stop the run: indexing what is
-                // missing matters more than removing what is stale.
-                Err(e) => tracing::error!(
-                    ontology = ont_name,
-                    error = %e,
-                    "could not evict out-of-scope embeddings"
-                ),
-            }
+            // An eviction failure must not stop the run: indexing what is
+            // missing matters more than removing what is stale.
+            Err(e) => tracing::error!(
+                record_type = record_type.name,
+                error = %e,
+                "could not evict out-of-scope embeddings"
+            ),
         }
+    }
 
-        // Drain loop: keep pulling batches while they come back full. A short
-        // batch means the LEFT JOIN found fewer than BATCH_SIZE gaps — backlog
-        // drained for this ontology, move on.
-        let mut batches_run = 0u64;
-        let mut records_this_run = 0u64;
-        loop {
-            if started.elapsed() >= MAX_DRAIN_DURATION {
-                tracing::warn!(
-                    "Embedding indexer: {}s drain ceiling reached in {} ({} records this run); \
-                     stopping — remaining backlog resumes on the next cron tick",
-                    MAX_DRAIN_DURATION.as_secs(),
-                    ont_name,
-                    records_this_run,
-                );
-                break 'ontologies;
+    // One cutoff for the whole run, so no row moves between bands while the
+    // run works through them.
+    let cutoff = Utc::now() - chrono::Duration::days(RECENT_DAYS);
+    let mut records_this_run = 0u64;
+
+    'passes: for bands in PASSES {
+        for record_type in &searchable {
+            for &band in bands {
+                // Keep pulling batches while they come back full. A short
+                // batch means this band of this record type is drained.
+                let mut after: Option<Cursor> = None;
+                let mut batches_run = 0u64;
+                loop {
+                    let rows =
+                        fetch_backlog(pool, record_type, band, cutoff, after.as_ref(), batch_size)
+                            .await?;
+                    let Some(last) = rows.last() else { break };
+                    after = Some(Cursor { ts: last.ts, id: last.id.clone() });
+                    for slice in slices(&rows) {
+                        if started.elapsed() >= MAX_DRAIN_DURATION {
+                            tracing::warn!(
+                                record_type = record_type.name,
+                                band = ?band,
+                                records = records_this_run,
+                                "Embedding indexer: {}s drain ceiling reached; stopping — the \
+                                 remaining backlog resumes on the next cron tick",
+                                MAX_DRAIN_DURATION.as_secs(),
+                            );
+                            break 'passes;
+                        }
+                        total_embedded += embed_rows(
+                            pool,
+                            embedder,
+                            record_type.name,
+                            record_type.table_name,
+                            slice,
+                        )
+                        .await?;
+                    }
+                    records_this_run += rows.len() as u64;
+                    batches_run += 1;
+
+                    if batches_run.is_multiple_of(10) {
+                        let elapsed = started.elapsed().as_secs_f64().max(0.001);
+                        tracing::info!(
+                            "Embedding indexer: {} ({:?}) — {} records this run ({:.0} records/sec)",
+                            record_type.name,
+                            band,
+                            records_this_run,
+                            records_this_run as f64 / elapsed,
+                        );
+                    }
+
+                    if (rows.len() as i64) < batch_size {
+                        break;
+                    }
+                    // Full batch — likely more remain; continue immediately, yielding
+                    // so we don't monopolize the executor between batches.
+                    tokio::task::yield_now().await;
+                }
             }
-
-            let (fetched, chunks_embedded) =
-                embed_one_batch(pool, &embedder, &sql, ont_name, table).await?;
-            total_embedded += chunks_embedded;
-            records_this_run += fetched as u64;
-            batches_run += 1;
-
-            if batches_run % 10 == 0 {
-                let elapsed = started.elapsed().as_secs_f64().max(0.001);
-                tracing::info!(
-                    "Embedding indexer: {} — {} records this run ({:.0} records/sec)",
-                    ont_name,
-                    records_this_run,
-                    records_this_run as f64 / elapsed,
-                );
-            }
-
-            if (fetched as i64) < BATCH_SIZE {
-                break;
-            }
-            // Full batch — likely more remain; continue immediately, yielding
-            // so we don't monopolize the executor between batches.
-            tokio::task::yield_now().await;
         }
     }
 
@@ -369,6 +410,181 @@ pub(crate) async fn drain(pool: &PgPool, _lock: &IndexerLock) -> Result<u64> {
     }
 
     Ok(total_embedded)
+}
+
+/// Cut a batch, in order, into runs of about [`SLICE_CHARS`] of text. A record
+/// longer than that gets a slice to itself.
+fn slices(mut rows: &[BacklogRow]) -> impl Iterator<Item = &[BacklogRow]> {
+    std::iter::from_fn(move || {
+        if rows.is_empty() {
+            return None;
+        }
+        let mut chars = 0;
+        let end = rows
+            .iter()
+            .position(|row| {
+                chars += row.embed_text.as_deref().map_or(0, str::len);
+                chars > SLICE_CHARS
+            })
+            .map_or(rows.len(), |over| over.max(1));
+        let (slice, rest) = rows.split_at(end);
+        rows = rest;
+        Some(slice)
+    })
+}
+
+/// The searchable record types with [`INDEXED_FIRST`] at the front, in that
+/// order, and the rest after them in the order given.
+fn in_index_order(mut searchable: Vec<RecordType>) -> Vec<RecordType> {
+    searchable.sort_by_key(|o| {
+        INDEXED_FIRST
+            .iter()
+            .position(|first| *first == o.name)
+            .unwrap_or(INDEXED_FIRST.len())
+    });
+    searchable
+}
+
+/// One record of the backlog, with the text to embed and the fields stored
+/// beside it.
+#[derive(sqlx::FromRow)]
+struct BacklogRow {
+    id: String,
+    embed_text: Option<String>,
+    title: Option<String>,
+    preview: Option<String>,
+    author: Option<String>,
+    ts: Option<DateTime<Utc>>,
+    doc_hash: Option<String>,
+}
+
+/// The last row of the previous batch. The next batch starts after it in the
+/// band's order, so a batch scans only rows it has not seen.
+///
+/// Starting from the top every time rescans the rows already done. Halfway
+/// through two million synthetic messages that was 7 to 16 seconds a batch,
+/// against 2 ms with a cursor. A row that cannot be embedded is also passed
+/// over until the next run, instead of coming back in every batch.
+struct Cursor {
+    ts: Option<DateTime<Utc>>,
+    id: String,
+}
+
+/// One batch of `record_type`'s backlog in `band`, newest first, starting after
+/// `after`.
+///
+/// Every table that grows large has a btree on the column its `timestamp_sql`
+/// names, so the walk is an index range scan and the `t.id` tie-break is an
+/// incremental sort over it. `data_content_document`, wiki articles and
+/// highlights have no such index and are sorted in full; those tables stay
+/// small.
+async fn fetch_backlog(
+    pool: &PgPool,
+    record_type: &RecordType,
+    band: Band,
+    cutoff: DateTime<Utc>,
+    after: Option<&Cursor>,
+    limit: i64,
+) -> Result<Vec<BacklogRow>> {
+    let config = record_type
+        .embedding
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("{} is not searchable", record_type.name))?;
+    let title_sql = config
+        .title_sql
+        .map(prefix_col)
+        .unwrap_or_else(|| "NULL".to_string());
+    let preview_sql = prefix_col(config.preview_sql);
+    let author_sql = config
+        .author_sql
+        .map(prefix_col)
+        .unwrap_or_else(|| "NULL".to_string());
+    // The same text in the select, the band, the order and the cursor. A
+    // cast to the type a column already has is dropped by the parser, so a
+    // plain column still matches its index.
+    let ts = format!("({})::timestamptz", prefix_col(config.timestamp_sql));
+
+    // $1 record type, $2 limit; a dated band then takes $3 cutoff and the
+    // cursor as $4, $5; the undated band takes only the cursor's id, as $3.
+    let (band_where, after_where, order) = match band {
+        Band::Recent | Band::Older => (
+            format!("AND {ts} {} $3", if band == Band::Recent { ">=" } else { "<" }),
+            if after.is_some() { format!("AND ({ts}, t.id) < ($4, $5)") } else { String::new() },
+            format!("{ts} DESC, t.id DESC"),
+        ),
+        Band::Undated => (
+            format!("AND {ts} IS NULL"),
+            if after.is_some() { "AND t.id < $3".to_string() } else { String::new() },
+            "t.id DESC".to_string(),
+        ),
+    };
+
+    // The backlog is "never indexed OR indexed from different text".
+    //
+    // It used to be only the former — `WHERE se.id IS NULL` — which meant a
+    // record was embedded once and never reconsidered. Edit a page and search
+    // answered with the version you first wrote; add a message to a chat and
+    // the chat's document froze at whatever it said the first time. That second
+    // one is fatal now that a chat IS a document: its text is its messages, and
+    // messages arrive.
+    //
+    // `doc_hash` is computed by Postgres from the same expression that produces
+    // the text, so the freshness check and the writer cannot disagree about
+    // what the document said. `md5` is change-detection, not security.
+    //
+    // The join pins `chunk_index = 0` so a multi-chunk record is one row here,
+    // not N.
+    //
+    // The timestamp comes back typed. Its text form ('2026-10-02 18:02:52+00')
+    // is not RFC 3339, and parsing it as such stored no date on any chunk, so
+    // every date-filtered search returned nothing.
+    //
+    // The staleness test is PARENTHESISED before `embed_where` is appended,
+    // and that is load-bearing rather than tidy. The test is a disjunction —
+    // never indexed OR indexed from different text — so splicing a scope
+    // onto the end unparenthesised would parse as
+    //   se.id IS NULL OR (doc_hash differs AND kind = 'page')
+    // by operator precedence. Every never-indexed row of the *other*
+    // record type would satisfy the left branch and get embedded under the
+    // wrong name, which is precisely the double-indexing the scope exists
+    // to prevent — and it would report success while doing it.
+    let embed_text_is_stale = format!(
+        "se.id IS NULL OR se.doc_hash IS DISTINCT FROM md5(COALESCE({}, ''))",
+        config.embed_text_sql
+    );
+    let sql = format!(
+        "SELECT t.id, \
+         {embed_text} as embed_text, \
+         {title} as title, \
+         {preview} as preview, \
+         {author} as author, \
+         {ts} as ts, \
+         md5(COALESCE({embed_text}, '')) as doc_hash \
+         FROM {table} t \
+         LEFT JOIN search_embeddings se \
+                ON se.record_type = $1 AND se.record_id = t.id AND se.chunk_index = 0 \
+         WHERE ({embed_text_is_stale}) {scope} {band_where} {after_where} \
+         ORDER BY {order} \
+         LIMIT $2",
+        embed_text = config.embed_text_sql,
+        scope = config.embed_where.unwrap_or(""),
+        title = title_sql,
+        preview = preview_sql,
+        author = author_sql,
+        table = record_type.table_name,
+    );
+
+    let mut query = sqlx::query_as::<_, BacklogRow>(&sql).bind(record_type.name).bind(limit);
+    if band != Band::Undated {
+        query = query.bind(cutoff);
+        if let Some(after) = after {
+            query = query.bind(after.ts);
+        }
+    }
+    if let Some(after) = after {
+        query = query.bind(&after.id);
+    }
+    Ok(query.fetch_all(pool).await?)
 }
 
 /// A registry column expression, qualified to the source table's `t` alias
@@ -393,7 +609,7 @@ static DATES_BACKFILLED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// date filter would keep excluding them.
 async fn backfill_dates(
     pool: &PgPool,
-    ontology: &str,
+    record_type: &str,
     table: &str,
     timestamp_sql: &str,
 ) -> Result<u64> {
@@ -401,16 +617,16 @@ async fn backfill_dates(
         "UPDATE search_embeddings se \
          SET occurred_at = ({timestamp_sql})::timestamptz \
          FROM {table} t \
-         WHERE se.ontology = $1 AND se.record_id = t.id \
+         WHERE se.record_type = $1 AND se.record_id = t.id \
            AND se.occurred_at IS NULL AND ({timestamp_sql}) IS NOT NULL"
     ))
-    .bind(ontology)
+    .bind(record_type)
     .execute(pool)
     .await?;
     Ok(done.rows_affected())
 }
 
-/// Delete this ontology's embeddings for records that no longer satisfy its
+/// Delete this record type's embeddings for records that no longer satisfy its
 /// `embed_where`, keeping the BM25 corpus stats honest (the same accounting as
 /// `trash::drop_embeddings` and `extraction::sweep_orphaned_embeddings`).
 ///
@@ -420,7 +636,7 @@ async fn backfill_dates(
 /// thought about leaves the index alone rather than emptying it.
 async fn evict_out_of_scope(
     pool: &PgPool,
-    ontology: &str,
+    record_type: &str,
     table: &str,
     scope: &str,
 ) -> Result<usize> {
@@ -428,10 +644,10 @@ async fn evict_out_of_scope(
     let dropped: Vec<Option<i64>> = sqlx::query_scalar(&format!(
         "DELETE FROM search_embeddings se \
          USING {table} t \
-         WHERE se.ontology = $1 AND t.id = se.record_id AND NOT (TRUE {scope}) \
+         WHERE se.record_type = $1 AND t.id = se.record_id AND NOT (TRUE {scope}) \
          RETURNING se.bm25_len"
     ))
-    .bind(ontology)
+    .bind(record_type)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -460,76 +676,89 @@ async fn evict_out_of_scope(
 ///
 /// 32 is a deliberate middle: large enough that per-request overhead disappears,
 /// small enough that a single oversized input cannot fail a huge group, and that
-/// the sidecar's memory stays bounded on a box with no GPU.
+/// the sidecar's memory stays bounded on a box with no GPU. The embedder may
+/// split a group into smaller requests on a slow machine.
 const EMBED_BATCH: usize = 32;
+
+/// What [`embed_all`] got for one chunk.
+#[derive(Debug)]
+pub(super) enum Embedded {
+    Vector(Vec<f32>),
+    /// The server turned this input down. The caller skips the chunk for good.
+    Refused,
+    /// The server stopped answering before this chunk was embedded
+    /// ([`super::embedder::Unavailable`]). The caller writes nothing for it, so
+    /// the next run tries it again.
+    Unavailable,
+}
 
 /// Embed every chunk, in groups, preserving order.
 ///
-/// `None` marks a chunk the embedder refused — the caller skips it, which is the
-/// behaviour the one-at-a-time loop had. The subtlety batching introduces: a
-/// single bad input would otherwise fail its 31 innocent neighbours, so a failed
-/// group is retried one at a time. The slow path costs latency exactly where
-/// something is already wrong, and nowhere else.
+/// A single bad input would otherwise fail its 31 innocent neighbours, so a
+/// failed group is retried one at a time, and a chunk that still fails is
+/// [`Embedded::Refused`]. The slow path costs latency exactly where something
+/// is already wrong, and nowhere else.
+///
+/// A failure that says nothing about the input (the server restarting, killed
+/// at its memory ceiling, or still loading its model) stops the call instead:
+/// that chunk and every one after it come back [`Embedded::Unavailable`], and
+/// the server is not asked again in this call. `embed_rows` then ends the run.
 pub(super) async fn embed_all(
     embedder: &std::sync::Arc<super::embedder::LocalEmbedder>,
     texts: Vec<String>,
-) -> Vec<Option<Vec<f32>>> {
-    let mut out: Vec<Option<Vec<f32>>> = Vec::with_capacity(texts.len());
+) -> Vec<Embedded> {
+    use super::embedder::is_unavailable;
+    let mut out: Vec<Embedded> = Vec::with_capacity(texts.len());
 
-    for group in texts.chunks(EMBED_BATCH) {
+    'groups: for group in texts.chunks(EMBED_BATCH) {
         match embedder.embed_batch_async(group.to_vec()).await {
-            Ok(vs) if vs.len() == group.len() => out.extend(vs.into_iter().map(Some)),
+            Ok(vs) if vs.len() == group.len() => {
+                out.extend(vs.into_iter().map(Embedded::Vector));
+                continue;
+            }
             // A short/long response means the endpoint is not honouring input
             // order or count. Trust nothing about the mapping; redo it singly.
-            Ok(vs) => {
-                tracing::warn!(
-                    expected = group.len(),
-                    got = vs.len(),
-                    "embedder returned the wrong number of vectors — retrying the group singly"
-                );
-                for t in group {
-                    out.push(embedder.embed_async(t).await.ok());
-                }
+            Ok(vs) => tracing::warn!(
+                expected = group.len(),
+                got = vs.len(),
+                "embedder returned the wrong number of vectors — retrying the group singly"
+            ),
+            Err(e) if is_unavailable(&e) => {
+                tracing::warn!(error = %e, "embedding server unavailable; the rest waits for the next run");
+                break 'groups;
             }
-            Err(e) => {
-                tracing::warn!(error = %e, n = group.len(), "batch embed failed — retrying singly");
-                for t in group {
-                    match embedder.embed_async(t).await {
-                        Ok(v) => out.push(Some(v)),
-                        Err(e) => {
-                            tracing::warn!(error = %e, "chunk could not be embedded; skipping");
-                            out.push(None);
-                        }
-                    }
+            Err(e) => tracing::warn!(error = %e, n = group.len(), "batch embed failed — retrying singly"),
+        }
+        for t in group {
+            match embedder.embed_async(t).await {
+                Ok(v) => out.push(Embedded::Vector(v)),
+                Err(e) if is_unavailable(&e) => {
+                    tracing::warn!(error = %e, "embedding server unavailable; the rest waits for the next run");
+                    break 'groups;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "chunk could not be embedded; skipping");
+                    out.push(Embedded::Refused);
                 }
             }
         }
     }
 
-    debug_assert_eq!(out.len(), texts.len(), "embed_all must preserve length");
+    out.resize_with(texts.len(), || Embedded::Unavailable);
     out
 }
 
-/// Fetch and embed one batch for one ontology. Returns `(records fetched,
-/// chunks embedded)` — the caller uses the fetch count to decide whether the
-/// backlog likely has more (a full batch) and the chunk count for progress
-/// accounting.
-async fn embed_one_batch(
+/// Embed and write one batch of one record type's backlog. Returns the chunks
+/// embedded, for progress accounting.
+async fn embed_rows(
     pool: &PgPool,
-    embedder: &std::sync::Arc<super::embedder::LocalEmbedder>,
-    sql: &str,
+    embedder: &std::sync::Arc<LocalEmbedder>,
     ont_name: &str,
     table: &str,
-) -> Result<(usize, u64)> {
-    #[allow(clippy::type_complexity)]
-    let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<chrono::DateTime<chrono::Utc>>, Option<String>)>(sql)
-        .bind(ont_name)
-        .bind(BATCH_SIZE)
-        .fetch_all(pool)
-        .await?;
-
+    rows: &[BacklogRow],
+) -> Result<u64> {
     if rows.is_empty() {
-        return Ok((0, 0));
+        return Ok(0);
     }
 
     tracing::info!("Embedding {} records from {}", rows.len(), ont_name);
@@ -549,12 +778,14 @@ async fn embed_one_batch(
         preview: &'a Option<String>,
         author: &'a Option<String>,
         doc_hash: &'a Option<String>,
-        ts: Option<chrono::DateTime<chrono::Utc>>,
+        ts: Option<DateTime<Utc>>,
         chunks: Vec<String>,
     }
     let mut docs: Vec<Doc> = Vec::with_capacity(rows.len());
 
-    for (record_id, embed_text, title, preview, author, timestamp, doc_hash) in &rows {
+    for row in rows {
+        let BacklogRow { id: record_id, embed_text, title, preview, author, ts: timestamp, doc_hash } =
+            row;
         let text = match embed_text {
             Some(t) if !t.trim().is_empty() => t.as_str(),
             _ => {
@@ -572,7 +803,7 @@ async fn embed_one_batch(
 
                 let stale: Vec<(String, Option<i64>)> = sqlx::query_as(
                     "SELECT id, bm25_len FROM search_embeddings \
-                     WHERE ontology = $1 AND record_id = $2",
+                     WHERE record_type = $1 AND record_id = $2",
                 )
                 .bind(ont_name)
                 .bind(record_id)
@@ -613,9 +844,9 @@ async fn embed_one_batch(
                 // record eternally stale, and the indexer would spin on it forever.
                 sqlx::query(
                     "INSERT INTO search_embeddings \
-                     (id, ontology, record_id, model, chunk_index, doc_hash) \
+                     (id, record_type, record_id, model, chunk_index, doc_hash) \
                      VALUES ($1, $2, $3, 'skip', 0, $4) \
-                     ON CONFLICT (ontology, record_id, chunk_index) DO UPDATE SET \
+                     ON CONFLICT (record_type, record_id, chunk_index) DO UPDATE SET \
                        doc_hash = EXCLUDED.doc_hash",
                 )
                 .bind(embedding_id(ont_name, record_id, 0))
@@ -645,17 +876,28 @@ async fn embed_one_batch(
     }
 
     if docs.is_empty() {
-        return Ok((rows.len(), 0));
+        return Ok(0);
     }
 
     // ---- Phase 2: embed every chunk in the batch, in groups -----------------
     let flat: Vec<String> = docs.iter().flat_map(|d| d.chunks.iter().cloned()).collect();
     let mut vectors = embed_all(embedder, flat).await;
     let mut next = 0usize;
+    let mut left_for_next_run = 0usize;
 
     // ---- Phase 3: write ----------------------------------------------------
     for doc in &docs {
         let Doc { record_id, title, preview, author, doc_hash, ts: ts_parsed, chunks } = doc;
+        let first = next;
+        next += chunks.len();
+        // A chunk the server never got to: write nothing for this record, so
+        // it stays stale and the next run indexes all of it. Writing the other
+        // chunks would mark it fresh, because freshness is read off chunk 0
+        // alone, and the missing chunk would never be retried.
+        if vectors[first..next].iter().any(|v| matches!(v, Embedded::Unavailable)) {
+            left_for_next_run += 1;
+            continue;
+        }
         let mut tx = pool.begin().await?;
 
         // A re-indexed document may be SHORTER than it was — an edited page, a
@@ -666,7 +908,7 @@ async fn embed_one_batch(
         // accounted for; this is where that gets paid).
         let stale: Vec<(String, Option<i64>)> = sqlx::query_as(
             "SELECT id, bm25_len FROM search_embeddings \
-             WHERE ontology = $1 AND record_id = $2 AND chunk_index >= $3",
+             WHERE record_type = $1 AND record_id = $2 AND chunk_index >= $3",
         )
         .bind(ont_name)
         .bind(record_id)
@@ -693,12 +935,11 @@ async fn embed_one_batch(
             .await?;
         }
         for (ci, chunk) in chunks.iter().enumerate() {
-            // Phase 2 embedded these in order; `next` walks the flat list in
-            // lockstep with the nested one. A `None` is a chunk the embedder
-            // refused — warned about there, skipped here, exactly as before.
-            let slot = next;
-            next += 1;
-            let Some(embedding) = vectors[slot].take() else {
+            // Phase 2 embedded the flat list in order, so this chunk's slot is
+            // the record's first plus its index. A refused chunk was warned
+            // about there and is skipped here.
+            let Embedded::Vector(embedding) = std::mem::replace(&mut vectors[first + ci], Embedded::Refused)
+            else {
                 tracing::warn!("skipping unembeddable chunk {}/{} #{}", ont_name, record_id, ci);
                 continue;
             };
@@ -720,9 +961,9 @@ async fn embed_one_batch(
 
             sqlx::query(
                 "INSERT INTO search_embeddings \
-                 (id, ontology, record_id, model, chunk_index, title, preview, author, occurred_at, content, source_table, bm25_len, doc_hash) \
+                 (id, record_type, record_id, model, chunk_index, title, preview, author, occurred_at, content, source_table, bm25_len, doc_hash) \
                  VALUES ($1, $2, $3, $12, $9, $4, $5, $6, $7, $8, $10, $11, $13) \
-                 ON CONFLICT (ontology, record_id, chunk_index) DO UPDATE SET \
+                 ON CONFLICT (record_type, record_id, chunk_index) DO UPDATE SET \
                    model = EXCLUDED.model, \
                    title = EXCLUDED.title, \
                    preview = EXCLUDED.preview, \
@@ -823,19 +1064,29 @@ async fn embed_one_batch(
         tracing::info!("Embedded {} records from {}", batch_count, ont_name);
     }
 
-    Ok((rows.len(), batch_count))
+    // The server stopped answering: end the run here instead of asking it once
+    // per remaining batch. These records are still stale, so the next run
+    // starts with them.
+    if left_for_next_run > 0 {
+        return Err(super::embedder::Unavailable(format!(
+            "the embedding server stopped answering; {left_for_next_run} {ont_name} records wait for the next run"
+        ))
+        .into());
+    }
+
+    Ok(batch_count)
 }
 
 /// Build this chunk's BM25 postings: the distinct terms, their term-frequencies
 /// (parallel to `terms`), and the total token count (the document length used
 /// for BM25 length normalization). Uses the shared [`bm25::tokens`](super::bm25)
 /// tokenizer so ingest-time terms match query-time terms exactly.
-/// THE id rule: `{ontology}:{record_id}:{chunk_index}`. One Rust authority for
+/// THE id rule: `{record type}:{record_id}:{chunk_index}`. One Rust authority for
 /// both writers; migration 0086's trigger enforces the same rule in Postgres,
 /// so a writer that drifts is corrected rather than colliding (see 0085 for
 /// what convention-only enforcement cost).
-fn embedding_id(ontology: &str, record_id: &str, chunk_index: usize) -> String {
-    format!("{ontology}:{record_id}:{chunk_index}")
+fn embedding_id(record_type: &str, record_id: &str, chunk_index: usize) -> String {
+    format!("{record_type}:{record_id}:{chunk_index}")
 }
 
 fn bm25_postings(chunk: &str) -> (Vec<String>, Vec<i32>, i64) {
@@ -1052,11 +1303,11 @@ mod eviction_tests {
 
     #[sqlx::test]
     async fn a_tombstoned_bookmark_leaves_the_index(pool: PgPool) {
-        let scope = virtues_registry::ontologies::registered_ontologies()
+        let scope = virtues_registry::record_types::registered_record_types()
             .into_iter()
             .find(|o| o.name == "content_bookmark")
             .and_then(|o| o.embedding.as_ref().map(|e| e.embed_where))
-            .expect("content_bookmark is a searchable ontology")
+            .expect("content_bookmark is a searchable record type")
             .expect("its embedding config declares a scope");
 
         // Two saves with identical text. Only the tombstone is out of scope.
@@ -1076,7 +1327,7 @@ mod eviction_tests {
 
             sqlx::query(
                 "INSERT INTO search_embeddings
-                   (id, ontology, record_id, model, chunk_index, title, content,
+                   (id, record_type, record_id, model, chunk_index, title, content,
                     bm25_len, doc_hash, created_at)
                  VALUES ($1, 'content_bookmark', $2, 'test-model', 0, 'A saved thing',
                          'A saved thing', 3, 'hash', now())",
@@ -1133,21 +1384,351 @@ mod eviction_tests {
     }
 }
 
-/// The backfill runs each ontology's `timestamp_sql` against its own table, so
+/// The order the backlog is worked in, through the real drain and writer,
+/// against a stand-in embedding endpoint that keeps what it was asked to embed
+/// in the order it was asked.
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use crate::search::embedder::EndpointConfig;
+    use serde_json::{json, Value};
+    use std::sync::{Arc, Mutex};
+
+    /// An OpenAI-shaped endpoint on a loopback port that answers every input
+    /// with the same 4-d vector.
+    async fn stand_in_endpoint() -> (Arc<LocalEmbedder>, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let record = seen.clone();
+        let app = axum::Router::new()
+            .route("/health", axum::routing::get(|| async { "ok" }))
+            .route(
+                "/v1/models",
+                axum::routing::get(|| async { axum::Json(json!({ "data": [{ "id": "stand-in" }] })) }),
+            )
+            .route(
+                "/v1/embeddings",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                    let record = record.clone();
+                    async move {
+                        let inputs: Vec<String> = body["input"]
+                            .as_array()
+                            .expect("input is a list")
+                            .iter()
+                            .map(|v| v.as_str().expect("inputs are text").to_string())
+                            .collect();
+                        let data: Vec<Value> = (0..inputs.len())
+                            .map(|i| json!({ "index": i, "embedding": [1.0, 0.5, 0.25, 0.125] }))
+                            .collect();
+                        record.lock().unwrap().extend(inputs);
+                        axum::Json(json!({ "data": data }))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let embedder = LocalEmbedder::connect(EndpointConfig {
+            base_url: format!("http://{addr}"),
+            model: "default".into(),
+            fingerprint: None,
+            query_prompt: String::new(),
+            doc_prompt: String::new(),
+            dims: None,
+        })
+        .await
+        .expect("the stand-in endpoint answers the width probe");
+        (Arc::new(embedder), seen)
+    }
+
+    /// Each fixture row carries one marker word; this names the rows the
+    /// endpoint embedded, in order, and leaves out its width probe.
+    fn embedded(seen: &Mutex<Vec<String>>) -> Vec<&'static str> {
+        const MARKERS: [&str; 11] = [
+            "garden", "spring", "birthday", "okafor", "swim", "lunch", "lantern", "harbor", "tide",
+            "ferry", "kayak",
+        ];
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|text| {
+                let text = text.to_lowercase();
+                MARKERS.into_iter().find(|m| text.contains(m))
+            })
+            .collect()
+    }
+
+    /// A message from Nick at `at`.
+    async fn message(pool: &PgPool, id: &str, body: &str, at: DateTime<Utc>) {
+        sqlx::query(
+            "INSERT INTO data_communication_message
+               (id, message_id, channel, body, from_identifier, from_name, occurred_at,
+                source_stream_id, source_table, source_provider)
+             VALUES ($1, $1, 'imessage', $2, '+15125550142', 'Nick', $3, $1, 'test', 'test')",
+        )
+        .bind(id)
+        .bind(body)
+        .bind(at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test]
+    async fn the_last_month_is_embedded_before_anything_older(pool: PgPool) {
+        let now = Utc::now();
+        let days = chrono::Duration::days;
+        // Ids sort oldest first on purpose: in id order the old rows would go
+        // first.
+        message(&pool, "m1", "The ferry was late.", now - days(400)).await;
+        message(&pool, "m2", "The kayak trip is on.", now - days(401)).await;
+        message(&pool, "m7", "Low tide at six.", now - days(10)).await;
+        // Two messages at one instant, with a batch boundary between them.
+        message(&pool, "m8", "Meet at the harbor.", now - days(3)).await;
+        message(&pool, "m9", "Bring a lantern.", now - days(3)).await;
+        message(&pool, "m90", "Lunch moved to noon.", now - days(1)).await;
+        for sql in [
+            "INSERT INTO app_pages (id, title, kind, content, updated_at) VALUES
+               ('page-new', 'Garden', 'page', 'Plans for the garden beds.', now() - interval '2 days'),
+               ('page-old', 'Trip', 'page', 'Notes from the spring trip.', now() - interval '200 days'),
+               ('page-day', 'A Tuesday', 'article', 'A birthday dinner for Maya.', now()),
+               ('page-person', 'David Okafor', 'article', 'David writes most mornings.', now())",
+            "INSERT INTO wiki_days (id, date)
+               VALUES ('day_' || to_char(current_date - 5, 'YYYY-MM-DD'), current_date - 5)",
+            "INSERT INTO wiki_articles (id, subject_type, subject_id, page_id) VALUES
+               ('art-day', 'day', 'day_' || to_char(current_date - 5, 'YYYY-MM-DD'), 'page-day'),
+               ('art-person', 'person', 'person_david', 'page-person')",
+            "INSERT INTO wiki_events (id, day_id, started_at, ended_at, auto_label, event_summary)
+               VALUES ('ev-1', 'day_' || to_char(current_date - 5, 'YYYY-MM-DD'),
+                       now() - interval '5 days', now() - interval '5 days' + interval '1 hour',
+                       'Swim', 'A swim by the water.')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+
+        let (embedder, seen) = stand_in_endpoint().await;
+        // Batches of two, so the messages cross a cursor twice and the tie
+        // falls on a boundary.
+        let chunks = drain_with(&pool, &embedder, 2).await.unwrap();
+        assert_eq!(chunks, 11, "every fixture row is one chunk");
+        assert_eq!(
+            embedded(&seen),
+            [
+                // The first pass, record type by record type: your page, the day's
+                // article and the undated one about a person, the event, then
+                // the messages newest first, the tie broken by id.
+                "garden", "birthday", "okafor", "swim", "lunch", "lantern", "harbor", "tide",
+                // The second pass: everything older, newest first.
+                "spring", "ferry", "kayak",
+            ],
+        );
+
+        // Nothing is left, so a second run embeds nothing.
+        let before = seen.lock().unwrap().len();
+        assert_eq!(drain_with(&pool, &embedder, 2).await.unwrap(), 0);
+        assert_eq!(seen.lock().unwrap().len(), before, "a run with nothing to do embeds nothing");
+
+        // A run picks up only what arrived since the last one.
+        message(&pool, "m0", "Cafe at noon instead.", now).await;
+        assert_eq!(drain_with(&pool, &embedder, 2).await.unwrap(), 1);
+        assert_eq!(seen.lock().unwrap()[before..], ["iMessage with Nick\nNick: Cafe at noon instead."]);
+    }
+
+    /// The list is matched by name, so a renamed record type would drop out of it
+    /// without an error anywhere else.
+    #[test]
+    fn every_name_indexed_first_is_a_searchable_record_type() {
+        let searchable: Vec<&str> = virtues_registry::record_types::registered_record_types()
+            .into_iter()
+            .filter(|o| o.embedding.is_some())
+            .map(|o| o.name)
+            .collect();
+        for name in INDEXED_FIRST {
+            assert!(searchable.contains(&name), "{name} is not a searchable record type");
+        }
+        let ordered: Vec<&str> = in_index_order(
+            virtues_registry::record_types::registered_record_types()
+                .into_iter()
+                .filter(|o| o.embedding.is_some())
+                .collect(),
+        )
+        .into_iter()
+        .map(|o| o.name)
+        .collect();
+        assert_eq!(ordered[..INDEXED_FIRST.len()], INDEXED_FIRST);
+        assert_eq!(ordered.len(), searchable.len(), "no record type is dropped");
+    }
+
+    /// A stand-in endpoint that answers like llama-server while it restarts
+    /// (503) for any input with `while_down` in it until `down` is cleared,
+    /// always turns down (400) any input with `refused` in it, and never
+    /// answers an input with `neveranswers` in it.
+    async fn flaky_endpoint(
+        down: Arc<std::sync::atomic::AtomicBool>,
+        while_down: &'static str,
+        refused: &'static str,
+    ) -> Arc<LocalEmbedder> {
+        let app = axum::Router::new()
+            .route("/health", axum::routing::get(|| async { "ok" }))
+            .route(
+                "/v1/models",
+                axum::routing::get(|| async { axum::Json(json!({ "data": [{ "id": "stand-in" }] })) }),
+            )
+            .route(
+                "/v1/embeddings",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                    let down = down.clone();
+                    async move {
+                        let inputs: Vec<String> = body["input"]
+                            .as_array()
+                            .expect("input is a list")
+                            .iter()
+                            .map(|v| v.as_str().expect("inputs are text").to_string())
+                            .collect();
+                        use axum::http::StatusCode;
+                        use std::sync::atomic::Ordering;
+                        if inputs.iter().any(|t| t.contains("neveranswers")) {
+                            std::future::pending::<()>().await;
+                        }
+                        if down.load(Ordering::SeqCst) && inputs.iter().any(|t| t.contains(while_down)) {
+                            return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "error": "Loading model" })));
+                        }
+                        if inputs.iter().any(|t| t.contains(refused)) {
+                            return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": "bad input" })));
+                        }
+                        let data: Vec<Value> = (0..inputs.len())
+                            .map(|i| json!({ "index": i, "embedding": [1.0, 0.5, 0.25, 0.125] }))
+                            .collect();
+                        (StatusCode::OK, axum::Json(json!({ "data": data })))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let embedder = LocalEmbedder::connect(EndpointConfig {
+            base_url: format!("http://{addr}"),
+            model: "default".into(),
+            fingerprint: None,
+            query_prompt: String::new(),
+            doc_prompt: String::new(),
+            dims: None,
+        })
+        .await
+        .expect("the stand-in endpoint answers the width probe");
+        Arc::new(embedder)
+    }
+
+    /// The chunk indexes `record_id` has rows for.
+    async fn chunks_of(pool: &PgPool, record_id: &str) -> Vec<i32> {
+        sqlx::query_scalar(
+            "SELECT chunk_index FROM search_embeddings WHERE record_id = $1 ORDER BY chunk_index",
+        )
+        .bind(record_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A page long enough for three chunks, with `last` only in the last one.
+    fn long_page(first: &str, last: &str) -> String {
+        let mut words: Vec<String> = (0..2 * WINDOW_WORDS).map(|i| format!("{first}{i:04}")).collect();
+        words.push(last.to_string());
+        words.join(" ")
+    }
+
+    /// A sidecar that stops answering partway through a record (restarted, or
+    /// killed at its memory ceiling) leaves the whole record for the next run.
+    /// Writing the chunks it did embed would let chunk 0 mark the record fresh,
+    /// and the rest would never be embedded. A chunk the server turns down is
+    /// skipped for good.
+    #[sqlx::test]
+    async fn a_record_the_server_stopped_answering_for_is_indexed_on_the_next_run(pool: PgPool) {
+        let page = |id: &'static str, content: String| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("INSERT INTO app_pages (id, title, kind, content, updated_at) VALUES ($1, $1, 'page', $2, now())")
+                    .bind(id)
+                    .bind(content)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let embedder = flaky_endpoint(down.clone(), "lighthouse", "static").await;
+
+        // Turned down: every other chunk is written, and the record is done.
+        let refused = long_page("orchard", "static");
+        let refused_chunks = chunk_text(&refused).len();
+        assert!(refused_chunks >= 3, "the fixture page is long enough to split");
+        page("page-refused", refused).await;
+        drain_with(&pool, &embedder, 10).await.unwrap();
+        let kept = chunks_of(&pool, "page-refused").await;
+        assert_eq!(kept, (0..refused_chunks as i32 - 1).collect::<Vec<_>>(), "only the refused chunk is missing");
+
+        // Stopped answering after chunk 0: nothing is written.
+        let stopped = long_page("meadow", "lighthouse");
+        let stopped_chunks = chunk_text(&stopped).len();
+        page("page-stopped", stopped).await;
+        let err = drain_with(&pool, &embedder, 10).await.expect_err("the run ends when the server stops answering");
+        assert!(crate::search::embedder::is_unavailable(&err), "{err:#}");
+        assert_eq!(chunks_of(&pool, "page-stopped").await, Vec::<i32>::new(), "nothing is written for it");
+
+        // Answering again: the next run indexes all of it, and doesn't retry
+        // the refused chunk.
+        down.store(false, std::sync::atomic::Ordering::SeqCst);
+        drain_with(&pool, &embedder, 10).await.unwrap();
+        assert_eq!(chunks_of(&pool, "page-stopped").await, (0..stopped_chunks as i32).collect::<Vec<_>>());
+        assert_eq!(chunks_of(&pool, "page-refused").await, kept, "a refused chunk is not tried again");
+    }
+
+    /// A run killed partway keeps what it had embedded. A batch that takes
+    /// longer than the skill's time limit would otherwise save nothing and
+    /// start over on every run.
+    #[sqlx::test]
+    async fn a_run_killed_partway_through_a_batch_keeps_its_finished_slices(pool: PgPool) {
+        // The newer page fills a slice by itself, so it is written before the
+        // older one is asked for.
+        let first = "orchard ".repeat(SLICE_CHARS / "orchard ".len() + 1);
+        for (id, content, age_days) in [("page-first", first.as_str(), 1), ("page-stuck", "neveranswers", 2)] {
+            sqlx::query(
+                "INSERT INTO app_pages (id, title, kind, content, updated_at) \
+                 VALUES ($1, $1, 'page', $2, now() - make_interval(days => $3))",
+            )
+            .bind(id)
+            .bind(content)
+            .bind(age_days)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let embedder = flaky_endpoint(down, "unused", "static").await;
+
+        let run = drain_with(&pool, &embedder, 10);
+        let killed = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
+
+        assert!(killed.is_err(), "the run was still waiting on the second page");
+        assert!(!chunks_of(&pool, "page-first").await.is_empty(), "the first page was saved");
+        assert!(chunks_of(&pool, "page-stuck").await.is_empty());
+    }
+}
+
+/// The backfill runs each record type's `timestamp_sql` against its own table, so
 /// every registered expression has to execute, and a day's article has to land
 /// on that day.
 #[cfg(test)]
 mod date_tests {
     use super::*;
 
-    async fn index_row(pool: &PgPool, ontology: &str, record_id: &str) {
+    async fn index_row(pool: &PgPool, record_type: &str, record_id: &str) {
         sqlx::query(
             "INSERT INTO search_embeddings
-               (id, ontology, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
+               (id, record_type, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
              VALUES ($1, $2, $3, 'test-model', 0, 'text', 1, 'hash', now())",
         )
-        .bind(format!("{ontology}:{record_id}:0"))
-        .bind(ontology)
+        .bind(format!("{record_type}:{record_id}:0"))
+        .bind(record_type)
         .bind(record_id)
         .execute(pool)
         .await
@@ -1188,7 +1769,7 @@ mod date_tests {
         index_row(&pool, "wiki_article", "page-person").await;
         index_row(&pool, "content_bookmark", "bm-1").await;
 
-        for o in virtues_registry::ontologies::registered_ontologies() {
+        for o in virtues_registry::record_types::registered_record_types() {
             let Some(config) = o.embedding.as_ref() else { continue };
             backfill_dates(&pool, o.name, o.table_name, &prefix_col(config.timestamp_sql))
                 .await
@@ -1206,6 +1787,75 @@ mod date_tests {
         );
         assert_eq!(occurred_at(&pool, "page-person").await, None, "a person is not dated");
     }
+
+    /// Every searchable record type's text, title, preview and author run
+    /// against the real schema, and a message and a conversation read as the
+    /// registry says. An embed text that fails is spliced raw into the
+    /// backlog query, so it would stop that record type's indexing on a server.
+    #[sqlx::test]
+    async fn every_embed_text_runs(pool: PgPool) {
+        for sql in [
+            "INSERT INTO wiki_people (id, name) VALUES ('person_david', 'David Okafor')",
+            "INSERT INTO data_communication_message
+               (id, message_id, conversation_id, channel, body, from_identifier, from_name, occurred_at, metadata,
+                source_stream_id, source_table, source_provider)
+             VALUES ('m1', 'm1', 'c1', 'imessage', 'Sure', 'me', NULL, '2026-03-03T19:00:00Z',
+                     '{\"is_from_me\": true}', 'test:m1', 'test', 'test')",
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role)
+             VALUES ('r1', 'person', 'person_david', 'data_communication_message', 'm1', 'participant')",
+            "INSERT INTO data_message_session
+               (id, conversation_id, started_at, ended_at, member_count, participant_ids, content, title, summary,
+                is_open, source_provider)
+             VALUES ('msess_1', 'c1', '2026-03-03T19:00:00Z', '2026-03-03T19:05:00Z', 2, '{person_david}',
+                     'David Okafor: Dinner?\nYou: Sure', 'Planning dinner', 'You and David Okafor planned dinner.',
+                     false, 'test')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        for o in virtues_registry::record_types::registered_record_types() {
+            let Some(c) = o.embedding.as_ref() else { continue };
+            let sql = format!(
+                "SELECT ({}) AS embed_text, ({}) AS title, ({}) AS preview, ({}) AS author FROM {} t WHERE true {}",
+                c.embed_text_sql,
+                c.title_sql.map(prefix_col).unwrap_or_else(|| "NULL".into()),
+                prefix_col(c.preview_sql),
+                c.author_sql.map(prefix_col).unwrap_or_else(|| "NULL".into()),
+                o.table_name,
+                c.embed_where.unwrap_or(""),
+            );
+            if let Err(e) = sqlx::query(&sql).fetch_all(&pool).await {
+                panic!("{}: embed text does not run: {e}", o.name);
+            }
+        }
+
+        let text = |record_type: &'static str, table: &'static str| {
+            let pool = pool.clone();
+            async move {
+                let c = virtues_registry::record_types::get_record_type(record_type).unwrap().embedding.unwrap();
+                sqlx::query_scalar::<_, String>(&format!("SELECT ({}) FROM {table} t", c.embed_text_sql))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        sqlx::query(
+            "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider)
+             VALUES ('aud_1', '2026-03-04T18:00:00Z', '2026-03-04T18:20:00Z', 2, 4, 'Talking about the garden.', 'test', 'test')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            text("audio_session", "data_audio_session").await,
+            "Recorded conversation, Wednesday, March 4, 2026\nTalking about the garden.",
+        );
+        assert_eq!(text("communication_message", "data_communication_message").await, "iMessage with David Okafor\nYou: Sure");
+        assert_eq!(
+            text("message_session", "data_message_session").await,
+            "Messages with David Okafor, Tuesday, March 3, 2026\nPlanning dinner\nYou and David Okafor planned dinner.\nDavid Okafor: Dinner?\nYou: Sure",
+        );
+    }
+
 }
 
 /// The index's geometry, against the real schema the migrations leave behind.
@@ -1220,7 +1870,7 @@ pub(crate) mod geometry_tests {
         let mut tx = pool.begin().await?;
         sqlx::query(
             "INSERT INTO search_embeddings
-               (id, ontology, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
+               (id, record_type, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
              VALUES ($1, 'content_bookmark', $2, 'm', 0, 'text', 1, 'hash', now())",
         )
         .bind(&id)
@@ -1238,8 +1888,7 @@ pub(crate) mod geometry_tests {
         tx.commit().await
     }
 
-    /// A fresh box whose embedder is not 256-wide (every Dragon serves
-    /// gte-small at 384). The migrations create the columns at 256, and
+    /// A fresh box whose embedder is not 256-wide (gte-small, say, at 384). The migrations create the columns at 256, and
     /// bringup cannot size them because nothing has recorded a width yet. The
     /// first embed is the first moment anything knows the width, so it has to
     /// size them there, before writing a vector.
@@ -1267,6 +1916,27 @@ pub(crate) mod geometry_tests {
                 .expect_err("another model, or another width");
             assert!(err.to_string().contains("virtues reindex"), "{err}");
         }
+    }
+
+    /// llama.cpp names its model by the path it was started with, so the same
+    /// file served from another folder is the same model. Names that are not
+    /// `.gguf` files keep their whole id, folder-like prefix included.
+    #[sqlx::test]
+    async fn one_gguf_file_from_two_folders_is_one_model(pool: PgPool) {
+        reconcile_index_geometry(&pool, "/home/dev/checkout/.data/models/gemma-Q8_0.gguf", 256)
+            .await
+            .unwrap();
+        check_index_geometry(&pool, "/opt/server/models/gemma-Q8_0.gguf", 256)
+            .await
+            .expect("the same file in another folder");
+        for (model, dim) in [
+            ("/opt/server/models/gemma-Q4_0.gguf", 256),
+            ("/opt/server/models/gemma-Q8_0.gguf", 768),
+        ] {
+            check_index_geometry(&pool, model, dim).await.expect_err("another file, or another width");
+        }
+        assert!(!same_model("google/embeddinggemma", "acme/embeddinggemma"));
+        assert!(same_model("C:\\models\\gemma.GGUF", "/srv/models/gemma.GGUF"));
     }
 
     /// A width recorded but never applied to the columns: the state a released

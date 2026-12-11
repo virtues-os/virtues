@@ -8,6 +8,7 @@
 -->
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import type * as Y from "yjs";
 	import Button from "$lib/components/Button.svelte";
 	import { getPageMarkdown } from "$lib/api/client";
@@ -57,7 +58,7 @@
 	async function copy() {
 		if (markdown === null) return;
 		try {
-			await navigator.clipboard.writeText(markdown);
+			await copyText(markdown);
 			copied = true;
 			if (copiedTimer) clearTimeout(copiedTimer);
 			copiedTimer = setTimeout(() => (copied = false), 2000);
@@ -84,8 +85,7 @@
 		<span class="markdown-hint">{hint ?? ""}</span>
 		<Button
 			variant="secondary"
-			size="sm"
-			icon={copied ? "ri:check-line" : "ri:file-copy-line"}
+			icon={copied ? "mynaui:check" : "mynaui:copy"}
 			disabled={markdown === null}
 			onclick={copy}
 		>
@@ -132,7 +132,7 @@
 		overflow: auto;
 		padding: 12px;
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground);
 		/* design-ok: the page's markdown source, where a fixed advance shows its syntax, as TextPane's raw text */

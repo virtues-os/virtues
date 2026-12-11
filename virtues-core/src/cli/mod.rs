@@ -9,24 +9,28 @@ pub mod commands;
 pub mod agent_key;
 pub mod configure_inference;
 pub mod data;
-pub mod deprovision;
-pub mod image_check;
 pub mod diag;
 pub mod doctor;
+pub mod export;
 pub mod lake_adopt;
 pub mod model_set;
 pub mod link;
+pub mod mcp;
 pub mod page_convert;
 pub mod reindex;
 pub mod report_crash;
 pub mod reset;
 pub mod restore;
+pub mod search_eval;
+pub mod session_check;
 pub mod slots;
+pub mod storage;
+pub mod postgres_move;
 pub mod system_repairs;
 pub mod types;
 pub mod ui;
 pub mod uninstall;
-pub mod upgrade;
+pub mod update;
 
 use crate::Virtues;
 use types::{Cli, Commands};
@@ -46,17 +50,6 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             // Handled in main.rs before the Virtues client is created — it
             // only needs the DB pool, not the full app stack.
             unreachable!("Pair command should be handled in main.rs");
-        }
-
-        Commands::Sudo { .. } => {
-            // Same — handled in main.rs against a bare DB pool.
-            unreachable!("Sudo command should be handled in main.rs");
-        }
-
-        Commands::ImageCheck => {
-            // Handled in main.rs: it runs on a DEPROVISIONED box, which by
-            // definition has no database for the app stack to open.
-            unreachable!("ImageCheck command should be handled in main.rs");
         }
 
         Commands::Device { .. } => {
@@ -81,7 +74,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         | Commands::Search { .. }
         | Commands::Schema { .. }
         | Commands::Write { .. }
-        | Commands::Applet { .. }
+        | Commands::Skill { .. }
         | Commands::Page { .. } => {
             let verbs = data::Verbs::new(virtues.database.pool().clone());
             let outcome = data::run(&verbs, command).await;
@@ -102,9 +95,9 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             }
         }
 
-        Commands::AgentKey { .. } | Commands::AgentExec { .. } => {
-            // Handled in main.rs: neither opens the database.
-            unreachable!("agent-key and agent-exec are handled in main.rs");
+        Commands::AgentKey { .. } | Commands::AgentExec { .. } | Commands::Mcp => {
+            // Handled in main.rs: none of them opens the database.
+            unreachable!("agent-key, agent-exec and mcp are handled in main.rs");
         }
 
         Commands::Volumes { cmd } => {
@@ -118,10 +111,10 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             }
         }
 
-        Commands::Upgrade { .. } => {
+        Commands::Update { .. } => {
             // Same — and intentionally does NOT touch the DB; the new
             // binary's `migrate` does that after the binary swap.
-            unreachable!("Upgrade command should be handled in main.rs");
+            unreachable!("Update command should be handled in main.rs");
         }
 
         Commands::Rollback => {
@@ -137,7 +130,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         }
 
         Commands::Activate => {
-            // Same — the staged half of an upgrade; the new binary's `migrate`
+            // Same — the staged half of an update; the new binary's `migrate`
             // touches the DB after the flip, not this process.
             unreachable!("Activate command should be handled in main.rs");
         }
@@ -154,6 +147,14 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             unreachable!("Channel command should be handled in main.rs");
         }
 
+        Commands::Postgres { .. } => {
+            unreachable!("Postgres command should be handled in main.rs");
+        }
+
+        Commands::Storage { .. } => {
+            unreachable!("Storage command should be handled in main.rs");
+        }
+
         Commands::Uninstall { .. } => {
             // Same — must work even when the DB pool can't be built;
             // a broken install is uninstall's primary use case.
@@ -164,12 +165,6 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             // Same — destructive schema management against a bare pool,
             // like Restore/Uninstall.
             unreachable!("Reset command should be handled in main.rs");
-        }
-
-        Commands::Deprovision { .. } => {
-            // Same — it wraps Reset and then edits files under /etc, so it
-            // must not need a healthy app stack.
-            unreachable!("Deprovision command should be handled in main.rs");
         }
 
         Commands::ConfigureInference { .. } => {
@@ -183,6 +178,10 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             // would refuse the width change on the still-populated index.
             unreachable!("Reindex command should be handled in main.rs");
         }
+        Commands::Export { .. } => {
+            // Needs only a pool and the lake, so main.rs runs it first.
+            unreachable!("Export command should be handled in main.rs");
+        }
         Commands::LakeAdopt { .. } => {
             // Needs only a pool + STORAGE_PATH, so main.rs runs it before the client
             // stack is built.
@@ -192,7 +191,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         Commands::Migrate { check } => {
             if check {
                 // Preflight: report-and-exit, applying nothing. Non-zero exit
-                // on divergence is the contract `virtues upgrade` relies on.
+                // on divergence is the contract `virtues update` relies on.
                 let report = virtues.database.migration_check().await?;
                 if !report.pending.is_empty() {
                     println!(
@@ -207,7 +206,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
                         eprintln!(
                             "✖ divergence: migration(s) {:?} are applied in the database but \
                              missing from this binary — a branch/edge lineage this build does \
-                             not carry. Upgrading across lineages strands them; to cross \
+                             not carry. Updating across lineages strands them; to cross \
                              deliberately, reset the DB (`virtues db reset`) or restore a \
                              matching backup.",
                             report.missing
@@ -233,13 +232,14 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
                 virtues.database.initialize().await?;
                 println!("Migrations completed successfully");
                 // The box's own migrations, after the schema's: `virtues
-                // upgrade` runs this as root right after the flip, which is
+                // update` runs this as root right after the flip, which is
                 // what lets a release repair the filesystem of a box that
-                // only ever upgrades in place. AFTER initialize(), so a
+                // only ever updates in place. AFTER initialize(), so a
                 // schema refusal rolls the release back without a half-run
                 // repair muddying the picture; the repairs themselves never
-                // fail this command (see the module doc).
-                crate::cli::system_repairs::run();
+                // fail this command (see the module doc), except by refusing
+                // the release this binary is in.
+                crate::cli::system_repairs::run().map_err(crate::Error::Other)?;
             }
         }
 
@@ -264,8 +264,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             // The server has stopped and flushed its saves. Exit here instead
             // of returning into the runtime's drop, which waits for every
             // `spawn_blocking` task to end — and a watcher that reads a device
-            // forever (the Dragon's power key, `maintenance::reset_button`)
-            // never does. Every restart, so every self-update, sat out
+            // forever never does. Every restart, so every self-update, sat out
             // systemd's 90s stop timeout and ended in SIGKILL.
             std::process::exit(0);
         }
@@ -299,8 +298,8 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
 
         Commands::Subscribe => {
             // Idempotent — sqlx::migrate skips applied steps. Without this,
-            // a fresh box hits "relation \"box_secrets\" does not exist"
-            // mid-subscribe because no other startup path has been run yet.
+            // a fresh box fails mid-subscribe on a missing `credentials`
+            // table because no other startup path has been run yet.
             virtues.database.initialize().await?;
             commands::deploy::handle_subscribe(&virtues)
                 .await
@@ -322,11 +321,12 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             println!("Running entity resolution for last {hours} hours...");
             let window = TimeWindow::from_lookback_hours(hours);
             println!("  window: {} → {}", window.start, window.end);
-            let stats = entity_resolution::resolve_entities(&virtues.database, window).await?;
+            let stats = entity_resolution::resolve_entities(&virtues.database, window, &mut None).await?;
             println!();
             println!("✅ Resolution complete");
             println!("   places_resolved: {}", stats.places_resolved);
             println!("   people_resolved: {}", stats.people_resolved);
+            println!("   rows_read:       {}", stats.rows_read);
             println!("   duration:        {}ms", stats.duration_ms);
         }
 
@@ -401,7 +401,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
 
         Commands::AnnotateEvents => {
             virtues.database.connect().await?;
-            println!("Annotating events (avg_hr, entities, source_ontologies)...");
+            println!("Annotating events (avg_hr, entities, source_record_types)...");
 
             let pool = virtues.database.pool();
             let dates: Vec<chrono::NaiveDate> = sqlx::query_scalar(
@@ -447,6 +447,61 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             }
             println!("Sessionized {} audio sessions across {} day(s).", total, dates.len());
             return Ok(());
+        }
+
+        Commands::SessionizeMessages => {
+            virtues.database.connect().await?;
+            let o = crate::sessionize::messages::run_pass(
+                virtues.database.pool(),
+                crate::sessionize::messages::Scope::Everything,
+                Vec::new(),
+            )
+            .await?;
+            println!(
+                "Cut {} conversations into {} sessions and {} exchanges; {} sessions removed; {} conversations failed.",
+                o.conversations, o.written.sessions, o.written.exchanges, o.written.removed, o.failed
+            );
+            if o.failed > 0 {
+                std::process::exit(1);
+            }
+        }
+
+        Commands::SummarizeConversations { days, limit } => {
+            virtues.database.connect().await?;
+            let since = chrono::Utc::now() - chrono::Duration::days(days);
+            let mut failed = 0;
+            for kind in crate::sessionize::Kind::READ {
+                let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), kind, since, limit, false).await?;
+                println!(
+                    "{}: asked about {} conversations, {} titled, {} links to what they are about, {} tasks offered, {} changed while asked and left for later, {} failed.",
+                    kind.record_type(),
+                    o.asked,
+                    o.written,
+                    o.linked,
+                    o.tasks_offered,
+                    o.moved,
+                    o.failed
+                );
+                failed += o.failed;
+            }
+            if failed > 0 {
+                std::process::exit(1);
+            }
+        }
+
+        Commands::SessionCheck { days } => {
+            virtues.database.connect().await?;
+            session_check::check(virtues.database.pool(), days).await?;
+        }
+
+        Commands::LabelGaps { count } => {
+            virtues.database.connect().await?;
+            session_check::label_gaps(virtues.database.pool(), count).await?;
+        }
+
+        Commands::SearchEval { set, k } => {
+            virtues.database.connect().await?;
+            search_eval::run(virtues.database.pool(), set, k).await?;
         }
 
         Commands::DaySummary { date, narrate_only, segment_only, from, to } => {
@@ -746,6 +801,11 @@ fn narration_note(
         NarrateOutcome::Kept(SaveOutcome::KeptYourEdits) => format!(
             "This day's page has been edited by hand, so narration left it as it is. {REWRITE}"
         ),
+        NarrateOutcome::Kept(SaveOutcome::KeptRemoved) => {
+            "You removed this day's page, so narration wrote nothing. Open the day and choose \
+             Write it again to have it written."
+                .to_string()
+        }
         NarrateOutcome::Kept(_) => format!(
             "This day's page has been opened in the editor, so narration left it as it is. {REWRITE}"
         ),

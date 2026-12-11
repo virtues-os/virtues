@@ -1,13 +1,21 @@
 <script lang="ts">
 	import { portal } from "$lib/actions/portal";
-	import Icon from "$lib/components/Icon.svelte";
+	import { fade, floatOut } from "$lib/utils/transitions";
+	import IconButton from "$lib/components/IconButton.svelte";
+	import FocusVeil, { cardIn, cardOut } from "$lib/components/FocusVeil.svelte";
 	import type { Snippet } from "svelte";
 
 	interface Props {
 		open?: boolean;
 		onClose: () => void;
 		title?: string;
-		width?: "sm" | "md" | "lg";
+		width?: "sm" | "md" | "lg" | "xl" | "2xl";
+		/** The contents draw their own frame: no header, footer or padding. */
+		bare?: boolean;
+		/** The dialog's name for a screen reader, when there is no `title`. */
+		label?: string;
+		/** Open as ⌘K's search does: the window blurs behind it and the card comes sharp out of a blur. */
+		veil?: boolean;
 		children: Snippet;
 		footer?: Snippet;
 	}
@@ -17,6 +25,9 @@
 		onClose,
 		title,
 		width = "md",
+		bare = false,
+		label,
+		veil = false,
 		children,
 		footer,
 	}: Props = $props();
@@ -48,7 +59,9 @@
 	$effect(() => {
 		if (open) {
 			const handler = (e: KeyboardEvent) => {
-				if (e.key === "Escape") {
+				// A picker open inside the dialog takes the Escape first and
+				// marks it handled; only the next one closes the dialog.
+				if (e.key === "Escape" && !e.defaultPrevented) {
 					e.preventDefault();
 					onClose();
 				}
@@ -62,31 +75,41 @@
 		sm: "max-w-sm",
 		md: "max-w-md",
 		lg: "max-w-lg",
+		xl: "max-w-xl",
+		"2xl": "max-w-2xl",
 	}[width]);
 </script>
 
-{#if open}
+{#snippet card()}
+	{#if title && !bare}
+		<div class="modal-header">
+			<h2 class="modal-title">{title}</h2>
+			<IconButton icon="mynaui:x" label="Close" onclick={onClose} />
+		</div>
+	{/if}
+
+	<div class="modal-body">
+		{@render children()}
+	</div>
+
+	{#if footer && !bare}
+		<div class="modal-footer">
+			{@render footer()}
+		</div>
+	{/if}
+{/snippet}
+
+{#if veil}
+	<FocusVeil {open} onBackdrop={onClose} portal>
+		<div class="modal veiled {widthClass}" class:bare role="dialog" aria-modal="true" aria-label={title ?? label} tabindex="-1" use:holdFocus in:cardIn|global out:cardOut|global>
+			{@render card()}
+		</div>
+	</FocusVeil>
+{:else if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
-	<div class="modal-backdrop" onclick={handleBackdropClick} role="presentation" use:portal>
-		<div class="modal {widthClass}" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" use:holdFocus>
-			{#if title}
-				<div class="modal-header">
-					<h2 class="modal-title">{title}</h2>
-					<button class="close-btn" onclick={onClose} aria-label="Close">
-						<Icon icon="ri:close-line" width="18" />
-					</button>
-				</div>
-			{/if}
-
-			<div class="modal-body">
-				{@render children()}
-			</div>
-
-			{#if footer}
-				<div class="modal-footer">
-					{@render footer()}
-				</div>
-			{/if}
+	<div class="modal-backdrop" onclick={handleBackdropClick} role="presentation" use:portal out:fade>
+		<div class="modal {widthClass}" class:bare role="dialog" aria-modal="true" aria-label={title ?? label} tabindex="-1" use:holdFocus out:floatOut>
+			{@render card()}
 		</div>
 	</div>
 {/if}
@@ -105,7 +128,7 @@
 		padding-top: max(15vh, env(safe-area-inset-top));
 		padding-bottom: max(16px, env(safe-area-inset-bottom));
 		z-index: var(--z-modal);
-		animation: backdrop-fade-in 150ms ease-out;
+		animation: backdrop-fade-in var(--motion-enter) var(--ease-premium);
 	}
 
 	@keyframes backdrop-fade-in {
@@ -117,17 +140,31 @@
 		outline: none;
 		width: 100%;
 		background: var(--surface);
+		/* The modal is portaled to <body>, which sets no text color, so
+		   content without its own color would get the browser's black. */
+		color: var(--foreground);
 		border: 1px solid var(--border);
-		border-radius: 12px;
-		box-shadow: 0 16px 48px rgba(0, 0, 0, 0.2);
+		border-radius: var(--radius-xl);
+		box-shadow: var(--shadow-float);
 		overflow: hidden;
-		animation: modal-slide-in 150ms ease-out;
+		/* It settles down into place and, closing (floatOut), shrinks back
+		   toward its top edge as it fades. */
+		transform-origin: top center;
+		animation: modal-slide-in var(--motion-enter) var(--ease-premium);
 		/* A modal taller than the window scrolls its body; the header and
 		   footer stay put. Without this, anything past the fold could not be
 		   reached at all. */
 		display: flex;
 		flex-direction: column;
 		max-height: 100%;
+	}
+
+	/* Over a veil, the card's own transitions move it, as search's card does. */
+	.modal.veiled {
+		position: relative;
+		max-height: min(720px, 100%);
+		transform-origin: 50% 20%;
+		animation: none;
 	}
 
 	.modal-header,
@@ -138,6 +175,10 @@
 	.max-w-sm { max-width: 360px; }
 	.max-w-md { max-width: 480px; }
 	.max-w-lg { max-width: 600px; }
+	.max-w-xl { max-width: 640px; }
+	/* Two panes side by side: New project. */
+	.max-w-2xl { max-width: 960px; }
+	.bare .modal-body { padding: 0; }
 
 	@keyframes modal-slide-in {
 		from {
@@ -160,28 +201,9 @@
 
 	.modal-title {
 		font-size: 16px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--foreground);
 		margin: 0;
-	}
-
-	.close-btn {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--foreground-muted);
-		border: none;
-		cursor: pointer;
-		transition: all 150ms ease;
-	}
-
-	.close-btn:hover {
-		background: var(--surface-overlay);
-		color: var(--foreground);
 	}
 
 	.modal-body {
@@ -206,11 +228,11 @@
 		padding: 10px 12px;
 		font-size: 14px;
 		border: 1px solid var(--border);
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: var(--surface);
 		color: var(--foreground);
 		outline: none;
-		transition: border-color 150ms ease;
+		transition: border-color var(--motion-state) ease;
 	}
 
 	:global(.modal-input:focus) {
@@ -224,7 +246,7 @@
 	:global(.modal-label) {
 		display: block;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--foreground-muted);
 		margin-bottom: 6px;
 	}

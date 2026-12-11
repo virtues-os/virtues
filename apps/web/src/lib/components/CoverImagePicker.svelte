@@ -1,55 +1,37 @@
 <script lang="ts">
 	/**
-	 * CoverImagePicker - Cover image selection popover content
+	 * The dialog that picks a cover for a page or a project: a photo search
+	 * with the photos large enough to judge, each drawn in dots as the cover
+	 * will be (`CoverImage`).
 	 *
-	 * Content component for selecting a cover image via upload, library, or Unsplash.
-	 * Use inside a Popover primitive for proper positioning and dismiss behavior.
+	 * Searches Unsplash through your server (api/unsplash.rs, then
+	 * virtues-api). A photo you pick is saved as its Unsplash URL, as
+	 * Unsplash's terms ask, so nothing is downloaded.
 	 */
+	import { untrack } from 'svelte';
+	import CoverImage from './CoverImage.svelte';
 	import Icon from './Icon.svelte';
+	import Modal from './Modal.svelte';
 	import Button from './Button.svelte';
-	import MenuItem from './MenuItem.svelte';
-	import { backendUrl } from '$lib/config/backend';
-	import {
-		listDriveFiles,
-		uploadMedia,
-		searchUnsplash as searchUnsplashApi,
-		ApiError,
-		type DriveFile
-	} from '$lib/api/client';
+	import Chip from './Chip.svelte';
+	import { searchUnsplash as searchUnsplashApi, ApiError } from '$lib/api/client';
 
 	interface Props {
+		open: boolean;
 		/** Current cover URL */
 		value?: string | null;
 		/** Called when a cover is selected (url string) or removed (null) */
 		onSelect: (url: string | null) => void;
-		/** Close the popover */
+		/** Close the dialog */
 		close: () => void;
 	}
 
-	let { value = null, onSelect, close }: Props = $props();
+	let { open, value = null, onSelect, close }: Props = $props();
 
-	let activeTab = $state<'upload' | 'library' | 'unsplash'>('unsplash');
+	/** Topics one click away, above the photos. The first fills the picker as it opens. */
+	const UNSPLASH_TOPICS = ['Landscape', 'Nature', 'Abstract', 'Texture', 'Architecture', 'Ocean', 'Space'];
+	const PER_PAGE = 24;
 
-	// Topic suggestions for Unsplash empty state
-	const UNSPLASH_TOPICS = ['Nature', 'Abstract', 'Gradient', 'Landscape', 'Texture', 'Library'];
-
-	// Max file size: 20MB (matches server limit)
-	const MAX_FILE_SIZE = 20 * 1024 * 1024;
-
-	// Upload tab state
-	let uploading = $state(false);
-	let uploadProgress = $state(0);
-	let uploadError = $state<string | null>(null);
-	let dragOver = $state(false);
-	let fileInputEl = $state<HTMLInputElement>();
-
-	// Library tab state
-	let libraryImages = $state<DriveFile[]>([]);
-	let libraryLoading = $state(false);
-	let libraryError = $state<string | null>(null);
-	let libraryLoaded = $state(false);
-
-	// Unsplash tab state
 	interface UnsplashPhoto {
 		id: string;
 		description: string | null;
@@ -59,150 +41,106 @@
 		height: number;
 	}
 	let unsplashQuery = $state('');
+	/** The query the photos below are for: typed, or a topic. */
+	let shownQuery = $state('');
 	let unsplashResults = $state<UnsplashPhoto[]>([]);
 	let unsplashLoading = $state(false);
+	let loadingMore = $state(false);
 	let unsplashError = $state<string | null>(null);
+	let page = 1;
+	let totalPages = 1;
+	/** Bumped by each new search, so an older answer that arrives late is dropped. */
+	let searchSeq = 0;
 	let unsplashSearchTimeout: ReturnType<typeof setTimeout> | null = null;
 	let searchInputEl = $state<HTMLInputElement>();
 
-	// Upload handlers
-	async function handleFileSelect(files: FileList | null) {
-		if (!files || files.length === 0) return;
-		const file = files[0];
-
-		if (!file.type.startsWith('image/')) {
-			uploadError = 'Please select an image file';
-			return;
-		}
-
-		if (file.size > MAX_FILE_SIZE) {
-			uploadError = 'Image must be under 20MB';
-			return;
-		}
-
-		uploading = true;
-		uploadProgress = 0;
-		uploadError = null;
-
-		try {
-			const mediaFile = await uploadMedia(file, (progress) => {
-				uploadProgress = progress;
-			});
-			onSelect(mediaFile.url);
-			close();
-		} catch (e) {
-			uploadError = e instanceof Error ? e.message : 'Upload failed';
-		} finally {
-			uploading = false;
-			uploadProgress = 0;
-		}
-	}
-
-	function handleDrop(e: DragEvent) {
-		e.preventDefault();
-		dragOver = false;
-		if (e.dataTransfer?.files) {
-			handleFileSelect(e.dataTransfer.files);
-		}
-	}
-
-	function handleDragOver(e: DragEvent) {
-		e.preventDefault();
-		dragOver = true;
-	}
-
-	function handleDragLeave() {
-		dragOver = false;
-	}
-
-	// Library handlers
-	async function loadLibraryImages() {
-		if (libraryLoaded) return;
-		libraryLoading = true;
-		libraryError = null;
-		try {
-			// Get all files from drive root and covers folder
-			const [rootFiles, coverFiles] = await Promise.all([
-				listDriveFiles('').catch(() => []),
-				listDriveFiles('covers').catch(() => [])
-			]);
-
-			// Filter for images only and combine
-			const isImage = (f: DriveFile) =>
-				!f.is_folder && f.mime_type?.startsWith('image/');
-
-			libraryImages = [...coverFiles.filter(isImage), ...rootFiles.filter(isImage)];
-			libraryLoaded = true;
-		} catch (e) {
-			libraryError = e instanceof Error ? e.message : 'Failed to load images';
-		} finally {
-			libraryLoading = false;
-		}
-	}
-
-	function selectLibraryImage(file: DriveFile) {
-		onSelect(`/api/drive/files/${file.id}/download`);
-		close();
-	}
-
-	// Handle tab changes: load library, auto-focus unsplash search
+	// Each time it opens: the search field takes the keys, and the first
+	// topic fills the grid unless an earlier search is still shown.
 	$effect(() => {
-		if (activeTab === 'library' && !libraryLoaded) {
-			loadLibraryImages();
-		}
-		if (activeTab === 'unsplash') {
-			// Delay focus to ensure element is rendered
-			setTimeout(() => searchInputEl?.focus(), 0);
-		}
+		if (!open) return;
+		setTimeout(() => searchInputEl?.focus(), 0);
+		untrack(() => {
+			if (unsplashResults.length === 0) void searchUnsplash(unsplashQuery || UNSPLASH_TOPICS[0]);
+		});
 	});
 
-	// Handle topic suggestion click
 	function selectTopic(topic: string) {
-		unsplashQuery = topic;
-		searchUnsplash(topic);
+		unsplashQuery = '';
+		void searchUnsplash(topic);
 	}
 
-	// Unsplash handlers
-	async function searchUnsplash(query: string) {
-		if (!query.trim()) {
-			unsplashResults = [];
-			return;
+	function errorText(e: unknown): string {
+		if (e instanceof ApiError) {
+			const err = e.body as { error?: { code?: string; message?: string } | string } | undefined;
+			const errObj = err && typeof err.error === 'object' ? err.error : null;
+			// Don't leak backend config errors — show a friendly, actionable line.
+			if (errObj?.code === 'service_not_configured' || e.status >= 500) return "Photo search isn't available right now. Try again later.";
+			return errObj?.message || (typeof err?.error === 'string' ? err.error : null) || 'Search failed. Try again.';
 		}
+		return e instanceof Error ? e.message : 'Search failed. Try again.';
+	}
+
+	async function fetchPage(query: string, n: number) {
+		return searchUnsplashApi<{ results?: UnsplashPhoto[]; total_pages?: number }>({ query, page: n, per_page: PER_PAGE });
+	}
+
+	async function searchUnsplash(raw: string) {
+		const query = raw.trim() || UNSPLASH_TOPICS[0];
+		const seq = ++searchSeq;
+		shownQuery = query;
 		unsplashLoading = true;
 		unsplashError = null;
 		try {
-			const data = await searchUnsplashApi<{ results?: UnsplashPhoto[] }>({
-				query: query.trim(),
-				per_page: 16
-			});
+			const data = await fetchPage(query, 1);
+			if (seq !== searchSeq) return;
 			unsplashResults = data.results || [];
+			page = 1;
+			totalPages = data.total_pages ?? 1;
 		} catch (e) {
-			if (e instanceof ApiError) {
-				const err = e.body as { error?: { code?: string; message?: string } | string } | undefined;
-				const errObj = err && typeof err.error === 'object' ? err.error : null;
-				// Don't leak backend config errors — show a friendly, actionable line.
-				if (errObj?.code === 'service_not_configured' || e.status === 503) {
-					unsplashError = 'Image search is temporarily unavailable.';
-				} else {
-					unsplashError =
-						errObj?.message ||
-						(typeof err?.error === 'string' ? err.error : null) ||
-						'Search failed';
-				}
-			} else {
-				unsplashError = e instanceof Error ? e.message : 'Search failed';
-			}
+			if (seq !== searchSeq) return;
+			unsplashError = errorText(e);
 			unsplashResults = [];
 		} finally {
-			unsplashLoading = false;
+			if (seq === searchSeq) unsplashLoading = false;
 		}
+	}
+
+	/** The next page of the same search, when the grid is scrolled near its end. */
+	async function loadMore() {
+		if (loadingMore || unsplashLoading || page >= totalPages) return;
+		const seq = searchSeq;
+		loadingMore = true;
+		try {
+			const data = await fetchPage(shownQuery, page + 1);
+			if (seq !== searchSeq) return;
+			const seen = new Set(unsplashResults.map((p) => p.id));
+			unsplashResults = [...unsplashResults, ...(data.results || []).filter((p) => !seen.has(p.id))];
+			page += 1;
+			totalPages = data.total_pages ?? totalPages;
+		} catch {
+			// The photos already shown stay; scrolling again tries the page again.
+		} finally {
+			loadingMore = false;
+		}
+	}
+
+	function onGridScroll(e: Event) {
+		const el = e.currentTarget as HTMLElement;
+		if (el.scrollTop + el.clientHeight > el.scrollHeight - 160) void loadMore();
 	}
 
 	function handleUnsplashInput() {
 		if (unsplashSearchTimeout) clearTimeout(unsplashSearchTimeout);
 		unsplashSearchTimeout = setTimeout(() => {
-			searchUnsplash(unsplashQuery);
+			void searchUnsplash(unsplashQuery);
 		}, 400);
+	}
+
+	function handleKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		if (unsplashSearchTimeout) clearTimeout(unsplashSearchTimeout);
+		void searchUnsplash(unsplashQuery);
 	}
 
 	function selectUnsplashPhoto(photo: UnsplashPhoto) {
@@ -218,323 +156,68 @@
 	}
 </script>
 
-<div class="cover-picker">
-		<!-- Tabs -->
-		<div class="picker-tabs">
-			<button
-				class="tab"
-				class:active={activeTab === 'upload'}
-				onclick={() => activeTab = 'upload'}
-			>
-				<Icon icon="ri:upload-cloud-line" width="14" />
-				Upload
-			</button>
-			<button
-				class="tab"
-				class:active={activeTab === 'library'}
-				onclick={() => activeTab = 'library'}
-			>
-				<Icon icon="ri:image-2-line" width="14" />
-				Library
-			</button>
-			<button
-				class="tab"
-				class:active={activeTab === 'unsplash'}
-				onclick={() => activeTab = 'unsplash'}
-			>
-				<Icon icon="ri:unsplash-fill" width="14" />
-				Unsplash
-			</button>
+<Modal {open} onClose={close} title="Cover" width="2xl">
+	<div class="cover-picker">
+		<input
+			type="text"
+			bind:value={unsplashQuery}
+			bind:this={searchInputEl}
+			placeholder="Search photos"
+			aria-label="Search photos"
+			class="unsplash-search"
+			oninput={handleUnsplashInput}
+			onkeydown={handleKeydown}
+		/>
+		<div class="topics">
+			{#each UNSPLASH_TOPICS as topic}
+				<Chip selected={!unsplashQuery.trim() && shownQuery === topic} onclick={() => selectTopic(topic)}>
+					{topic}
+				</Chip>
+			{/each}
 		</div>
 
-		<!-- Content -->
-		<div class="picker-content">
-			{#if activeTab === 'upload'}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<div
-					class="upload-zone"
-					class:drag-over={dragOver}
-					ondrop={handleDrop}
-					ondragover={handleDragOver}
-					ondragleave={handleDragLeave}
-					role="button"
-					tabindex="0"
-					onclick={() => fileInputEl?.click()}
-					onkeydown={(e) => e.key === 'Enter' && fileInputEl?.click()}
-				>
-					{#if uploading}
-						<Icon icon="ri:loader-4-line" width="24" />
-						<span class="upload-text">Uploading... {uploadProgress}%</span>
-						<div class="progress-bar">
-							<div class="progress-fill" style="width: {uploadProgress}%"></div>
-						</div>
-					{:else}
-						<Icon icon="ri:upload-cloud-line" width="24" />
-						<span class="upload-text">Drop an image here or click to browse</span>
-						<span class="upload-hint">PNG, JPG, GIF, WebP</span>
-					{/if}
-				</div>
-				<input
-					type="file"
-					accept="image/*"
-					bind:this={fileInputEl}
-					onchange={(e) => handleFileSelect(e.currentTarget.files)}
-					hidden
-				/>
-				{#if uploadError}
-					<div class="upload-error">
-						<Icon icon="ri:error-warning-line" width="14" />
-						{uploadError}
-					</div>
-				{/if}
+		{#if unsplashLoading && unsplashResults.length === 0}
+			<div class="unsplash-status">
+				<Icon icon="mynaui:spinner" width="20" />
+				<span>Searching</span>
+			</div>
+		{:else if unsplashError}
+			<div class="unsplash-status error">
+				<Icon icon="mynaui:danger-circle" width="16" />
+				<span>{unsplashError}</span>
+			</div>
+		{:else if unsplashResults.length > 0}
+			<div class="photo-grid" class:refreshing={unsplashLoading} onscroll={onGridScroll}>
+				{#each unsplashResults as photo (photo.id)}
+					<button
+						type="button"
+						class="photo-item"
+						class:current={value === photo.urls.regular}
+						onclick={() => selectUnsplashPhoto(photo)}
+						title={photo.description || `Photo by ${photo.user.name} on Unsplash`}
+					>
+						<CoverImage src={photo.urls.small} alt={photo.description || `Photo by ${photo.user.name}`} lazy />
+						<span class="photo-credit">{photo.user.name}</span>
+					</button>
+				{/each}
+			</div>
+		{:else}
+			<div class="unsplash-status">
+				<span>No photos for "{shownQuery}". Try another word.</span>
+			</div>
+		{/if}
 
-			{:else if activeTab === 'library'}
-				<div class="library-tab">
-					{#if libraryLoading}
-						<div class="library-status">
-							<Icon icon="ri:loader-4-line" width="20" />
-							<span>Loading images...</span>
-						</div>
-					{:else if libraryError}
-						<div class="library-status error">
-							<Icon icon="ri:error-warning-line" width="16" />
-							<span>{libraryError}</span>
-						</div>
-					{:else if libraryImages.length > 0}
-						<div class="photo-grid">
-							{#each libraryImages as file (file.id)}
-								<button
-									class="photo-item"
-									onclick={() => selectLibraryImage(file)}
-									title={file.filename}
-								>
-									<img
-										src={backendUrl(`/api/drive/files/${file.id}/download`)}
-										alt={file.filename}
-										loading="lazy"
-									/>
-								</button>
-							{/each}
-						</div>
-					{:else}
-						<div class="library-status empty">
-							<Icon icon="ri:image-2-line" width="20" />
-							<span>No images in your library</span>
-						</div>
-					{/if}
-				</div>
-
-			{:else if activeTab === 'unsplash'}
-				<div class="unsplash-tab">
-					<input
-						type="text"
-						bind:value={unsplashQuery}
-						bind:this={searchInputEl}
-						placeholder="Search photos..."
-						class="unsplash-search"
-						oninput={handleUnsplashInput}
-					/>
-
-					{#if unsplashLoading}
-						<div class="unsplash-status">
-							<Icon icon="ri:loader-4-line" width="20" />
-							<span>Searching...</span>
-						</div>
-					{:else if unsplashError}
-						<div class="unsplash-status error">
-							<Icon icon="ri:error-warning-line" width="16" />
-							<span>{unsplashError}</span>
-						</div>
-					{:else if unsplashResults.length > 0}
-						<div class="photo-grid">
-							{#each unsplashResults as photo (photo.id)}
-								<button
-									class="photo-item"
-									onclick={() => selectUnsplashPhoto(photo)}
-									title={photo.description || `Photo by ${photo.user.name}`}
-								>
-									<img
-										src={photo.urls.small}
-										alt={photo.description || `Photo by ${photo.user.name}`}
-										loading="lazy"
-									/>
-									<span class="photo-credit">
-										{photo.user.name}
-									</span>
-								</button>
-							{/each}
-						</div>
-					{:else if unsplashQuery.trim()}
-						<div class="unsplash-status">
-							<span>No results for "{unsplashQuery}"</span>
-						</div>
-					{:else}
-						<div class="topic-suggestions">
-							{#each UNSPLASH_TOPICS as topic}
-								<Button
-									variant="secondary"
-									size="sm"
-									onclick={() => selectTopic(topic)}
-								>
-									{topic}
-								</Button>
-							{/each}
-						</div>
-					{/if}
-				</div>
+		<div class="foot">
+			<span class="source">Photos from Unsplash</span>
+			{#if value}
+				<Button variant="ghost" icon="mynaui:trash" onclick={handleRemove}>Remove cover</Button>
 			{/if}
 		</div>
-
-		<!-- Footer with remove option -->
-	{#if value}
-		<div class="picker-footer">
-			<MenuItem
-				icon="ri:delete-bin-line"
-				label="Remove cover"
-				destructive
-				onclick={handleRemove}
-			/>
-		</div>
-	{/if}
-</div>
+	</div>
+</Modal>
 
 <style>
 	.cover-picker {
-		width: 420px;
-		max-height: 480px;
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-	}
-
-	.picker-tabs {
-		display: flex;
-		border-bottom: 1px solid var(--color-border);
-		padding: 0 8px;
-	}
-
-	.tab {
-		flex: 1;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		padding: 10px 12px;
-		font-size: 13px;
-		font-weight: 400;
-		color: var(--color-foreground-muted);
-		background: none;
-		border: none;
-		border-bottom: 2px solid transparent;
-		cursor: pointer;
-		transition: all 150ms;
-	}
-
-	.tab:hover {
-		color: var(--color-foreground);
-	}
-
-	.tab.active {
-		color: var(--color-primary);
-		border-bottom-color: var(--color-primary);
-	}
-
-	.picker-content {
-		flex: 1;
-		overflow-y: auto;
-		padding: 16px;
-		min-height: 200px;
-	}
-
-	/* Upload tab */
-	.upload-zone {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 8px;
-		padding: 24px;
-		border: 2px dashed var(--color-border);
-		border-radius: 8px;
-		cursor: pointer;
-		transition: all 150ms;
-		color: var(--color-foreground-muted);
-		outline: none;
-	}
-
-	.upload-zone:hover,
-	.upload-zone:focus-visible,
-	.upload-zone.drag-over {
-		border-color: var(--color-primary);
-		background: color-mix(in srgb, var(--color-primary) 5%, transparent);
-		color: var(--color-primary);
-	}
-
-	.upload-text {
-		font-size: 14px;
-		font-weight: 500;
-	}
-
-	.upload-hint {
-		font-size: 12px;
-		color: var(--color-foreground-subtle);
-	}
-
-	.progress-bar {
-		width: 100%;
-		max-width: 200px;
-		height: 4px;
-		background: var(--color-surface-overlay);
-		border-radius: 2px;
-		overflow: hidden;
-		margin-top: 4px;
-	}
-
-	.progress-fill {
-		height: 100%;
-		background: var(--color-primary);
-		transition: width 200ms ease;
-	}
-
-	.upload-error {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin-top: 12px;
-		padding: 8px 12px;
-		font-size: 13px;
-		color: var(--color-error);
-		background: color-mix(in srgb, var(--color-error) 10%, transparent);
-		border-radius: 6px;
-	}
-
-	/* Library tab */
-	.library-tab {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
-
-	.library-status {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 8px;
-		padding: 32px 16px;
-		color: var(--color-foreground-muted);
-		font-size: 14px;
-	}
-
-	.library-status.error {
-		color: var(--color-error);
-	}
-
-	.library-status.empty {
-		color: var(--color-foreground-subtle);
-	}
-
-	/* Unsplash tab */
-	.unsplash-tab {
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
@@ -542,10 +225,12 @@
 
 	.unsplash-search {
 		width: 100%;
-		padding: 10px 12px;
-		font-size: 14px;
+		height: 40px;
+		padding: 0 12px;
+		font: inherit;
+		font-size: var(--text-body);
 		border: 1px solid var(--color-border);
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: var(--color-background);
 		color: var(--color-foreground);
 		outline: none;
@@ -565,55 +250,51 @@
 		align-items: center;
 		justify-content: center;
 		gap: 8px;
-		padding: 32px 16px;
+		min-height: 240px;
 		color: var(--color-foreground-muted);
-		font-size: 14px;
+		font-size: var(--text-label);
 	}
 
 	.unsplash-status.error {
 		color: var(--color-error);
 	}
 
-	.unsplash-status.empty {
-		color: var(--color-foreground-subtle);
-	}
-
-	/* Topic suggestions */
-	.topic-suggestions {
+	.topics {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
-		padding: 16px 0;
+		gap: 6px;
 	}
 
+	/* Each row is as tall as its photos, and the grid scrolls inside the dialog. */
 	.photo-grid {
 		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: 4px;
-		max-height: 280px;
+		grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+		grid-auto-rows: max-content;
+		align-content: start;
+		gap: 8px;
+		max-height: min(56vh, 560px);
 		overflow-y: auto;
+		transition: opacity 120ms;
 	}
 
+	.photo-grid.refreshing {
+		opacity: 0.55;
+	}
+
+	/* The frame gets its height from its own width (the padding), and the
+	   photo fills it. A frame sized by `aspect-ratio` collapsed in WebKit
+	   inside this scrolling grid, which drew the photos over one another. */
 	.photo-item {
 		position: relative;
-		aspect-ratio: 3 / 1;
-		overflow: hidden;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-		background: var(--color-surface-overlay);
-	}
-
-	.photo-item img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
 		display: block;
-		transition: transform 150ms ease;
-	}
-
-	.photo-item:hover img {
-		transform: scale(1.05);
+		width: 100%;
+		height: 0;
+		padding: 0 0 56%;
+		border: none;
+		border-radius: var(--radius-md);
+		overflow: hidden;
+		cursor: pointer;
+		background: var(--fill-bg);
 	}
 
 	.photo-credit {
@@ -621,8 +302,8 @@
 		bottom: 0;
 		left: 0;
 		right: 0;
-		padding: 4px 6px;
-		font-size: 10px;
+		padding: 16px 8px 6px;
+		font-size: var(--text-caption);
 		color: white;
 		background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
 		opacity: 0;
@@ -631,23 +312,32 @@
 		pointer-events: none;
 	}
 
+	.photo-item.current {
+		outline: 2px solid var(--color-primary);
+		outline-offset: -2px;
+	}
+
 	.photo-item:hover .photo-credit {
 		opacity: 1;
 	}
 
-	/* Footer */
-	.picker-footer {
-		padding: 8px 12px;
-		border-top: 1px solid var(--color-border);
+	.foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		min-height: 34px;
 	}
 
-	/* Spinner */
-	:global(.spin) {
-		animation: spin 1s linear;
+	.source {
+		font-size: var(--text-caption);
+		color: var(--color-foreground-subtle);
 	}
 
-	@keyframes spin {
-		from { transform: rotate(0deg); }
-		to { transform: rotate(360deg); }
+	@media (prefers-reduced-motion: reduce) {
+		.photo-grid,
+		.photo-credit {
+			transition: none;
+		}
 	}
 </style>

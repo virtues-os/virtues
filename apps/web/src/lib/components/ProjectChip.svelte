@@ -48,8 +48,8 @@
 		height: 28px;
 		padding: 0 10px 0 8px;
 		border: 0;
-		border-radius: 9px;
-		font-size: 13px;
+		border-radius: var(--radius-lg);
+		font-size: var(--chrome-label-font-size);
 		color: var(--color-foreground-muted);
 		background: color-mix(in srgb, var(--color-surface) 72%, transparent);
 		backdrop-filter: blur(8px);
@@ -57,18 +57,13 @@
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
 		transition:
-			color 0.15s ease,
-			background-color 0.15s ease;
+			color var(--motion-state) ease,
+			background-color var(--motion-state) ease;
 	}
 
 	.project-chip:hover {
 		color: var(--color-foreground);
 		background: var(--color-surface-elevated);
-	}
-
-	.project-chip:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
 	}
 
 	/* On the phone's bar: the title slot, so it reads as where you are. */

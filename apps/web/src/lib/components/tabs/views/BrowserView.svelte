@@ -2,14 +2,18 @@
 	/**
 	 * BrowserView — the in-app browser, as a tab beside the current view.
 	 *
-	 * The page itself is a native WKWebView the Mac shell places over `slot`
+	 * On a server that can show its own browser, the tab is a live view of
+	 * that browser (`LiveBrowser.svelte`), the one your assistant uses. On one
+	 * that cannot, it is the Mac's pane, described below.
+	 *
+	 * The Mac's page is a native WKWebView the Mac shell places over `slot`
 	 * (src-tauri/src/browser_host.rs). This view draws the toolbar, reserves
 	 * the space, and keeps telling the shell where that space is. A native view
 	 * draws above the page, so it is hidden whenever this tab is not on screen:
 	 * another tab in front, a modal open, or the phone layout.
 	 *
 	 * There is one browser, shared by the owner and the assistant. The
-	 * assistant's browser_open, "Log in to X", and a link you click open this
+	 * assistant's browser_open, "Log in to Instagram", and a link you click open this
 	 * tab beside whatever is in front (`browserPaneListener.ts`,
 	 * `webLinks.ts`). It keeps its own sign-ins, so the toolbar can take the
 	 * page to the computer's default browser, where yours are.
@@ -22,6 +26,10 @@
 	 */
 	import { onDestroy, onMount } from 'svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import Button from '$lib/components/Button.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
+	import LiveBrowser from './LiveBrowser.svelte';
 	import type { Tab } from '$lib/tabs/types';
 	import { browserLabel } from '$lib/tabs/registry';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -44,6 +52,62 @@
 	const pageUrl = $derived(new URL(tab.route, 'https://app.invalid').searchParams.get('url') ?? '');
 
 	let available = $state<boolean | null>(null);
+	/** Whether the tab shows the server's browser: found out by connecting. */
+	let live = $state<'probing' | 'on' | 'off'>('probing');
+	let liveView = $state<LiveBrowser | null>(null);
+	let liveHandoff = $state<string | null>(null);
+	const handoff = $derived(live === 'on' ? liveHandoff : browserAgent.handoff);
+	function answerHandoff(done: boolean) {
+		if (live === 'on') liveView?.answer(done);
+		else void browserPaneAgent(done ? 'done' : 'decline');
+	}
+	let sentFirst = false;
+	const usable = $derived(live === 'on' || !!available);
+
+	function onLiveStatus(status: string) {
+		if (status === 'unavailable') {
+			live = 'off';
+			if (available && pageUrl) void browserPaneOpen(pageUrl).catch(() => {});
+			return;
+		}
+		if (status === 'live' && live !== 'on') live = 'on';
+	}
+
+	/** The page the live browser last reported, and the address this tab last
+	 *  sent it to: the effect below tells a new address apart from the tab's
+	 *  own route following the browser. */
+	let livePage = '';
+	let lastAsked = '';
+
+	// An address set from elsewhere while the browser is live (Sources opening
+	// a login page in this tab) takes the browser there.
+	$effect(() => {
+		const want = pageUrl;
+		if (live !== 'on' || !sentFirst || !want || want === livePage || want === lastAsked) return;
+		lastAsked = want;
+		liveView?.go(want);
+	});
+
+	function onLivePage(url: string) {
+		livePage = url;
+		// A tab opened on an address takes the browser there once.
+		if (!sentFirst) {
+			sentFirst = true;
+			if (pageUrl && url !== pageUrl) {
+				lastAsked = pageUrl;
+				liveView?.go(pageUrl);
+				return;
+			}
+		}
+		if (!url || url === 'about:blank') return;
+		if (!editing) address = url;
+		if (url !== pageUrl) windowShellStore.updateTab(tab.id, { route: routeFor(url), label: browserLabel(url) });
+	}
+
+	function nav(to: 'back' | 'forward' | 'reload') {
+		if (live === 'on') liveView?.[to]();
+		else void browserPaneGo(to);
+	}
 	let address = $state('');
 	let editing = $state(false);
 	let modalOpen = $state(false);
@@ -117,17 +181,17 @@
 	});
 
 	const GLYPHS: Record<string, string> = {
-		open: 'ri:global-line',
-		snapshot: 'ri:file-text-line',
-		click: 'ri:cursor-line',
-		type: 'ri:keyboard-line',
-		press: 'ri:corner-down-left-line',
-		scroll: 'ri:arrow-up-down-line',
-		screenshot: 'ri:eye-line',
-		handoff: 'ri:hand'
+		open: 'mynaui:globe',
+		snapshot: 'mynaui:file-text',
+		click: 'mynaui:mouse-pointer',
+		type: 'mynaui:keyboard',
+		press: 'mynaui:corner-down-left',
+		scroll: 'mynaui:arrow-up-down',
+		screenshot: 'mynaui:eye',
+		handoff: 'mynaui:hand'
 	};
 	function glyph(op: string | undefined) {
-		return GLYPHS[op ?? ''] ?? 'ri:checkbox-blank-circle-line';
+		return GLYPHS[op ?? ''] ?? 'mynaui:circle';
 	}
 
 	// Minutes tick over without a new step.
@@ -159,16 +223,26 @@
 	function go(url: string) {
 		address = url;
 		windowShellStore.updateTab(tab.id, { route: routeFor(url), label: browserLabel(url) });
-		void browserPaneOpen(url).catch(() => {});
+		lastAsked = url;
+		if (live === 'on') liveView?.go(url);
+		else void browserPaneOpen(url).catch(() => {});
 	}
 
 	// Tell the shell where the pane is, or that it is not on screen.
 	let raf = 0;
+	// Set on teardown, so a report loop still running stops instead of
+	// reporting for a tab that is gone.
+	let destroyed = false;
 	function report() {
+		if (destroyed) return;
 		cancelAnimationFrame(raf);
 		raf = requestAnimationFrame(() => {
-			if (!available) return;
-			const shown = active && !mobileLayout.isMobile && !modalOpen && slot && slot.offsetParent;
+			if (destroyed || !available) return;
+			// The Mac has one native page for every Browser tab, and it keeps the
+			// last page loaded. A tab with no address keeps it hidden, so a new
+			// tab shows its empty state instead of an earlier tab's page.
+			const shown =
+				live === 'off' && active && !!pageUrl && !mobileLayout.isMobile && !modalOpen && slot && slot.offsetParent;
 			const r = shown ? slot!.getBoundingClientRect() : null;
 			void browserPaneBounds(
 				r && r.width > 0 && r.height > 0
@@ -183,7 +257,7 @@
 		const until = performance.now() + ms;
 		const tick = () => {
 			report();
-			if (performance.now() < until) requestAnimationFrame(tick);
+			if (!destroyed && performance.now() < until) requestAnimationFrame(tick);
 		};
 		tick();
 	}
@@ -191,9 +265,11 @@
 	$effect(() => {
 		// Re-report whenever visibility inputs change.
 		void active;
+		void pageUrl;
 		void modalOpen;
 		void mobileLayout.isMobile;
 		void available;
+		void live;
 		// The bar, frame and Activity column move the page.
 		void browserAgent.driving;
 		void browserAgent.paused;
@@ -211,9 +287,10 @@
 		address = pageUrl;
 		void canBrowserPane().then((ok) => {
 			available = ok;
-			if (ok && pageUrl) void browserPaneOpen(pageUrl).catch(() => {});
+			if (ok && pageUrl && live === 'off') void browserPaneOpen(pageUrl).catch(() => {});
 		});
 		void onBrowserEvent('browser:navigated', (url) => {
+			if (live !== 'off') return;
 			if (!editing) address = url;
 			// Keep the tab's route on the page, so a reload or restore comes back to it.
 			if (url && url !== pageUrl) {
@@ -234,6 +311,7 @@
 	});
 
 	onDestroy(() => {
+		destroyed = true;
 		cancelAnimationFrame(raf);
 		unlisten?.();
 		resizeObserver?.disconnect();
@@ -246,16 +324,10 @@
 <div class="browser">
 	<div class="toolbar">
 		<div class="nav">
-			<button class="tool" title="Back" aria-label="Back" onclick={() => void browserPaneGo('back')} disabled={!available}>
-				<Icon icon="ri:arrow-left-line" width="16" />
-			</button>
-			<button class="tool" title="Forward" aria-label="Forward" onclick={() => void browserPaneGo('forward')} disabled={!available}>
-				<Icon icon="ri:arrow-right-line" width="16" />
-			</button>
+			<IconButton icon="mynaui:arrow-left" label="Back" onclick={() => nav('back')} disabled={!usable} />
+			<IconButton icon="mynaui:arrow-right" label="Forward" onclick={() => nav('forward')} disabled={!usable} />
 			<span class="divider" aria-hidden="true"></span>
-			<button class="tool" title="Reload" aria-label="Reload" onclick={() => void browserPaneGo('reload')} disabled={!available}>
-				<Icon icon="ri:refresh-line" width="16" />
-			</button>
+			<IconButton icon="mynaui:refresh" label="Reload" onclick={() => nav('reload')} disabled={!usable} />
 		</div>
 		<input
 			class="address"
@@ -279,61 +351,59 @@
 					(e.currentTarget as HTMLInputElement).blur();
 				}
 			}}
-			disabled={!available}
+			disabled={!usable}
 		/>
-		<button
-			class="round"
-			title="Open in default browser"
-			aria-label="Open in default browser"
+		<IconButton
+			icon="mynaui:external-link"
+			label="Open in default browser"
 			onclick={() => void openExternal(pageUrl)}
-			disabled={!available || !pageUrl}
-		>
-			<Icon icon="ri:external-link-line" width="16" />
-		</button>
+			disabled={!usable || !pageUrl}
+		/>
 		{#if browserAgent.steps.length > 0}
-			<button
-				class="round"
-				class:on={showSteps}
-				title={showSteps ? 'Hide activity' : 'Show what your assistant did'}
-				aria-label="Activity"
-				aria-pressed={showSteps}
-				onclick={toggleSteps}
-			>
-				<Icon icon="ri:history-line" width="16" />
-			</button>
+			<IconButton icon="mynaui:clock-circle" label="Activity" pressed={showSteps} onclick={toggleSteps} />
 		{/if}
 	</div>
 
-	{#if browserAgent.handoff}
+	{#if handoff}
 		<div class="agent-bar handoff" role="status">
-			<Icon icon="ri:hand" width="16" />
-			<span class="say"><strong>Your turn.</strong> {browserAgent.handoff}</span>
-			<button class="bar-btn" onclick={() => void browserPaneAgent('decline')}>I can't</button>
-			<button class="bar-btn primary" onclick={() => void browserPaneAgent('done')}>Done</button>
+			<Icon icon="mynaui:hand" width="16" />
+			<span class="say"><strong>Your turn.</strong> {handoff}</span>
+			<Button variant="secondary" onclick={() => answerHandoff(false)}>I can't</Button>
+			<Button onclick={() => answerHandoff(true)}>Done</Button>
 		</div>
+	{:else if live === 'on'}
+		<!-- The Mac pane's driving bars do not describe the server's browser. -->
 	{:else if browserAgent.paused}
 		<div class="agent-bar paused" role="status">
-			<Icon icon="ri:user-line" width="16" />
+			<Icon icon="mynaui:user" width="16" />
 			<span class="say">You have control, so your assistant stopped.</span>
-			<button class="bar-btn primary" onclick={() => void browserPaneAgent('resume')}>Hand back</button>
+			<Button onclick={() => void browserPaneAgent('resume')}>Hand back</Button>
 		</div>
 	{:else if browserAgent.driving}
 		<div class="agent-bar driving" role="status">
 			<span class="pulse" aria-hidden="true"></span>
 			<span class="say">Your assistant is using the browser</span>
-			<button class="bar-btn" onclick={() => void browserPaneAgent('take')}>Take control</button>
-			<button class="bar-btn" onclick={() => void stopAssistant()}>Stop</button>
+			<Button variant="secondary" onclick={() => void browserPaneAgent('take')}>Take control</Button>
+			<Button variant="secondary" onclick={() => void stopAssistant()}>Stop</Button>
 		</div>
 	{/if}
 
 	<div class="body">
 	<div
 		class="stage"
-		class:driving={browserAgent.driving && !browserAgent.paused && !browserAgent.handoff}
-		class:handoff={!!browserAgent.handoff}
+		class:driving={live !== 'on' && browserAgent.driving && !browserAgent.paused && !browserAgent.handoff}
+		class:handoff={!!handoff}
 	>
 		<div class="slot" bind:this={slot}>
-			{#if available === false}
+			{#if live !== 'off'}
+				<LiveBrowser
+					bind:this={liveView}
+					{active}
+					onpage={onLivePage}
+					onstatus={onLiveStatus}
+					onhandoff={(reason) => (liveHandoff = reason)}
+				/>
+			{:else if available === false}
 				<p class="note">The browser is in the Virtues app for Mac.</p>
 			{:else if !pageUrl}
 				<p class="note">Enter an address above to start browsing.</p>
@@ -356,14 +426,14 @@
 						{#if step.ok && step.thumb}
 							<img src={step.thumb} alt="" />
 						{:else}
-							<span class="glyph"><Icon icon={step.ok ? glyph(step.op) : 'ri:error-warning-line'} width="13" /></span>
+							<span class="glyph"><Icon icon={step.ok ? glyph(step.op) : 'mynaui:danger-circle'} width="13" /></span>
 						{/if}
 						<span class="what">{step.what}</span>
 						{#if times > 1}<span class="times">×{times}</span>{/if}
 					</li>
 				{/each}
 			</ol>
-			<button class="link" onclick={() => browserAgent.clearSteps()}>Clear</button>
+			<TextAction quiet class="clear" onclick={() => browserAgent.clearSteps()}>Clear</TextAction>
 		</div>
 	{/if}
 </div>
@@ -387,7 +457,7 @@
 		gap: 4px;
 		height: 36px;
 		padding: 0 4px;
-		border-radius: 999px;
+		border-radius: var(--radius-full);
 		background: var(--surface-elevated, var(--surface));
 		flex-shrink: 0;
 	}
@@ -396,28 +466,12 @@
 		height: 16px;
 		background: var(--border);
 	}
-	.tool {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border-radius: 50%;
-		color: var(--color-foreground-muted);
-	}
-	.tool:hover:not(:disabled) {
-		background: var(--surface);
-		color: var(--color-foreground);
-	}
-	.tool:disabled {
-		opacity: 0.4;
-	}
 	.address {
 		flex: 1;
 		min-width: 0;
 		height: 36px;
 		padding: 0 16px;
-		border-radius: 999px;
+		border-radius: var(--radius-full);
 		border: 1px solid transparent;
 		background: var(--surface-elevated, var(--surface));
 		color: var(--color-foreground);
@@ -431,32 +485,13 @@
 		background: var(--surface);
 		outline: none;
 	}
-	.round {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 36px;
-		height: 36px;
-		border-radius: 50%;
-		background: var(--surface-elevated, var(--surface));
-		color: var(--color-foreground-muted);
-		flex-shrink: 0;
-	}
-	.round:hover:not(:disabled),
-	.round.on {
-		color: var(--color-foreground);
-	}
-	.round:disabled {
-		opacity: 0.4;
-	}
-
 	.agent-bar {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		margin: 0 12px 8px;
-		padding: 8px 8px 8px 16px;
-		border-radius: 999px;
+		padding: 4px 4px 4px 16px;
+		border-radius: var(--radius-full);
 		font-size: 13px;
 		color: var(--color-foreground);
 	}
@@ -490,25 +525,6 @@
 			animation: none;
 		}
 	}
-	.bar-btn {
-		height: 26px;
-		padding: 0 12px;
-		border-radius: 999px;
-		border: 1px solid var(--border);
-		background: var(--surface);
-		color: var(--color-foreground);
-		font-size: 12px;
-		white-space: nowrap;
-	}
-	.bar-btn:hover {
-		background: var(--color-background-hover);
-	}
-	.bar-btn.primary {
-		background: var(--primary);
-		border-color: var(--primary);
-		color: white;
-	}
-
 	/* The page is native and draws over .slot; the frame shows around it. */
 	/* The page is a rounded card; the shell rounds the native view to match
 	   (browser_host.rs, PAGE_RADIUS). */
@@ -518,7 +534,7 @@
 		display: flex;
 		margin: 0 12px 12px;
 		border: 2px solid transparent;
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		overflow: hidden;
 	}
 	.stage.driving {
@@ -570,7 +586,7 @@
 		max-width: 240px;
 		padding-right: 12px;
 		border: 1px solid var(--border);
-		border-radius: 999px;
+		border-radius: var(--radius-full);
 		overflow: hidden;
 		background: var(--surface);
 	}
@@ -611,13 +627,8 @@
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
 	}
-	.link {
+	.activity :global(.clear) {
 		flex-shrink: 0;
-		font-size: 12px;
-		color: var(--color-foreground-muted);
-	}
-	.link:hover {
-		color: var(--color-foreground);
 	}
 	.note {
 		color: var(--color-foreground-muted);

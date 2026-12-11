@@ -1,29 +1,35 @@
 <script lang="ts">
+	import { SIDEBAR_PROJECTS } from "$lib/sidebar/projects";
 	import "../../app.css";
 	import { Toaster, toast } from "svelte-sonner";
 	import "$lib/icons"; // Pre-load all icons
 	import { UnifiedSidebar } from "$lib/components/sidebar";
 	import { SplitContainer } from "$lib/components/tabs";
+	import WindowHeader from "$lib/components/tabs/WindowHeader.svelte";
 	import MobileShell from "$lib/components/mobile/MobileShell.svelte";
-	import ServerUnreachableBar from "$lib/components/ServerUnreachableBar.svelte";
-	import { reachability } from "$lib/stores/reachability.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { ContextMenuProvider } from "$lib/components/contextMenu";
 	import { listenForWebLinks } from "$lib/utils/webLinks";
+	import { voice } from "$lib/voice/voice.svelte";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
 	import { search } from "$lib/stores/search.svelte";
+	import Background from "$lib/components/Background.svelte";
 	import DialogHost from "$lib/components/DialogHost.svelte";
+	import { newTaskDialog } from "$lib/stores/newTask.svelte";
+	import { newProjectDialog } from "$lib/stores/newProject.svelte";
+	import { feedbackDialog } from "$lib/stores/feedback.svelte";
+	import TooltipLayer from "$lib/components/TooltipLayer.svelte";
 	import { FloatingContent } from "$lib/floating";
-	import IconPicker from "$lib/components/IconPicker.svelte";
 	import LinkEditorPopover from "$lib/components/pages/LinkEditorPopover.svelte";
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
 	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
+	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
-	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { identityOf } from "$lib/refs/identity.svelte";
+	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import { installRevalidate } from "$lib/stores/revalidate";
 	import { subscriptionStore } from "$lib/stores/subscription.svelte";
@@ -33,9 +39,9 @@
 	import { sidebarState } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import { startProjectTime } from "$lib/projects/timeTracker.svelte";
 	import { onMount, onDestroy } from "svelte";
-	import { afterNavigate, beforeNavigate } from "$app/navigation";
-	import { IN_APP_PREFIX, setupOpensInApp } from "$lib/components/setup/inApp";
+	import { markStartup } from "$lib/perf/startup";
 	import { createAIContext } from "@ai-sdk/svelte";
 	import { initTheme } from "$lib/utils/theme";
 	import { goto } from "$app/navigation";
@@ -43,12 +49,21 @@
 	import type { Snippet } from "svelte";
 
 	import { installClientHeader, setShellAppVersion } from "$lib/build";
-	import { otaCheckNow, bundleUpdateReady, shellIdentity } from "$lib/tauri/bridge";
+	import {
+		otaCheckNow,
+		bundleUpdateReady,
+		shellIdentity,
+		canDictate,
+		canOpenInspector,
+		openInspector,
+	} from "$lib/tauri/bridge";
+	import { beginDictation, endDictation, dictationListening } from "$lib/tauri/dictation";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 	import { modifierHint } from "$lib/stores/modifierHint.svelte";
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
 	import { reloadApp } from "$lib/reload";
+	import { openProject } from "$lib/utils/projectActions";
 
 	// @ts-ignore — Vite compile-time constant (see vite.config.ts + app.d.ts)
 	const BUILD_COMMIT: string = __BUILD_COMMIT__;
@@ -66,6 +81,37 @@
 		if (s?.appVersion) setShellAppVersion(s.appVersion);
 	});
 
+	// A place that takes a drag claims it by cancelling its own dragover and
+	// choosing its own dropEffect. Everywhere else the cursor says no: this
+	// listener runs last, and for an unclaimed drag it sets `none`, which the
+	// browser treats as a refused drop, so a file let go outside every zone is
+	// not opened in the window. The root layout swallows a stray `drop` as a
+	// second guard. Hoisted to component scope so onDestroy can remove it.
+	/**
+	 * Where ⌘D dictates when nothing is focused: the active tab's own text
+	 * (a page's editor or a chat's message box), else the visible chat field.
+	 * A kept tab's fields are hidden and can't take focus, so they are skipped.
+	 */
+	function dictationField(): HTMLElement | null {
+		const visible = (el: HTMLElement | null) => (el?.checkVisibility() ? el : null);
+		const id = windowShellStore.activeTabId;
+		const slot = id ? document.querySelector<HTMLElement>(`.tab-slot[data-tab-id="${CSS.escape(id)}"]`) : null;
+		const inTab =
+			slot &&
+			(visible(slot.querySelector<HTMLElement>('#chat-input [contenteditable="true"]')) ??
+				visible(slot.querySelector<HTMLElement>('.ProseMirror[contenteditable="true"]')));
+		if (inTab) return inTab;
+		return (
+			[...document.querySelectorAll<HTMLElement>('#chat-input [contenteditable="true"]')].find((el) => visible(el)) ?? null
+		);
+	}
+
+	function refuseUnclaimedDrag(e: DragEvent) {
+		if (e.defaultPrevented) return;
+		e.preventDefault();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+	}
+
 	// Foreground OTA check — hoisted to component scope so onDestroy can remove
 	// it. `onMount` is async here, so a returned cleanup would never run.
 	function checkForNewUi() {
@@ -78,7 +124,7 @@
 		// shown it is the new one. One rule on the phone and the Mac (a Mac is
 		// almost never relaunched; closing its window only hides it). Only in
 		// the app itself: Setup and the recovery screens hold state a reload
-		// would lose, like an open Bluetooth link. agents/plan/local-ui-plan.md.
+		// would lose, like an open Bluetooth link. agents/record/local-ui.md.
 		void bundleUpdateReady().then((ready) => {
 			if (ready && document.hidden && nothingToLose()) reloadApp();
 		});
@@ -94,8 +140,8 @@
 		const showing = windowShellStore.panes.map((p) => p.tabs.find((t) => t.id === p.activeTabId)?.route ?? "");
 		return reloadLosesNothing({
 			temporaryChat: tabs.some((t) => isTemporaryRoute(t.route)),
-			setupShowing: showing.some((r) => r === "/setup" || r.startsWith("/setup/")),
 			replying: chatInstances.debug().some((c) => c.status === "streaming" || c.status === "submitted"),
+			talking: voice.state.phase !== "idle" && voice.state.phase !== "ended",
 			focused: document.activeElement,
 		});
 	}
@@ -112,12 +158,26 @@
 	// Track initialization state
 	let initialized = $state(false);
 
+	// Whether the New task, New project or Feedback dialog has opened yet: each loads
+	// on its first open (see the markup below).
+	let taskDialogUsed = $state(false);
+	let projectDialogUsed = $state(false);
+	$effect(() => {
+		if (newTaskDialog.isOpen) taskDialogUsed = true;
+	});
+	$effect(() => {
+		if (newProjectDialog.isOpen) projectDialogUsed = true;
+	});
+	let feedbackDialogUsed = $state(false);
+	$effect(() => {
+		if (feedbackDialog.isOpen) feedbackDialogUsed = true;
+	});
+
 	// THE APP OPENING (2026-09-23). Armed by Setup's close just before
 	// it hands a new owner into the app; read once, on this first render, so
-	// the class is there from the first frame. The ∴ at the head of the rail
+	// the class is there from the first frame. The ∴ at the left of the header
 	// beats — premise, premise, therefore, the same figure the cold open drew
-	// — the rooms cascade down out of it, the panel and the pane settle in,
-	// and the Setup tile lights once. Every other mount opens plainly.
+	// — and the panel and the pane settle in. Every other mount opens plainly.
 	let opening = $state(appOpening.consume());
 	$effect(() => {
 		if (!opening) return;
@@ -125,19 +185,6 @@
 		return () => clearTimeout(t);
 	});
 
-	// The sidebar panel and the main pane merge into one white card, divided by
-	// a single line, whenever the panel is open: the pane drops its left margin,
-	// left border and left rounding so it abuts the panel's right border (the
-	// divider). Only a COLLAPSED sidebar leaves the pane a free-floating card.
-	//
-	// Split used to break the merge, and that was the whole complaint: entering
-	// split re-opened a 12px channel between the panel and the pane, re-rounded
-	// the panel's right corners, and added a second channel between the panes —
-	// three new edges for one new pane. The desk's rule is that separation goes
-	// whitespace → lightness → elevation and stops at the first that reads, and
-	// inside one continuous card a LINE already reads. So split now draws a
-	// second divider rather than carving the card into three.
-	const sidebarMerged = $derived(!mobileLayout.isMobile && !sidebarState.collapsed);
 
 	// Full-screen focus mode: hide all app chrome (sidebar, tab bars, frame)
 	// by toggling a body class that app.css keys off. Driven by the same
@@ -147,36 +194,67 @@
 		return () => document.body.classList.remove("focus-mode");
 	});
 
-	// SETUP OPENS HERE once someone is in the app (setup/inApp.ts). A link
-	// to `/setup` from inside it (the rail's Setup panel, the wiki's "Draw
-	// your chapters") is caught before it leaves for the full-screen stage,
-	// and opens Setup's tab instead, the one already open if there is one.
-	beforeNavigate((nav) => {
-		const to = nav.to?.url;
-		const path = to?.pathname ?? "";
-		// Back and Forward are let through: cancelling one moves the browser
-		// back where it was, and opening the tab on top of that pushed a copy
-		// of the entry Back had just left, so Back could never get past it.
-		// They reach the tab by way of the stage's redirect, below.
-		if (nav.type === "leave" || nav.type === "popstate" || !to) return;
-		if (!(path === "/setup" || path.startsWith("/setup/")) || !setupOpensInApp(to)) return;
-		nav.cancel();
-		windowShellStore.openSetup(path);
-	});
-	// Arriving by the stage's redirect (IN_APP_PREFIX + the address) once the
-	// shell is up: the tab takes over that history entry, not a new one.
-	afterNavigate((nav) => {
-		const path = nav.to?.url.pathname ?? "";
-		if (!initialized || nav.type === "enter" || !path.startsWith(IN_APP_PREFIX)) return;
-		windowShellStore.openSetup(path.slice(IN_APP_PREFIX.length), { replace: true });
-	});
-
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks());
+	// "Hey Virtues" is the iPhone app's, so its listener loads after the first paint.
+	onMount(() => {
+		let stop: (() => void) | undefined;
+		let gone = false;
+		void import("$lib/voice/wake").then(({ listenForWake }) => {
+			if (!gone) stop = listenForWake();
+		});
+		return () => {
+			gone = true;
+			stop?.();
+		};
+	});
+
+	// Time spent on a project's tabs, for its week (`lib/projects/timeTracker`).
+	onMount(() => startProjectTime());
+
+	// Glass catches the light where the pointer is: the glass under it keeps
+	// the pointer's place in --lq-x and --lq-y, which its glint is drawn at
+	// (`.lq`, app.css). One listener for the whole window.
+	//
+	// Only glass that draws a glint (a button), and at most once a frame:
+	// measuring the glass on every pointer event, right after the last write,
+	// forced a style and layout pass per event over the blurred shell. The
+	// box is read inside the frame, before the write, so a frame lays out at
+	// most once.
+	onMount(() => {
+		// The ∴ beside the Mac app's window buttons draws its glass on a layer
+		// inside it (HeaderMark), so it is named here; the layer inherits the
+		// place from the button.
+		const GLINTS = ':is(button, [role="button"]).lq, .header-mark.standalone';
+		let glass: HTMLElement | null = null;
+		let x = 0;
+		let y = 0;
+		let frame = 0;
+		const draw = () => {
+			frame = 0;
+			if (!glass?.isConnected) return;
+			const box = glass.getBoundingClientRect();
+			glass.style.setProperty("--lq-x", `${Math.round(x - box.left)}px`);
+			glass.style.setProperty("--lq-y", `${Math.round(y - box.top)}px`);
+		};
+		const follow = (e: PointerEvent) => {
+			glass = (e.target as Element | null)?.closest?.<HTMLElement>(GLINTS) ?? null;
+			if (!glass) return;
+			x = e.clientX;
+			y = e.clientY;
+			frame ||= requestAnimationFrame(draw);
+		};
+		document.addEventListener("pointermove", follow, { passive: true });
+		return () => {
+			document.removeEventListener("pointermove", follow);
+			cancelAnimationFrame(frame);
+		};
+	});
 
 	// Load chat sessions, workspaces, and initialize theme on mount
 	onMount(async () => {
+		markStartup("shell-mounted");
 		// Boot-ok (confirming this bundle rendered) lives in the ROOT layout,
 		// so Setup and the recovery screens confirm too.
 
@@ -193,18 +271,7 @@
 		// listener leaked per layout mount (audit, minor).
 		document.addEventListener("visibilitychange", checkForNewUi);
 
-		// Global dragover handler: Allow drops on document by preventing default
-		// This is a fallback to ensure drops are never blocked by missing handlers.
-		// The matching `drop` guard is in the ROOT layout — cancelling dragover
-		// here is what makes the whole document a drop target, and an unclaimed
-		// drop on that target navigates the window to the file. See
-		// `routes/+layout.svelte`; the two belong together.
-		document.addEventListener("dragover", (e) => {
-			e.preventDefault();
-			if (e.dataTransfer) {
-				e.dataTransfer.dropEffect = "move";
-			}
-		});
+		document.addEventListener("dragover", refuseUnclaimedDrag);
 
 		// Collapse sidebar for new users (first-time onboarding)
 		if (data?.onboardingStatus === 'new') {
@@ -226,10 +293,7 @@
 
 		// Handle deep link from URL (e.g., /pages/page_abc123 or /wiki/rome)
 		// Note: searchParams.get() already decodes the value, no need for decodeURIComponent
-		// Setup's redirect into the app carries its address behind a prefix.
-		const urlPath = $page.url.pathname.startsWith(IN_APP_PREFIX)
-			? $page.url.pathname.slice(IN_APP_PREFIX.length)
-			: $page.url.pathname;
+		const urlPath = $page.url.pathname;
 		const rightParam = $page.url.searchParams.get("right");
 		// Preserve route-level params (e.g. ?page=N for the PDF viewer) —
 		// only ?right= belongs to the shell itself.
@@ -244,22 +308,25 @@
 
 		// Mark as initialized
 		initialized = true;
+		markStartup("shell-ready");
 
 		// Window-level shortcuts. These live here rather than in the sidebar
 		// because they're about panes and tabs, and the sidebar isn't mounted on
 		// the phone shell.
 		//
-		// ⌘1-⌘9 address *tabs*, browser-style: leftmost tab is 1, counting
-		// across both panes left-to-right. Activating a tab focuses its pane,
-		// so pane switching falls out for free. Tab cycling takes ⌘⇧[ / ⌘⇧],
-		// which is the browser convention and collides with nothing.
+		// ⌘1-⌘7 open the projects in the sidebar, top to bottom: the first
+		// active project is 1. Holding ⌘ shows each project's number there.
+		// Tab cycling takes ⌘⇧[ / ⌘⇧], the browser convention.
 		shortcuts.register(
-			...Array.from({ length: 9 }, (_, i) => ({
-				id: `tab.focus-${i + 1}`,
+			...Array.from({ length: SIDEBAR_PROJECTS }, (_, i) => ({
+				id: `project.open-${i + 1}`,
 				keys: `mod+${i + 1}`,
-				label: `Go to tab ${i + 1}`,
+				label: `Open project ${i + 1}`,
 				group: "Window",
-				run: () => windowShellStore.activateTabByOrdinal(i + 1),
+				run: () => {
+					const project = projectStore.projects.filter((p) => !p.archived_at)[i];
+					if (project) openProject(project);
+				},
 			})),
 			{
 				id: "tab.next",
@@ -276,6 +343,54 @@
 				run: () => windowShellStore.cycleTab(-1),
 			},
 		);
+
+		// ⌥⇧⌘I opens Web Inspector in the Mac app, release builds included,
+		// so a slow page can be recorded where it is slow.
+		void canOpenInspector().then((yes) => {
+			if (!yes) return;
+			shortcuts.register({
+				id: "dev.inspector",
+				keys: "mod+alt+shift+i",
+				label: "Open Web Inspector",
+				group: "Window",
+				run: () => void openInspector(),
+			});
+		});
+
+		// ⌘D starts the Mac's dictation in the focused field. With nothing
+		// focused it starts in the active tab's own field: a page's text or a
+		// chat's message box, else the chat field. A second ⌘D stops it. It
+		// binds only in a shell that can dictate, so a browser keeps ⌘D for
+		// its own bookmark key.
+		void canDictate().then((yes) => {
+			if (!yes) return;
+			shortcuts.register({
+				id: "dictation.start",
+				keys: "mod+d",
+				label: "Dictate",
+				group: "Chat",
+				run: () => {
+					if (dictationListening()) {
+						endDictation();
+						return;
+					}
+					const active = document.activeElement as HTMLElement | null;
+					const typing =
+						active?.isContentEditable ||
+						active?.tagName === "TEXTAREA" ||
+						active?.tagName === "INPUT";
+					if (!typing) {
+						// A page's editor takes focus through Tiptap, so its caret
+						// goes back where it was instead of the page's start.
+						const field = dictationField();
+						const editor = (field as { editor?: { commands: { focus: () => boolean } } } | null)?.editor;
+						if (editor) editor.commands.focus();
+						else field?.focus();
+					}
+					beginDictation();
+				},
+			});
+		});
 
 		// Hold-⌘ reveals the per-tab ⌘N badges.
 		modifierHint.start();
@@ -360,6 +475,7 @@
 
 	onDestroy(() => {
 		document.removeEventListener("visibilitychange", checkForNewUi);
+		document.removeEventListener("dragover", refuseUnclaimedDrag);
 		if (sessionExpiryTimer) {
 			clearInterval(sessionExpiryTimer);
 		}
@@ -404,14 +520,27 @@
 	<title>{windowTitle}</title>
 </svelte:head>
 
-<!-- Top-center everywhere, as onboarding and auth already are. On desktop the
-     offset drops the toast just below the chrome row (tab bar + pane toolbar),
-     so it reads as falling out of the chrome rather than sitting on it. On the
-     phone the offset clears the notch/Dynamic Island instead. -->
+<!-- Says when Meet yourself is ready, after "Open Virtues now" left its wait.
+     Loaded after the first paint, which does not need it. -->
+{#await import("$lib/components/setup/meet/MeetReadyNotice.svelte") then notice}
+	<notice.default />
+{/await}
+
+<!-- The small live view: a voice session follows you to any tab or page.
+     Loaded after the first paint, which does not need it. -->
+{#await import("$lib/components/voice/MiniLive.svelte") then mini}
+	<mini.default />
+{/await}
+
+<!-- Top-center on the desktop, as onboarding and auth already are: the offset
+     drops the toast just below the chrome row (tab bar + pane toolbar), so it
+     reads as falling out of the chrome rather than sitting on it. On the phone
+     it rises from the bottom, above the door bar and the field docked over
+     it, where the thumb that caused it is, and clear of the menu button. -->
 <Toaster
-	position="top-center"
-	offset="calc(var(--chrome-row-h, 40px) + 8px)"
-	mobileOffset="max(16px, env(safe-area-inset-top))"
+	position={mobileLayout.isMobile ? "bottom-center" : "top-center"}
+	offset="calc(var(--chrome-row-h, 60px) + 8px)"
+	mobileOffset={{ bottom: "calc(var(--shell-dock-inset, 0px) + 64px)" }}
 	toastOptions={{
 		style: `
 			background: var(--surface);
@@ -425,9 +554,28 @@
 
 <!-- Global Context Menu Provider -->
 <ContextMenuProvider />
+<TooltipLayer />
 
 <!-- Global confirm/prompt dialogs (replaces window.confirm/prompt) -->
 <DialogHost />
+<!-- The New task and New project dialogs load the first time one opens, so
+     neither is in the window's first paint. Each stays mounted after that,
+     so it can play its closing animation. -->
+{#if taskDialogUsed}
+	{#await import("$lib/components/tasks/NewTaskDialog.svelte") then { default: NewTaskDialog }}
+		<NewTaskDialog />
+	{/await}
+{/if}
+{#if projectDialogUsed}
+	{#await import("$lib/components/projects/NewProjectDialog.svelte") then { default: NewProjectDialog }}
+		<NewProjectDialog />
+	{/await}
+{/if}
+{#if feedbackDialogUsed}
+	{#await import("$lib/components/feedback/FeedbackDialog.svelte") then { default: FeedbackDialog }}
+		<FeedbackDialog />
+	{/await}
+{/if}
 
 <!-- Ask/search palette. Mounted here rather than inside UnifiedSidebar, which
      is where it used to live: the sidebar doesn't render on the phone shell,
@@ -435,33 +583,41 @@
 <SearchModal open={search.open} onClose={() => search.hide()} />
 
 <div
-	class="app-shell flex h-screen w-full bg-surface-elevated"
+	class="app-shell flex flex-col h-screen w-full bg-surface-elevated"
+	class:desk={!mobileLayout.isMobile}
 	class:mobile-shell={mobileLayout.isMobile}
 	class:opening
-	style="background-image: var(--surface-elevated-image); background-size: var(--surface-elevated-size);"
+	data-home={homeShown.any ? "" : undefined}
 >
+	<!-- The picture behind the whole window, the sidebar and the panes
+	     alike. It does not move between pages: the
+	     glass floats over it and the paper covers it. -->
+	{#if !mobileLayout.isMobile}
+		<div class="window-scene" aria-hidden="true">
+			<Background position="70% 100%" />
+		</div>
+	{/if}
+
+	<!-- One row across the whole window: the ∴ over the sidebar, each pane's
+	     tabs over its pane, and search and Settings in the corner. -->
+	{#if !mobileLayout.isMobile}
+		<WindowHeader />
+	{/if}
+
+	<div class="flex flex-1 min-h-0 w-full">
 	<!-- Desktop sidebar — hidden on the mobile (bottom-tab) shell -->
 	{#if !mobileLayout.isMobile}
 		<UnifiedSidebar />
 	{/if}
 
 	<!-- Main Content -->
-	<!-- One card, always. `main` paints the page (`--page`) and clips the corners; the
-	     panes inside it are transparent and separated by the resize handle's
-	     own 1px line. It used to go transparent in split so the two pane cards
-	     could float on the desk — there are no pane cards now. -->
+	<!-- On the desktop `main` is only the desk: each pane draws its own card
+	     (SplitContainer), so one card can divide into two and merge back.
+	     On the phone `main` is the page itself. -->
 	<main
 		class="flex-1 flex flex-col z-0 min-w-0 text-foreground overflow-hidden bg-page"
-		class:m-3={!mobileLayout.isMobile && !sidebarMerged}
-		class:my-3={sidebarMerged}
-		class:mr-3={sidebarMerged}
-		class:pane-card={!mobileLayout.isMobile && !sidebarMerged}
-		class:pane-card-right={sidebarMerged}
-		class:border={!mobileLayout.isMobile}
-		class:border-l-0={sidebarMerged}
+		class:split-desk={!mobileLayout.isMobile}
 		class:is-mobile={mobileLayout.isMobile}
-		class:border-border={!mobileLayout.isMobile}
-		style="background-image: var(--background-image); background-blend-mode: multiply;"
 	>
 		{#if initialized}
 			{#if mobileLayout.isMobile}
@@ -469,17 +625,12 @@
 				     is mounted. -->
 				<MobileShell />
 			{:else}
-				<!-- The phone draws this in MobileShell; the desktop here, now
-				     that the Mac keeps its own copy of the app up when the
-				     server goes away (agents/plan/local-ui-plan.md). -->
-				{#if reachability.unreachable}
-					<ServerUnreachableBar />
-				{/if}
 				<!-- SplitContainer handles both split and mono modes -->
 				<SplitContainer />
 			{/if}
 		{/if}
 	</main>
+	</div>
 </div>
 
 <!-- The phone's first-run stream setup lived here as its own screen. Setup's
@@ -495,7 +646,7 @@
 		title="Exit focus mode (⌘⇧F)"
 		aria-label="Exit focus mode"
 	>
-		<Icon icon="ri:fullscreen-exit-line" width="18" />
+		<Icon icon="mynaui:minimize" width="18" />
 	</button>
 {/if}
 
@@ -519,15 +670,20 @@
 		class="icon-picker-floating"
 	>
 		{#snippet children()}
-			<IconPicker
-				value={iconPickerStore.currentValue}
-				onSelect={(icon) => iconPickerStore.select(icon)}
-				close={() => iconPickerStore.hide()}
-				color={iconPickerStore.currentColor}
-				onColorSelect={iconPickerStore.colorEnabled
-					? (c) => iconPickerStore.selectColor(c)
-					: undefined}
-			/>
+			<!-- Loaded when first opened: nothing shows it at first paint. -->
+			{#await import("$lib/components/IconPicker.svelte") then { default: IconPicker }}
+				<IconPicker
+					value={iconPickerStore.currentValue}
+					onSelect={(icon) => iconPickerStore.select(icon)}
+					close={() => iconPickerStore.hide()}
+					color={iconPickerStore.currentColor}
+					label={iconPickerStore.label}
+					fallback={iconPickerStore.fallback}
+					onColorSelect={iconPickerStore.colorEnabled
+						? (c) => iconPickerStore.selectColor(c)
+						: undefined}
+				/>
+			{/await}
 		{/snippet}
 	</FloatingContent>
 {/if}
@@ -562,7 +718,11 @@
 {/if}
 
 <style>
-	main {
+	/* Named only while the app opens from Setup, so the opening can leave
+	   it unanimated (app.css). A named element cuts off what glass inside
+	   it can see behind it, and the home cards are glass over the window's
+	   painting, so the name is never left on. */
+	:global(html.app-opening) main {
 		view-transition-name: main-content;
 	}
 
@@ -570,36 +730,19 @@
 	   See `opening` in the script. Times are from the first frame of the
 	   shell; the view transition is fading it in over the first ~0.6s, so
 	   the mark's beat starts while the letter is still going. */
-	.app-shell.opening :global(.rail-mark .mark-dot.left) {
+	.app-shell.opening :global(.header-mark .mark-dot.left) {
 		animation: opening-premise 560ms ease-out 220ms both;
 	}
-	.app-shell.opening :global(.rail-mark .mark-dot.right) {
+	.app-shell.opening :global(.header-mark .mark-dot.right) {
 		animation: opening-premise 560ms ease-out 360ms both;
 	}
-	.app-shell.opening :global(.rail-mark .mark-dot.apex) {
+	.app-shell.opening :global(.header-mark .mark-dot.apex) {
 		animation: opening-conclude 820ms ease-out 500ms both;
 	}
-	/* The rooms fall out of the mark, top to bottom. */
-	.app-shell.opening :global(.rail > .rail-item) {
-		animation: opening-room 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-		animation-delay: 560ms;
-	}
-	.app-shell.opening :global(.rail > .rail-item:nth-child(3)) { animation-delay: 610ms; }
-	.app-shell.opening :global(.rail > .rail-item:nth-child(4)) { animation-delay: 660ms; }
-	.app-shell.opening :global(.rail > .rail-item:nth-child(5)) { animation-delay: 710ms; }
-	.app-shell.opening :global(.rail > .rail-item:nth-child(6)) { animation-delay: 760ms; }
-	.app-shell.opening :global(.rail > .rail-item:nth-child(n + 7)) { animation-delay: 840ms; }
-	/* The Setup tile arrives first and then lights once — the one call to act. */
-	.app-shell.opening :global(.rail > .rail-item.setup) {
-		animation:
-			opening-room 520ms cubic-bezier(0.2, 0.7, 0.2, 1) 560ms both,
-			opening-lamp 1300ms ease-out 1500ms both;
-	}
-	.app-shell.opening :global(.panel-card),
-	.app-shell.opening :global(.panel-card-left) {
+	.app-shell.opening :global(.sidebar-column) {
 		animation: opening-panel 640ms cubic-bezier(0.2, 0.7, 0.2, 1) 720ms both;
 	}
-	.app-shell.opening > main {
+	.app-shell.opening main {
 		animation: opening-pane 760ms cubic-bezier(0.2, 0.7, 0.2, 1) 880ms both;
 	}
 
@@ -613,17 +756,6 @@
 		45% { transform: scale(1.4); }
 		75% { transform: scale(0.94); }
 		100% { transform: scale(1); }
-	}
-	@keyframes opening-room {
-		from {
-			opacity: 0;
-			transform: translateY(-6px);
-		}
-	}
-	/* Lit, then fading to its own ground: a wash of light, not a glow (a
-	   shadow of any kind is out of the grammar, design-grammar.md §6). */
-	@keyframes opening-lamp {
-		from { background-color: color-mix(in srgb, var(--color-background) 32%, transparent); }
 	}
 	@keyframes opening-panel {
 		from {
@@ -639,33 +771,18 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.app-shell.opening :global(*),
-		.app-shell.opening > main {
+		.app-shell.opening main {
 			animation: none !important;
 		}
 	}
 
-	/* The merge/unmerge has to travel at the SAME SPEED as the sidebar, or the
-	   seam tears open.
-	
-	   `sidebarMerged` is a boolean, so every class it drives used to change on
-	   the frame the toggle was pressed while the aside spent the next 300ms
-	   animating to its new width. Collapsing therefore gave the pane its 12px
-	   desk margin instantly — a channel opened at a seam that was still shut,
-	   and the pane jumped 12px RIGHT before sliding left. That jolt, not the
-	   easing alone, is what read as rubber-banding, and it showed desk ground
-	   under the moving edge because for those frames there genuinely was some.
-	
-	   Animating the margin (and the border and corners that arrive with it) on
-	   the sidebar's own clock makes the gap GROW as the panel leaves, so the
-	   two edges never disagree about where the seam is. Keep this duration and
-	   easing identical to UnifiedSidebar's width transition. */
+	/* The pane meets the sidebar edge to edge, so opening and closing the
+	   sidebar only moves it: the aside's width animates and the pane has no
+	   margin. */
 	main:not(.is-mobile) {
 		transition:
-			margin-left 300ms var(--ease-premium),
-			border-left-width 300ms var(--ease-premium),
-			border-radius 300ms var(--ease-premium),
-			border-color 150ms var(--ease-premium),
-			background-color 150ms var(--ease-premium);
+			border-color var(--motion-state) var(--ease-premium),
+			background-color var(--motion-state) var(--ease-premium);
 	}
 
 	/* Mobile shell: edge-to-edge (viewport-fit=cover), so the shell itself pads
@@ -710,12 +827,59 @@
 	   normal flow (height comes from the insets, overriding h-screen's 100vh), so
 	   the document has nothing to scroll; only the view's own inner scroller
 	   moves. Bars stay put. overflow-x:hidden also kills sideways rubber-banding. */
-	/* The shell's cards all share --card-radius. `pane-card-right` is the merged
-	   case: the pane rounds only where it meets the desk, and stays square where
-	   it abuts the sidebar panel's divider. */
-	.pane-card { border-radius: var(--card-radius); }
-	.pane-card-right {
-		border-radius: 0 var(--card-radius) var(--card-radius) 0;
+	/* The desk: the window's ground, with the painting along its bottom.
+	   Its own stacking context, so the painting can sit under everything in
+	   the shell without going under the desk. The phone keeps its own
+	   ground. */
+	.app-shell.desk {
+		position: relative;
+		isolation: isolate;
+		background-color: var(--desk);
+	}
+
+	.window-scene {
+		--strip-height: 44%;
+		--strip-mask: var(--window-scene-mask);
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		user-select: none;
+		/* When the window opens the painting settles into place out of a
+		   slight zoom and haze, once. The fill is backwards only, so once it
+		   settles the opacity below can transition. */
+		transform-origin: 70% 100%;
+		animation: scene-settle 1100ms var(--ease-premium) backwards;
+		/* Behind a page or a chat the painting fades to half, and comes back
+		   in full when a pane shows home. */
+		opacity: 0.5;
+		transition: opacity 700ms var(--ease-premium);
+	}
+
+	.app-shell[data-home] .window-scene {
+		opacity: 1;
+	}
+
+	@keyframes scene-settle {
+		from {
+			opacity: 0;
+			transform: scale(1.03);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.window-scene {
+			animation: none;
+			transition: none;
+		}
+	}
+
+	/* Each pane draws its own paper (SplitContainer), so `main` is only the
+	   window they stand on. The panes stand the window's air in from its
+	   right and bottom edges. */
+	main.split-desk {
+		background-color: transparent;
+		padding: 0 var(--window-air) var(--window-air) 0;
 	}
 
 	.app-shell.mobile-shell {
@@ -739,7 +903,7 @@
 		width: 34px;
 		height: 34px;
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: var(--color-surface);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
@@ -774,7 +938,7 @@
 		z-index: calc(var(--z-popover, 1000) + 1);
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
 	}
 </style>

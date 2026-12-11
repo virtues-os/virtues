@@ -5,9 +5,13 @@
 	page asks the server for no figure's record.
 
 	- quote: the words, with who said them and when;
-	- thread: a line saying it is messages from one thread;
+	- thread: a line saying it is messages from one conversation;
 	- route: a line saying the day page draws it;
 	- picture: the picture, through `backendUrl`, and its caption.
+	- chart: a report's figure, drawn from the rows your server kept with it
+	  when the page was written (`data`, a `show` result), by the same
+	  component that draws one in a chat, with its caption under it. It
+	  fetches nothing: the figure is the page's record of what it showed.
 
 	A quote's words, whole, a named speaker and a caption's marked phrases
 	go under the device's veil, as the day page veils them. It is selected
@@ -16,13 +20,15 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { backendUrl } from "$lib/config/backend";
-	import { onContextGesture } from "$lib/codemirror/extensions/long-press";
+	import { onContextGesture } from "$lib/components/contextMenu/gesture";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { veiled } from "$lib/actions/veil";
 	import { veil } from "$lib/stores/veil.svelte";
 	import { veilMarks } from "$lib/wiki/dayArticle";
 	import { mediaSrc } from "$lib/document/media";
 	import type { ViewState } from "$lib/document/nodeviews.svelte";
+	import Show from "$lib/components/chat/show/Show.svelte";
+	import { keptShowOutput } from "$lib/components/chat/show/show";
 
 	let { view }: { view: ViewState } = $props();
 
@@ -42,6 +48,9 @@
 	const UNNAMED = new Set(["You", "In a recording", "In a message"]);
 	const made = $derived(field("style") === "pencil" ? "Drawn from the record" : "Painted from the record");
 
+	/** A chart's kept rows, or null when they are missing or unreadable. */
+	const chartData = $derived(kind === "chart" ? keptShowOutput(field("data")) : null);
+
 	let el: HTMLElement;
 
 	onMount(() => {
@@ -51,7 +60,7 @@
 				{
 					id: "remove",
 					label: "Remove",
-					icon: "ri:delete-bin-line",
+					icon: "mynaui:trash",
 					variant: "destructive" as const,
 					action: () => view.remove(),
 				},
@@ -71,9 +80,20 @@
 			</figcaption>
 		{/if}
 	{:else if kind === "thread"}
-		<figcaption>Messages from one thread, shown on the day page</figcaption>
+		<figcaption>Messages from one conversation, shown on the day page</figcaption>
 	{:else if kind === "route"}
 		<figcaption>The day's route, drawn on the day page</figcaption>
+	{:else if kind === "chart"}
+		{#if chartData}
+			<div class="chart">
+				<Show part={{ state: "output-available", output: chartData }} active={false} working={false} />
+			</div>
+		{:else}
+			<p class="missing">This figure's rows were not kept, so it cannot be drawn.</p>
+		{/if}
+		{#if caption.markdown}
+			<figcaption use:veiled={{ hiding: veil.hiding, phrases: caption.phrases }}>{caption.markdown}</figcaption>
+		{/if}
 	{:else if kind === "picture"}
 		{#if src}
 			<!-- With names hidden, the alt names nothing either. -->
@@ -93,12 +113,12 @@
 		margin: 0;
 		padding: 12px 16px;
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		color: var(--color-foreground);
 	}
 
 	.doc-figure.selected {
-		outline: 2px solid var(--color-border-focus);
+		outline: 2px solid var(--color-primary);
 		outline-offset: 2px;
 	}
 
@@ -118,6 +138,25 @@
 		color: var(--color-foreground-muted);
 	}
 
+	/* A report's figure sits on the paper, as the text does: no frame. */
+	.doc-figure[data-kind="chart"] {
+		padding: 0;
+		border: none;
+	}
+	.chart {
+		width: 100%;
+	}
+	.missing {
+		margin: 0;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+	}
+	[data-kind="chart"] figcaption {
+		font-family: var(--md-article-family, var(--md-body-family));
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+	}
+
 	[data-kind="thread"] figcaption,
 	[data-kind="route"] figcaption {
 		margin-top: 0;
@@ -126,7 +165,7 @@
 	img {
 		display: block;
 		max-width: 100%;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 	}
 
 	.kicker {

@@ -186,7 +186,7 @@ pub async fn days_of(pool: &PgPool, year: i32) -> Result<Vec<YearDay>> {
         WHERE EXTRACT(YEAR FROM d.date) = $1
         ORDER BY d.date
         "#,
-        lede = crate::api::wiki_editor::lede_sql("dp.prose")
+        lede = crate::api::wiki_maintainer::lede_sql("dp.prose")
     ))
     .bind(year)
     .fetch_all(pool)
@@ -342,9 +342,9 @@ pub async fn write_year_article(pool: &PgPool, year: i32) -> Result<String> {
         p.push('\n');
     }
 
-    let system = crate::api::wiki_editor::system_prompt(
+    let system = crate::api::wiki_maintainer::system_prompt(
         "year",
-        &crate::api::wiki_editor::standing_rules(pool).await?,
+        &crate::api::wiki_maintainer::standing_rules(pool).await?,
     )?;
     // The Standard slot, as the day's narration uses: this is prose a person reads
     // on their own wiki, not a background summary.
@@ -367,7 +367,7 @@ pub async fn write_year_article(pool: &PgPool, year: i32) -> Result<String> {
         .unwrap_or_else(|| year.to_string());
     let created =
         crate::api::wiki_articles::create_article(pool, "year", &id, &title, &article).await?;
-    crate::api::wiki_editor::record_edition(pool, &created.id, &article).await?;
+    crate::api::wiki_maintainer::record_edition(pool, &created.id, &article).await?;
     Ok(article)
 }
 

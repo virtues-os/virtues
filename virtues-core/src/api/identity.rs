@@ -7,11 +7,15 @@
 //! endpoint it asks next.
 //!
 //! Deliberately public (LAN-readable, pre-auth) and deliberately tiny. The
-//! name is a label the box already broadcasts in its AP SSID and BLE
-//! advertisement — a stranger on the LAN learns nothing the airwaves don't
-//! already say. `claimed` is already public via `/api/setup/state`. Version
-//! and everything else stay off this surface; discovery needs a name and a
-//! state, not a fingerprint.
+//! label is the server's number ("Virtues 4812", [`public_label`]), which the
+//! box already broadcasts in its AP SSID and BLE advertisement — a stranger
+//! on the LAN learns nothing the airwaves don't already say. It is never the
+//! owner's name: a server on a Mac answers this on every network the Mac
+//! joins, and "Nick's server" would tell a café who is sitting there. The
+//! owner's name for the server ([`box_label`]) goes only to surfaces the owner
+//! reaches. `claimed` is already public via `/api/setup/state`. Version and
+//! everything else stay off this surface; discovery needs a name and a state,
+//! not a fingerprint.
 //!
 //! `linked` is the same kind of fact and earns its place the same way: the
 //! app's setup flow has to know whether the box still needs step 2, and the
@@ -44,16 +48,14 @@ async fn names(pool: &sqlx::PgPool) -> (Option<String>, Option<String>) {
     (set(person), set(assistant))
 }
 
-/// What people call this box in a list: the app's chooser, Settings, the
-/// atlas link page. "Virtues 4812" until it has an owner; after, the
-/// owner's: "Adam's server". The owner, not the assistant, because most
-/// people keep the default assistant name, and "Ari's server" in every
-/// house tells no two servers apart (2026-09-28). "Ari's server" only until
-/// the owner has said what to call them.
-///
-/// The radio name stays machine-shaped (`Virtues-4812`, `setup_ap::ap_ssid`):
-/// a claimed box only advertises while it is offline, and an apostrophe has
-/// no business in an SSID.
+/// What the owner calls this box: the atlas link page, which the owner signs
+/// in to. "Virtues 4812" until it has an owner; after, the owner's: "Nick's
+/// server". Never for an unpaired caller ([`public_label`]). The owner, not
+/// the assistant, because most people keep the default assistant name, and
+/// the same name in every house tells no two servers apart. A renamed
+/// assistant ("Juno's server") stands in only until the owner has said what
+/// to call them; the default name never does, since "Virtues's server" says
+/// nothing.
 pub async fn box_label(pool: &sqlx::PgPool) -> String {
     if crate::api::pair::is_unclaimed(pool).await {
         return format!("Virtues {}", crate::codename::box_number());
@@ -63,40 +65,36 @@ pub async fn box_label(pool: &sqlx::PgPool) -> String {
 }
 
 fn list_name(person: Option<&str>, assistant: Option<&str>) -> String {
+    let default = crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME;
     match (person, assistant) {
         (Some(p), _) => format!("{p}'s server"),
-        (None, Some(a)) => format!("{a}'s server"),
-        (None, None) => "Your server".into(),
+        (None, Some(a)) if a != default => format!("{a}'s server"),
+        _ => "Your server".into(),
     }
 }
 
-fn face_name(person: Option<&str>, assistant: Option<&str>) -> String {
-    match (person, assistant) {
-        (Some(p), Some(a)) => format!("{p} · {a}"),
-        (Some(one), None) | (None, Some(one)) => one.to_string(),
-        (None, None) => "Your server".into(),
-    }
+/// The label this server gives anyone who asks without pairing: its number,
+/// claimed or not. A machine with no machine id (a Mac) has the number
+/// "0000", which tells no two servers apart, so it is just "Virtues".
+pub fn public_label() -> String {
+    public_label_for(&crate::codename::box_number())
 }
 
-/// What the box's own screen says: "Virtues 4812" until it has an owner,
-/// then the person and the assistant side by side, "Nick · Ari". The glass
-/// is where the pairing is personal rather than administrative; lists use
-/// `box_label`.
-pub async fn face_label(pool: &sqlx::PgPool) -> String {
-    if crate::api::pair::is_unclaimed(pool).await {
-        return format!("Virtues {}", crate::codename::box_number());
+fn public_label_for(number: &str) -> String {
+    if number == "0000" {
+        "Virtues".into()
+    } else {
+        format!("Virtues {number}")
     }
-    let (person, assistant) = names(pool).await;
-    face_name(person.as_deref(), assistant.as_deref())
 }
 
 pub async fn identity_handler(State(state): State<AppState>) -> impl IntoResponse {
     let pool = state.db.pool();
     Json(serde_json::json!({
-        // Machine-shaped ("virtues-4812") and for people ("Virtues 4812",
-        // then "Ari's server"). Older apps read `label` as it is.
+        // Machine-shaped ("virtues-4812") and for people ("Virtues 4812").
+        // Older apps read `label` as it is.
         "name": format!("virtues-{}", crate::codename::box_number()),
-        "label": box_label(pool).await,
+        "label": public_label(),
         // Fails CLOSED — a DB blip must not tell the LAN this box is unclaimed.
         "claimed": !crate::api::pair::is_unclaimed(pool).await,
         // Setup's step 2, as one bit — see the module docs.
@@ -114,16 +112,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_list_names_the_owner_first() {
-        assert_eq!(list_name(Some("Nick"), Some("Ari")), "Nick's server");
-        assert_eq!(list_name(None, Some("Ari")), "Ari's server", "until the owner has a name");
-        assert_eq!(list_name(None, None), "Your server");
+    fn the_public_label_is_the_number_only() {
+        assert_eq!(public_label_for("4812"), "Virtues 4812");
+        assert_eq!(public_label_for("0000"), "Virtues");
     }
 
     #[test]
-    fn the_screen_sets_person_and_assistant_side_by_side() {
-        assert_eq!(face_name(Some("Nick"), Some("Juno")), "Nick · Juno");
-        assert_eq!(face_name(None, Some("Ari")), "Ari");
-        assert_eq!(face_name(None, None), "Your server");
+    fn a_list_names_the_owner_first() {
+        assert_eq!(list_name(Some("Nick"), Some("Ari")), "Nick's server");
+        assert_eq!(list_name(None, Some("Juno")), "Juno's server", "until the owner has a name");
+        assert_eq!(list_name(None, Some("Virtues")), "Your server", "the default name tells no servers apart");
+        assert_eq!(list_name(None, None), "Your server");
     }
 }

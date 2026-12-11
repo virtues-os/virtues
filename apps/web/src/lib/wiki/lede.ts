@@ -9,7 +9,7 @@ import { tokenize, type Token } from './inlineMarkdown';
  * exists because a human edit that adds a heading above it must not turn that
  * heading into the summary.
  *
- * **One rule, three languages.** The server has it twice — `wiki_editor::lede`
+ * **One rule, three languages.** The server has it twice — `wiki_maintainer::lede`
  * for callers holding the text and `wiki::lede_sql` for list queries that must
  * not fetch whole articles, checked against each other by the
  * `lede_and_lede_sql_agree` test. This is the third, and it lives here as one

@@ -8,12 +8,17 @@ class RowsArgs: Decodable {
   let fixesOnly: Bool?
 }
 
+class SignInArgs: Decodable {
+  let url: String
+}
+
 class LocationProbePlugin: Plugin {
   /// The one moment Tauri hands a plugin the webview. Shell keyboard behavior
   /// (programmatic-focus keyboard, scroll-view parking) hooks in here — see
   /// KeyboardShell.swift for why it lives in this plugin.
   @objc public override func load(webview: WKWebView) {
     KeyboardShell.attach(webview)
+    NotificationTaps.shared.attach(webview)
   }
 
   /// Explicit user opt-in ("Enable"): prompt for permission if undetermined,
@@ -58,6 +63,19 @@ class LocationProbePlugin: Plugin {
     invoke.resolve(["started": true])
   }
 
+  /// Open a service's sign-in in Apple's sign-in sheet (SignInSheet.swift).
+  /// Resolves when the sheet closes, with `finished`, `closed` or `failed`.
+  @objc public func signIn(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SignInArgs.self)
+    guard let url = URL(string: args.url), url.scheme == "https" || url.scheme == "http" else {
+      invoke.reject("A sign-in address starts with https://.")
+      return
+    }
+    SignInSheet.shared.open(url, over: { self.manager.viewController?.view.window }) {
+      invoke.resolve(["outcome": $0])
+    }
+  }
+
   /// Whether the server can reach this phone. Never prompts.
   @objc public func pushStatus(_ invoke: Invoke) throws {
     PushRegistrar.shared.status { invoke.resolve(["status": $0]) }
@@ -67,6 +85,16 @@ class LocationProbePlugin: Plugin {
   /// register and report. Resolves once the box has the answer.
   @objc public func requestPush(_ invoke: Invoke) throws {
     PushRegistrar.shared.request { invoke.resolve(["status": $0]) }
+  }
+
+  /// The route of the notification the owner last tapped, once. Resolves with
+  /// no `route` when there is none. See NotificationTaps.swift.
+  @objc public func takeOpenedRoute(_ invoke: Invoke) throws {
+    if let route = NotificationTaps.shared.take() {
+      invoke.resolve(["route": route])
+    } else {
+      invoke.resolve([:])
+    }
   }
 
   /// Return the rows the native side has written to SQLite.
@@ -90,6 +118,13 @@ func initPlugin() -> Plugin {
   // callback on the app delegate, then reports on every foreground — never on a
   // background relaunch, and never prompts. See PushRegistrar.swift.
   PushRegistrar.shared.start()
+  // Open the page a tapped notification names. It has to be the notification
+  // center's delegate before launching finishes, or iOS drops the tap that
+  // launched the app. See NotificationTaps.swift.
+  NotificationTaps.shared.start()
+  // Show the box's notices: the reach plugin hands over its list after each
+  // upload that reached the box. See NoticePoster.swift.
+  NoticePoster.shared.start()
   // The deferred ask for Always runs on a launch or a return to the
   // foreground, never in the burst that granted While Using.
   LocationProbe.shared.installAlwaysEscalation()

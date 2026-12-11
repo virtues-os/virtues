@@ -175,7 +175,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # 22, not 20: @ai-sdk/svelte declares engines.node >=22, so pnpm hard-fails
-          # the install (ERR_PNPM_UNSUPPORTED_ENGINE). release-linux.yml was moved to 22
+          # the install (ERR_PNPM_UNSUPPORTED_ENGINE). release-server.yml was moved to 22
           # and this was left behind — which is why no Mac release has built since the
           # dependency landed, and why three weeks of collector work never shipped.
           node-version: '22'
@@ -249,6 +249,16 @@ jobs:
           echo "path=$DMG" >> "$GITHUB_OUTPUT"
           echo "Found DMG: $DMG"
 
+      # `tauri build` lays the disk image's window out through Finder and
+      # skips that under CI, so its image opens with no background and the
+      # icons wherever Finder puts them. Build the image again from the
+      # signed, notarized app, with the layout written directly.
+      - name: Rebuild the DMG with its window layout
+        run: |
+          APP="$(find apps/web/src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)"
+          [ -n "$APP" ] || { echo "::error::no .app bundle found"; exit 1; }
+          tools/build-mac-dmg.sh "$APP" "${{ steps.dmg.outputs.path }}"
+
       # Tauri notarizes + staples the .app, but NOT the DMG. A downloaded DMG
       # that isn't itself notarized triggers Gatekeeper's "Apple cannot check
       # it" prompt — so notarize + staple the DMG too. notarytool accepts the
@@ -305,16 +315,17 @@ jobs:
           cp "${{ steps.dmg.outputs.path }}" "$STABLE"
           echo "path=$STABLE" >> "$GITHUB_OUTPUT"
 
-      # Updater manifest, now for BOTH channels. `tauri build` already emitted a
+      # Updater manifest, for both channels. `tauri build` already emitted a
       # signed `*.app.tar.gz` + `.sig` (createUpdaterArtifacts + TAURI_SIGNING_*).
       # We copy them to fixed names and compose `latest.json` pointing at the
-      # channel's own rolling tag — the endpoint the app's updater polls.
+      # channel's own rolling tag.
       #
-      # Edge used to be skipped so the updater could not pull a rolling test
-      # build. The app now picks its endpoint from a stored channel, so that
-      # guard has moved to where it belongs: nothing reaches mac-edge/latest.json
-      # unless the user has explicitly selected Nightly. Skipping it here only
-      # meant edge users had no update path at all.
+      # The app reads one channel: its updater polls only
+      # `mac-latest/latest.json` (`plugins.updater.endpoints` in tauri.conf.json,
+      # `check_for_update` in main.rs), and it has no channel setting. So no
+      # installed app follows `mac-edge/latest.json`. Edge publishes one anyway,
+      # because "Version must exceed what is published" compares an edge build
+      # against it.
       #
       # One universal artifact serves both arches.
       - name: Generate updater manifest (latest.json)
@@ -373,11 +384,10 @@ jobs:
 
             ### Install
             1. Download the `.dmg`, open it, drag **Virtues** to Applications.
-            2. Launch it and enter the 6-char code from `virtues pair` on your server.
-          # `mac-edge` is its own rolling pointer, so the updater artifacts have
-          # to ride on this release for Nightly to have anything to poll. On a
-          # stable build these same files also go to `mac-latest` below, which
-          # is the endpoint the Main channel reads.
+            2. Open it and enter the six-digit code your server printed. Run `virtues pair` on your server for a new one.
+          # `mac-edge` is its own rolling pointer, so an edge build's updater
+          # artifacts ride on this release. On a stable build these same files
+          # also go to `mac-latest` below, the one endpoint the app reads.
           files: |
             ${{ steps.dmg.outputs.path }}
             ${{ steps.stable.outputs.path }}
@@ -411,3 +421,22 @@ jobs:
             ${{ steps.updater.outputs.manifest }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Rebuild virtues.com, so its release index (virtues.com/releases.json)
+      # lists this release now rather than when its 5-minute cache next
+      # expires. Servers, the installer and bootstrap.sh read that index before
+      # GitHub's rate-limited API. The hook is the VERCEL_DOCS_DEPLOY_HOOK
+      # secret release-server.yml calls. Without the secret the step only says
+      # so, and a failed call is a warning: the release is already published.
+      - name: Refresh the release index on virtues.com
+        env:
+          HOOK: ${{ secrets.VERCEL_DOCS_DEPLOY_HOOK }}
+          TAG: ${{ steps.version.outputs.TAG }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::notice::VERCEL_DOCS_DEPLOY_HOOK is not set, so virtues.com/releases.json picks up $TAG when its cache expires"
+            exit 0
+          fi
+          if ! curl -fsS -X POST --retry 3 --retry-delay 5 --max-time 30 "$HOOK" > /dev/null; then
+            echo "::warning::the deploy hook failed, so virtues.com/releases.json picks up $TAG when its cache expires"
+          fi

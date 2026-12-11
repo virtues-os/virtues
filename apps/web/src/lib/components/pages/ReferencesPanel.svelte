@@ -30,18 +30,18 @@
 				<span class="references-count">{backlinks.length}</span>
 			{/if}
 		</span>
-		<IconButton icon="ri:close-line" label="Close references" size="sm" onclick={onClose} />
+		<IconButton icon="mynaui:x" label="Close references" onclick={onClose} />
 	</header>
 
 	<div class="references-body">
 		{#if loading}
 			<div class="references-state">
-				<Icon icon="ri:loader-4-line" width="15" class="spin" />
+				<Icon icon="mynaui:spinner" width="15" class="spin" />
 				<span>Finding references…</span>
 			</div>
 		{:else if backlinks.length === 0}
 			<div class="references-empty">
-				<Icon icon="ri:links-line" width="18" />
+				<Icon icon="mynaui:link" width="18" />
 				<p>No references yet.</p>
 				<span
 					>When another page links here with <span class="mono">@</span>, it
@@ -58,7 +58,7 @@
 						>
 							<span class="reference-item-head">
 								<Icon
-									icon={ref.icon || "ri:file-text-line"}
+									icon={ref.icon || "mynaui:file-text"}
 									width="14"
 									class="reference-icon"
 								/>
@@ -101,7 +101,7 @@
 		align-items: center;
 		gap: 0.4375rem;
 		font-size: 0.8125rem;
-		font-weight: 600;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		color: var(--color-foreground);
 	}
@@ -117,7 +117,7 @@
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground-muted);
 		font-size: 0.6875rem;
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.references-body {
@@ -178,9 +178,9 @@
 		border: none;
 		background: transparent;
 		text-align: left;
-		border-radius: 0.5rem;
+		border-radius: var(--radius-lg);
 		cursor: pointer;
-		transition: background-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease;
 	}
 
 	.reference-item:hover {
@@ -202,7 +202,7 @@
 	.reference-item-title {
 		min-width: 0;
 		font-size: 0.8125rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		overflow: hidden;
 		text-overflow: ellipsis;

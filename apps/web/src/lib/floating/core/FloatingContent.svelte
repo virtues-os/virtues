@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import type { Anchor, FloatingOptions } from './types';
 	import { useFloating } from '../hooks/useFloating.svelte';
+	import { floatOut, originFor } from '$lib/utils/transitions';
 
 	interface Props {
 		anchor: Anchor | null;
@@ -47,9 +48,11 @@
 
 <div
 	bind:this={floatingEl}
-	class="floating-content {className}"
+	class="floating-content menu-glass {className}"
 	style={floating.style}
 	data-placement={floating.state.placement}
+	style:transform-origin={originFor(floating.state.placement)}
+	out:floatOut
 >
 	{@render children()}
 
@@ -61,12 +64,11 @@
 <style>
 	.floating-content {
 		z-index: var(--z-floating, var(--z-overlay));
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
-		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
-		animation: floating-enter 150ms ease-out;
+		/* Its surface is the menu glass (`.menu-glass`, app.css). */
+		border-radius: var(--card-radius);
+		animation: floating-enter var(--motion-enter) var(--ease-premium);
 	}
+
 
 	.floating-arrow {
 		position: absolute;

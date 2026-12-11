@@ -3,7 +3,7 @@
 # Exists primarily to compile the Linux-only code paths (the getifaddrs
 # BYO-transport detection in net_check, the /proc SSH-ancestry walk in
 # cli/link, the kernel WG manager) that a macOS dev machine never builds —
-# release-linux.yml only fires on version tags, so without this workflow
+# release-server.yml only fires on version tags, so without this workflow
 # nothing checks Linux until release time.
 
 name: CI
@@ -57,7 +57,7 @@ jobs:
   # Validates the workflow files themselves. A YAML parse is NOT a validation:
   # `0b7b4bb5` duplicated a `draft` key inside one `with:` block, which YAML
   # accepts (keeping the last value) and GitHub Actions rejects — taking the
-  # whole file with it. `release-linux.yml` was unparseable for six hours, no
+  # whole file with it. The release workflow was unparseable for six hours, no
   # release could be cut, and v0.1.7 got a tag with no binaries behind it while
   # virtues.com/sh kept serving v0.1.6.
   #
@@ -103,7 +103,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Versions pinned to match release-linux.yml — CI that passes on a
+      # Versions pinned to match the release (.github/actions/build-server) — CI that passes on a
       # different toolchain than the one that ships is CI about a different
       # program.
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -116,7 +116,7 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: apps/web/pnpm-lock.yaml
 
-      # The page grammar's countable limits (agents/build/design-grammar.md §9),
+      # The page grammar's countable limits (agents/build/design.md, "The checklist"),
       # as a ratchet against a frozen baseline: 419 hex literals accumulated in
       # a document whose §6 says "Nothing else." Fails only on an INCREASE; the
       # script says why it is not a wall.
@@ -139,6 +139,15 @@ jobs:
       # a box can be set up at all, and they take under a second.
       - name: Airlock router tests
         run: node --test "apps/web/src-tauri/ui/*.test.mjs"
+
+      # src/lib/myna-icons.json and myna-icons-later.json hold the Myna icons
+      # the source names, split by whether the first paint's code names them.
+      # `pnpm dev` and `pnpm build` rewrite both, so a stale copy only reaches
+      # a commit when someone named a new icon and committed without running
+      # either.
+      - name: Bundled icons match the source
+        working-directory: apps/web
+        run: node scripts/myna-icons.mjs --check
 
       # Errors fail; warnings do not. There are ~113 warnings today (mostly
       # `@reference` at-rules and a11y advisories) and gating on them would mean
@@ -192,8 +201,8 @@ jobs:
             . -> target
             apps/web/src-tauri -> target
 
-      # libdbus for the box (bluer); the rest are Tauri's Linux packages,
-      # the same list release-linux-desktop.yml builds the app with.
+      # Tauri's Linux packages, the same list release-linux-desktop.yml builds
+      # the app with (libdbus for its keychain access).
       - name: Install system packages
         run: |
           sudo apt-get update
@@ -210,6 +219,11 @@ jobs:
         env:
           GIT_DESCRIBE: v0.0.0-ci.1
         run: pnpm build
+
+      # What the chat home loads before its first paint may only shrink.
+      # Reads the build above, so it costs no extra build.
+      - name: First-load JavaScript within budget
+        run: node tools/perf/bundle-budget.mjs --top 10
 
       - name: Box packs the bundle
         env:
@@ -314,9 +328,14 @@ jobs:
     env:
       # Sqlx queries are checked against the recorded schema under .sqlx/ —
       # offline mode keeps the BUILD from needing a DB (same as
-      # release-linux); the live URL below is only for the test binaries.
+      # the release build); the live URL below is only for the test binaries.
       SQLX_OFFLINE: 'true'
       DATABASE_URL: postgres://virtues:virtues@localhost:5432/virtues
+      # A box always has a vault key. Without one, tests that seal set this
+      # same test key partway through the run, and the restricted Postgres
+      # logins, whose passwords derive from it, change under tests running
+      # beside them. Thirty-two zero bytes: a test value, not a secret.
+      VIRTUES_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
       - uses: actions/checkout@v4
         with:
@@ -338,19 +357,13 @@ jobs:
         with:
           shared-key: ci
 
-      # BEFORE the build, which is the whole point of it being its own step.
-      # These were installed further down, inside the step that sets up
-      # postgresql-client — so they arrived long after `cargo build` had
-      # already failed on them. `bluer` (the Improv/BLE service the appliance
-      # serves while unclaimed) pulls libdbus-sys, which is a pkg-config build
-      # script, so this is a hard prerequisite of compiling the box at all on
-      # Linux. Nothing caught it for weeks because BLE landed on `wave` and
-      # `wave` does not run CI.
-      - name: Install libdbus headers (bluer/BLE provisioning)
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      # BEFORE the build: libsqlite3-sys and onig_sys look for pkg-config in
+      # their build scripts.
+      - name: Install pkg-config
+        run: sudo apt-get update && sudo apt-get install -y pkg-config
 
       - name: Build (debug — exercises the Linux cfg paths)
-        run: cargo build -p virtues -p virtues-installer -p virtues-client -p virtues-iroh
+        run: cargo build -p virtues -p virtues-installer -p virtues-iroh
 
       - name: Clippy
         run: cargo clippy -p virtues -p virtues-installer
@@ -370,23 +383,10 @@ jobs:
       - name: No new swallowed query errors
         run: tools/check-swallowed-queries.sh
 
-      # The box parses the Improv pair packet in Rust; the iPhone builds it in
-      # Swift. Nothing compiles the two together, so they drifted for four days
-      # and BLE pairing failed at parse_rpc every time.
-      - name: Improv wire shapes agree across languages
-        run: tools/check-improv-wire.py
-
-      # The same ratchet over the UI-copy rules in agents/build/voice.md. The
-      # tree carries a real backlog, so this fails only when a count goes UP:
-      # new copy may not add a passive with no actor, a fourth name for the
-      # server, or a dev word on a screen. Lower one and commit the baseline.
-      - name: No new copy-voice regressions
-        run: tools/check-copy.py
-
       # Create the one thing `#[sqlx::test]`'s throwaway databases SHARE.
       #
-      # Roles are cluster-wide, not per-database, and migration 0052 does
-      # check-then-create on `virtues_face_reader`. So N tests migrating their
+      # Roles are cluster-wide, not per-database, and creating them is a
+      # check-then-create. So N tests migrating their
       # scratch DBs in parallel can all see the role missing and race to CREATE
       # it: one wins, the losers die with `duplicate key value violates unique
       # constraint "pg_authid_rolname_index"`, and that takes the whole suite
@@ -401,7 +401,7 @@ jobs:
       #
       # Why here and not in the migration: 0052 is already applied on live
       # boxes, so editing it changes its checksum and `sqlx::migrate` refuses to
-      # run on the next upgrade. It also never races in production, where
+      # run on the next update. It also never races in production, where
       # migrations run once, serially — this is a test-harness artifact, so the
       # test harness is where it belongs.
       #
@@ -452,12 +452,11 @@ jobs:
 
       - name: Pre-create the shared cluster roles
         run: |
-          # BOTH roles the migrations create, not just one. 0052 makes
-          # virtues_face_reader and 0054 makes virtues_applet_writer, and each
+          # BOTH roles, virtues_view_reader and virtues_skill_writer, and each
           # races the same way — this step originally covered only the first,
           # so the second stayed latent until enough parallel sqlx tests
           # existed to hit it. Adding tests is what surfaced it.
-          for role in virtues_face_reader virtues_applet_writer; do
+          for role in virtues_view_reader virtues_skill_writer; do
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$role') THEN
                 CREATE ROLE $role NOLOGIN;
@@ -504,7 +503,7 @@ jobs:
       # refusal. Not hypothetical: a docs path-sweep (b75a20ce) edited
       # comments inside 0005 + three atlas migrations after staging.65-.71
       # had shipped them; caught by hand (9f9538f3) one prerelease before it
-      # bricked every upgrade. New files are welcome; .sql.pending
+      # bricked every update. New files are welcome; .sql.pending
       # placeholders may be consumed; everything else is append-only. A
       # deliberate squash is the one exception, and it edits this step
       # knowingly.

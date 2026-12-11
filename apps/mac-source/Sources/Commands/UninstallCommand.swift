@@ -36,12 +36,27 @@ struct UninstallCommand: ParsableCommand {
         if deleteData {
             print("Deleting data...")
 
-            // Delete activity database
+            // Delete activity database, with its -wal and -shm: in WAL mode
+            // the newest rows (messages included) live in the -wal file.
             let dbPath = "~/.virtues/activity.db".expandingTildeInPath
             if FileManager.default.fileExists(atPath: dbPath) {
                 try FileManager.default.removeItem(atPath: dbPath)
                 print("\u{2713} Deleted activity database")
             }
+            for suffix in ["-wal", "-shm", "-journal"] {
+                try? FileManager.default.removeItem(atPath: dbPath + suffix)
+            }
+
+            // Call recordings. Nothing uploads them yet, so this folder is
+            // the only copy, and it goes with the rest of the data.
+            let callAudioPath = "~/.virtues/call-audio".expandingTildeInPath
+            if FileManager.default.fileExists(atPath: callAudioPath) {
+                try FileManager.default.removeItem(atPath: callAudioPath)
+                print("\u{2713} Deleted call recordings")
+            }
+
+            // The daemon's permission record.
+            try? FileManager.default.removeItem(atPath: "~/.virtues/health.json".expandingTildeInPath)
 
             // …and the cursors that point past it. Keeping them would make a
             // later re-pair silently skip everything the queue still held.
@@ -69,6 +84,15 @@ struct UninstallCommand: ParsableCommand {
             // Delete pause state
             let pausePath = "~/.virtues/paused".expandingTildeInPath
             try? FileManager.default.removeItem(atPath: pausePath)
+
+            // The folder itself, once nothing else is in it (`bin/` is removed
+            // above when it is empty too). Anything another tool left there stays.
+            for dir in ["~/.virtues/bin", "~/.virtues"] {
+                let path = dir.expandingTildeInPath
+                if (try? FileManager.default.contentsOfDirectory(atPath: path))?.isEmpty == true {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+            }
         }
 
         print("")

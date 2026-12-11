@@ -168,61 +168,6 @@ pub async fn compute_novelty_for_day(pool: &PgPool, date: NaiveDate) -> anyhow::
     Ok(scored)
 }
 
-/// Compute novelty for a single event (on-demand, e.g. after a user clears an
-/// edit). Returns the global novelty_z. Less efficient than the batch path —
-/// it rebuilds the baseline — so prefer `compute_novelty_for_day` in bulk.
-pub async fn compute_and_store_novelty(
-    pool: &PgPool,
-    event_id: &str,
-    event_summary: &str,
-    event_date: NaiveDate,
-) -> anyhow::Result<Option<f64>> {
-    if event_summary.trim().is_empty() {
-        return Ok(None);
-    }
-
-    let embedder = searchable_embedder(pool).await?;
-    let embedding = embedder
-        .embed_async(&embed_input_for_event(event_summary))
-        .await?;
-
-    // This event's own phase, for the global centroid weighting.
-    let phase = match sqlx::query_as::<_, (DateTime<Utc>, Option<String>)>(
-        r#"
-        SELECT e.started_at, d.start_timezone
-        FROM wiki_events e JOIN wiki_days d ON e.day_id = d.id
-        WHERE e.id = $1
-        "#,
-    )
-    .bind(event_id)
-    .fetch_optional(pool)
-    .await?
-    {
-        Some((start, tz)) => local_phase(start, tz.as_deref()),
-        None => (12.0, 0.0), // event vanished mid-flight; harmless default
-    };
-
-    // GLOBAL ONLY on this path. The single-event entry points fire on every
-    // event NEW/CONTINUE, and building the LOF model is O(n²). Global novelty is O(n) — the original
-    // cost of this path. Local novelty is a chart signal with no latency need,
-    // so it's left to the daily batch (`compute_novelty_for_day`), which the
-    // re-score predicate reaches because local_novelty_z stays NULL here.
-    let baseline = load_baseline(pool, event_date, false).await?;
-    let novelty_z = baseline
-        .as_ref()
-        .and_then(|b| score_global(b, &embedding, phase));
-
-    // Touch only embedding + novelty_z; preserve any local score from a prior
-    // batch rather than clobbering it to NULL.
-    sqlx::query("UPDATE wiki_events SET embedding = $1, novelty_z = $2 WHERE id = $3")
-        .bind(embedding_to_bytes(&embedding))
-        .bind(novelty_z)
-        .bind(event_id)
-        .execute(pool)
-        .await?;
-    Ok(novelty_z)
-}
-
 async fn store_scores(
     pool: &PgPool,
     event_id: &str,
@@ -542,21 +487,22 @@ fn score_local(baseline: &Baseline, emb: &[f32]) -> Option<(f64, f64)> {
 // Kernels & helpers
 // ============================================================================
 
-/// Exponential recency weight: 1.0 today, 0.5 at one half-life.
-fn time_weight(days_ago: f64) -> f64 {
+/// Exponential recency weight: 1.0 today, 0.5 at one half-life. Shared with
+/// the chat sky's place routine (`api::sky`).
+pub(crate) fn time_weight(days_ago: f64) -> f64 {
     (-(days_ago.max(0.0)) * LN_2 / TIME_HALF_LIFE_DAYS).exp()
 }
 
 /// Product of two von Mises kernels (hour-of-day, weekday). 1.0 at identical
 /// phase, smoothly decaying with circular distance. Replaces the 6× DOW hack.
-fn phase_weight(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn phase_weight(a: (f64, f64), b: (f64, f64)) -> f64 {
     let hour_term = HOUR_KAPPA * ((2.0 * PI * (a.0 - b.0) / 24.0).cos() - 1.0);
     let dow_term = DOW_KAPPA * ((2.0 * PI * (a.1 - b.1) / 7.0).cos() - 1.0);
     (hour_term + dow_term).exp()
 }
 
 /// Local (timezone-aware) hour-of-day and weekday phase of an event.
-fn local_phase(start: DateTime<Utc>, tz: Option<&str>) -> (f64, f64) {
+pub(crate) fn local_phase(start: DateTime<Utc>, tz: Option<&str>) -> (f64, f64) {
     if let Some(z) = tz.and_then(|t| t.parse::<chrono_tz::Tz>().ok()) {
         let l = start.with_timezone(&z);
         (

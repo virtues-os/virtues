@@ -1,18 +1,37 @@
 <script lang="ts">
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import ContextMenuItem from './ContextMenuItem.svelte';
+	import { glide, MENU_GLIDE } from '$lib/actions/glide';
 	import ContextMenuSubmenu from './ContextMenuSubmenu.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { onMount, onDestroy } from 'svelte';
 	import { useFloating } from '$lib/floating';
 	import { listenForMenuKeys } from './keys';
 	import { swallowLift } from './lift';
 	import { fitMenu } from './fit';
+	import { floatOut, originFor, release } from '$lib/utils/transitions';
 	import { focusOwner, pointFocusAt, type PointedAt } from './activeDescendant';
 	import type { Placement } from '@floating-ui/dom';
+	import { aimingAt, type Point } from './aim';
 
 	let menuRef = $state<HTMLElement | null>(null);
 	let menuRect = $state<DOMRect | null>(null);
+	/** Where the menu grows from: the pointer, or the side facing its anchor. */
+	let origin = $state('top left');
 	let itemRects = $state<Map<string, DOMRect>>(new Map());
+	/** The pointer's last two places, to tell a trip toward an open submenu from a move down the menu. */
+	let pointerFrom: Point | null = null;
+	let pointerAt: Point | null = null;
+	function trackPointer(e: PointerEvent) {
+		pointerFrom = pointerAt;
+		pointerAt = { x: e.clientX, y: e.clientY };
+	}
+	/** Whether the pointer is on its way into the open submenu. */
+	function headedForSubmenu(): boolean {
+		const el = document.querySelector('[data-context-submenu]');
+		if (!el || !pointerFrom || !pointerAt) return false;
+		return aimingAt(pointerFrom, pointerAt, el.getBoundingClientRect());
+	}
 
 	// Use the new floating hook for smart positioning
 	const floating = useFloating(
@@ -33,14 +52,21 @@
 	// inside the window and above the software keyboard.
 	$effect(() => {
 		if (contextMenu.visible && menuRef) {
+			origin = 'top left';
 			// Use requestAnimationFrame to wait for render
 			requestAnimationFrame(() => {
 				if (!menuRef) return;
 				menuRect = menuRef.getBoundingClientRect();
-				if (contextMenu.anchor) return;
+				if (contextMenu.anchor) {
+					origin = originFor(floating.state.placement);
+					return;
+				}
 				// Its layout size: the opening animation scales the drawn one.
 				const size = { width: menuRef.offsetWidth, height: menuRef.offsetHeight };
 				const fitted = fitMenu(contextMenu.position, size);
+				// Fitting can move the menu off the pointer (near an edge); it
+				// still grows from the pointer.
+				origin = `${contextMenu.position.x - fitted.x}px ${contextMenu.position.y - fitted.y}px`;
 				if (fitted.x !== contextMenu.position.x || fitted.y !== contextMenu.position.y) {
 					contextMenu.position = fitted;
 				}
@@ -127,7 +153,7 @@
 		if (e.pointerType !== 'touch' || !e.isPrimary || contextMenu.visible) return;
 		// Don't fight iOS text selection / editor long-press behavior.
 		const el = e.target as HTMLElement | null;
-		if (el?.closest('input, textarea, [contenteditable="true"], .cm-editor')) return;
+		if (el?.closest('input, textarea, [contenteditable="true"]')) return;
 		lpTarget = e.target;
 		lpX = e.clientX;
 		lpY = e.clientY;
@@ -187,19 +213,31 @@
 	);
 </script>
 
-{#if contextMenu.visible}
+{#if contextMenu.visible && mobileLayout.isMobile}
+	<!-- The phone shows the same items as a bottom sheet, nearer the thumb.
+	     Loaded when first shown, so the desktop's first paint never carries it. -->
+	{#await import('./MenuSheet.svelte') then { default: MenuSheet }}
+		<MenuSheet />
+	{/await}
+{:else if contextMenu.visible}
 	<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 	<div
 		class="context-menu-backdrop"
 		onclick={handleBackdropClick}
 		oncontextmenu={handleBackdropContextMenu}
+		out:release
 	>
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			bind:this={menuRef}
-			class="context-menu"
+			onpointermove={trackPointer}
+			use:glide={MENU_GLIDE}
+			class="context-menu menu-glass"
 			id={MENU_ID}
 			style="top: {menuPosition.y}px; left: {menuPosition.x}px"
+			style:transform-origin={origin}
+			style:min-width={contextMenu.fitAnchor && contextMenu.anchor ? `${contextMenu.anchor.width}px` : undefined}
+			out:floatOut
 			role="menu"
 			aria-label="Context menu"
 			tabindex="-1"
@@ -217,9 +255,12 @@
 						focused={contextMenu.focusedIndex === index}
 						onHover={() => {
 							contextMenu.focusedIndex = index;
-							// Onto a sibling row: its submenu, if one is open, goes.
+							// Onto a sibling row: its submenu, if one is open, goes, unless
+							// the pointer is crossing this row on its way into the submenu.
+							// Then it gets a moment to arrive, and arriving keeps it open.
 							if (contextMenu.openSubmenuId && contextMenu.openSubmenuId !== item.id) {
-								contextMenu.closeSubmenu();
+								if (headedForSubmenu()) contextMenu.scheduleSubmenuClose(300);
+								else contextMenu.leaveSubmenu();
 							}
 							// Update rect when hovering for submenu positioning
 							const wrapper = document.querySelector(`[data-item-id="${item.id}"]`);
@@ -264,10 +305,7 @@
 
 	.context-menu {
 		position: fixed;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
-		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+		border-radius: var(--radius-lg);
 		padding: 4px;
 		min-width: 180px;
 		max-width: 280px;
@@ -279,19 +317,13 @@
 				max(16px, env(safe-area-inset-bottom))
 		);
 		overflow-y: auto;
-		animation: menu-fade-in 100ms ease-out;
-	}
-
-	/* Opened from a button, the menu holds the focus (`activeDescendant.ts`);
-	   the row reached is what is drawn as focused. */
-	.context-menu:focus {
-		outline: none;
+		animation: menu-fade-in var(--motion-enter) var(--ease-premium);
 	}
 
 	@keyframes menu-fade-in {
 		from {
 			opacity: 0;
-			transform: scale(0.95);
+			transform: scale(0.97);
 		}
 		to {
 			opacity: 1;

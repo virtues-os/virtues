@@ -1,14 +1,20 @@
 <script lang="ts">
-	import { Streamdown } from 'svelte-streamdown';
-	import type { CitationContext, Citation } from '$lib/types/Citation';
-	import InlineCitation from './citations/InlineCitation.svelte';
+	import { tick, untrack, type Component } from 'svelte';
+	import { Streamdown, theme as streamdownTheme } from 'svelte-streamdown';
+	import type { CitationContext } from '$lib/types/Citation';
+	import { webKey } from '$lib/citations/builder';
 	import Ref from './Ref.svelte';
+	import RecordCard, { type CardSource } from './RecordCard.svelte';
+	import { RECORD_CITE, recordCards, type RecordCiteDetail } from '$lib/utils/recordCards.svelte';
+	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import LinkChip from './LinkChip.svelte';
 	import MarkdownCodeBlock from './MarkdownCodeBlock.svelte';
-	import { parseEntityRoute } from '$lib/utils/refRoutes';
+	import Icon from './Icon.svelte';
+	import { alertTone } from '$lib/document/callouts';
+	import { linkTarget, parseEntityRoute } from '$lib/utils/refRoutes';
 	import { preprocessMarkdown } from '$lib/utils/markdownPreprocess';
+	import { openWebLink } from '$lib/utils/webLinks';
 	import { backendUrl } from '$lib/config/backend';
-	import type { BundledTheme } from 'shiki';
 
 	interface Props {
 		content: string;
@@ -21,8 +27,8 @@
 		 * first line. The caller keeps it on for a reply it watched arrive.
 		 */
 		animate?: boolean;
+		/** What this text's turn can cite: its links to these open the record card. */
 		citations?: CitationContext;
-		onCitationClick?: (citation: Citation) => void;
 		// How inline entity refs render: "link" (default, chat answers) or "quiet"
 		// (dotted-underline prose links for flowing text like the day biography).
 		refVariant?: "link" | "quiet";
@@ -32,8 +38,9 @@
 		 * article: a day, a year, a person, a place, an organization, the
 		 * narrative identity.
 		 *
-		 * The VALUES live in `--md-*` (themes.css) and the switch is one class
-		 * in app.css. Every one of these surfaces used to set its own
+		 * What the text looks like is prose.css (`.prose`, on Streamdown's root;
+		 * `.prose--article` for an article); the VALUES live in `--md-*`
+		 * (themes.css). Every one of these surfaces used to set its own
 		 * font-family and font-size locally, which is how they ended up with
 		 * five sizes between them and how the day article ended up in sans.
 		 */
@@ -45,62 +52,76 @@
 		isStreaming = false,
 		animate = false,
 		citations,
-		onCitationClick,
 		refVariant = "link",
 		variant = "ui"
 	}: Props = $props();
 
-	// Read Shiki theme from CSS variable (defined in themes.css)
-	function getShikiTheme(): BundledTheme {
-		const theme = getComputedStyle(document.documentElement).getPropertyValue('--shiki-theme').trim();
-		return (theme || 'github-light') as BundledTheme;
-	}
+	const processedContent = $derived(content ? preprocessMarkdown(content) : '');
 
-	let currentShikiTheme = $state<BundledTheme>(getShikiTheme());
+	// The record card. Every link to a record in this text is a citation, and
+	// so is a link to a query or a web page this turn's tools returned: a
+	// click opens one card for the whole text, anchored on that link, and ←
+	// and → step through them in the order the text links them
+	// (lib/utils/recordCards).
+	let root = $state<HTMLElement | null>(null);
+	const cards = recordCards(() => root);
 
-	// Update when theme changes
+	// A Ref to a record asks the text it is in for its card.
 	$effect(() => {
-		const handleThemeChange = () => {
-			currentShikiTheme = getShikiTheme();
+		const el = root;
+		if (!el) return;
+		const onCite = (e: Event) => {
+			const { route, focus } = (e as CustomEvent<RecordCiteDetail>).detail;
+			e.preventDefault();
+			cards.show(route, e.target as HTMLElement, focus);
 		};
-		window.addEventListener('themechange', handleThemeChange);
-		return () => window.removeEventListener('themechange', handleThemeChange);
+		el.addEventListener(RECORD_CITE, onCite);
+		return () => el.removeEventListener(RECORD_CITE, onCite);
 	});
 
-	// Helper to get Citation from token key
-	function getCitation(key: string): Citation | undefined {
-		return citations?.byId.get(key);
-	}
-
-	// A figure computed over rows cites the query that computed it, as
-	// `/chat/{chat}/tool/{call}` — the ref the box attaches to every
-	// sql_query result. The citation context already indexes each tool
-	// call by id, so the link resolves to the same panel a numbered
-	// citation opens, with the rows as a table.
-	const TOOL_REF = /^\/chat\/[^/]+\/tool\/([^/?#]+)$/;
-	function citationForToolRef(url: string | undefined): Citation | undefined {
-		const callId = url?.match(TOOL_REF)?.[1];
-		return callId ? citations?.byToolCallId.get(callId) : undefined;
-	}
-
-	const processedContent = $derived.by(() => {
-		if (!content) return '';
-		// Fix adjacent citations [1][2] -> [1] [2]
-		return preprocessMarkdown(content.replace(/\](\[\d+\])/g, '] $1'));
+	// A reply that is still arriving re-renders its links. Keep the card on
+	// the same record's new link, or close it if the link is gone.
+	$effect(() => {
+		void processedContent;
+		if (!untrack(() => cards.open)) return;
+		tick().then(() => cards.reattach());
 	});
 
-	// Convert CitationContext to Streamdown's sources format
-	const sources = $derived.by(() => {
-		if (!citations) return {};
-		const result: Record<string, { title: string; url?: string; content?: string }> = {};
-		for (const [id, citation] of citations.byId) {
-			result[id] = {
-				title: citation.title || citation.label || 'Source',
-				url: citation.url,
-				content: citation.preview
-			};
+	// What the open card shows: the query's rows, the web page as the search
+	// returned it, or the record with the passage the turn's search matched.
+	const openSources = $derived.by((): CardSource[] => {
+		const o = cards.open;
+		if (!o) return [];
+		const target = linkTarget(o.route);
+		if (target.kind === 'query') {
+			const query = citations?.queries.get(target.callId);
+			return query ? [{ ref: o.route, query }] : [];
 		}
-		return result;
+		if (target.kind === 'external') {
+			const web = citations?.byUrl.get(webKey(o.route));
+			return web ? [{ ref: o.route, web }] : [];
+		}
+		const found = citations?.byRoute.get(o.route);
+		return [{ ref: o.route, passage: found?.passage, title: found?.title }];
+	});
+
+	// A record or a query's rows open in a tab beside; a web page opens where
+	// a link to the web goes in the app.
+	function openSource(ref: string) {
+		const label = openSources[0]?.title ?? cards.open?.anchor.textContent ?? undefined;
+		cards.close();
+		if (linkTarget(ref).kind === 'external') void openWebLink(ref);
+		else windowShellStore.openRouteBeside(ref, label);
+	}
+
+	// TeX (`$…$`, `$$…$$`) is drawn by KaTeX, which Streamdown's math
+	// component loads. It is fetched the first time a reply holds a `$`, so
+	// a reply without math never downloads it. Until it arrives (and when it
+	// cannot parse the TeX) the formula shows as its source.
+	let mathElement = $state<Component<any> | undefined>();
+	$effect(() => {
+		if (mathElement || !processedContent.includes('$')) return;
+		import('svelte-streamdown/math').then((m) => (mathElement = m.default));
 	});
 
 	// Base for resolving relative URLs. The app is SPA-only (routes/+layout.js
@@ -118,41 +139,45 @@
 		? window.location.origin
 		: 'http://localhost';
 
-	// Streamdown theme
-	const customTheme = {
-		code: {
-			base: 'my-4 w-full overflow-hidden rounded-xl border border-border-subtle flex flex-col',
-			container: '',
-			header: 'flex items-center justify-between px-4 py-2 text-foreground-muted text-xs font-mono bg-surface-elevated',
-			languageLabel: 'text-foreground-muted font-medium',
-			copyButton: 'px-2 py-1 rounded hover:bg-border/50 transition-colors text-foreground-muted',
-			copyIcon: 'w-4 h-4',
-			pre: 'overflow-x-auto p-4 text-sm bg-surface-elevated',
-			skeleton: 'block text-foreground bg-transparent animate-none',
-			downloadButton: 'px-2 py-1 rounded hover:bg-border/50 transition-colors text-foreground-muted',
-			downloadIcon: 'w-4 h-4'
-		},
-		// No cell entries: streamdown's default td/th render inline markdown,
-		// and their LOOK is `.markdown th/td` in app.css (which cites the
-		// --md-* tokens). Tailwind strings here used to style the same cells a
-		// second time and fight that CSS by specificity — px-3 vs px-4 was
-		// whoever won that day. The `table` snippet below supplies only the
-		// scrolling wrapper.
-	};
+	// Which hrefs Streamdown lets through to our `link` snippet. `'*'` admits
+	// http(s) and absolute paths only; everything else renders as dead text
+	// with a `[blocked]` suffix. `mailto:` is added because the parser
+	// autolinks a bare email address in prose to it, and the app already
+	// opens it (webLinks.ts hands it to the mail app). No other scheme is.
+	const LINK_PREFIXES = ['*', 'mailto:'];
+
+	/**
+	 * Streamdown's own theme with its look taken out: prose.css styles every
+	 * element both renderers share, and Streamdown's default classes leaked
+	 * wherever a rule set nothing (a heading's top margin, a list item's
+	 * padding, 200-400px table cells, hard-coded grays that ignore the dark
+	 * themes). Code, images, tables, callouts and citations are our snippets
+	 * below; mermaid and math keep Streamdown's classes, which place things
+	 * rather than style text.
+	 */
+	const BLANKED = [
+		'link', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'paragraph', 'ul', 'ol', 'li', 'codespan',
+		'blockquote', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'sup', 'sub', 'hr',
+		'strong', 'br', 'em', 'del', 'footnoteRef', 'descriptionList', 'descriptionTerm',
+		'descriptionDetail',
+	] as const;
+	const blank = (part: Record<string, unknown>) =>
+		Object.fromEntries(Object.entries(part).map(([k, v]) => [k, typeof v === 'string' ? '' : v]));
+	const proseTheme = {
+		...streamdownTheme,
+		...Object.fromEntries(BLANKED.map((key) => [key, blank(streamdownTheme[key] as Record<string, unknown>)])),
+	} as typeof streamdownTheme;
 </script>
 
-<div class="markdown" class:markdown--article={variant === "article"}>
+<div class="markdown" bind:this={root}>
 		<Streamdown
 			content={processedContent}
-			{sources}
-			inlineCitationsMode="list"
-			class="streamdown-content"
-			shikiTheme={currentShikiTheme}
-			parseIncompleteMarkdown={isStreaming}
-			theme={customTheme}
-			controls={{ table: true }}
+			class={variant === "article" ? "streamdown-content prose prose--article" : "streamdown-content prose"}
+			theme={proseTheme}
+			mergeTheme={false}
 			defaultOrigin={origin}
-			allowedLinkPrefixes={['*']}
+			components={mathElement ? { math: mathElement } : undefined}
+			allowedLinkPrefixes={LINK_PREFIXES}
 			animation={{
 				enabled: animate,
 				type: 'fade',
@@ -161,23 +186,48 @@
 				animateOnMount: false
 			}}
 		>
-			{#snippet inlineCitationPreview({ token })}
-				{@const citation = getCitation(token.keys[0])}
-				<InlineCitation
-					citationId={token.keys[0]}
-					{citation}
-					onPanelOpen={onCitationClick}
-				/>
-			{/snippet}
+			<!-- `[1]` stays as written. An answer cites by linking what a tool
+			     returned, so a bracketed number names no source, and Streamdown's
+			     own citation badge would point at nothing. -->
+			{#snippet inlineCitation({ token }: { token: any })}{token.raw}{/snippet}
 
-			{#snippet inlineCitationPopover()}
-				<!-- Empty - we use CitationPanel at page level instead -->
-			{/snippet}
-
+			<!-- The page editor's table markup, so prose.css draws one table for both. -->
 			{#snippet table({ children }: { children: import('svelte').Snippet })}
-				<div class="my-4 w-full overflow-x-auto rounded-xl border border-border-subtle">
-					<table class="w-full border-collapse text-sm">{@render children()}</table>
+				<div class="tableWrapper">
+					<table>{@render children()}</table>
 				</div>
+			{/snippet}
+
+			<!-- `> [!NOTE]` as a page's callout: the tone's mark beside the body,
+			     the alert's kind read as the converter reads it. -->
+			{#snippet alert({ children, token }: { children: import('svelte').Snippet; token: any })}
+				{@const tone = alertTone(token.variant)}
+				<aside class="prose-callout" data-tone={tone.tone}>
+					<span class="prose-callout-mark"><Icon icon={tone.icon} width="16" aria-label={tone.label} /></span>
+					<div class="prose-callout-body">{@render children()}</div>
+				</aside>
+			{/snippet}
+
+			<!-- To-dos in a page's to-do markup (`ul[data-type=taskList]`, each
+			     item a box beside its text), which prose.css draws for both. The
+			     box is the record's; it cannot be ticked from a reply. -->
+			{#snippet ul({ children, token }: { children: import('svelte').Snippet; token: any })}
+				{#if token.tokens?.some((item: any) => item.task)}
+					<ul data-type="taskList">{@render children()}</ul>
+				{:else}
+					<ul>{@render children()}</ul>
+				{/if}
+			{/snippet}
+
+			{#snippet li({ children, token }: { children: import('svelte').Snippet; token: any })}
+				{#if token.task}
+					<li data-checked={token.checked ? 'true' : 'false'}>
+						<label><input type="checkbox" checked={token.checked} disabled /></label>
+						<div>{@render children()}</div>
+					</li>
+				{:else}
+					<li value={token.value ?? undefined}>{@render children()}</li>
+				{/if}
 			{/snippet}
 
 			{#snippet code({ token }: { token: any })}
@@ -186,31 +236,69 @@
 
 			{#snippet link({ children, token }: { children: import('svelte').Snippet; token: any })}
 				{@const url = token?.href}
-				{@const isEntity = url ? parseEntityRoute(url) !== null : false}
-				{@const isExternal = url ? /^https?:\/\//.test(url) : false}
-				{@const queryCitation = citationForToolRef(url)}
-				{#if isEntity}
-					<!-- `[@X](/entity/id)`: the editor's `@` marks the ref, and
-					     is no part of its name, as in the image form below. -->
-					<Ref displayName={(token.text ?? '').replace(/^@/, '')} url={url} variant={refVariant} />
-				{:else if queryCitation}
-					<!-- The rows behind a figure. Same quiet dotted form as a
-					     web citation: it is evidence for the number, not a
-					     place to go. -->
+				{@const target = linkTarget(url)}
+				{@const web = target.kind === 'external' ? citations?.byUrl.get(webKey(url)) : undefined}
+				{@const figureOf = target.kind === 'query' && target.figure ? citations?.queries.get(target.callId) : undefined}
+				{#if target.kind === 'query' && target.figure && (token?.text ?? '').length <= 24 && figureOf?.series?.[figureOf.columns[target.figure - 1]]}
+					<!-- A figure with the rows behind it: plain text here. Once the
+					     turn ends, the show call's ShowSeries makes it open its
+					     series, or sets a sparkline after it. A longer link is a
+					     phrase, not a figure: it stays a link, and the figure is
+					     found in the text by its value. -->
+					<span data-vk-figure={target.figure} data-vk-call={target.callId}>{@render children()}</span>
+				{:else if target.kind === 'query' && citations?.queries.has(target.callId)}
+					<!-- The rows behind a figure: a citation like a record's.
+					     A click opens its card; Cmd-click opens the rows beside. -->
 					<button
 						type="button"
-						class="query-ref"
-						onclick={() => onCitationClick?.(queryCitation)}
+						class="ref-link ref-link--cite"
+						data-cite-route={url}
+						aria-haspopup="dialog"
+						onclick={(e) => {
+							if (e.metaKey || e.ctrlKey) windowShellStore.openRouteBeside(url, token.text);
+							else cards.show(url, e.currentTarget, e.detail === 0);
+						}}
 					>{@render children()}</button>
-				{:else if isExternal}
-					<!-- Always quiet, even where entity refs are loud. A web
-					     citation is metadata about the sentence, not part of it,
-					     and an answer that cites six of them was ending every
-					     bullet in a row of blue — the paragraph read as a link
-					     farm with prose in between. Dotted, body-colored, no
-					     globe: the domain name is already the tell, and hovering
-					     names the site in full. -->
+				{:else if target.kind === 'query'}
+					<!-- A query ref with no result in hand (an answer whose
+					     tool calls are not loaded): the rows open beside, read
+					     from the stored chat. -->
+					<button type="button" class="ref-link" onclick={() => windowShellStore.openRouteBeside(url, token.text)}
+						>{@render children()}</button
+					>
+				{:else if web}
+					<!-- A page a web search in this turn returned: a citation,
+					     whose card shows the page as the search read it. A
+					     click opens the card; Cmd-click opens the page. -->
+					<button
+						type="button"
+						class="ref-link ref-link--cite"
+						data-cite-route={url}
+						aria-haspopup="dialog"
+						onclick={(e) => {
+							if (e.metaKey || e.ctrlKey) void openWebLink(url);
+							else cards.show(url, e.currentTarget, e.detail === 0);
+						}}
+					>{@render children()}</button>
+				{:else if target.kind === 'entity'}
+					<!-- `[@X](/entity/id)`: the editor's `@` marks the ref, and
+					     is no part of its name, as in the image form below. A
+					     link to a record draws itself as a citation. -->
+					<Ref displayName={(token.text ?? '').replace(/^@/, '')} url={url} variant={refVariant} />
+				{:else if target.kind === 'external'}
+					<!-- A link to the web that no search in this turn returned.
+					     Always quiet, even where entity refs are loud: an answer
+					     that links six sites was ending every bullet in a row of
+					     blue, and the paragraph read as a link farm with prose in
+					     between. Dotted, body-colored, no globe: the domain name
+					     is already the tell, and hovering names the site in full. -->
 					<LinkChip href={url} label={token.text} variant="quiet" />
+				{:else if /^mailto:/i.test(url ?? '')}
+					<!-- An email address: quiet like a link to the web, so an
+					     address in a sentence does not outshout it. No new tab: a
+					     browser hands the link to the mail app itself, and in the
+					     desktop app the click handler in webLinks.ts does. -->
+					<a class="ref-link ref-link--quiet" href={url}>{@render children()}</a>
 				{:else if url}
 					<a href={url} target="_blank" rel="noopener noreferrer">{@render children()}</a>
 				{:else}
@@ -228,22 +316,40 @@
 					     we render the inline ref instead. -->
 					<Ref displayName={label} {url} variant={refVariant} />
 				{:else}
-					<img src={url ? backendUrl(url) : url} alt={token?.text ?? ''} loading="lazy" style="max-width: 100%; height: auto;" />
+					<img src={url ? backendUrl(url) : url} alt={token?.text ?? ''} loading="lazy" />
 				{/if}
 			{/snippet}
 	</Streamdown>
+
+	{#if cards.open && openSources.length}
+		<RecordCard
+			anchor={cards.open.anchor}
+			sources={openSources}
+			sentence={cards.open.sentence}
+			label={openSources[0].title}
+			mode={cards.open.mode}
+			position={cards.open.position}
+			focus={cards.open.focus}
+			onopen={openSource}
+			onstep={(by) => cards.step(by)}
+			onclose={(back) => cards.close(back)}
+		/>
+	{/if}
 </div>
 
 <style>
-	/* Scoped to this component's own .markdown div (Svelte hashes the class),
-	   so these don't touch app.css's global .markdown rules. `cited-markdown`
-	   is gone: it named a second renderer that no longer exists. */
+	/* Scoped to this component's own .markdown div (Svelte hashes the class). */
 	.markdown {
 		display: block;
 	}
 
 	.markdown :global(.streamdown-content) {
 		display: block;
+	}
+
+	/* Each list item is its own layout root while a reply streams in. */
+	.markdown :global(li) {
+		contain: layout;
 	}
 
 	/* Streamdown fades each word in its own span and makes it inline-block,
@@ -259,26 +365,5 @@
 			animation: none !important;
 			opacity: 1 !important;
 		}
-	}
-
-	.markdown :global(.query-ref) {
-		all: unset;
-		cursor: pointer;
-		text-decoration: underline dotted;
-		text-underline-offset: 3px;
-		text-decoration-color: var(--color-foreground-muted);
-	}
-
-	.markdown :global(.query-ref:hover) {
-		text-decoration-style: solid;
-	}
-
-	.markdown :global([data-streamdown-citation-preview]) {
-		all: unset;
-		display: inline;
-	}
-
-	.markdown :global([data-streamdown-citation-popover]) {
-		display: none !important;
 	}
 </style>

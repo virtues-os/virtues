@@ -80,14 +80,14 @@
 		{
 			key: "title",
 			label: "Title",
-			icon: "ri:chat-3-line",
+			icon: "mynaui:message",
 			width: "70%",
 			minWidth: "200px",
 		},
 		{
 			key: "updated_at",
 			label: "Updated",
-			icon: "ri:time-line",
+			icon: "mynaui:clock-circle",
 			width: "30%",
 			minWidth: "140px",
 			format: "relative-date",
@@ -102,7 +102,7 @@
 	}
 
 	function handleNewChat() {
-		windowShellStore.openTabFromRoute("/", { label: "New Chat" });
+		windowShellStore.openTabFromRoute("/", { label: "New chat" });
 	}
 </script>
 
@@ -111,10 +111,10 @@
 <Page
 	title="All chats"
 	description={`${sessions.length} conversation${sessions.length !== 1 ? "s" : ""}`}
-	maxWidth="wide"
+	maxWidth="full"
 >
 	{#snippet actions()}
-		<Button variant="secondary" size="sm" icon="ri:add-line" onclick={handleNewChat}
+		<Button variant="secondary" icon="mynaui:plus" onclick={handleNewChat}
 			>New Chat</Button
 		>
 	{/snippet}
@@ -126,7 +126,7 @@
 		entityType="chat-history"
 		{loading}
 		{error}
-		emptyIcon="ri:chat-history-line"
+		emptyIcon="mynaui:chat-messages"
 		emptyMessage="No conversations yet"
 		loadingMessage="Loading conversations..."
 		searchPlaceholder="Search chats..."
@@ -166,7 +166,7 @@
 <style>
 
 	.title-text {
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 
@@ -189,7 +189,7 @@
 	}
 
 	.card-title {
-		font-weight: 600;
+		font-weight: 400;
 		font-size: 0.9375rem;
 		color: var(--color-foreground);
 		line-height: 1.3;

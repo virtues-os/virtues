@@ -2,7 +2,7 @@
 	// What a failed turn says for itself. One serif line names what happened,
 	// one sans sentence says what to do, one quiet verb does it. No fill, no
 	// stripe, no icon: a hairline card on the page, the same object as any
-	// other thing here that can be acted on (agents/build/design-grammar.md).
+	// other thing here that can be acted on (agents/build/design.md).
 	// The provider's own text is shown only when it adds something we could
 	// not say better, and never more than a line of it.
 	//
@@ -52,6 +52,8 @@
 		| "model_error"
 		| "in_progress"
 		| "not_connected"
+		| "owner_proof"
+		| "chatgpt_plan"
 		| "generic";
 
 	// Billing states first and explicitly, so a 402 "wallet empty" is never
@@ -61,6 +63,15 @@
 		// this chat (Try again rejoins it); or there is no AI to answer with.
 		if (has(/turn_in_progress/)) return "in_progress";
 		if (has(/AI is not connected/)) return "not_connected";
+		// A route that needs the app's signature refused this one. The box's
+		// sentence says whether to update the app.
+		if (has(/owner_proof_required/)) return "owner_proof";
+		// The person's ChatGPT plan refused the call (api/chatgpt_plan): an
+		// ended sign-in, the plan's usage limit, or work the plan can't take.
+		// Checked before the status rules, because its 401, 402 and 429 mean
+		// something other than this server's billing or a busy provider.
+		if (has(/subscription_sharing_|chatgpt_sign_in_ended|chatgpt_plan_|chatgpt_refresh_|ChatGPT (plan|sign-in|refused|couldn't)/))
+			return "chatgpt_plan";
 		if (has(/wallet_empty|insufficient_budget/i)) return "wallet_empty";
 		if (has(/card_declined/i)) return "card_declined";
 		if (has(/monthly_cap_reached/i)) return "monthly_cap";
@@ -137,8 +148,8 @@
 	// provider's own words instead.
 	const COPY: Record<Kind, { title: string; sentence: string | null }> = {
 		wallet_empty: {
-			title: "Out of credits",
-			sentence: "Add credits to keep going. Your monthly allotment refreshes on renewal.",
+			title: "Out of AI credit",
+			sentence: "Add credits to keep going, or wait for your $20 of monthly AI to renew.",
 		},
 		card_declined: {
 			title: "Card declined",
@@ -206,6 +217,15 @@
 			title: "Nothing to answer with yet",
 			sentence: null,
 		},
+		owner_proof: {
+			title: "Admin needs the Virtues app",
+			sentence: null,
+		},
+		chatgpt_plan: {
+			title: "Your ChatGPT plan couldn't answer",
+			// The server's sentence says why and what to do.
+			sentence: null,
+		},
 		generic: {
 			title: "The reply did not come through",
 			sentence: null,
@@ -235,11 +255,11 @@
 						{kind === "wallet_empty" || kind === "topup_disabled" ? "Add credits" : "Manage billing"}
 					</TextAction>
 				{:else if kind === "reconnect"}
-					<!-- The account gate lives on the getting-started page now,
-					     which shows itself at the app root while unsatisfied. -->
 					<TextAction href="/">Reconnect</TextAction>
 				{:else if kind === "not_connected"}
 					<TextAction href="/">Connect an AI</TextAction>
+				{:else if kind === "chatgpt_plan" && /sign-in has ended|Sign out of it/.test(raw)}
+					<TextAction href="/virtues/assistant/spending/provider">Open settings</TextAction>
 				{:else if canSwitch}
 					<TextAction onclick={onSwitchAndRetry}>
 						Switch to {recommendedName} and try again
@@ -258,7 +278,7 @@
 		margin-top: 8px;
 		padding: 16px 20px;
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface);
 	}
 

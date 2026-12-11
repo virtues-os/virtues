@@ -1,54 +1,34 @@
 name: Warm release caches
 
-# Builds `llama-server` on the DEFAULT BRANCH so that tag-triggered release
-# runs have a cache they are actually allowed to read.
+# Builds the Linux `llama-server` on the DEFAULT BRANCH, so a tag-triggered
+# release run has a cache it is allowed to read.
 #
-# THE BUG THIS FIXES
-#
-# `release-linux.yml` caches its llama-server build keyed on the pinned
-# LLAMA_CPP_TAG, with a comment claiming the cache "hits on every run until
-# LLAMA_CPP_TAG is bumped". It never hits. Not once, ever.
-#
-# From GitHub's own caching reference:
+# release-server.yml caches llama-server under a key made from the pinned
+# llama.cpp tag. It runs only on tag pushes, and from GitHub's caching
+# reference:
 #
 #   "Workflow runs cannot restore caches created for different tag names."
 #   "Tags only have access to caches created in the default branch."
 #
-# `release-linux.yml` triggers ONLY on tag pushes. So:
+# Tags are siblings, not ancestors: v0.3.0 can read no more of v0.2.0's cache
+# than a stranger's fork could. So a cache written by a release is one no
+# later release can see, and without this workflow every release compiles
+# llama.cpp from scratch on both architectures (about 5 minutes each).
 #
-#   v0.2.0 run  → writes a cache scoped to refs/tags/v0.2.0
-#   v0.3.0 run  → may read refs/tags/v0.3.0 (new, empty)
-#                 and refs/heads/main (nothing ever wrote there)
-#               → miss → full ~5 min C++ compile, on BOTH arches
+# Why a schedule and not `push: branches: [main]`: `main` moves only when a
+# release ships, which is when the cache is needed and too late to fill it.
+# GitHub also evicts a cache after 7 days without a read, and releases are
+# weeks apart. A scheduled run executes on the default branch, and twice a
+# week keeps the newest entry inside the eviction window.
 #
-# Tags are siblings, not ancestors. v0.3.0 has no more access to v0.2.0's cache
-# than a stranger's fork would. The key was always right; the SCOPE was never
-# reachable. Every release since the cache was added has compiled llama.cpp from
-# scratch twice.
+# Why a workflow of its own: it can be wrong without breaking a release. The
+# build and the key both come from tools/build-release.sh, the script the
+# release runs, so the two can't drift apart. The cache path must stay
+# `/tmp/llama-bin` here and in .github/actions/build-server, because the
+# path is part of what a cache is matched on.
 #
-# WHY A SCHEDULE AND NOT `push: branches: [main]`
-#
-# `main` is a release marker in this repo — it moves only when a release ships,
-# which is exactly when the cache is needed and far too late to populate it. And
-# GitHub evicts caches after 7 days without a read, while releases are weeks
-# apart, so a release-time write would be gone before the next one.
-#
-# Scheduled runs execute on the default branch, which is the one scope tags can
-# read. Twice weekly keeps the newest entry under the 7-day eviction window with
-# room to spare.
-#
-# WHY A SEPARATE WORKFLOW
-#
-# The alternative — adding a schedule to `release-linux.yml` and gating its ~20
-# publish steps on `startsWith(github.ref, 'refs/tags/')` — avoids duplicating
-# the cmake flags, but puts the release path itself at risk to fix a cache. This
-# workflow can be wrong without breaking a release.
-#
-# The cost is duplication: the cmake flags and the cache key below MUST stay
-# identical to `release-linux.yml`, or this warms a cache the release cannot
-# use and everything silently reverts to compiling twice. Both files carry a
-# pointer to the other. If this drifts, the symptom is invisible — a release
-# that quietly takes ten minutes longer — so treat the pair as one unit.
+# Only the Linux rows are warmed. A macOS runner costs many times a Linux one
+# per minute, and the macOS llama-server builds in a few minutes.
 
 on:
   schedule:
@@ -59,10 +39,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  # MUST match release-linux.yml. See the note above about drift.
-  LLAMA_CPP_TAG: b11507
 
 jobs:
   llama:
@@ -78,46 +54,32 @@ jobs:
             runner: blacksmith-16vcpu-ubuntu-2204-arm
 
     steps:
-      # Same key as release-linux.yml, including the -vN suffix. Bump both
-      # together or the release stops finding this.
-      - name: Cache llama-server (CPU)
-        id: llama_cpu
-        uses: actions/cache@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Pins
+        id: pins
+        run: tools/build-release.sh pins >> "$GITHUB_OUTPUT"
+
+      - name: Cache llama-server
+        id: llama_cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /tmp/llama-bin
-          key: llama-server-${{ env.LLAMA_CPP_TAG }}-${{ matrix.arch }}-cpu-v1
+          key: ${{ steps.pins.outputs.llama_key }}
 
-      # Same flags as release-linux.yml. GGML_NATIVE=OFF keeps the binary
-      # portable across the arch rather than tuned to whichever runner built it;
-      # static libs so the release tarball ships one self-contained executable.
-      - name: Build llama-server (pinned llama.cpp, CPU)
-        if: steps.llama_cpu.outputs.cache-hit != 'true'
+      # On a hit this only runs `--version`, which proves the restored cache
+      # isn't corrupt, as the release does.
+      - name: llama-server
         run: |
-          git clone --depth 1 --branch "$LLAMA_CPP_TAG" \
-            https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
-          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DGGML_NATIVE=OFF \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DLLAMA_CURL=OFF \
-            -DLLAMA_BUILD_TESTS=OFF \
-            -DLLAMA_BUILD_EXAMPLES=OFF \
-            -DLLAMA_BUILD_SERVER=ON
-          cmake --build /tmp/llama.cpp/build --target llama-server -j "$(nproc)"
-          mkdir -p /tmp/llama-bin
-          cp /tmp/llama.cpp/build/bin/llama-server /tmp/llama-bin/
-
-      # Proves a restored cache isn't corrupt, same as the release job does.
-      - name: Smoke llama-server
-        run: |
-          test -x /tmp/llama-bin/llama-server || {
-            echo "llama-server missing after build/restore" >&2; exit 1; }
+          tools/build-release.sh llama /tmp/llama-bin
           /tmp/llama-bin/llama-server --version
 
       - name: Report outcome
         run: |
-          if [ "${{ steps.llama_cpu.outputs.cache-hit }}" = "true" ]; then
-            echo "HIT — cache already warm for $LLAMA_CPP_TAG/${{ matrix.arch }}"
+          if [ "${{ steps.llama_cache.outputs.cache-hit }}" = "true" ]; then
+            echo "HIT: cache already warm for ${{ steps.pins.outputs.llama_key }}"
           else
-            echo "MISS — rebuilt and re-cached $LLAMA_CPP_TAG/${{ matrix.arch }}"
+            echo "MISS: rebuilt and cached ${{ steps.pins.outputs.llama_key }}"
           fi

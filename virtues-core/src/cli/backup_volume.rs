@@ -2,7 +2,7 @@
 //!
 //! Two artifact kinds land on the drive, and they have opposite lifetimes:
 //!
-//! - **`full-<ts>.tar.gz.age`** — database, applet state, env file. Written
+//! - **`full-<ts>.tar.gz.age`** — database, skill state, env file. Written
 //!   every run, complete every time, and pruned freely: the newest one
 //!   supersedes the rest.
 //! - **`lake-<ts>.tar.gz.age`** — the lake files added since the last run.
@@ -49,7 +49,7 @@ pub(crate) async fn run(
     pool: &PgPool,
     volume: &Volume,
     sources: &Sources,
-    recipient: &age::x25519::Recipient,
+    recipient: &backup::Recipient,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<VolumeBackup>, crate::Error> {
     let Some(root) = volume.root() else {
@@ -70,7 +70,7 @@ pub(crate) async fn run_at(
     volume: &Volume,
     root: &Path,
     sources: &Sources,
-    recipient: &age::x25519::Recipient,
+    recipient: &backup::Recipient,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<VolumeBackup, crate::Error> {
     let archives = root.join("archives");
@@ -349,11 +349,11 @@ mod tests {
         let sources = Sources {
             database_url: db,
             lake: lake.clone(),
-            applets: state.join("applets"),
+            skills: state.join("skills"),
             env_file: Some(env_file),
         };
-        let identity = age::x25519::Identity::generate();
-        let recipient = identity.to_public();
+        let identity = age::pq::Identity::generate();
+        let recipient = backup::Recipient::from(identity.to_public());
         let volume = seed_volume(&pool, "vol_test").await;
         let archives = drive.join("archives");
         let t0 = chrono::DateTime::parse_from_rfc3339("2026-07-25T03:00:00Z")
@@ -367,6 +367,14 @@ mod tests {
         assert_eq!(r1.new_files, 2);
         assert!(r1.increment.is_some());
         assert!(r1.full.exists());
+        // Only ciphertext reaches the drive: the pg_dump is staged on the box.
+        let on_drive: Vec<String> = std::fs::read_dir(&archives)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !(n.starts_with("full-") || n.starts_with("lake-")) || !n.ends_with(".tar.gz.age"))
+            .collect();
+        assert!(on_drive.is_empty(), "a backup left plaintext or a stage on the drive: {on_drive:?}");
 
         // Run 2: nothing changed, so no increment at all — the point of the
         // whole design is that a quiet day costs nothing.
@@ -422,10 +430,10 @@ mod tests {
             &crate::cli::restore::Targets {
                 database_url: sources.database_url.clone(),
                 lake: lake.clone(),
-                applets: state.join("applets"),
+                skills: state.join("skills"),
                 env_file: state.join("virtues.env"),
             },
-            Some(&identity),
+            Some(&identity.clone().into()),
         )
         .expect("restore from volume");
 
@@ -465,15 +473,15 @@ mod tests {
         let sources = Sources {
             database_url: db.clone(),
             lake: lake.clone(),
-            applets: state.join("applets"),
+            skills: state.join("skills"),
             env_file: Some(env_file.clone()),
         };
-        let identity = age::x25519::Identity::generate();
+        let identity = age::pq::Identity::generate();
         let volume = seed_volume(&pool, "vol_replace").await;
         let t0 = chrono::DateTime::parse_from_rfc3339("2026-07-25T03:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        run_at(&pool, &volume, &drive, &sources, &identity.to_public(), t0)
+        run_at(&pool, &volume, &drive, &sources, &identity.to_public().into(), t0)
             .await
             .unwrap();
 
@@ -485,10 +493,10 @@ mod tests {
             &crate::cli::restore::Targets {
                 database_url: db,
                 lake: lake.clone(),
-                applets: state.join("applets"),
+                skills: state.join("skills"),
                 env_file,
             },
-            Some(&identity),
+            Some(&identity.clone().into()),
         )
         .unwrap();
 
@@ -528,15 +536,15 @@ mod tests {
         let sources = Sources {
             database_url: db,
             lake: lake.clone(),
-            applets: state.join("applets"),
+            skills: state.join("skills"),
             env_file: Some(env_file),
         };
-        let identity = age::x25519::Identity::generate();
+        let identity = age::pq::Identity::generate();
         let volume = seed_volume(&pool, "vol_marker").await;
         let t0 = chrono::DateTime::parse_from_rfc3339("2026-07-25T03:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        run_at(&pool, &volume, &drive, &sources, &identity.to_public(), t0)
+        run_at(&pool, &volume, &drive, &sources, &identity.to_public().into(), t0)
             .await
             .expect("first backup");
         assert!(drive.join(MARKER).exists(), "no marker written on first use");
@@ -550,7 +558,7 @@ mod tests {
             &volume,
             &drive,
             &sources,
-            &identity.to_public(),
+            &identity.to_public().into(),
             t0 + chrono::Duration::days(1),
         )
         .await
@@ -605,7 +613,7 @@ mod tests {
             &crate::cli::restore::Targets {
                 database_url: "postgres:///nope".into(),
                 lake: drive.join("lake"),
-                applets: drive.join("applets"),
+                skills: drive.join("skills"),
                 env_file: drive.join("env"),
             },
             None,
@@ -654,7 +662,7 @@ pub async fn run_cli(
                 // current truth; leaving a stale error in place pinned the UI to
                 // `failing` (which derive_state ranks above everything) for as
                 // long as the drive stayed unplugged, and made the nightly
-                // applet exit non-zero forever. Staleness is already carried
+                // skill exit non-zero forever. Staleness is already carried
                 // honestly by the backup's age.
                 mark_detached(&pool, &volume.id).await;
             }
@@ -791,7 +799,7 @@ async fn verify_volume_marker(
 
 /// Conservative size estimate for the full archive, for the space guard.
 ///
-/// `pg_database_size` plus the applet tree. Both are pre-compression figures and
+/// `pg_database_size` plus the skill tree. Both are pre-compression figures and
 /// the archive is gzipped, so this over-estimates — which is the correct
 /// direction for a guard. Falls back to a fixed allowance rather than zero when
 /// the database cannot be measured: a guard that silently becomes a no-op is
@@ -804,12 +812,12 @@ async fn estimate_full_bytes(pool: &PgPool, sources: &Sources) -> u64 {
         .and_then(|v| u64::try_from(v).ok())
         .unwrap_or(MIN_FREE_BYTES);
 
-    let mut applets = Vec::new();
-    let _ = backup::collect_files_pub(&sources.applets, "applets", &mut applets);
-    let applet_bytes: u64 = applets
+    let mut skills = Vec::new();
+    let _ = backup::collect_files_pub(&sources.skills, "skills", &mut skills);
+    let skill_bytes: u64 = skills
         .iter()
         .filter_map(|(abs, _)| std::fs::metadata(abs).ok().map(|m| m.len()))
         .sum();
 
-    db.saturating_add(applet_bytes)
+    db.saturating_add(skill_bytes)
 }

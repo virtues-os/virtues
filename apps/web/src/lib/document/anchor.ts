@@ -1,6 +1,6 @@
 /**
  * Places in a page that hold while a person is choosing what goes there or
- * a writer streams: the link panel or a menu open over the page, the applet
+ * a writer streams: the link panel or a menu open over the page, the skill
  * list, the mention picker, the file dialog, the inline writer. Nothing the
  * page waits on a server for is held: a paste converts in the page, and a
  * file's block goes in when it is given (`paste.ts`, `media.ts`).
@@ -17,7 +17,7 @@
  */
 
 import { Extension } from '@tiptap/core';
-import { isChangeOrigin } from '@tiptap/extension-collaboration';
+import { isChangeOrigin } from './ykeys';
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { Plugin, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state';

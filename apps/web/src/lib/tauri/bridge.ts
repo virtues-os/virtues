@@ -6,12 +6,40 @@
  */
 
 import { isIOS, isLinux, isMacOS, isTauri, isWindows } from '$lib/utils/platform';
+import { latestOnly } from './latestOnly';
 
 // Lazy load Tauri API to avoid errors in browser environment
 async function getInvoke() {
 	if (!isTauri) return null;
 	const { invoke } = await import('@tauri-apps/api/core');
 	return invoke;
+}
+
+// ─── Servers on this network ────────────────────────────────────────────────
+
+/** A Virtues server the network search found. `claimed` is null from a server
+ *  too old to say. */
+export interface NetworkServer {
+	name: string;
+	origin: string;
+	claimed: boolean | null;
+}
+
+/**
+ * Virtues servers on this device's network, found by a subnet scan rather
+ * than mDNS (`plugin:reach|discover`). Empty in a browser and when the scan
+ * fails. Empty never means there is no server: some networks keep devices
+ * apart, and a virtual machine's shared networking hides it from the scan.
+ */
+export async function serversOnNetwork(): Promise<NetworkServer[]> {
+	const invoke = await getInvoke();
+	if (!invoke) return [];
+	try {
+		const r = await invoke<{ servers?: NetworkServer[] }>('plugin:reach|discover');
+		return r.servers ?? [];
+	} catch {
+		return [];
+	}
 }
 
 // ─── Command-surface negotiation ────────────────────────────────────────────
@@ -162,13 +190,12 @@ export type OtaCheck = { at?: number } & (
 	/** The box answered 404: it serves no bundle. */
 	| { state: 'no_bundle_on_box' }
 	| { state: 'box_unavailable'; status: number | null }
-	| { state: 'same_version'; version: string }
+	/** This app's own UI is a local `dev` build, so it takes no box bundle. */
+	| { state: 'dev_build' }
 	| { state: 'unusable'; contentHash: string }
 	| { state: 'refused_before'; contentHash: string }
 	| { state: 'check_failed'; error: string }
 	| { state: 'rolled_back'; contentHash: string }
-	| { state: 'box_behind'; boxVersion: string; have: string }
-	| { state: 'version_unreadable'; boxVersion: string; have: string | null }
 );
 
 /**
@@ -215,19 +242,13 @@ export function describeOtaCheck(s: ShellIdentity): string | null {
 			// The device is deliberately refusing the box's bundle after a
 			// failed boot, which otherwise looks like OTA silently not working.
 			return "A newer interface didn't start on this device, so the app set it aside. Your next server update clears it.";
-		case 'box_behind':
-			// The app updates on Apple's cadence, the box when its owner
-			// upgrades it. Silence here would read as OTA being broken.
-			return `This app already has a newer interface than your server (server ${c.boxVersion}, app ${c.have}). It keeps its own until you run \`sudo virtues upgrade\`.`;
-		case 'version_unreadable':
-			return "This app can't tell whether your server's interface is newer than its own, so it's staying on the one it shipped with.";
 		case 'box_unavailable':
 		case 'check_failed':
 			// A missed check is retried on the next foreground and launch; it
 			// is news only when it is the last word on why nothing changed.
 			return "This app couldn't check your server for a newer interface. It tries again the next time you open it.";
 		case 'up_to_date':
-		case 'same_version':
+		case 'dev_build':
 		case 'no_bundle_on_box':
 		default:
 			return null;
@@ -357,6 +378,36 @@ export async function openExternal(url: string): Promise<void> {
 	}
 }
 
+/** The surface that added `location-probe|sign_in` (iOS). */
+export const SIGN_IN_SHEET_SURFACE = 14;
+
+/** Fired on `window` when the sign-in sheet closes, the way `focus` fires
+ *  when someone comes back from the system browser. */
+export const SIGN_IN_CLOSED = 'virtues:sign-in-closed';
+
+/**
+ * Whether this shell opens sign-ins in Apple's sign-in sheet. iOS only: in
+ * Safari the app went to the background, and Safari could not reach the
+ * app's listener a sign-in returns through.
+ */
+export async function canSignInSheet(): Promise<boolean> {
+	return isIOS && shellSupports(SIGN_IN_SHEET_SURFACE);
+}
+
+/**
+ * Open a service's sign-in: in the sign-in sheet where the shell has one,
+ * otherwise in the system browser. Returns once it is open, not when it
+ * ends; `SIGN_IN_CLOSED` fires when the sheet closes, and `reloadOnReturn`
+ * in `connectDispatch.ts` listens for it.
+ */
+export async function openSignIn(url: string): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke || !(await canSignInSheet())) return openExternal(url);
+	invoke('plugin:location-probe|sign_in', { payload: { url } })
+		.catch((e) => console.error('[tauri] sign-in sheet failed', e))
+		.finally(() => window.dispatchEvent(new Event(SIGN_IN_CLOSED)));
+}
+
 /** The surface that added `browser_login` (lib.rs `COMMAND_SURFACE_VERSION`). */
 export const BROWSER_LOGIN_SURFACE = 10;
 
@@ -370,14 +421,23 @@ export async function canBrowserLogin(): Promise<boolean> {
 	return shellSupports(BROWSER_LOGIN_SURFACE);
 }
 
+/** One cookie from a sign-in. A shell older than the full jar sends only
+ *  `name` and `value`. `expires` is Unix seconds. */
 export interface JarCookie {
 	name: string;
 	value: string;
+	domain?: string | null;
+	path?: string | null;
+	expires?: number | null;
+	secure?: boolean | null;
+	http_only?: boolean | null;
+	same_site?: string | null;
 }
 
 /**
  * Open a source's login page in a window of the app's own and resolve with the
- * site's cookies once every name in `cookies` is set. The window is incognito
+ * site's cookies once every name in `cookies` is set, including the cookies of
+ * any other `domains` the sign-in uses. The window is incognito
  * and closes itself on success. Rejects with `'closed'` when the person closes
  * it first, `'timeout'` after 15 minutes, `'already open'` on a second call.
  */
@@ -385,11 +445,138 @@ export async function browserLogin(
 	sourceId: string,
 	url: string,
 	cookies: string[],
-	title: string
+	title: string,
+	domains: string[] = []
 ): Promise<JarCookie[]> {
 	const invoke = await getInvoke();
 	if (!invoke) throw new Error('not in the app');
-	return invoke<JarCookie[]>('browser_login', { sourceId, url, cookies, title });
+	return invoke<JarCookie[]>('browser_login', { sourceId, url, cookies, title, domains });
+}
+
+/** The surface that added `browser_login_user_agent` (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const BROWSER_LOGIN_USER_AGENT_SURFACE = 17;
+
+/**
+ * The user agent a `browserLogin` session was made with, or null on a shell
+ * older than the command. The connect form sends it beside the cookies, so a
+ * sync on the server replays the session as the browser the site already saw.
+ */
+export async function browserLoginUserAgent(): Promise<string | null> {
+	const invoke = await getInvoke();
+	if (!invoke || !(await shellSupports(BROWSER_LOGIN_USER_AGENT_SURFACE))) return null;
+	return invoke<string>('browser_login_user_agent');
+}
+
+/** The surface that added `chatgpt_sign_in` (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const CHATGPT_SIGN_IN_SURFACE = 19;
+
+/**
+ * Whether this page can take the callback of a ChatGPT sign-in: `ready` in
+ * the desktop app, `update` in a desktop app older than the command, and
+ * `elsewhere` in a browser or on a phone, whose shell shares the surface
+ * number but not the command.
+ */
+export async function chatGptSignInSupport(): Promise<'ready' | 'update' | 'elsewhere'> {
+	const desktop = (isMacOS && !isIOS) || isWindows || isLinux;
+	if (!desktop) return 'elsewhere';
+	return (await shellSupports(CHATGPT_SIGN_IN_SURFACE)) ? 'ready' : 'update';
+}
+
+/** What OpenAI's redirect carried. `clientId` is the client id OpenAI issues
+ *  on a first sign-in, or null when the callback had none. `error` is the
+ *  OAuth error OpenAI sent in place of a code (then `code` is empty), for
+ *  the server to judge. */
+export interface ChatGptCallback {
+	code: string;
+	state: string;
+	clientId: string | null;
+	error: string | null;
+	errorDescription: string | null;
+}
+
+/**
+ * Open the server's ChatGPT authorize URL in the system browser and resolve
+ * with the `code` and `state` of OpenAI's redirect to the app's loopback
+ * callback (src-tauri/src/chatgpt_plan.rs). A callback carrying OpenAI's
+ * OAuth error resolves with it, for the server to word. Rejects with words
+ * for the person: the port is taken, five minutes passed, or a newer call
+ * started.
+ */
+export async function chatGptSignIn(authUrl: string): Promise<ChatGptCallback> {
+	const invoke = await getInvoke();
+	if (!invoke) throw new Error('Sign in from the Virtues app on your Mac.');
+	try {
+		const r = await invoke<{
+			code: string;
+			state: string;
+			client_id?: string | null;
+			error?: string | null;
+			error_description?: string | null;
+		}>('chatgpt_sign_in', { authUrl });
+		return {
+			code: r.code,
+			state: r.state,
+			clientId: r.client_id ?? null,
+			error: r.error ?? null,
+			errorDescription: r.error_description ?? null,
+		};
+	} catch (e) {
+		throw e instanceof Error ? e : new Error(String(e));
+	}
+}
+
+/** The surface that added `server_install_start` / `server_install_status`
+ *  (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const SERVER_INSTALL_SURFACE = 20;
+
+/** Whether this page can install the server on this computer: `ready` in the
+ *  Mac app, `update` in a Mac app older than the commands, and `elsewhere`
+ *  anywhere else. */
+export async function serverInstallSupport(): Promise<'ready' | 'update' | 'elsewhere'> {
+	if (!isMacOS || isIOS || !(await getInvoke())) return 'elsewhere';
+	return (await shellSupports(SERVER_INSTALL_SURFACE)) ? 'ready' : 'update';
+}
+
+/** How an install on this Mac is going (src-tauri/src/server_install.rs). */
+export interface ServerInstallStatus {
+	state: 'idle' | 'running' | 'done' | 'failed';
+	/** The installer's sections so far, oldest first. */
+	phases: string[];
+	/** The one-time pairing code, once the server runs. */
+	pair: { code: string; addresses: string[]; expires_at: string | null } | null;
+	/** What went wrong, in a sentence, once it failed. */
+	error: string | null;
+	/** The installer's last lines, for "Show details". An app before 1.0.36
+	 *  sends none. */
+	log?: string[];
+}
+
+/** The surface where `server_install_start` takes a channel
+ *  (lib.rs `COMMAND_SURFACE_VERSION`). An older app ignores the argument and
+ *  installs the released server, so the choice is offered only from here. */
+export const SERVER_INSTALL_CHANNEL_SURFACE = 23;
+
+/** Whether this app can install an early build of the server. */
+export async function serverInstallTakesChannel(): Promise<boolean> {
+	if (!isMacOS || isIOS || !(await getInvoke())) return false;
+	return shellSupports(SERVER_INSTALL_CHANNEL_SURFACE);
+}
+
+/** Which builds an install takes, in the server's own names (cli/channel.rs). */
+export type ServerChannel = 'stable' | 'prerelease';
+
+/** Start installing the server on this Mac. macOS asks for the password. */
+export async function startServerInstall(channel: ServerChannel = 'stable'): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) throw new Error('Install the server from the Virtues app on your Mac.');
+	await invoke('server_install_start', { channel });
+}
+
+/** How the install on this Mac is going. */
+export async function serverInstallStatus(): Promise<ServerInstallStatus> {
+	const invoke = await getInvoke();
+	if (!invoke) throw new Error('Install the server from the Virtues app on your Mac.');
+	return invoke<ServerInstallStatus>('server_install_status');
 }
 
 /** The surface that added the Browser pane (lib.rs `COMMAND_SURFACE_VERSION`). */
@@ -408,18 +595,28 @@ export async function browserPaneOpen(url: string): Promise<void> {
 	await invoke('browser_pane_open', { url });
 }
 
+type PaneRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Reports go to the shell one at a time, newest wins (`latestOnly`). The
+ * Browser tab reports every frame while a pane animates, and the shell runs
+ * each report as its own task: a show sent just before a hide could finish
+ * after it and leave the page on screen over whatever came next.
+ */
+const sendBounds = latestOnly(async (rect: PaneRect | null) => {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	const r = rect ?? { x: 0, y: 0, width: 0, height: 0 };
+	await invoke('browser_pane_bounds', { ...r, visible: rect !== null });
+}, 'browserPaneBounds');
+
 /**
  * Where the Browser pane sits in the window, in CSS pixels of this page, or
  * `null` when it is not on screen. The native view follows it: it draws above
  * the page, so it must hide whenever the pane does.
  */
-export async function browserPaneBounds(
-	rect: { x: number; y: number; width: number; height: number } | null
-): Promise<void> {
-	const invoke = await getInvoke();
-	if (!invoke) return;
-	const r = rect ?? { x: 0, y: 0, width: 0, height: 0 };
-	await invoke('browser_pane_bounds', { ...r, visible: rect !== null });
+export async function browserPaneBounds(rect: PaneRect | null): Promise<void> {
+	sendBounds(rect);
 }
 
 /** The Browser toolbar. */
@@ -622,6 +819,30 @@ export async function getCollectorStatus(): Promise<CollectorStatus | null> {
 	return probe.kind === 'ok' ? probe.status : null;
 }
 
+/** How an agent's MCP settings launch the bridge for one connected agent
+ *  (`connect_agent` in main.rs). `env` is set only for a dev profile. */
+export interface AgentConnection {
+	name: string;
+	command: string;
+	args: string[];
+	env: Record<string, string>;
+}
+
+/** The command surface that has `connect_agent`. */
+export const CONNECT_AGENT_SURFACE = 13;
+
+/**
+ * Pair an AI agent's MCP bridge as a device of its own, with a token minted
+ * for kind `agent`, and return how to launch it. Mac only.
+ */
+export async function connectAgent(token: string, name: string): Promise<AgentConnection> {
+	const invoke = await getInvoke();
+	if (!invoke) {
+		throw new Error('Open this in the Virtues app on your Mac to connect an agent.');
+	}
+	return (await invoke('connect_agent', { token, name })) as AgentConnection;
+}
+
 /**
  * Install the collector daemon as a LaunchAgent
  * This copies the binary to ~/.virtues/bin and creates a LaunchAgent plist
@@ -645,24 +866,6 @@ export async function installCollector(token: string): Promise<void> {
 	}
 }
 
-/**
- * Disconnect this Mac from its box: clears the stored pairing (keychain +
- * bundle) and the proxy LaunchAgent. Local-only — doesn't need the box
- * reachable. Tauri-only (no-op/false in a browser). After this, reload to the
- * pairing screen.
- */
-export async function forgetPairing(): Promise<boolean> {
-	const invoke = await getInvoke();
-	if (!invoke) return false;
-	try {
-		await invoke('forget_pairing');
-		return true;
-	} catch (e) {
-		console.error('[Tauri] forget_pairing failed:', e);
-		return false;
-	}
-}
-
 /** Relaunch the desktop app (after disconnecting, so it comes back up on the
  *  pairing screen). Tauri-only. */
 export async function restartApp(): Promise<void> {
@@ -672,23 +875,6 @@ export async function restartApp(): Promise<void> {
 		await invoke('restart_app');
 	} catch (e) {
 		console.error('[Tauri] restart_app failed:', e);
-	}
-}
-
-/**
- * Uninstall the collector daemon
- * This stops the daemon and removes the LaunchAgent
- */
-export async function uninstallCollector(): Promise<boolean> {
-	const invoke = await getInvoke();
-	if (!invoke) return false;
-
-	try {
-		await invoke('uninstall_collector');
-		return true;
-	} catch (e) {
-		console.error('[Tauri] Failed to uninstall collector:', e);
-		return false;
 	}
 }
 
@@ -729,34 +915,51 @@ export async function resumeCollector(): Promise<boolean> {
 // ============================================================================
 
 /**
- * Open System Preferences to Full Disk Access pane
+ * What opening a privacy pane did: `tile` when the shell also put the drag
+ * tile on System Settings, `pane` when it only opened the pane (an older
+ * shell, a dev profile, or no collector installed yet), `null` on failure.
  */
-export async function openFullDiskAccess(): Promise<boolean> {
-	const invoke = await getInvoke();
-	if (!invoke) return false;
+export type PaneOpened = 'tile' | 'pane' | null;
 
+async function openPrivacyPane(command: string): Promise<PaneOpened> {
+	const invoke = await getInvoke();
+	if (!invoke) return null;
 	try {
-		await invoke('open_full_disk_access');
-		return true;
+		// Shells below PERMISSION_TILE_SURFACE return nothing here.
+		return (await invoke<boolean | null>(command)) === true ? 'tile' : 'pane';
 	} catch (e) {
-		console.error('[Tauri] Failed to open Full Disk Access settings:', e);
-		return false;
+		console.error(`[Tauri] ${command} failed:`, e);
+		return null;
 	}
 }
 
-/**
- * Open System Preferences to Accessibility pane
- */
-export async function openAccessibilitySettings(): Promise<boolean> {
-	const invoke = await getInvoke();
-	if (!invoke) return false;
+/** Open System Settings on Full Disk Access. */
+export function openFullDiskAccess(): Promise<PaneOpened> {
+	return openPrivacyPane('open_full_disk_access');
+}
 
+/** Open System Settings on Accessibility. */
+export function openAccessibilitySettings(): Promise<PaneOpened> {
+	return openPrivacyPane('open_accessibility_settings');
+}
+
+/**
+ * The surface where opening Full Disk Access or Accessibility also shows a
+ * tile on System Settings with the collector ready to drag into the list.
+ */
+export const PERMISSION_TILE_SURFACE = 16;
+
+/**
+ * Close that tile. Call it once the collector reports the grant, with
+ * `returnToApp` so Virtues comes back to the front. Silent on older shells.
+ */
+export async function closePermissionTile(returnToApp: boolean): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke || !(await shellSupports(PERMISSION_TILE_SURFACE))) return;
 	try {
-		await invoke('open_accessibility_settings');
-		return true;
+		await invoke('close_permission_tile', { returnToApp });
 	} catch (e) {
-		console.error('[Tauri] Failed to open Accessibility settings:', e);
-		return false;
+		console.error('[Tauri] Failed to close the permission tile:', e);
 	}
 }
 
@@ -784,6 +987,85 @@ export async function startDictation(): Promise<void> {
 		await invoke('start_dictation');
 	} catch (e) {
 		console.error('[Tauri] Failed to start dictation:', e);
+	}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Web Inspector
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The surface that added `open_inspector` (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const INSPECTOR_SURFACE = 25;
+
+/** Whether this shell can open Web Inspector on its own window. */
+export async function canOpenInspector(): Promise<boolean> {
+	if (!isMacOS || isIOS) return false;
+	return shellSupports(INSPECTOR_SURFACE);
+}
+
+/** Open Web Inspector on this window, for recording a slow page in Timelines. */
+export async function openInspector(): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	try {
+		await invoke('open_inspector');
+	} catch (e) {
+		console.error('[Tauri] Failed to open the inspector:', e);
+	}
+}
+
+/** The surface that added the phone's `plugin:audio|start_dictation`. */
+export const PHONE_DICTATION_SURFACE = 24;
+
+/** Whether this phone app can dictate into the composer itself. */
+export async function canDictateOnPhone(): Promise<boolean> {
+	if (!isIOS) return false;
+	return shellSupports(PHONE_DICTATION_SURFACE);
+}
+
+/**
+ * Listen on the phone with Apple's speech recognizer, run on the phone.
+ * `onWords` gets everything heard so far each time it changes, and once more
+ * with `final` true when the session is over. Resolves null once listening
+ * has started, or a sentence saying why it could not.
+ */
+export async function startPhoneDictation(
+	onWords: (text: string | null, final: boolean) => void
+): Promise<string | null> {
+	if (!isTauri) return 'Dictation needs the Virtues app.';
+	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const onEvent = new Channel<{ text?: string; final?: boolean }>();
+	onEvent.onmessage = (e) => onWords(e.text ?? null, e.final === true);
+	try {
+		await invoke('plugin:audio|start_dictation', { onEvent });
+		return null;
+	} catch (e) {
+		return typeof e === 'string' ? e : "Dictation didn't start. Try again in a moment.";
+	}
+}
+
+/** Stop the phone's dictation. The last words follow through `onWords`. */
+export async function stopPhoneDictation(): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	try {
+		await invoke('plugin:audio|stop_dictation');
+	} catch (e) {
+		console.error('[Tauri] Failed to stop phone dictation:', e);
+	}
+}
+
+/** The surface that added `stop_dictation`. */
+export const DICTATION_STOP_SURFACE = 22;
+
+/** Stop the Mac's dictation. Silent on shells that cannot. */
+export async function stopDictation(): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke || !(await shellSupports(DICTATION_STOP_SURFACE))) return;
+	try {
+		await invoke('stop_dictation');
+	} catch (e) {
+		console.error('[Tauri] Failed to stop dictation:', e);
 	}
 }
 
@@ -932,19 +1214,15 @@ export type HandoffOutcome =
 /**
  * Does this error read as "the command never reached our code"?
  *
- * Tauri rejects a command absent from the plugin ACL before any of our Rust
- * runs, so the message is the framework's, not ours. Matching it is imprecise
- * by nature — but the classification only picks the WORDING. Both branches
- * surface something; neither returns to the silent null this replaces.
+ * Tauri refuses a command the app doesn't have, or that its ACL doesn't
+ * allow, before any of our Rust runs, and its message names the command
+ * ("… pair_handoff_create not allowed …", "command … not found"). Our own
+ * errors never name it, so a connection error that happens to say "not found"
+ * is not read as an old app.
  */
-function readsAsMissingCommand(message: string): boolean {
+function readsAsMissingCommand(message: string, command: string): boolean {
 	const m = message.toLowerCase();
-	return (
-		m.includes('not allowed') ||
-		m.includes('acl') ||
-		m.includes('not found') ||
-		m.includes('unknown command')
-	);
+	return m.includes(command) && (m.includes('not allowed') || m.includes('not found'));
 }
 
 /**
@@ -974,6 +1252,6 @@ export async function createPairHandoff(label?: string): Promise<HandoffOutcome>
 	} catch (e) {
 		const error = e instanceof Error ? e.message : String(e);
 		console.warn('[Tauri] pair_handoff_create failed:', e);
-		return readsAsMissingCommand(error) ? { kind: 'too-old' } : { kind: 'failed', error };
+		return readsAsMissingCommand(error, 'pair_handoff_create') ? { kind: 'too-old' } : { kind: 'failed', error };
 	}
 }

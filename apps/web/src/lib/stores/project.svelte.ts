@@ -1,14 +1,15 @@
 /**
  * Project Store
  *
- * A Project is the "room" a chat lives in — a manual collection the user returns
- * to (project, pet, hobby, goal, topic). It gathers entities, chats, and pages
- * as URL-native members and carries a single accent tint plus a catch-up memo.
+ * A project is the "room" a chat lives in: something unresolved the person is
+ * working toward, which ends archived. It gathers entities, chats,
+ * and pages as URL-native members and carries an accent tint and a brief.
  *
  * This store owns Project CRUD, the membership list, and the chat↔Project binding.
  * Tab/window/URL concerns live in `window-shell.svelte.ts`, not here.
  */
 
+import { sameData } from '$lib/utils/sameData';
 import {
 	listProjects,
 	getProject,
@@ -17,9 +18,11 @@ import {
 	deleteProject,
 	archiveProject,
 	unarchiveProject,
+	markProjectSeen,
 	addProjectItem,
 	removeProjectItem,
 	reorderProjectItems,
+	reorderProjects,
 	setProjectItemRole,
 	type ProjectItemRole,
 	type Project,
@@ -27,6 +30,7 @@ import {
 	type ProjectDetail
 } from '$lib/api/client';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
+import type { TargetSpan } from '$lib/projects/target';
 
 /**
  * A chat is filed by its own `project_id`, which is what the project page and
@@ -35,9 +39,11 @@ import { chatSessions } from '$lib/stores/chatSessions.svelte';
  * (VIR-359) and the chat still believes it lives where it used to.
  */
 const isChatUrl = (url: string) => url.startsWith('/chat/');
+/** A person, place, organization or object: what a project's main link can be. */
+const isSubjectUrl = (url: string) => /^\/(person|place|org|object)\//.test(url);
 
 export class ProjectStore {
-	/** Every project that is not in the trash, archived ones included. */
+	/** Every project that is not in the trash, ended ones included. */
 	private all = $state<ProjectSummary[]>([]);
 	loading = $state(false);
 	error = $state<string | null>(null);
@@ -70,16 +76,57 @@ export class ProjectStore {
 
 	/**
 	 * The working set — what the Home panel, ⌘K and "Add to project" list.
-	 * Archived projects are kept out here rather than at each reader, so a
-	 * closed project cannot leak into a menu that forgot to filter.
+	 * Ended projects are kept out here rather than at each reader, so one
+	 * cannot leak into a menu that forgot to filter.
 	 */
 	get projects(): ProjectSummary[] {
 		return this.all.filter((p) => !p.archived_at);
 	}
 
-	/** The closed ones, for the projects page's Archived fold. */
+	/** The archived ones, for the projects page's fold. */
 	get archived(): ProjectSummary[] {
 		return this.all.filter((p) => !!p.archived_at);
+	}
+
+	/**
+	 * Put the named projects in this order, most significant first, showing
+	 * it before the server answers. Projects that are not named keep their
+	 * places among them, so a list that shows only some projects can reorder
+	 * the ones it shows. A failed save puts the order back.
+	 */
+	async reorder(ids: string[]): Promise<void> {
+		const before = this.all;
+		const named = new Set(ids);
+		const slots = before.flatMap((p, i) => (named.has(p.id) ? [i] : []));
+		const byId = new Map(before.map((p) => [p.id, p]));
+		const next = [...before];
+		ids.forEach((id, k) => {
+			const p = byId.get(id);
+			if (p && slots[k] !== undefined) next[slots[k]] = p;
+		});
+		this.all = next.map((p, i) => ({ ...p, sort_order: i }));
+		try {
+			await reorderProjects(this.all.map((p) => p.id));
+		} catch (e) {
+			this.all = before;
+			throw e;
+		}
+	}
+
+	/**
+	 * You opened the project's page: its sidebar dot goes at once, and your
+	 * server records the look. A server below API 17 has no route, and then
+	 * there is no dot to clear either.
+	 */
+	async markSeen(id: string): Promise<void> {
+		if (this.all.some((p) => p.id === id && p.has_unseen)) {
+			this.all = this.all.map((p) => (p.id === id ? { ...p, has_unseen: false } : p));
+		}
+		try {
+			await markProjectSeen(id);
+		} catch (e) {
+			console.warn('[ProjectStore] could not record the look:', e);
+		}
 	}
 
 	/** GET /api/projects?include_archived=true — refresh the summary list. */
@@ -88,24 +135,24 @@ export class ProjectStore {
 		this.error = null;
 		try {
 			const res = await listProjects({ includeArchived: true });
-			this.all = res.projects;
+			if (!sameData(res.threads, this.all)) this.all = res.threads;
 			this.loaded = true;
 		} catch (e) {
 			console.error('[ProjectStore] Failed to load projects:', e);
-			this.error = e instanceof Error ? e.message : 'Failed to load projects';
+			this.error = e instanceof Error ? e.message : "Your server couldn't load your projects";
 			// Keep the last good list; a failed reload is not an empty one.
 		} finally {
 			this.loading = false;
 		}
 	}
 
-	/** POST /api/projects/:id/archive — close it, then refresh list and detail. */
+	/** POST /api/projects/:id/archive — archive it, then refresh list and detail. */
 	async archive(id: string): Promise<void> {
 		await archiveProject(id);
 		await this.afterArchiveChange(id);
 	}
 
-	/** POST /api/projects/:id/unarchive — reopen it. */
+	/** POST /api/projects/:id/unarchive — unarchive it. */
 	async unarchive(id: string): Promise<void> {
 		await unarchiveProject(id);
 		await this.afterArchiveChange(id);
@@ -115,6 +162,12 @@ export class ProjectStore {
 	 *  detail, and evicting it showed "not found" until the refetch landed. */
 	private async afterArchiveChange(id: string): Promise<void> {
 		await Promise.all([this.load(), this.details.has(id) ? this.get(id, { force: true }) : null]);
+	}
+
+	private applyName(id: string, name: string): void {
+		this.all = this.all.map((p) => (p.id === id ? { ...p, name } : p));
+		const cached = this.details.get(id);
+		if (cached) this.setDetail({ ...cached, name });
 	}
 
 	byId(id: string): ProjectSummary | undefined {
@@ -136,9 +189,25 @@ export class ProjectStore {
 		return this.details.get(id);
 	}
 
-	/** POST /api/projects — create, refresh the list, return the new Project. */
-	async create(name: string, opts?: { icon?: string | null; accent_color?: string | null }): Promise<Project> {
-		const project = await createProject({ name, icon: opts?.icon, accent_color: opts?.accent_color });
+	/**
+	 * POST /api/projects — create, refresh the list, return the new Project.
+	 */
+	async create(
+		name: string,
+		opts?: {
+			icon?: string | null;
+			accent_color?: string | null;
+			main_subject_url?: string | null;
+			goal?: string | null;
+		},
+	): Promise<Project> {
+		const project = await createProject({
+			name,
+			icon: opts?.icon,
+			accent_color: opts?.accent_color,
+			main_subject_url: opts?.main_subject_url,
+			goal: opts?.goal,
+		});
 		await this.load();
 		return project;
 	}
@@ -150,11 +219,29 @@ export class ProjectStore {
 			name?: string;
 			icon?: string | null;
 			accent_color?: string | null;
-			instructions?: string | null;
+			cover_url?: string | null;
+			/** A day inside the target's span; null removes the target (`$lib/projects/target`). */
+			target_on?: string | null;
+			target_span?: TargetSpan;
+			main_subject_url?: string | null;
 			sort_order?: number;
+			answers_from?: number;
+			goal?: string | null;
+			is_tracking?: boolean;
 		}
 	): Promise<Project> {
-		const updated = await updateProject(id, patch);
+		// A new name shows at once wherever the project is listed, as a renamed
+		// chat or page does. Waiting for the server would leave the old name
+		// in the row for a round trip after the rename field closes.
+		const before = patch.name !== undefined ? this.byId(id)?.name : undefined;
+		if (patch.name !== undefined) this.applyName(id, patch.name);
+		let updated: Project;
+		try {
+			updated = await updateProject(id, patch);
+		} catch (e) {
+			if (before !== undefined) this.applyName(id, before);
+			throw e;
+		}
 		// Merge into any cached detail.
 		const cached = this.details.get(id);
 		if (cached) this.setDetail({ ...cached, ...updated });
@@ -192,6 +279,11 @@ export class ProjectStore {
 					? cached.items.map((i) => (i.url === item.url ? item : i))
 					: [...cached.items, item]
 			});
+			// A server that answers an add without the item's name would leave
+			// it listed by its kind ("Person"), so the project is read again.
+			// The server works out the main link from the links, so a subject
+			// added means the project is read again.
+			if (!item.title || isSubjectUrl(url)) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the project again failed:', e));
 		}
 		await this.afterMembershipChange(url);
 	}
@@ -204,6 +296,7 @@ export class ProjectStore {
 		const cached = this.details.get(id);
 		if (cached) {
 			this.setDetail({ ...cached, items: cached.items.filter((i) => i.url !== url) });
+			if (isSubjectUrl(url)) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the project again failed:', e));
 		}
 		await this.afterMembershipChange(url);
 	}
@@ -228,7 +321,8 @@ export class ProjectStore {
 
 	/** PUT /api/projects/:id/items/reorder — set the member order and update the cached detail. */
 	async reorderItems(id: string, urls: string[]): Promise<void> {
-		await reorderProjectItems(id, urls);
+		// The new order shows at once, so a moved row goes where it was dropped
+		// with no wait on the server. If the save fails the old order comes back.
 		const cached = this.details.get(id);
 		if (cached) {
 			const byUrl = new Map(cached.items.map((i) => [i.url, i]));
@@ -239,6 +333,12 @@ export class ProjectStore {
 				})
 				.filter((i): i is (typeof cached.items)[number] => i !== null);
 			this.setDetail({ ...cached, items: reordered });
+		}
+		try {
+			await reorderProjectItems(id, urls);
+		} catch (e) {
+			if (cached && this.details.has(id)) this.setDetail(cached);
+			throw e;
 		}
 	}
 
@@ -266,7 +366,7 @@ export class ProjectStore {
 	async loadHolders(url: string): Promise<void> {
 		try {
 			const res = await listProjects({ member: url, includeArchived: true });
-			this.holders = { ...this.holders, [url]: res.projects.map((p) => p.id) };
+			this.holders = { ...this.holders, [url]: res.threads.map((p) => p.id) };
 		} catch (e) {
 			// An aid, not the content: the page reads fine without it.
 			console.error('[ProjectStore] Failed to load holders:', e);

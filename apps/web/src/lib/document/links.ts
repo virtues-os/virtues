@@ -2,7 +2,7 @@
  * Links in a block page.
  *
  * - A link to something on the box (a route, `/kind/id`) reads as a ref:
- *   the `doc-ref-link` class, and ⌘ or Ctrl-click opens it beside the page.
+ *   the `doc-ref-link` class, and ⌘ or Ctrl-click opens it in a new tab.
  *   A link elsewhere (`doc-web-link`) opens on ⌘ or Ctrl-click, where a
  *   link to the web opens (`openWebLink`: the Browser tab, on the Mac).
  *   Off a link, ⌘ or Ctrl-click is a plain click, never ProseMirror's
@@ -11,15 +11,20 @@
  *   link elsewhere as its address (`previewType`). In an editable page a plain click places the caret, so
  *   a link's text can be edited like any other; in a page that is read
  *   only, a plain click opens it.
- * - The link menu (right-click, or a long press): Open, Open beside, Open in
- *   default browser (a link to the web, in the app on a computer), Copy
- *   link, and on an editable page Edit, Turn into embed, Remove link. Turn
+ * - A link to a record (`/record/…`) is a citation (`doc-cite-link`), as in
+ *   a chat answer: it has no hover preview, and a plain click opens its
+ *   RecordCard (the host's `onCite`). In an editable page the same click
+ *   also places the caret.
+ * - The link menu (right-click, or a long press): Open, then for a ref Open
+ *   in new tab and Open beside (`openMenuItems`, as on every openable
+ *   thing), for a link to the web Open in default browser (in the app on a
+ *   computer), then Copy link, and on an editable page Edit, Turn into
+ *   embed, Remove link. Turn
  *   into embed makes a route a mention and a media or Drive address a media
  *   block.
- * - ⌘K links the selected text or edits the link at the caret
- *   (`editLinkAtSelection`). A selected widget is no text to link: ⌘K
- *   leaves it, and the page's ⌘K (Ask or search) has it then
- *   (`canEditLinkAtSelection`).
+ * - The toolbar's Link links the selected text or edits the link at the
+ *   caret (`editLinkAtSelection`). A selected widget is no text to link
+ *   (`canEditLinkAtSelection`). ⌘K stays the app's Ask or search.
  * - The page stays live while the menu or the link panel is open: another
  *   device or the assistant can edit it meanwhile. What they act on is held
  *   by anchors (`anchor.ts`) and checked when they act: a link or a
@@ -28,20 +33,22 @@
 
 import { Extension, getMarkRange, type Editor } from '@tiptap/core';
 import type { Mark, Node as PmNode } from '@tiptap/pm/model';
-import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { toast } from 'svelte-sonner';
 import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { linkEditor } from '$lib/stores/linkEditor.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
-import { getEntityTypeFromRoute, parseRef } from '$lib/utils/refRoutes';
+import { getEntityTypeFromRoute, isRecordRoute, parseRef, parseToolRef } from '$lib/utils/refRoutes';
 import { defaultBrowserItem, openWebLink } from '$lib/utils/webLinks';
+import { openMenuItems } from '$lib/utils/openMenuItems';
 import { isRoute, linkAllowed } from './schema';
 import { driveFileId, mediaNode } from './media';
 import { insertBlockAt } from './place';
 import { kindOfLink } from './media-kind';
 import type { ContextHandler } from './gesture';
 import { anchorAt, anchorRange, resolveRange } from './anchor';
+import { shareableHref } from './share';
 
 const HOVER_SHOW_MS = 350;
 const HOVER_HIDE_MS = 160;
@@ -61,6 +68,8 @@ export function isRef(href: string): boolean {
 
 /** What a link's hover preview shows it as: its record for a ref, its address for anything else. */
 export function previewType(href: string): string | null {
+	// A query ref starts as a chat's route does, and is the rows of one call in it.
+	if (parseToolRef(href)) return 'query';
 	return isRef(href) ? getEntityTypeFromRoute(href) : 'link';
 }
 
@@ -84,42 +93,90 @@ export function linkAt(state: EditorState, pos: number): LinkAt | null {
 }
 
 /**
- * Open a link: a ref in this pane, anything else where a link to the web
- * opens (`openWebLink`). An address the contract refuses (`javascript:`),
- * which reached the page past the server's check, opens nothing.
+ * Open a link: a ref in the tab you are on, anything else where a link to
+ * the web opens (`openWebLink`). An address the contract refuses
+ * (`javascript:`), which reached the page past the server's check, opens
+ * nothing.
  */
 export function openLink(href: string, label: string): void {
-	if (isRef(href)) windowShellStore.navigate(href, { label });
+	if (isRef(href)) windowShellStore.openTabFromRoute(href, { label });
 	else if (linkAllowed(href)) void openWebLink(href);
 }
 
-/** Open a link beside the page: a ref in the other pane, anything else as `openLink` does. */
-export function openLinkBeside(href: string, label: string): void {
-	if (isRef(href)) windowShellStore.openRouteBeside(href, label);
+/** Open a link in a new tab, as ⌘ or Ctrl-click does: a ref in a tab beside this one, anything else as `openLink` does. */
+export function openLinkInNewTab(href: string, label: string): void {
+	if (isRef(href)) void windowShellStore.openInNewTab(href, label);
 	else if (linkAllowed(href)) void openWebLink(href);
-}
-
-/** The address to copy: a ref as a full link to this box. */
-export function shareableHref(href: string): string {
-	return href.startsWith('/') ? `${window.location.origin}${href}` : href;
 }
 
 const refLinksKey = new PluginKey<DecorationSet>('refLinks');
 
 /** The decoration over each run of a link: `doc-ref-link` to a route, `doc-web-link` to anywhere else. */
-function refDecorations(doc: PmNode): DecorationSet {
+/** The decoration for one text node's link, or null when it has none. */
+function refDecoration(node: PmNode, pos: number): Decoration | null {
+	const link = node.marks.find((m) => m.type.name === 'link');
+	const href = link ? String(link.attrs.href) : '';
+	if (!link || !href) return null;
+	// A link to a record is a citation: its card opens on a click.
+	if (isRecordRoute(href)) return Decoration.inline(pos, pos + node.nodeSize, { class: 'doc-ref-link doc-cite-link', 'data-ref-href': href, 'data-cite-route': href });
+	return Decoration.inline(pos, pos + node.nodeSize, { class: isRef(href) ? 'doc-ref-link' : 'doc-web-link', 'data-ref-href': href });
+}
+
+export function refDecorations(doc: PmNode): DecorationSet {
 	const decos: Decoration[] = [];
 	doc.descendants((node, pos) => {
 		if (!node.isText) return true;
-		const link = node.marks.find((m) => m.type.name === 'link');
-		const href = link ? String(link.attrs.href) : '';
-		if (link && href) {
-			const kind = isRef(href) ? 'doc-ref-link' : 'doc-web-link';
-			decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: kind, 'data-ref-href': href }));
-		}
+		const deco = refDecoration(node, pos);
+		if (deco) decos.push(deco);
 		return false;
 	});
 	return DecorationSet.create(doc, decos);
+}
+
+/**
+ * The link decorations after `tr`: the old ones mapped, and only the text
+ * blocks the transaction touched scanned again. A keystroke rescans one
+ * paragraph instead of the page.
+ */
+export function updateRefDecorations(tr: Transaction, prev: DecorationSet): DecorationSet {
+	const doc = tr.doc;
+	const ranges: [number, number][] = [];
+	tr.steps.forEach((step, i) => {
+		// Replace steps carry from/to; mark steps too, and their own map is
+		// empty, so the step's fields are read rather than its map.
+		const st = step as unknown as { from?: number; to?: number; pos?: number };
+		const from = st.from ?? st.pos;
+		const to = st.to ?? st.pos;
+		if (from === undefined || to === undefined) return;
+		const after = tr.mapping.slice(i);
+		ranges.push([after.map(from, -1), after.map(to, 1)]);
+	});
+	if (ranges.length === 0) return prev.map(tr.mapping, doc);
+	let covered = 0;
+	for (const [a, b] of ranges) covered += Math.max(0, b - a);
+	// A remote change replaces the whole document; scanning it once is cheaper.
+	if (covered > doc.content.size / 2) return refDecorations(doc);
+	let set = prev.map(tr.mapping, doc);
+	const size = doc.content.size;
+	for (const [a, b] of ranges) {
+		const from = Math.max(0, Math.min(a, b) - 1);
+		const to = Math.min(size, Math.max(a, b) + 1);
+		doc.nodesBetween(from, to, (node, pos) => {
+			if (!node.isTextblock) return true;
+			const start = pos + 1;
+			const end = pos + node.nodeSize - 1;
+			set = set.remove(set.find(start, end));
+			const add: Decoration[] = [];
+			node.forEach((child, offset) => {
+				if (!child.isText) return;
+				const deco = refDecoration(child, start + offset);
+				if (deco) add.push(deco);
+			});
+			if (add.length) set = set.add(doc, add);
+			return false;
+		});
+	}
+	return set;
 }
 
 /** A link in the page's DOM that previews. */
@@ -197,8 +254,8 @@ export function editLink(editor: Editor, link: LinkAt, anchor?: { x: number; y: 
 }
 
 /**
- * Whether ⌘K has something to do here: a link at the caret, or selected text
- * to link. A selected widget (an image, an applet, a mention), or a range
+ * Whether Link has something to do here: a link at the caret, or selected text
+ * to link. A selected widget (an image, a skill, a mention), or a range
  * holding one, is not text: its words are not the panel's to rewrite.
  */
 export function canEditLinkAtSelection(state: EditorState): boolean {
@@ -215,7 +272,7 @@ export function canEditLinkAtSelection(state: EditorState): boolean {
 }
 
 /**
- * ⌘K: edit the link at the selection, or link the selected text. The text
+ * Link: edit the link at the selection, or link the selected text. The text
  * is linked only if it still reads as it did when the panel opened; kept as
  * it read, it is linked where it stands, its blocks and marks as they are.
  */
@@ -273,25 +330,24 @@ export function linkMenu(editor: Editor, link: LinkAt, at: { x: number; y: numbe
 		else linkChanged('menu');
 	};
 	const reading: ContextMenuItem[] = [
-		{ id: 'open', label: 'Open', icon: 'ri:arrow-right-up-line', action: () => openLink(link.href, label) },
-		{ id: 'open-beside', label: 'Open beside', icon: 'ri:layout-column-line', action: () => openLinkBeside(link.href, label) },
-		...(isRef(link.href) ? [] : defaultBrowserItem(link.href)),
+		{ id: 'open', label: 'Open', icon: 'mynaui:arrow-up-right', action: () => openLink(link.href, label) },
+		...(isRef(link.href) ? openMenuItems(link.href, label) : defaultBrowserItem(link.href)),
 		{
 			id: 'copy-link',
 			label: 'Copy link',
-			icon: 'ri:file-copy-line',
+			icon: 'mynaui:copy',
 			action: () => void navigator.clipboard?.writeText(shareableHref(link.href)),
 		},
 	];
 	if (!editor.isEditable) return reading;
 	return [
 		...reading,
-		{ id: 'edit', label: 'Edit', icon: 'ri:edit-line', dividerBefore: true, action: change((now) => editLink(editor, now, at)) },
-		{ id: 'embed', label: 'Turn into embed', icon: 'ri:image-line', action: change((now) => void turnIntoEmbed(editor, now)) },
+		{ id: 'edit', label: 'Edit', icon: 'mynaui:edit', dividerBefore: true, action: change((now) => editLink(editor, now, at)) },
+		{ id: 'embed', label: 'Turn into embed', icon: 'mynaui:image', action: change((now) => void turnIntoEmbed(editor, now)) },
 		{
 			id: 'remove',
 			label: 'Remove link',
-			icon: 'ri:link-unlink',
+			icon: 'mynaui:unlink',
 			variant: 'destructive',
 			action: change((now) => editor.view.dispatch(editor.state.tr.removeMark(now.from, now.to, now.mark.type))),
 		},
@@ -315,6 +371,8 @@ export interface LinkHover {
 	onHover: (anchor: HTMLElement, href: string, label: string) => void;
 	/** Hide it, unless the pointer moved onto the preview (the host keeps it then). */
 	onLeave: () => void;
+	/** Open the card for a link to a record, which has no hover preview. */
+	onCite?: (anchor: HTMLElement, href: string) => void;
 }
 
 export function links(hover?: LinkHover): Extension {
@@ -326,7 +384,7 @@ export function links(hover?: LinkHover): Extension {
 					key: refLinksKey,
 					state: {
 						init: (_config, state) => refDecorations(state.doc),
-						apply: (tr, prev) => (tr.docChanged ? refDecorations(tr.doc) : prev),
+						apply: (tr, prev) => (tr.docChanged ? updateRefDecorations(tr, prev) : prev),
 					},
 					props: {
 						decorations: (state) => refLinksKey.getState(state),
@@ -334,7 +392,7 @@ export function links(hover?: LinkHover): Extension {
 							if (!(event.metaKey || event.ctrlKey)) return false;
 							const link = linkAt(view.state, pos);
 							if (link) {
-								openLinkBeside(link.href, link.text || link.href);
+								openLinkInNewTab(link.href, link.text || link.href);
 								return true;
 							}
 							// Off a link, the click is a plain one. ⌘ (Ctrl elsewhere) is also
@@ -360,7 +418,15 @@ export function links(hover?: LinkHover): Extension {
 								const a = (event.target as HTMLElement | null)?.closest?.('a[href]');
 								if (!a || a.closest('.doc-widget, [data-widget-control]')) return false;
 								event.preventDefault();
-								if (view.editable || event.metaKey || event.ctrlKey || event.button !== 0) return false;
+								if (event.metaKey || event.ctrlKey || event.button !== 0) return false;
+								// A link to a record opens its card. In an editable page the
+								// click still places the caret, so the link's words can be edited.
+								const cite = (event.target as HTMLElement).closest<HTMLElement>('[data-cite-route]');
+								if (cite && hover?.onCite) {
+									hover.onCite(cite, cite.dataset.citeRoute ?? '');
+									return !view.editable;
+								}
+								if (view.editable) return false;
 								const link = linkAt(view.state, view.posAtDOM(a, 0));
 								if (!link) return false;
 								openLink(link.href, link.text || link.href);
@@ -380,7 +446,7 @@ export function links(hover?: LinkHover): Extension {
 						};
 						const over = (e: MouseEvent) => {
 							const el = (e.target as HTMLElement | null)?.closest?.(LINK_SELECTOR) as HTMLElement | null;
-							if (!el || el === anchor) return;
+							if (!el || el === anchor || el.dataset.citeRoute) return;
 							clear();
 							anchor = el;
 							showTimer = setTimeout(() => {

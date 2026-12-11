@@ -1,7 +1,7 @@
 //! Local content search — the server half of ⌘K.
 //!
-//! Distinct from the agent's `web_search` tool (Exa), which reaches outside
-//! the box. This one only ever returns what the box has already indexed, and is the only
+//! Distinct from the agent's `web_search` tool (Parallel, through the AI
+//! gateway), which reaches outside the box. This one only ever returns what the box has already indexed, and is the only
 //! search the command palette calls.
 //!
 //! The palette runs on every keystroke, so this is one phrasing through
@@ -36,14 +36,17 @@ const MIN_QUERY_CHARS: usize = 2;
 pub struct LocalSearchRequest {
     pub q: String,
     pub limit: Option<i64>,
-    /// Restrict to these ontologies. Absent or empty = everything.
+    /// Restrict to these record types. Absent or empty = everything.
     ///
     /// The palette is global by definition, but the wiki's own search box is
     /// not: asking a question from inside the wiki should search the wiki. That
     /// is a scope, not a ranking change — `SearchFilters` already carries the
     /// field; nothing had ever passed it here.
     #[serde(default)]
-    pub ontologies: Option<Vec<String>>,
+    // The wire name stays `ontologies`: released apps send it. A request
+    // that says `record_types` is read too.
+    #[serde(rename = "ontologies", alias = "record_types")]
+    pub record_types: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,11 +83,11 @@ pub async fn search_local(
     let terms = crate::search::bm25::tokens(&query);
 
     // No PROJECT scoping: that is the project's own surface, not this one.
-    // Ontology scoping is different — it is the caller saying which room they
+    // Record type scoping is different — it is the caller saying which room they
     // are standing in, and an empty list means the whole house.
     let filters = SearchFilters {
-        ontologies: request
-            .ontologies
+        record_types: request
+            .record_types
             .unwrap_or_default()
             .into_iter()
             .filter(|o| !o.trim().is_empty())
@@ -105,4 +108,21 @@ pub async fn search_local(
     crate::search::query::normalize_scores(&mut hits);
 
     Ok(LocalSearchResponse { hits, query })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Released apps scope a search with `ontologies`. `record_types` is read
+    /// as well, for a client written against the newer word.
+    #[test]
+    fn a_request_reads_its_scope_under_either_name() {
+        let old: LocalSearchRequest =
+            serde_json::from_value(serde_json::json!({ "q": "maps", "ontologies": ["wiki_article"] })).unwrap();
+        assert_eq!(old.record_types.as_deref(), Some(&["wiki_article".to_string()][..]));
+        let new: LocalSearchRequest =
+            serde_json::from_value(serde_json::json!({ "q": "maps", "record_types": ["wiki_article"] })).unwrap();
+        assert_eq!(new.record_types.as_deref(), Some(&["wiki_article".to_string()][..]));
+    }
 }

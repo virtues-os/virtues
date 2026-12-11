@@ -6,7 +6,7 @@
 //! (synchronously — safe from a background OS callback), and an async drain
 //! ([`claim_batch`] → POST → [`ack`]) ships it to the box.
 //!
-//! Durability by construction:
+//! Durability by design:
 //! - **Idempotent enqueue** — the PK is deterministic, so `INSERT OR IGNORE`
 //!   collapses a record enqueued twice into one row (no local dupes).
 //! - **Delete-only-on-ack** — a row is removed only after the box durably acks;
@@ -14,6 +14,12 @@
 //!   `source_stream_id` → no dupes, no loss (at-least-once + idempotent).
 //! - **Crash recovery** — in-flight rows carry `claimed_at`; [`reset_stale`]
 //!   clears it on launch so an interrupted drain is retried.
+//!
+//! Delivery order: [`due_streams`] lists streams by `drain_rank`, and
+//! [`claim_batch`] hands out one stream's rows in the order they were queued.
+//! A nacked batch waits out its backoff while the rows behind it go ahead, so
+//! a retry is the one place a stream's order can change. [`STRICT_ORDER`] names
+//! the one stream whose rows wait behind a retry instead.
 //!
 //! The whole old-app status machine (pending/uploading/failed/completed,
 //! multi-tier cleanup) collapses to: a synced row is *deleted*; a failing row
@@ -47,16 +53,65 @@ static INGEST_KEY: Mutex<String> = Mutex::new(String::new());
 /// radio from ever idling while offline.
 const BACKOFF_SECS: [i64; 6] = [30, 60, 120, 240, 300, 300];
 
-/// Microphone enqueues are refused past this many bytes of LIVE outbox pages.
+/// The longest wait for [`STRICT_ORDER`]'s rows. A batch of pictures is about
+/// 2 MB, and a server that keeps refusing one (its disk is full) would
+/// otherwise be sent it every five minutes, on cellular too.
+const PHOTO_BACKOFF_SECS: i64 = 3600;
+
+/// Microphone enqueues are refused past this many bytes of queued microphone
+/// payload. Another stream's backlog never counts against it.
 /// ~1 GiB ≈ 3 days of continuous non-silent audio backlog against an
 /// unreachable box. Back-pressure, never eviction: once the producer deletes
 /// its .m4a on a 0 return, the row here is the ONLY copy of that recording, so
 /// rows must never be dropped to make room — instead new enqueues are refused
 /// and the producer keeps its source file (audio retries via its orphan sweep
-/// with a logged 7-day age-out). Only the microphone stream is gated: its rows
-/// are megabytes; every other stream writes bytes-to-KB rows from re-readable
-/// sources and cannot fill a disk at plausible rates.
+/// with a logged 7-day age-out). Only the microphone stream is gated here: the
+/// photos collector keeps its own queue to a few pictures, and every other
+/// stream writes bytes-to-KB rows from re-readable sources.
 const MIC_CAP_BYTES: i64 = 1024 * 1024 * 1024;
+
+/// The streams the drain sends first, in order. The drain sends one stream
+/// until it is empty, a batch fails or the drain's time budget runs out, and
+/// only then starts the next, so each stream waits for every stream ahead of it.
+///
+/// Shares go first: each is one row a person just sent. Contacts and calendar
+/// are small, so sending them early costs the rest little. Location and
+/// microphone rows are the only copy of what they record, so they leave before
+/// the streams a collector can read again. Photos come late because a first
+/// pass can be large: a favorite carries a picture.
+const DRAIN_FIRST: [&str; 7] = [
+    "bookmark",
+    "contacts",
+    "eventkit",
+    "location",
+    "microphone",
+    "financekit",
+    "photos",
+];
+
+/// The stream whose rows never overtake each other. A photo can be favorited,
+/// then removed, and the server applies the records in the order they arrive:
+/// a removal that went ahead of a favorite still in backoff would be undone by
+/// it. So a photo row waits for every photo row queued before it.
+const STRICT_ORDER: &str = "photos";
+
+/// The stream the drain sends last. A first health backfill is hundreds of
+/// thousands of rows, and ahead of the others it would use every drain's time
+/// budget until it ran dry. HealthKit can read every sample again, so waiting
+/// costs nothing but time.
+const DRAIN_LAST: &str = "healthkit";
+
+/// A stream's place in the drain: [`DRAIN_FIRST`] in its order, then any
+/// stream not listed there, then [`DRAIN_LAST`].
+fn drain_rank(stream: &str) -> usize {
+    if stream == DRAIN_LAST {
+        return usize::MAX;
+    }
+    DRAIN_FIRST
+        .iter()
+        .position(|s| *s == stream)
+        .unwrap_or(DRAIN_FIRST.len())
+}
 
 /// Marker error for [`MIC_CAP_BYTES`], so the FFI can surface back-pressure as
 /// its own return code instead of folding it into the generic failure bucket.
@@ -99,7 +154,7 @@ pub fn init(db_path: impl AsRef<Path>, device_id: &str, ingest_key: &str) -> Res
         "CREATE TABLE IF NOT EXISTS outbox (
             source_stream_id TEXT PRIMARY KEY,
             stream           TEXT NOT NULL,
-            applet_key       TEXT NOT NULL,
+            skill_key        TEXT NOT NULL,
             payload          TEXT NOT NULL,
             created_at       INTEGER NOT NULL,
             attempts         INTEGER NOT NULL DEFAULT 0,
@@ -110,20 +165,23 @@ pub fn init(db_path: impl AsRef<Path>, device_id: &str, ingest_key: &str) -> Res
          CREATE INDEX IF NOT EXISTS idx_outbox_created ON outbox(stream, created_at);",
     )?;
 
-    // Migrate a device that already has the pre-rename column. CREATE TABLE IF
-    // NOT EXISTS is a no-op on those, so without this the column stays
-    // `action_key` and every INSERT below fails against it — on a queue holding
-    // undelivered records, which is the worst place to get this wrong.
+    // Migrate a device that already has the column under an earlier name
+    // (`action_key`, then `applet_key`). CREATE TABLE IF NOT EXISTS is a no-op
+    // on those, so without this every INSERT below fails against it, on a
+    // queue holding undelivered records, which is the worst place to get this
+    // wrong.
     //
     // Checked rather than attempted-and-ignored: swallowing the error would
     // also swallow a genuinely broken database. SQLite has had RENAME COLUMN
     // since 3.25 (2018).
-    let has_legacy: bool = conn
-        .prepare("SELECT 1 FROM pragma_table_info('outbox') WHERE name = 'action_key'")?
-        .exists([])?;
-    if has_legacy {
-        conn.execute_batch("ALTER TABLE outbox RENAME COLUMN action_key TO applet_key;")?;
-        tracing::info!("outbox: migrated action_key → applet_key");
+    for earlier in ["action_key", "applet_key"] {
+        let has: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('outbox') WHERE name = ?1")?
+            .exists([earlier])?;
+        if has {
+            conn.execute_batch(&format!("ALTER TABLE outbox RENAME COLUMN {earlier} TO skill_key;"))?;
+            tracing::info!("outbox: migrated {earlier} to skill_key");
+        }
     }
     let _ = DB_PATH.set(path);
     *DEVICE_ID.lock().unwrap() = device_id.to_string();
@@ -146,7 +204,7 @@ pub fn enqueue(stream: &str, record: Value) -> Result<()> {
 /// that shouldn't wake the radio alone. `defer_secs = 0` means due now.
 pub fn enqueue_deferred(stream: &str, mut record: Value, defer_secs: i64) -> Result<()> {
     let device = DEVICE_ID.lock().unwrap().clone();
-    let applet_key = {
+    let skill_key = {
         let k = INGEST_KEY.lock().unwrap().clone();
         if k.is_empty() {
             "ios_ingest".to_string()
@@ -175,17 +233,12 @@ pub fn enqueue_deferred(stream: &str, mut record: Value, defer_secs: i64) -> Res
 
     let conn = conn()?;
     if stream == "microphone" && payload.len() > 65_536 {
-        // Live bytes = pages minus the freelist: a DELETE-drained queue frees
-        // pages without shrinking the file (no VACUUM runs here), so a raw
-        // file-size check would trip once and never recover. This un-trips as
-        // soon as acks free rows. O(1) pragmas, no table scan.
         // Metadata-only silent rows (~300B) are exempt: they cannot fill a
         // disk, and refusing them makes the producer's orphan sweep re-upload
         // silence as full audio while the timeline loses its coverage rows.
+        // octet_length reads a row's header and never loads its payload.
         let live_bytes: i64 = conn.query_row(
-            "SELECT (pragma_page_count.page_count - pragma_freelist_count.freelist_count)
-                    * pragma_page_size.page_size
-             FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+            "SELECT COALESCE(SUM(octet_length(payload)), 0) FROM outbox WHERE stream = 'microphone'",
             [],
             |r| r.get(0),
         )?;
@@ -195,14 +248,15 @@ pub fn enqueue_deferred(stream: &str, mut record: Value, defer_secs: i64) -> Res
     }
     conn.execute(
         "INSERT OR IGNORE INTO outbox
-           (source_stream_id, stream, applet_key, payload, created_at, attempts, next_attempt_at)
+           (source_stream_id, stream, skill_key, payload, created_at, attempts, next_attempt_at)
          VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
-        params![id, stream, applet_key, payload, now(), due],
+        params![id, stream, skill_key, payload, now(), due],
     )?;
     Ok(())
 }
 
-/// Streams that have rows due for delivery right now.
+/// Streams that have rows due for delivery right now, in the order the drain
+/// should send them (`drain_rank`, then by name).
 pub fn due_streams() -> Result<Vec<String>> {
     let conn = conn()?;
     let now = now();
@@ -210,15 +264,17 @@ pub fn due_streams() -> Result<Vec<String>> {
         "SELECT DISTINCT stream FROM outbox WHERE claimed_at IS NULL AND next_attempt_at <= ?1",
     )?;
     let rows = stmt.query_map(params![now], |r| r.get::<_, String>(0))?;
-    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    let mut streams = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+    streams.sort_by(|a, b| (drain_rank(a), a).cmp(&(drain_rank(b), b)));
+    Ok(streams)
 }
 
-/// The `applet_key` (ingest binary name) for a stream's queued rows.
-pub fn applet_key_for(stream: &str) -> Result<Option<String>> {
+/// The `skill_key` (ingest binary name) for a stream's queued rows.
+pub fn skill_key_for(stream: &str) -> Result<Option<String>> {
     let conn = conn()?;
     let key: Option<String> = conn
         .query_row(
-            "SELECT applet_key FROM outbox WHERE stream = ?1 LIMIT 1",
+            "SELECT skill_key FROM outbox WHERE stream = ?1 LIMIT 1",
             params![stream],
             |r| r.get(0),
         )
@@ -229,39 +285,62 @@ pub fn applet_key_for(stream: &str) -> Result<Option<String>> {
 /// Claim up to `max_rows` / `max_bytes` due rows for `stream`, marking them
 /// in-flight. Returns their ids + records. Always yields at least one row if any
 /// is due (even if a single row exceeds `max_bytes`).
+///
+/// Rows leave in the order they were queued, which the health collector relies
+/// on: it queues sleep first and heart rate last. That order is the rowid.
+/// SQLite gives a new row one more than the largest rowid in the table, so it
+/// never goes backward the way `created_at` can when the clock is set back, and
+/// it breaks the ties `created_at` has within one second. A VACUUM can
+/// renumber rowids, and none runs on this file.
 pub fn claim_batch(stream: &str, max_bytes: usize, max_rows: usize) -> Result<Claimed> {
     let conn = conn()?;
     let now = now();
+    // Everything before the first row of a strict stream that is in flight or
+    // waiting out a backoff; every row of any other stream.
+    let before: i64 = if stream == STRICT_ORDER {
+        conn.query_row(
+            "SELECT COALESCE(MIN(rowid), 9223372036854775807) FROM outbox
+             WHERE stream = ?1 AND (claimed_at IS NOT NULL OR next_attempt_at > ?2)",
+            params![stream, now],
+            |r| r.get(0),
+        )?
+    } else {
+        i64::MAX
+    };
     let mut stmt = conn.prepare(
         "SELECT source_stream_id, payload FROM outbox
-         WHERE stream = ?1 AND claimed_at IS NULL AND next_attempt_at <= ?2
-         ORDER BY created_at LIMIT ?3",
+         WHERE stream = ?1 AND claimed_at IS NULL AND next_attempt_at <= ?2 AND rowid < ?4
+         ORDER BY rowid LIMIT ?3",
     )?;
-    let candidates = stmt
-        .query_map(params![stream, now, max_rows as i64], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
 
+    // Rows are read one at a time and the read stops at the byte limit, so a
+    // queue of large rows (audio, pictures) never loads more than one batch.
     let mut ids = Vec::new();
     let mut records = Vec::new();
+    let mut unreadable = Vec::new();
     let mut bytes = 0usize;
-    for (id, payload) in candidates {
+    let mut rows = stmt.query(params![stream, now, max_rows as i64, before])?;
+    while let Some(row) = rows.next()? {
+        let payload: String = row.get(1)?;
         if !ids.is_empty() && bytes + payload.len() > max_bytes {
             break;
         }
+        let id: String = row.get(0)?;
         match serde_json::from_str::<Value>(&payload) {
             Ok(v) => {
                 bytes += payload.len();
                 records.push(v);
                 ids.push(id);
             }
-            // A row that no longer parses can never be sent — drop it so it
-            // doesn't wedge the queue forever.
-            Err(_) => {
-                conn.execute("DELETE FROM outbox WHERE source_stream_id = ?1", params![id])?;
-            }
+            Err(_) => unreadable.push(id),
         }
+    }
+    drop(rows);
+    drop(stmt);
+    // A row that no longer parses can never be sent. Drop it so it doesn't
+    // wedge the queue forever.
+    for id in unreadable {
+        conn.execute("DELETE FROM outbox WHERE source_stream_id = ?1", params![id])?;
     }
 
     if !ids.is_empty() {
@@ -303,6 +382,7 @@ pub fn nack(ids: &[String]) -> Result<()> {
          SET attempts = attempts + 1,
              claimed_at = NULL,
              next_attempt_at = ?1 + CASE
+                WHEN attempts >= 5 AND stream = '{STRICT_ORDER}' THEN {PHOTO_BACKOFF_SECS}
                 WHEN attempts >= 5 THEN {b5}
                 WHEN attempts = 4 THEN {b4}
                 WHEN attempts = 3 THEN {b3}
@@ -423,14 +503,49 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// One test owns the process-global DB path: `stats_all` must agree with
-    /// per-stream `stats`, count a nacked row as failing, and drop a stream
-    /// once its rows are acked.
-    #[test]
-    fn stats_all_matches_per_stream_stats() {
-        let dir = std::env::temp_dir().join(format!("outbox-stats-all-{}", std::process::id()));
+    /// The DB path is process-global and set once, so every test shares one
+    /// file. A test holds this guard for its whole run: it starts from an empty
+    /// outbox, and the file is removed when the guard drops.
+    struct TestDb {
+        dir: PathBuf,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for TestDb {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn test_db() -> TestDb {
+        static LOCK: Mutex<()> = Mutex::new(());
+        // A failed test poisons the lock. The next test still gets a fresh file.
+        let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("outbox-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         init(dir.join("outbox.sqlite"), "device-test", "ios_ingest").unwrap();
+        TestDb { dir, _lock: lock }
+    }
+
+    /// Claim and ack one stream until it is empty, as the drain does, and
+    /// return the ids in the order they left.
+    fn drain_ids(stream: &str, batch_rows: usize) -> Vec<String> {
+        let mut sent = Vec::new();
+        loop {
+            let batch = claim_batch(stream, 1 << 20, batch_rows).unwrap();
+            if batch.ids.is_empty() {
+                return sent;
+            }
+            ack(&batch.ids).unwrap();
+            sent.extend(batch.ids);
+        }
+    }
+
+    /// `stats_all` must agree with per-stream `stats`, count a nacked row as
+    /// failing, and drop a stream once its rows are acked.
+    #[test]
+    fn stats_all_matches_per_stream_stats() {
+        let _db = test_db();
 
         enqueue("location", json!({"id": "l1"})).unwrap();
         enqueue("location", json!({"id": "l2"})).unwrap();
@@ -450,7 +565,136 @@ mod tests {
         ack(&loc.ids).unwrap();
         let all: std::collections::BTreeMap<_, _> = stats_all().unwrap().into_iter().collect();
         assert!(!all.contains_key("location"));
+    }
 
-        let _ = std::fs::remove_dir_all(&dir);
+    /// Health queued before everything else still drains last. A stream the
+    /// list does not name drains after the listed ones and before health.
+    #[test]
+    fn due_streams_puts_health_last() {
+        let _db = test_db();
+        for (stream, id) in [
+            ("healthkit", "hr-1"),
+            ("unlisted", "u-1"),
+            ("photos", "photo-1"),
+            ("financekit", "txn-1"),
+            ("microphone", "chunk-1"),
+            ("location", "fix-1"),
+            ("eventkit", "event-1"),
+            ("contacts", "contact-1"),
+            ("bookmark", "share-1"),
+        ] {
+            enqueue(stream, json!({ "id": id })).unwrap();
+        }
+
+        assert_eq!(
+            due_streams().unwrap(),
+            [
+                "bookmark",
+                "contacts",
+                "eventkit",
+                "location",
+                "microphone",
+                "financekit",
+                "photos",
+                "unlisted",
+                "healthkit",
+            ]
+        );
+    }
+
+    /// A stream in backoff drops out of the order until it is due again, and
+    /// takes its place back once it is.
+    #[test]
+    fn due_streams_skips_a_stream_in_backoff() {
+        let _db = test_db();
+        enqueue("healthkit", json!({"id": "sleep-1"})).unwrap();
+        enqueue("contacts", json!({"id": "contact-1"})).unwrap();
+        let claimed = claim_batch("contacts", 1 << 20, 10).unwrap();
+        nack(&claimed.ids).unwrap();
+
+        assert_eq!(due_streams().unwrap(), ["healthkit"]);
+        clear_backoff().unwrap();
+        assert_eq!(due_streams().unwrap(), ["contacts", "healthkit"]);
+    }
+
+    /// Rows leave in the order they were queued: across batches, within one
+    /// second, whatever their ids sort as, and when the clock was set back
+    /// partway through. Queuing a row again keeps its first place.
+    #[test]
+    fn claim_batch_keeps_queue_order() {
+        let _db = test_db();
+        // Ids that sort against the queue order, as the health collector
+        // queues them: sleep, then steps, then heart rate.
+        let queued = [
+            "z-sleep-1",
+            "y-sleep-2",
+            "m-steps-1",
+            "l-steps-2",
+            "b-hr-1",
+            "a-hr-2",
+        ];
+        for id in queued {
+            enqueue("healthkit", json!({ "id": id })).unwrap();
+        }
+        enqueue("healthkit", json!({ "id": "z-sleep-1" })).unwrap();
+        // The clock went back an hour before the heart rate rows were queued.
+        conn()
+            .unwrap()
+            .execute(
+                "UPDATE outbox SET created_at = created_at - 3600 WHERE source_stream_id LIKE '%-hr-%'",
+                [],
+            )
+            .unwrap();
+
+        assert_eq!(drain_ids("healthkit", 2), queued);
+    }
+
+    /// A nacked batch waits out its backoff while the rows behind it go
+    /// ahead. Once it is due again it leads, and nothing is lost.
+    #[test]
+    fn a_nacked_batch_leads_again_once_due() {
+        let _db = test_db();
+        for id in ["sleep-1", "sleep-2", "steps-1", "hr-1"] {
+            enqueue("healthkit", json!({ "id": id })).unwrap();
+        }
+        let first = claim_batch("healthkit", 1 << 20, 2).unwrap();
+        assert_eq!(first.ids, ["sleep-1", "sleep-2"]);
+        nack(&first.ids).unwrap();
+
+        assert_eq!(drain_ids("healthkit", 1), ["steps-1", "hr-1"]);
+        clear_backoff().unwrap();
+        assert_eq!(drain_ids("healthkit", 10), ["sleep-1", "sleep-2"]);
+        assert_eq!(stats("healthkit").unwrap().queued, 0);
+    }
+
+    /// Photo rows never overtake one another: while an earlier one is in
+    /// flight or in backoff, nothing behind it is handed out.
+    #[test]
+    fn photos_wait_for_the_rows_queued_before_them() {
+        let _db = test_db();
+        for id in ["p1#favorite", "p1#removed", "p2#favorite"] {
+            enqueue("photos", json!({ "id": id })).unwrap();
+        }
+        let first = claim_batch("photos", 1 << 20, 1).unwrap();
+        assert_eq!(first.ids, ["p1#favorite"]);
+        assert!(claim_batch("photos", 1 << 20, 10).unwrap().ids.is_empty(), "in flight");
+
+        nack(&first.ids).unwrap();
+        assert!(claim_batch("photos", 1 << 20, 10).unwrap().ids.is_empty(), "in backoff");
+
+        clear_backoff().unwrap();
+        assert_eq!(drain_ids("photos", 2), ["p1#favorite", "p1#removed", "p2#favorite"]);
+    }
+
+    /// The byte limit bounds a batch, and one row over it still leaves.
+    #[test]
+    fn claim_batch_stops_at_the_byte_limit() {
+        let _db = test_db();
+        for id in ["a", "b", "c"] {
+            enqueue("photos", json!({ "id": id, "image_data": "x".repeat(1000) })).unwrap();
+        }
+        assert_eq!(claim_batch("photos", 2100, 10).unwrap().ids, ["a", "b"]);
+        reset_stale().unwrap();
+        assert_eq!(claim_batch("photos", 10, 10).unwrap().ids, ["a"]);
     }
 }

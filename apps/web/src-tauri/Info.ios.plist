@@ -16,7 +16,7 @@
 	  project.yml edits do not reach an already-generated project.
 	-->
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Virtues does not write anything to Health. It only reads your health data to build your personal timeline, stored on your own box.</string>
+	<string>Virtues does not write anything to Health. It only reads your health data to add it to your timeline.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Virtues records your location to build your personal timeline.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
@@ -40,28 +40,63 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Virtues connects to your box on your local network to pair and sync your data.</string>
-	<!--
-	  BLE setup (Improv): the connect screen finds an unclaimed box over
-	  Bluetooth and sends it your wifi details, so your phone never has to leave
-	  its own network. CoreBluetooth CRASHES the app at first use if this string
-	  is absent — same class of instant kill as the camera key below.
-	-->
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Virtues uses Bluetooth to find your box and set up its Wi-Fi during onboarding.</string>
+	<string>Virtues connects to your server on your local network to pair and sync your data.</string>
 	<!--
 	  Chat attachments: the webview's file input offers "Take Photo or Video".
 	  iOS TERMINATES the app (not a permission denial — an instant kill) if the
-	  camera sheet opens without NSCameraUsageDescription. Photo-library string
-	  included for the non-PHPicker library paths WKWebView can route through.
+	  camera sheet opens without NSCameraUsageDescription. The photo-library
+	  string covers the photos collector (plugins/photos, which asks for full
+	  library access) and the non-PHPicker library paths WKWebView can route
+	  chat attachments through. This file is merged last, so the string here is
+	  the one iOS shows.
 	-->
 	<key>NSCameraUsageDescription</key>
-	<string>Virtues uses the camera when you attach a photo or video in chat — sent to your own box, not Virtues&apos; servers.</string>
+	<string>Virtues uses the camera when you take a photo or video to attach in chat.</string>
+	<!-- With Limited access, iOS would otherwise ask to pick more photos on the
+	     first library read of each launch; the device screen says the access is limited. -->
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Virtues accesses photos you choose to attach in chat — sent to your own box, not Virtues&apos; servers.</string>
+	<string>Virtues sends when and where you took each photo to your own server, and a copy of each photo you favorite. It also uses photos you attach in chat.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
 	</array>
+	<!--
+	  The owner's export-compliance answer for every build: the app uses no
+	  non-exempt encryption. It is the answer given by hand in App Store
+	  Connect for the builds uploaded before this key existed. Without it,
+	  each upload waits as "Missing Compliance" and no tester gets it until
+	  someone answers. Change it only with the owner, since it is their
+	  declaration.
+	-->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!--
+	  The UIScene lifecycle. An app built with the iOS 27 SDK that does not
+	  declare a scene manifest is stopped by UIKit at launch, before any app
+	  code runs. UIKit checks only this static manifest, so the configuration
+	  must name tao's scene delegate here even though tao also hands UIKit one
+	  at runtime. TaoSceneDelegate is tao's Objective-C class name (tao 0.37+,
+	  src/platform_impl/ios/scene.rs); older tao crashes release builds when
+	  this key is present. One scene only: the app has a single window.
+	-->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>TaoSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>

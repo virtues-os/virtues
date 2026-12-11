@@ -66,15 +66,15 @@
 				<div
 					class="flex-shrink-0 w-8 h-8 rounded-full bg-surface-alt border border-border flex items-center justify-center"
 				>
-					<Icon icon="ri:smartphone-line" class="text-foreground-muted" />
+					<Icon icon="mynaui:mobile" class="text-foreground-muted" />
 				</div>
 				<div>
-					<div class="text-foreground font-medium mb-1">
+					<div class="text-foreground font-normal mb-1">
 						Finish this in the Virtues app
 					</div>
 					<p>
-						This link pairs an app, not a browser tab. Virtues authenticates a
-						device by a key the app holds, and a browser has none to offer.
+						This link pairs the Virtues app. It can't pair a browser tab, because Virtues
+						identifies each device by a key stored in the app, and a browser doesn't have one.
 					</p>
 				</div>
 			</div>
@@ -91,10 +91,10 @@
 				<div
 					class="flex-shrink-0 w-8 h-8 rounded-full bg-surface-alt border border-border flex items-center justify-center"
 				>
-					<Icon icon="ri:lock-line" class="text-foreground-muted" />
+					<Icon icon="mynaui:lock" class="text-foreground-muted" />
 				</div>
 				<div>
-					<div class="text-foreground font-medium mb-1">
+					<div class="text-foreground font-normal mb-1">
 						This device isn't paired
 					</div>
 					<p>

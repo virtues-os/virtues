@@ -6,21 +6,26 @@
 -->
 
 <script lang="ts">
+	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
 	import { subjectHref } from "$lib/wiki/links";
 	import { untrack } from "svelte";
+	import { slide } from "$lib/utils/transitions";
 	import type { WikiPersonApi } from "$lib/wiki/api";
 	import { parseDateSlug } from "$lib/utils/dateUtils";
 	import EntityArticleSection from "./EntityArticleSection.svelte";
+	import WikiCrumbs from "./WikiCrumbs.svelte";
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
 	import NotesRail from "./NotesRail.svelte";
 	import EntityRecordsSection from "./EntityRecordsSection.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import AliasEditor from "./AliasEditor.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import { updatePerson, samePeople, mergePerson, type SamePersonApi } from "$lib/wiki/api";
 	import { reloadApp } from "$lib/reload";
 	import TextAction from "$lib/components/TextAction.svelte";
-	import { uploadMedia } from "$lib/api/client";
+	import { addInboxRule, getInboxRules, removeInboxRule, uploadMedia, type InboxRule } from "$lib/api/client";
+	import { waitingStore } from "$lib/stores/waiting.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import PersonPicture from "./PersonPicture.svelte";
 
@@ -37,13 +42,50 @@
 
 	let { page }: Props = $props();
 
+	const width = usePageWidth(() => "reading");
+
 	// Dates arrive as ISO strings. `parseDateSlug` reads them as LOCAL dates;
 	// `new Date("1990-09-14")` is UTC midnight, which renders as the 13th for
 	// everyone west of Greenwich — and a birthday is exactly the field where
 	// being a day out is noticed.
 	const birthday = $derived(page.birthday ? parseDateSlug(page.birthday) : null);
 	const diedOn = $derived(page.died_on ? parseDateSlug(page.died_on) : null);
-	const relationship = $derived(page.relationship_category ?? "Contact");
+	// ── person or animal ──────────────────────────────────────────────────
+	// A pet is a person's row. Marked an animal, the day's cover may paint it
+	// and your server writes its page as an animal's.
+	let isAnimal = $state(untrack(() => page.is_animal ?? false));
+	let kindButton = $state<HTMLButtonElement | null>(null);
+	let kindError = $state<string | null>(null);
+	const relationship = $derived(page.relationship_category ?? (isAnimal ? "Animal" : "Contact"));
+
+	function kindMenu() {
+		if (!kindButton) return;
+		const r = kindButton.getBoundingClientRect();
+		const choose = (next: boolean) => () => saveKind(next);
+		contextMenu.show(
+			{ x: r.left, y: r.bottom },
+			[
+				{ id: "person", label: "A person", role: "menuitemradio", checked: !isAnimal, action: choose(false) },
+				{
+					id: "animal",
+					label: "An animal",
+					description: "A pet, for example. It can appear on a day's cover",
+					role: "menuitemradio",
+					checked: isAnimal,
+					action: choose(true),
+				},
+			],
+			{ anchor: { x: r.left, y: r.top, width: r.width, height: r.height }, placement: "bottom-start" },
+		);
+	}
+
+	async function saveKind(next: boolean) {
+		if (next === isAnimal) return;
+		kindError = null;
+		const saved = await updatePerson(page.id, { is_animal: next });
+		if (saved) isAnimal = saved.is_animal ?? next;
+		else kindError = "Your server couldn't save that. Try again.";
+	}
 
 	function formatBirthday(date: Date): string {
 		return date.toLocaleDateString("en-US", {
@@ -132,12 +174,12 @@
 		contextMenu.show(
 			{ x: r.left, y: r.bottom },
 			[
-				{ id: "choose", label: "Choose a new picture", icon: "ri:image-add-line", action: choosePicture },
+				{ id: "choose", label: "Choose a new picture", icon: "mynaui:image", action: choosePicture },
 				{
 					id: "remove",
 					label: "Remove picture",
 					description: "A photo from your contacts won't take its place",
-					icon: "ri:delete-bin-line",
+					icon: "mynaui:trash",
 					action: () => savePicture(""),
 				},
 			],
@@ -193,9 +235,12 @@
 
 	$effect(() => {
 		const id = page.id;
-		void samePeople(id).then((rows) => {
-			if (page.id === id) same = rows;
-		});
+		// The "same person?" offers are optional: a failure offers none.
+		void samePeople(id)
+			.then((rows) => {
+				if (page.id === id) same = rows;
+			})
+			.catch(() => {});
 	});
 
 	function sharedWhat(other: SamePersonApi): string {
@@ -214,6 +259,54 @@
 		else mergeError = `Your server couldn't merge ${other.name} into ${page.name}. Try again.`;
 	}
 
+	// ── their mail in your Inbox ──────────────────────────────────────────
+	// Mail from someone comes to your Inbox only in a conversation you wrote
+	// in. "Bring all of it" is a rule your server keeps (`app_inbox_rules`):
+	// every new email from them comes in. The line reads every rule that
+	// touches their mail, by this person or by one of their addresses, so a
+	// "Don't bring…" chosen in the Inbox shows here too.
+	let rules = $state<InboxRule[] | null>(null);
+	let mailBusy = $state(false);
+	let mailError = $state<string | null>(null);
+
+	const addresses = $derived((page.emails ?? []).map((e) => e.trim().toLowerCase()));
+	const theirs = (r: InboxRule) =>
+		r.kind === "email" && !r.project_id && (r.person_id === page.id || (!!r.sender && addresses.includes(r.sender)));
+	const bringRules = $derived((rules ?? []).filter((r) => r.bring && theirs(r)));
+	const keepRules = $derived((rules ?? []).filter((r) => !r.bring && theirs(r)));
+	/** "Don't bring mail waiting on a reply": none of their mail comes unless you bring it. */
+	const keepAll = $derived((rules ?? []).some((r) => !r.bring && r.kind === "email" && !r.project_id && !r.person_id && !r.sender));
+
+	async function loadRules(id: string) {
+		try {
+			const all = await getInboxRules();
+			if (page.id === id) rules = all;
+		} catch {
+			// A server without the rules route draws no Inbox row.
+		}
+	}
+	$effect(() => {
+		const id = page.id;
+		rules = null;
+		void loadRules(id);
+	});
+
+	/** Bring all their mail, or stop: the rules that say otherwise go. */
+	async function setMail(bring: boolean) {
+		mailBusy = true;
+		mailError = null;
+		try {
+			for (const r of bring ? keepRules : bringRules) await removeInboxRule(r.id);
+			if (bring) await addInboxRule({ kind: "email", person_id: page.id, bring: true });
+			void waitingStore.load();
+		} catch {
+			mailError = "Your server couldn't change that. Try again.";
+		} finally {
+			await loadRules(page.id);
+			mailBusy = false;
+		}
+	}
+
 	/** "1948 – 2019" under the name once a death is recorded; birthday alone
 	 *  stays where it was (the About list). */
 	const lifespan = $derived.by(() => {
@@ -226,7 +319,8 @@
 
 <div class="person-page-layout">
 	<article class="person-article wiki-article">
-		<div class="person-content">
+		<div style:max-width={width.css} class="person-content">
+			<WikiCrumbs bar path={[{ label: "People", route: "/wiki/people" }, { label: page.name }]} />
 			<!-- Header -->
 			<header class="person-header">
 				<button
@@ -243,12 +337,17 @@
 				</button>
 				<input bind:this={pictureInput} type="file" accept="image/*" hidden onchange={onPicturePicked} />
 				<div class="person-heading">
-					<h1 class="person-title">{page.name}</h1>
-					{#if page.nickname && page.nickname !== page.name}
-						<p class="person-subtitle">"{page.nickname}"</p>
-					{/if}
+					<h1 class="person-title" data-page-heading>{page.name}</h1>
 					<div class="person-meta">
-						<span class="meta-badge">{relationship}</span>
+						<button
+							bind:this={kindButton}
+							type="button"
+							class="meta-badge kind-button"
+							onclick={kindMenu}
+							title="A person or an animal"
+						>
+							{relationship}
+						</button>
 						{#if lifespan}
 							<span class="meta-sep">·</span>
 							<span class="meta-lifespan">{lifespan}</span>
@@ -259,19 +358,24 @@
 			{#if pictureError}
 				<p class="picture-error" role="alert">{pictureError}</p>
 			{/if}
+			{#if kindError}
+				<p class="picture-error" role="alert">{kindError}</p>
+			{/if}
 
+			<!-- Found after the page is up, so it opens its own space instead of
+			     the page jumping down under it. -->
 			{#each same as other (other.id)}
-				<div class="same-person">
+				<div class="same-person" in:slide>
 					{#if confirming === other.id}
 						<p>
 							Merge {other.name} into {page.name}? Their messages, notes and pins move to
 							this page, and {other.name}'s page goes away. You can't undo this.
 						</p>
 						<div class="same-actions">
-							<Button variant="primary" size="sm" onclick={() => confirmMerge(other)} loading={merging}>
+							<Button variant="primary" onclick={() => confirmMerge(other)} loading={merging}>
 								Merge into {page.name}
 							</Button>
-							<Button variant="ghost" size="sm" onclick={() => (confirming = null)} disabled={merging}>
+							<Button variant="ghost" onclick={() => (confirming = null)} disabled={merging}>
 								Cancel
 							</Button>
 						</div>
@@ -300,7 +404,7 @@
 							if (e.key === "Escape") bondEditing = false;
 						}}
 					/>
-					<Button variant="secondary" size="sm" onclick={saveBond} loading={bondSaving}>
+					<Button variant="secondary" onclick={saveBond} loading={bondSaving}>
 						Save
 					</Button>
 				{:else if bond}
@@ -309,8 +413,8 @@
 					</button>
 				{:else}
 					<button class="bond-invite" type="button" onclick={startBondEdit}>
-						The record shows how often you cross paths. Only you can say what
-						{page.name} means — write it in a sentence.
+						Your data shows how often you see {page.name}. Write a sentence about what
+						this person means to you.
 					</button>
 				{/if}
 			</div>
@@ -344,6 +448,9 @@
 				/>
 			</section>
 
+			<!-- Their conversations, and the ones your server linked as being about them -->
+			<SubjectConversations kind="person" subjectId={page.id} />
+
 			<!-- The record: every data point that references this person -->
 			<section class="section" id="the-record">
 				<h2 class="section-title">The record</h2>
@@ -366,6 +473,27 @@
 									{#each page.emails as email, i}
 										<a href="mailto:{email}" class="info-link">{email}</a>{#if i < page.emails.length - 1}, {/if}
 									{/each}
+								</dd>
+							</div>
+						{/if}
+						{#if page.emails?.length && rules}
+							<div class="info-row">
+								<dt>Inbox</dt>
+								<dd>
+									{#if keepRules.length}
+										You asked your Inbox not to bring mail from {page.name}.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(true)}>Bring all of it</TextAction>
+									{:else if bringRules.length}
+										Every new email from {page.name} comes to your Inbox.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(false)}>Stop</TextAction>
+									{:else if keepAll}
+										You asked your Inbox not to bring mail, so none from {page.name} comes in.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(true)}>Bring all of it</TextAction>
+									{:else}
+										Mail from {page.name} comes to your Inbox when you wrote in the conversation.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(true)}>Bring all of it</TextAction>
+									{/if}
+									{#if mailError}<p class="mail-error" role="alert">{mailError}</p>{/if}
 								</dd>
 							</div>
 						{/if}
@@ -443,6 +571,11 @@
 </div>
 
 <style>
+	.mail-error {
+		margin: 4px 0 0;
+		color: var(--color-error);
+	}
+
 	.person-page-layout {
 		display: flex;
 		height: 100%;
@@ -456,7 +589,7 @@
 		overflow-y: auto;
 		scrollbar-width: none;
 		-ms-overflow-style: none;
-		padding: 2rem;
+		padding: 0.5rem 2rem 2rem;
 	}
 
 	.person-article::-webkit-scrollbar {
@@ -464,9 +597,9 @@
 	}
 
 	.person-content {
-		max-width: 48rem;
 		margin: 0 auto;
-		padding-top: 2rem;
+		/* The crumb row above the header takes the top space. */
+		padding-top: 0.25rem;
 		padding-bottom: 4rem;
 	}
 
@@ -475,7 +608,7 @@
 		margin: 0 0 1rem;
 		padding: 0.75rem 1rem;
 		border: 1px solid var(--color-border);
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		font-size: 0.875rem;
 		color: var(--color-foreground-muted);
 	}
@@ -521,11 +654,6 @@
 		opacity: 0.85;
 	}
 
-	.picture-button:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
-	}
-
 	.picture-button.busy {
 		opacity: 0.5;
 		cursor: progress;
@@ -544,12 +672,6 @@
 		color: var(--color-foreground);
 		margin: 0;
 		line-height: 1.3;
-	}
-
-	.person-subtitle {
-		font-size: 1rem;
-		color: var(--color-foreground-muted);
-		margin: 0.25rem 0 0;
 	}
 
 	.person-meta {
@@ -606,7 +728,7 @@
 		font-size: 1rem;
 		padding: 0.375rem 0.625rem;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground);
 	}
@@ -620,7 +742,20 @@
 
 	.meta-badge {
 		color: var(--color-primary);
-		font-weight: 500;
+		font-weight: 400;
+	}
+
+	.kind-button {
+		padding: 0;
+		border: none;
+		background: none;
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.kind-button:hover {
+		text-decoration: underline;
+		text-underline-offset: 2px;
 	}
 
 	.meta-sep {

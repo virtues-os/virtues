@@ -1,6 +1,6 @@
 /**
  * The one converter left: a day's EVENT, from the wire into the shape the day
- * page's Data view reads.
+ * page's records view reads.
  *
  * There were five. The other four turned a person, place, organization and day
  * into "page types" whose distinctive contributions were camelCase renames and

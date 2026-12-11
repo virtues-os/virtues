@@ -10,14 +10,13 @@ import { DOMParser, DOMSerializer, type Node as PmNode } from '@tiptap/pm/model'
 import { describe, expect, it } from 'vitest';
 import {
 	contract,
-	contractExtensions,
-	contractSchema,
 	fits,
 	isLabel,
 	normalizeUrl,
 	typed,
 	type AttrSpec,
 } from './schema';
+import { contractSchema, pageExtensions } from './page-bases';
 
 const schema = contractSchema();
 
@@ -236,9 +235,10 @@ describe('required node attributes', () => {
 		expect(render(doc)).toBe('<p>See Nick.</p>');
 	});
 
-	it('an applet without a ref is no applet', () => {
-		expect(types('<virtues-applet ref="sleep-week"></virtues-applet>')).toContain('applet');
-		expect(types('<virtues-applet></virtues-applet>')).not.toContain('applet');
+	it('a site without a ref is no site, under either tag', () => {
+		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('site');
+		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('site');
+		expect(types('<virtues-site></virtues-site>')).not.toContain('site');
 	});
 });
 
@@ -318,7 +318,7 @@ describe('an article’s nodes and mark', () => {
 		expect(doc.firstChild!.type.name).toBe('figure');
 		expect(doc.firstChild!.attrs).toMatchObject({ kind: 'picture', style: 'watercolor', caption: 'Rain.' });
 		expect(render(doc)).toBe(html);
-		expect(parse('<virtues-figure kind="chart"></virtues-figure>').firstChild?.type.name).not.toBe('figure');
+		expect(parse('<virtues-figure kind="poll"></virtues-figure>').firstChild?.type.name).not.toBe('figure');
 	});
 
 	it('the veil is innermost of the delimiters, and holds no code', () => {
@@ -341,7 +341,7 @@ describe('an article’s nodes and mark', () => {
 
 /** An editor on the contract's extensions, holding `html`. */
 function editorWith(html: string): Editor {
-	return new Editor({ element: document.createElement('div'), extensions: contractExtensions(), content: html });
+	return new Editor({ element: document.createElement('div'), extensions: pageExtensions(), content: html });
 }
 
 /** Type `text` at the cursor one character at a time, as a person does, input rules running. */
@@ -394,7 +394,7 @@ describe('what an editor writes stays inside the contract', () => {
 		type(editor, 'see ftp://files.example.com and https://example.com ');
 		expect(links(editor)).toEqual(['https://example.com']);
 		editor.destroy();
-		const link = contractExtensions().find((e) => e.name === 'link')!;
+		const link = pageExtensions().find((e) => e.name === 'link')!;
 		expect(link.options.shouldAutoLink('ftp://files.example.com')).toBe(false);
 		expect(link.options.shouldAutoLink('https://example.com')).toBe(true);
 	});

@@ -239,8 +239,8 @@
 		grid-template-columns: 4.25rem 1.25rem 1fr;
 		gap: 0;
 		padding: 0.75rem 0;
-		transition: background 0.12s ease;
-		border-radius: 4px;
+		transition: background var(--motion-exit) ease;
+		border-radius: var(--radius-sm);
 	}
 
 
@@ -326,8 +326,8 @@
 		flex-wrap: wrap;
 		padding: 0.25rem 0.5rem;
 		margin: -0.25rem -0.5rem;
-		border-radius: 6px;
-		transition: background 0.12s ease;
+		border-radius: var(--radius-md);
+		transition: background var(--motion-exit) ease;
 	}
 
 	button.event-header.clickable {
@@ -342,8 +342,8 @@
 		flex-wrap: wrap;
 		padding: 0.25rem 0.5rem;
 		margin: -0.25rem -0.5rem;
-		border-radius: 6px;
-		transition: background 0.12s ease;
+		border-radius: var(--radius-md);
+		transition: background var(--motion-exit) ease;
 		width: fit-content;
 	}
 
@@ -354,7 +354,7 @@
 	.event-label {
 		font-family: var(--font-sans, system-ui, sans-serif);
 		font-size: 0.9375rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		line-height: 1.4;
 	}
@@ -367,17 +367,17 @@
 
 	/* The day line marks the same event in the same colour. */
 	.dot.novel {
-		background: var(--color-secondary);
+		background: var(--color-primary);
 		width: 8px;
 		height: 8px;
 	}
 
 	.novelty-badge {
 		font-size: 0.625rem;
-		font-weight: 500;
+		font-weight: 400;
 		white-space: nowrap;
-		color: var(--color-secondary);
-		background: color-mix(in srgb, var(--color-secondary) 8%, transparent);
+		color: var(--color-primary);
+		background: color-mix(in srgb, var(--color-primary) 8%, transparent);
 		padding: 0.0625rem 0.5rem;
 		border-radius: var(--radius-full);
 	}

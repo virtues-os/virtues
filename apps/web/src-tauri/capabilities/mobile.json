@@ -11,6 +11,7 @@
     "allow-bundle-update-ready",
     "allow-set-appearance",
     "allow-ota-check-now",
+    "allow-voice-request",
     "core:default",
     "core:window:allow-create",
     "location-probe:default",
@@ -18,7 +19,9 @@
     "health:default",
     "eventkit:default",
     "contacts:default",
+    "photos:default",
     "finance:default",
-    "audio:default"
+    "audio:default",
+    "haptics:allow-impact-feedback"
   ]
 }

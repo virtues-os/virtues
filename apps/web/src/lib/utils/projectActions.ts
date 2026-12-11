@@ -4,57 +4,51 @@
  * for these, so a door behaves the same whichever wall it is in.
  */
 
+import { openMenuItems } from '$lib/utils/openMenuItems';
 import { ApiError, type Project, type ProjectSummary } from '$lib/api/client';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
 import { PROJECT_ICON } from '$lib/utils/iconHelpers';
-import { parseRef } from '$lib/utils/refRoutes';
+import { projectIcon } from '$lib/projects/icon.svelte';
+import { isRecordRoute, parseRef } from '$lib/utils/refRoutes';
 import { untitled } from '$lib/refs/identity.svelte';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
-import { promptText } from '$lib/stores/dialog.svelte';
+import { chooseFrom } from '$lib/stores/dialog.svelte';
+import { newProjectDialog } from '$lib/stores/newProject.svelte';
 import { toast } from 'svelte-sonner';
 import { pendingPrompt } from '$lib/stores/pendingPrompt.svelte';
+import { notifyEnded, notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 import { pinMenuItem } from '$lib/pins/pinAction';
-import { notifyArchived, notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 
-export async function newProject(): Promise<void> {
-	const name = (
-		await promptText({
-			title: 'New project',
-			placeholder: 'Name your project',
-			confirmLabel: 'Create',
-		})
-	)?.trim();
-	if (!name) return;
-	try {
-		const project = await projectStore.create(name);
-		windowShellStore.openTabFromRoute(`/project/${project.id}`, { label: project.name });
-	} catch (e) {
-		console.error('[projectActions] Failed to create project:', e);
-		toast.error("Your server couldn't create that project", {
-			description: 'Nothing changed. Try again',
-		});
-	}
+/**
+ * Ask for a name, make the project, and open it (in the tab you are on,
+ * unless `open` says where). `under` starts it under a thing.
+ */
+/** Open the New project dialog; `open` shows the project once it is made, `link` starts it linked to a subject. */
+export function newProject(
+	open?: (route: string, label: string) => void,
+	link?: { subject_url: string },
+): void {
+	newProjectDialog.open({ under: link?.subject_url ?? null, onOpen: open });
 }
 
 export function openProjects(): void {
 	windowShellStore.openTabFromRoute('/projects', { label: 'Projects', focusExisting: true });
 }
 
-/** A project's own url, in either spelling. You can't put a project in a project. */
+/** A project's own url. You can't put a project inside another project. */
 export function isProjectUrl(url: string): boolean {
-	return /^\/(?:project|notebook)\//.test(url);
+	return url.startsWith('/project/');
 }
 
 /**
- * Chats that are never filed. Setup and the interview are rooms of their own,
- * and the interview is the most private text on the box; a project's brief
- * and items have no business in either.
+ * Chats that are never filed: the interview, the most private text on the
+ * box, and `chat_getting_started`, where older servers ran it. The server
+ * refuses both too (projects.rs `refuse_reserved_chat`).
  */
-const RESERVED_CHATS = new Set([GETTING_STARTED_CHAT_ID, INTERVIEW_CHAT_ID]);
+const RESERVED_CHATS = new Set(['chat_getting_started', INTERVIEW_CHAT_ID]);
 
 /**
  * The member url for a route, or null when the route is not one thing that
@@ -119,8 +113,9 @@ function failure(e: unknown, title: string, fallback: string): [string, { descri
 		return ["Couldn't reach your server", { description: 'Check that it is on, then try again' }];
 	}
 	if (e instanceof ApiError && e.status === 400) {
-		if (/archived/i.test(e.message)) {
-			return [title, { description: 'You archived this project. Unarchive it to add more' }];
+		// An older server says the project "has ended".
+		if (/has ended|archived/i.test(e.message)) {
+			return [title, { description: 'This project is archived. Unarchive it to add more' }];
 		}
 		if (e.message) return [title, { description: e.message }];
 	}
@@ -172,9 +167,14 @@ export async function removeFromProject(
 		toast(`Removed from ${project.name}`);
 		return;
 	}
+	const url = t.url;
 	try {
-		await projectStore.removeItem(project.id, t.url);
-		toast(`Removed from ${project.name}`);
+		await projectStore.removeItem(project.id, url);
+		// Removing takes nothing away but the filing, so Undo files it again.
+		toast(`Removed from ${project.name}`, {
+			duration: 8000,
+			action: { label: 'Undo', onClick: () => void fileIntoProject({ ...project, archived_at: null }, url) },
+		});
 	} catch (e) {
 		console.error('[projectActions] Failed to remove from project:', e);
 		toast.error(...failure(e, `Your server couldn't remove this from ${project.name}`, "It's still there. Try again"));
@@ -188,10 +188,16 @@ export async function removeFromProject(
  * A chat lives in one project, and the menu says which: a check where it is,
  * "Move to project" as the label, and "Remove from" to take it out. Anything
  * else is filed additively and the menu does not track where.
+ *
+ * The menu lists the projects this already sits in and the most recently
+ * changed others, up to MENU_PROJECTS. "All projects…" opens every one in a
+ * list you search by typing, so a long list never fills the screen.
  */
-export function projectMenuItems(target: FileTarget | null): ContextMenuItem[] {
+const MENU_PROJECTS = 4;
+
+export function projectMenuItems(target: FileTarget | null, opts: { recommended?: Project | null } = {}): ContextMenuItem[] {
 	if (!target) return [];
-	const projects = projectStore.projects;
+	const projects = projectStore.projects.filter((p) => !p.archived_at);
 	const home = projectOfTarget(target);
 	// Things that can be in several projects are ticked in each that holds
 	// them, where the view showing them has asked (`loadHolders`).
@@ -199,45 +205,65 @@ export function projectMenuItems(target: FileTarget | null): ContextMenuItem[] {
 		'url' in target ? projectStore.holding(target.url).map((p) => p.id) : [],
 	);
 
-	const submenu: ContextMenuItem[] = projects.map((p) => ({
+	const isIn = (p: Project) => p.id === home?.id || held.has(p.id);
+	// A project the caller recommends (the one your server suggested, or the
+	// one open beside) leads the menu, unless the thing is already in it.
+	const recommended = opts.recommended && !isIn(opts.recommended) ? opts.recommended : null;
+	const recent = [...projects].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).filter((p) => p.id !== recommended?.id);
+	const shown = [...recent.filter(isIn), ...recent.filter((p) => !isIn(p))].slice(
+		0,
+		Math.max(MENU_PROJECTS - (recommended ? 1 : 0), recent.filter(isIn).length),
+	);
+
+	const row = (p: Project): ContextMenuItem => ({
 		id: `project-${p.id}`,
-		label: p.name,
-		icon: p.icon || PROJECT_ICON,
-		checked: p.id === home?.id || held.has(p.id),
+		label: p.name || untitled('project'),
+		icon: projectIcon(p),
+		checked: isIn(p),
 		action: () => fileIntoProject(p, target),
-	}));
+	});
+	const submenu: ContextMenuItem[] = [
+		...(recommended ? [{ ...row(recommended), description: 'Recommended' }] : []),
+		...shown.map((p, i) => ({ ...row(p), dividerBefore: i === 0 && !!recommended })),
+	];
+
+	if (projects.length > shown.length + (recommended ? 1 : 0)) {
+		submenu.push({
+			id: 'all-projects',
+			label: 'All projects…',
+			icon: 'mynaui:search',
+			action: async () => {
+				const id = await chooseFrom({
+					title: 'All projects',
+					placeholder: 'Find a project',
+					options: recent.map((p) => ({
+						id: p.id,
+						label: p.name || untitled('project'),
+						icon: projectIcon(p),
+						checked: isIn(p),
+					})),
+				});
+				const picked = id ? projectStore.byId(id) : undefined;
+				if (picked) await fileIntoProject(picked, target);
+			},
+		});
+	}
 
 	submenu.push({
 		id: 'new-project-with-item',
 		label: 'New project…',
-		icon: 'ri:add-line',
+		icon: 'mynaui:plus',
 		dividerBefore: projects.length > 0,
-		action: async () => {
-			const name = (
-				await promptText({
-					title: 'New project',
-					placeholder: 'Name your project',
-					confirmLabel: 'Create',
-				})
-			)?.trim();
-			if (!name) return;
-			try {
-				const project = await projectStore.create(name);
-				await fileIntoProject(project, target);
-			} catch (e) {
-				console.error('[projectActions] Failed to create project:', e);
-				toast.error("Your server couldn't create that project", {
-					description: 'Nothing changed. Try again',
-				});
-			}
-		},
+		// The New project dialog, made to file this thing once the project
+		// exists. It stays where you are rather than opening the project.
+		action: () => newProjectDialog.open({ onMade: (project) => fileIntoProject(project, target), onOpen: () => {} }),
 	});
 
 	if (home) {
 		submenu.push({
 			id: 'remove-from-project',
 			label: `Remove from ${home.name}`,
-			icon: 'ri:close-line',
+			icon: 'mynaui:x',
 			action: () => removeFromProject(home, target),
 		});
 	}
@@ -246,7 +272,7 @@ export function projectMenuItems(target: FileTarget | null): ContextMenuItem[] {
 		{
 			id: 'add-to-project',
 			label: home ? 'Move to project' : 'Add to project',
-			icon: 'ri:folder-add-line',
+			icon: 'mynaui:folder-plus',
 			dividerBefore: true,
 			submenu,
 		},
@@ -265,6 +291,46 @@ export function startRefDrag(e: DragEvent, url: string, label: string): void {
 	e.dataTransfer.setData(REF_DRAG_TYPE, url);
 	e.dataTransfer.setData('text/plain', label);
 	e.dataTransfer.effectAllowed = 'link';
+}
+
+/**
+ * A row that names one thing also drags as this, as JSON `{url, label}`, so
+ * the chat composer can mention it. Projects carry it too, which
+ * REF_DRAG_TYPE leaves out because that type means "can be filed into a
+ * project".
+ */
+export const MENTION_DRAG_TYPE = 'application/x-virtues-mention';
+
+/** The url a row can be mentioned by: one thing, a project included, a
+ *  record (`/record/<record_type>/<id>`), or a link out. */
+export function mentionableUrl(route: string): string | null {
+	if (/^https?:\/\//.test(route)) return route;
+	const path = route.split(/[?#]/)[0];
+	if (path.startsWith('/chat/') && RESERVED_CHATS.has(path.slice('/chat/'.length))) return null;
+	return /^\/[a-z-]+\/[^/]+$/.test(path) || isRecordRoute(path) ? path : null;
+}
+
+export function setMentionDrag(e: DragEvent, url: string, label: string): void {
+	const mention = mentionableUrl(url);
+	if (!mention || !e.dataTransfer) return;
+	e.dataTransfer.setData(MENTION_DRAG_TYPE, JSON.stringify({ url: mention, label }));
+}
+
+/** Whether a drag in progress can be mentioned, readable during dragover. */
+export function isMentionDrag(e: DragEvent): boolean {
+	return !!e.dataTransfer?.types.includes(MENTION_DRAG_TYPE);
+}
+
+/** What a dropped row names, or null for anything else. */
+export function droppedMention(e: DragEvent): { url: string; label: string } | null {
+	const raw = e.dataTransfer?.getData(MENTION_DRAG_TYPE);
+	if (!raw) return null;
+	try {
+		const { url, label } = JSON.parse(raw);
+		return typeof url === 'string' && typeof label === 'string' ? { url, label } : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Whether a drag in progress carries a row, readable during dragover. */
@@ -305,7 +371,7 @@ export function projectChipMenuItems(
 		{
 			id: 'remove-from-this-project',
 			label: `Remove from ${project.name}`,
-			icon: 'ri:close-line',
+			icon: 'mynaui:x',
 			dividerBefore: true,
 			action: () => removeFromProject(project, target),
 		},
@@ -322,45 +388,37 @@ export function projectChipMenuItems(
  * next chat to claim, as "Ask this project" does, so its first message files
  * it and grounds retrieval there.
  */
-export function newChatInProject(project: Pick<Project, 'id'>): void {
+export function newChatInProject(project: Pick<Project, 'id'>, opts: { beside?: boolean } = {}): void {
 	pendingPrompt.setProject(project.id);
-	windowShellStore.openTabFromRoute('/', { label: 'New chat' });
+	// Beside: in the other pane, so the project's page stays in view.
+	if (opts.beside) windowShellStore.openRouteBeside('/', 'New chat');
+	else windowShellStore.openTabFromRoute('/', { label: 'New chat' });
 }
 
-export async function renameProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
-	const name = (
-		await promptText({ title: 'Rename project', initialValue: project.name, confirmLabel: 'Rename' })
-	)?.trim();
-	if (!name || name === project.name) return;
-	try {
-		await projectStore.update(project.id, { name });
-	} catch (e) {
-		console.error('[projectActions] rename failed:', e);
-		toast.error(`Your server couldn't rename "${project.name}"`, {
-			description: 'Nothing changed. Try again',
-		});
-	}
-}
-
-/** Reversible, so no confirm: the toast carries the Undo. */
-export async function archiveProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
+/**
+ * Archive a project: it leaves the working surfaces and keeps everything.
+ * Reversible, so no confirm: the toast carries the Undo. A project has no
+ * other state.
+ */
+export async function endProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
 	try {
 		await projectStore.archive(project.id);
-		notifyArchived(project.id, project.name);
+		notifyEnded(project.id, project.name);
 	} catch (e) {
-		console.error('[projectActions] archive failed:', e);
+		console.error('[projectActions] archiving failed:', e);
 		toast.error(`Your server couldn't archive "${project.name}"`, {
 			description: 'Nothing changed. Try again',
 		});
 	}
 }
 
-export async function unarchiveProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
+/** Unarchive a project: it is back in the working lists. */
+export async function reopenProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
 	try {
 		await projectStore.unarchive(project.id);
 	} catch (e) {
 		console.error('[projectActions] unarchive failed:', e);
-		toast.error(`Your server couldn't reopen "${project.name}"`, {
+		toast.error(`Your server couldn't unarchive "${project.name}"`, {
 			description: 'Nothing changed. Try again',
 		});
 	}
@@ -388,19 +446,23 @@ export async function deleteProject(project: Pick<Project, 'id' | 'name'>): Prom
 	}
 }
 
-/** The menu on a project itself, wherever it is listed. */
+/**
+ * The menu on a project itself, wherever it is listed. Every list renames
+ * its rows in place, so the list passes `rename` to open its own field.
+ */
 export function projectRowMenuItems(
 	project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'archived_at'>,
+	{ rename }: { rename: () => void },
 ): ContextMenuItem[] {
 	const url = `/project/${project.id}`;
 	if (project.archived_at) {
 		return [
 			{ id: 'open', label: 'Open', icon: PROJECT_ICON, action: () => openProject(project) },
-			{ id: 'unarchive', label: 'Unarchive', icon: 'ri:inbox-unarchive-line', action: () => unarchiveProject(project) },
+			{ id: 'reopen', label: 'Unarchive', icon: 'mynaui:undo', action: () => reopenProject(project) },
 			{
 				id: 'delete',
 				label: 'Delete',
-				icon: 'ri:delete-bin-line',
+				icon: 'mynaui:trash',
 				variant: 'destructive',
 				dividerBefore: true,
 				action: () => void deleteProject(project),
@@ -408,21 +470,16 @@ export function projectRowMenuItems(
 		];
 	}
 	return [
-		{
-			id: 'open-beside',
-			label: 'Open beside',
-			icon: 'ri:layout-column-line',
-			action: () => void windowShellStore.openRouteBeside(url, project.name),
-		},
-		{ id: 'new-chat', label: 'New chat here', icon: 'ri:chat-new-line', action: () => newChatInProject(project) },
-		{ id: 'rename', label: 'Rename', icon: 'ri:edit-line', action: () => renameProject(project) },
+		...openMenuItems(url, project.name),
+		{ id: 'new-chat', label: 'New chat here', icon: 'mynaui:chat-plus', action: () => newChatInProject(project) },
+		{ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: rename },
+		...[pinMenuItem({ url })].filter((i) => i !== null),
 		// No "Add to project": you can't put a project in a project.
-		pinMenuItem({ url, label: project.name, icon: project.icon }),
-		{ id: 'archive', label: 'Archive', icon: 'ri:archive-line', action: () => archiveProject(project) },
+		{ id: 'archive', label: 'Archive', icon: 'mynaui:archive', action: () => endProject(project) },
 		{
 			id: 'delete',
 			label: 'Delete',
-			icon: 'ri:delete-bin-line',
+			icon: 'mynaui:trash',
 			variant: 'destructive',
 			dividerBefore: true,
 			action: () => void deleteProject(project),
@@ -437,7 +494,10 @@ export function projectRowMenuItems(
  * somewhere else".
  */
 export function memberIcon(url: string): string {
-	if (/^https?:\/\//.test(url)) return 'ri:external-link-line';
+	if (/^https?:\/\//.test(url)) return 'mynaui:external-link';
+	// A record from a source: a calendar event says so, the rest are records.
+	if (url.startsWith('/record/calendar_event/')) return 'atlas:calendar';
+	if (url.startsWith('/record/')) return 'atlas:sources';
 	const map: Record<string, string> = {
 		page: 'atlas:pages',
 		person: 'atlas:people',
@@ -447,9 +507,11 @@ export function memberIcon(url: string): string {
 		day: 'atlas:day',
 		year: 'atlas:years',
 		chat: 'atlas:chats',
-		source: 'atlas:sources'
+		source: 'atlas:sources',
+		conversation: 'mynaui:chat-messages',
+		browsing: 'mynaui:globe'
 	};
-	return map[parseRef(url)?.kind ?? ''] ?? 'ri:links-line';
+	return map[parseRef(url)?.kind ?? ''] ?? 'mynaui:link';
 }
 
 /**

@@ -28,11 +28,11 @@
 				<div class="subagent-card" data-status={s.status}>
 					<span class="subagent-status-icon">
 						{#if s.status === 'thinking'}
-							<Icon icon="ri:loader-4-line" width="13" class="spin" />
+							<Icon icon="mynaui:spinner" width="13" class="spin" />
 						{:else if s.status === 'done'}
-							<Icon icon="ri:check-line" width="13" />
+							<Icon icon="mynaui:check" width="13" />
 						{:else}
-							<Icon icon="ri:close-line" width="13" />
+							<Icon icon="mynaui:x" width="13" />
 						{/if}
 					</span>
 					<span class="subagent-mission" title={s.title}>{s.title}</span>
@@ -49,7 +49,7 @@
 <style>
 	.subagent-panel {
 		border: 1px solid var(--color-border);
-		border-radius: 0.5rem;
+		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--color-info) 5%, transparent);
 		padding: 0.6rem 0.75rem;
 		margin-bottom: 0.75rem;
@@ -62,7 +62,7 @@
 		gap: 0.4rem;
 		margin-bottom: 0.5rem;
 		color: var(--color-info);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.subagent-mark {
@@ -75,7 +75,7 @@
 	}
 
 	.subagent-count {
-		color: var(--color-secondary);
+		color: var(--color-primary);
 		font-variant-numeric: tabular-nums;
 		font-size: 0.75rem;
 	}
@@ -91,7 +91,7 @@
 		align-items: center;
 		gap: 0.35rem;
 		padding: 0.3rem 0.45rem;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
 		min-width: 0;
@@ -100,7 +100,7 @@
 	.subagent-status-icon {
 		display: inline-flex;
 		flex-shrink: 0;
-		color: var(--color-secondary);
+		color: var(--color-primary);
 	}
 
 	.subagent-card[data-status='done'] .subagent-status-icon {
@@ -116,7 +116,7 @@
 	}
 
 	.subagent-mission {
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		white-space: nowrap;
 		overflow: hidden;
@@ -126,7 +126,7 @@
 	}
 
 	.subagent-model {
-		color: var(--color-secondary);
+		color: var(--color-primary);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -135,19 +135,14 @@
 	}
 
 	.subagent-tokens {
-		color: var(--color-secondary);
+		color: var(--color-primary);
 		font-variant-numeric: tabular-nums;
 		font-size: 0.7rem;
 		flex-shrink: 0;
 	}
 
 	:global(.subagent-card .spin) {
-		animation: subagent-spin 0.9s linear infinite;
+		animation: virtues-spin 1s linear infinite;
 	}
 
-	@keyframes subagent-spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
 </style>

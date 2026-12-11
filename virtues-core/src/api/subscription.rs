@@ -22,7 +22,7 @@ use sqlx::PgPool;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::virtues_api::renew::Entitlement;
+use crate::virtues_api::renew::{AccountLabels, Entitlement};
 
 /// How long an answer from atlas is reused. The store polls this endpoint every
 /// 60s from every open tab; entitlement changes at most a few times in a box's
@@ -38,11 +38,22 @@ fn cache() -> &'static Mutex<Option<(Instant, Entitlement)>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
+/// The account's email and renewal date from atlas's last answer. Written with
+/// `CACHE` and kept through an outage the same way.
+static LABELS: Mutex<Option<AccountLabels>> = Mutex::new(None);
+
+fn last_known_labels() -> AccountLabels {
+    LABELS.lock().ok().and_then(|l| l.clone()).unwrap_or_default()
+}
+
 /// Drop the cached answer. Called when the box links or re-links, so the UI
 /// reflects a fresh subscription immediately instead of up to `TTL` later.
 pub fn invalidate() {
     if let Ok(mut c) = cache().lock() {
         *c = None;
+    }
+    if let Ok(mut l) = LABELS.lock() {
+        *l = None;
     }
 }
 
@@ -71,9 +82,12 @@ async fn entitlement(api_key: &str, fresh: bool) -> Option<Entitlement> {
     let http = crate::http_client::virtues_api_client();
     let atlas_url = crate::virtues_api::atlas_url();
     match crate::virtues_api::renew::fetch_entitlement(&http, &atlas_url, api_key).await {
-        Ok(e) => {
+        Ok((e, labels)) => {
             if let Ok(mut c) = cache().lock() {
                 *c = Some((Instant::now(), e));
+            }
+            if let Ok(mut l) = LABELS.lock() {
+                *l = Some(labels);
             }
             Some(e)
         }
@@ -88,11 +102,14 @@ async fn entitlement(api_key: &str, fresh: bool) -> Option<Entitlement> {
 
 /// The box's billing standing, as the UI reads it.
 ///
-/// `status` is three-valued: `none` (no api_key), `linked` (key, no
-/// subscription) and `active` (subscribed). It was two-valued and the middle
+/// `status` is three-valued: `none` (no api_key, or one atlas refuses),
+/// `linked` (key, no subscription) and `active` (subscribed). It was two-valued and the middle
 /// case reported `active`, which is the bug this file exists to close.
 /// `entitlement_known` is false when atlas could not be reached and we have no
-/// cached answer — the UI shows neither standing in that case.
+/// cached answer — the UI shows neither standing in that case. `key_refused`
+/// is true when the box holds a key that atlas refused. `email` is the
+/// account's sign-in email and `renews_at` is when Stripe bills next; each is
+/// null when atlas has not sent one or rejected the key.
 ///
 /// Fully-local dev (`ENVIRONMENT=dev` + a verbatim `VIRTUES_API_KEY`, i.e. the
 /// seeded local virtues-api) reports subscribed unconditionally: billing is
@@ -103,7 +120,7 @@ pub async fn get_subscription_status(pool: &PgPool, fresh: bool) -> Result<serde
     if crate::middleware::auth::is_dev()
         && std::env::var("VIRTUES_API_KEY").is_ok_and(|b| !b.is_empty())
     {
-        return Ok(payload("active", true, true, true));
+        return Ok(payload("active", true, true, true, false, AccountLabels::default()));
     }
 
     // `?`, not `unwrap_or(false)`: a vault read error is not "no api_key", and
@@ -111,18 +128,26 @@ pub async fn get_subscription_status(pool: &PgPool, fresh: bool) -> Result<serde
     let api_key = crate::virtues_api::renew::read_api_key(pool).await?;
     let Some(api_key) = api_key else {
         // Not linked. Nothing to ask atlas about, and the answer is certain.
-        return Ok(payload("none", false, false, true));
+        return Ok(payload("none", false, false, true, false, AccountLabels::default()));
     };
 
-    Ok(match entitlement(&api_key, fresh).await {
-        Some(Entitlement::Subscribed) => payload("active", true, true, true),
-        Some(Entitlement::Free) => payload("linked", true, false, true),
-        // The key is dead: linked in name only. Reported as unknown rather than
-        // unsubscribed — "you have no subscription" is the wrong instruction
-        // when the fix is to link again.
-        Some(Entitlement::KeyUnknown) => payload("linked", true, false, false),
-        None => payload("linked", true, false, false),
-    })
+    let standing = entitlement(&api_key, fresh).await;
+    Ok(linked_payload(standing, last_known_labels()))
+}
+
+/// The standing of a box that holds a key, from what atlas last said.
+fn linked_payload(standing: Option<Entitlement>, labels: AccountLabels) -> serde_json::Value {
+    match standing {
+        Some(Entitlement::Subscribed) => payload("active", true, true, true, false, labels),
+        Some(Entitlement::Free) => payload("linked", true, false, true, false, labels),
+        // Atlas answered and refused the key: its account was deleted, or this
+        // box was removed from it. The box is not linked to anything, so it
+        // reports `none` and the UI offers to connect again. Linking replaces
+        // the stored key. `key_refused` lets the UI say why. This is not an
+        // outage, so it must not read as "couldn't reach billing".
+        Some(Entitlement::KeyUnknown) => payload("none", false, false, true, true, AccountLabels::default()),
+        None => payload("linked", true, false, false, false, labels),
+    }
 }
 
 /// What stands behind this box's link, for Setup's Subscription step.
@@ -197,14 +222,58 @@ pub async fn pays(pool: &PgPool) -> Payment {
     }
 }
 
-fn payload(status: &str, linked: bool, subscribed: bool, known: bool) -> serde_json::Value {
+fn payload(
+    status: &str,
+    linked: bool,
+    subscribed: bool,
+    known: bool,
+    key_refused: bool,
+    labels: AccountLabels,
+) -> serde_json::Value {
     serde_json::json!({
         "status": status,
         "linked": linked,
         "subscribed": subscribed,
         "entitlement_known": known,
+        "key_refused": key_refused,
+        // The Virtues account this box is linked to, as atlas last reported it.
+        "email": labels.email,
+        // When Stripe bills next.
+        "renews_at": labels.renews_at,
         // Kept for older clients (the iOS bundle ships its own SPA build).
         // Means subscribed, which is what every consumer used it for.
         "is_active": subscribed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_key_reads_as_not_linked_and_says_why() {
+        let p = linked_payload(Some(Entitlement::KeyUnknown), AccountLabels::default());
+        assert_eq!(p["status"], "none");
+        assert_eq!(p["linked"], false);
+        assert_eq!(p["subscribed"], false);
+        // Atlas answered, so the standing is known: not the outage message.
+        assert_eq!(p["entitlement_known"], true);
+        assert_eq!(p["key_refused"], true);
+    }
+
+    #[test]
+    fn no_answer_is_unknown_and_not_refused() {
+        let p = linked_payload(None, AccountLabels::default());
+        assert_eq!(p["linked"], true);
+        assert_eq!(p["entitlement_known"], false);
+        assert_eq!(p["key_refused"], false);
+    }
+
+    #[test]
+    fn a_free_account_stays_linked() {
+        let p = linked_payload(Some(Entitlement::Free), AccountLabels::default());
+        assert_eq!(p["status"], "linked");
+        assert_eq!(p["linked"], true);
+        assert_eq!(p["key_refused"], false);
+    }
 }

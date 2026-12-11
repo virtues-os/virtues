@@ -41,15 +41,21 @@ pub extern "C" fn virtues_enqueue(stream: *const c_char, record_json: *const c_c
   if !record.is_object() {
     return -3;
   }
-  // Silent chunks are ~1KB of metadata — not worth a dial of their own. Defer
-  // them to a wall-clock 30-min grid (all chunks in a window batch onto one
-  // dial) instead of nudging; overnight that's 2 dials/hour instead of 12.
+  // Silent audio and a still-phone location fix are not worth a dial of
+  // their own. Defer both onto one wall-clock 30-min grid so they share a
+  // dial. A fix taken while moving stays due at once. Overnight, with the
+  // recorder resting, that is about two dials an hour.
   let silent = stream == "microphone"
     && record
       .get("is_silent")
       .and_then(serde_json::Value::as_bool)
       .unwrap_or(false);
-  if silent {
+  let still = stream == "location"
+    && record
+      .pointer("/raw_data/still")
+      .and_then(serde_json::Value::as_bool)
+      .unwrap_or(false);
+  if silent || still {
     return match outbox::enqueue_deferred(stream, record, 30 * 60) {
       Ok(()) => {
         crate::widget::publish(false);
@@ -71,6 +77,56 @@ pub extern "C" fn virtues_enqueue(stream: *const c_char, record_json: *const c_c
     }
     Err(e) => enqueue_err_code(&e),
   }
+}
+
+/// How many records of `stream` wait in the outbox, or a negative code. A
+/// collector whose records are large (photos) asks before adding more.
+///
+/// # Safety
+/// `stream` must be a valid NUL-terminated C string for the call's duration.
+#[no_mangle]
+pub extern "C" fn virtues_outbox_queued(stream: *const c_char) -> i64 {
+  if stream.is_null() {
+    return -1;
+  }
+  let Ok(stream) = unsafe { CStr::from_ptr(stream) }.to_str() else {
+    return -2;
+  };
+  match outbox::stats(stream) {
+    Ok(s) => s.queued,
+    Err(_) => -4,
+  }
+}
+
+/// Write this phone's pairing into `buffer` as a NUL-terminated string: the
+/// device id the server gave it, or the server's node id for a pairing without
+/// one. It changes when the phone pairs again, which is how a collector that
+/// remembers what it sent knows to start over. Returns 0, -1 when the phone is
+/// not paired, and -5 when the buffer is too small.
+///
+/// # Safety
+/// `buffer` must be valid for `length` bytes of writes.
+#[no_mangle]
+pub extern "C" fn virtues_pairing_key(buffer: *mut c_char, length: usize) -> i32 {
+  if buffer.is_null() {
+    return -5;
+  }
+  let store = crate::FileStore::new();
+  let Some(rec) = store.load().ok().flatten() else {
+    return -1;
+  };
+  let Some(key) = rec.device_id.or(rec.box_node_id) else {
+    return -1;
+  };
+  let bytes = key.as_bytes();
+  if bytes.len() >= length {
+    return -5;
+  }
+  unsafe {
+    std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), buffer, bytes.len());
+    *buffer.add(bytes.len()) = 0;
+  }
+  0
 }
 
 /// Hand Rust the App Group container, where the widget reads the upload
@@ -142,6 +198,23 @@ pub extern "C" fn virtues_app_background(backgrounded: i32) {
 /// Safe to call from any non-tokio thread (it drives its own block_on).
 #[no_mangle]
 pub extern "C" fn virtues_drain_blocking(timeout_secs: i32) -> i32 {
+  drain_with_timeout(timeout_secs, false)
+}
+
+/// Drain now for a request the owner just spoke after the wake phrase ("Hey
+/// Virtues"). The same drain as `virtues_drain_blocking` without the
+/// constrained-radio holdoff: the owner is waiting on this one, so it goes on
+/// cellular and in Low Power Mode too. It still stamps the holdoff clock, so
+/// the batched drains wait their window after it.
+///
+/// # Safety
+/// Safe to call from any non-tokio thread (it drives its own block_on).
+#[no_mangle]
+pub extern "C" fn virtues_drain_urgent(timeout_secs: i32) -> i32 {
+  drain_with_timeout(timeout_secs, true)
+}
+
+fn drain_with_timeout(timeout_secs: i32, urgent: bool) -> i32 {
   let store = crate::FileStore::new();
   let Some(rec) = store.load().ok().flatten() else {
     return -1;
@@ -160,17 +233,28 @@ pub extern "C" fn virtues_drain_blocking(timeout_secs: i32) -> i32 {
   // batched dial. First call after launch always runs (a cold sig-loc relaunch
   // may not live long enough to wait out a window). After the due check, so an
   // empty call never stamps the clock and holds back the next real upload.
-  if !crate::bg_drain_due() {
+  if urgent {
+    crate::stamp_bg_drain();
+  } else if !crate::bg_drain_due() {
     return 0;
   }
   let timeout = std::time::Duration::from_secs(timeout_secs.clamp(1, 60) as u64);
 
   tauri::async_runtime::block_on(async move {
+    let started = std::time::Instant::now();
     let Some(client) = crate::ensure_client(&rec).await else {
       return -2;
     };
     let rc = match tokio::time::timeout(timeout, crate::upload::drain(&client, &rec)).await {
-      Ok(Ok(n)) => n as i32,
+      Ok(Ok(n)) => {
+        // The box answered on this connection: ask for notices before it
+        // parks, inside what is left of the time iOS gave this wake.
+        let left = timeout.saturating_sub(started.elapsed());
+        if n > 0 && left > std::time::Duration::from_secs(1) {
+          let _ = tokio::time::timeout(left, crate::notices::hand_off(&client, crate::app_backgrounded())).await;
+        }
+        n as i32
+      }
       Ok(Err(_)) => -3,
       Err(_) => {
         // The timeout dropped the drain future after claim_batch stamped rows
@@ -251,7 +335,7 @@ pub extern "C" fn virtues_report_push_address(address: *const c_char) -> i32 {
       let Ok(resp) = client.request(&raw).await else {
         return -3;
       };
-      match virtues_reach_client::handoff::split_response(&resp) {
+      match virtues_reach_client::http::split_response(&resp) {
         Ok((status, _)) if (200..300).contains(&status) => 0,
         Ok((status, body)) => {
           tracing::warn!(status, body = %body, "box refused push-address report");
@@ -266,19 +350,49 @@ pub extern "C" fn virtues_report_push_address(address: *const c_char) -> i32 {
   })
 }
 
+/// Register the function that shows notices (`NoticePoster.swift`), or NULL to
+/// stop. After each upload that reached the box, it is called with the box's
+/// notice list as JSON and 1 when the app is in the background, 0 when not.
+/// It runs on a worker thread and must copy the string before returning.
+#[no_mangle]
+pub extern "C" fn virtues_set_notice_handler(handler: Option<crate::notices::Handler>) {
+  crate::notices::set_handler(handler);
+}
+
+/// Ask for the box's notices on the warm connection and hand them to the
+/// handler as seen, as the app leaves the foreground, so what the owner read
+/// in the app does not buzz on the next background upload. Never dials: with
+/// no warm client it does nothing. Blocks for at most `timeout_secs` (1–10);
+/// call it off the main thread, inside a background task.
+#[no_mangle]
+pub extern "C" fn virtues_seed_notices(timeout_secs: i32) {
+  let timeout = std::time::Duration::from_secs(timeout_secs.clamp(1, 10) as u64);
+  tauri::async_runtime::block_on(async move {
+    let _ = tokio::time::timeout(timeout, crate::notices::seed()).await;
+  });
+}
+
 /// Force the linker to keep the C ABI symbols in the app's static lib. Call once
 /// from the plugin `init` (which is in the link graph); referencing the function
 /// pointer pulls this object out of the archive so Swift can find the symbol.
 pub(crate) fn keep_symbols() {
   let enqueue: extern "C" fn(*const c_char, *const c_char) -> i32 = virtues_enqueue;
+  let queued: extern "C" fn(*const c_char) -> i64 = virtues_outbox_queued;
+  let pairing: extern "C" fn(*mut c_char, usize) -> i32 = virtues_pairing_key;
   let drain: extern "C" fn(i32) -> i32 = virtues_drain_blocking;
   let recover: extern "C" fn() -> i32 = virtues_recover_connection;
   let app_bg: extern "C" fn(i32) = virtues_app_background;
   let radio: extern "C" fn(i32) = virtues_radio_constrained;
   let push: extern "C" fn(*const c_char) -> i32 = virtues_report_push_address;
   let shared: extern "C" fn(*const c_char) = virtues_set_shared_dir;
+  let notices: extern "C" fn(Option<crate::notices::Handler>) = virtues_set_notice_handler;
+  std::hint::black_box(notices as *const ());
+  let seed: extern "C" fn(i32) = virtues_seed_notices;
+  std::hint::black_box(seed as *const ());
   std::hint::black_box(enqueue as *const ());
   std::hint::black_box(shared as *const ());
+  std::hint::black_box(queued as *const ());
+  std::hint::black_box(pairing as *const ());
   std::hint::black_box(drain as *const ());
   std::hint::black_box(recover as *const ());
   std::hint::black_box(app_bg as *const ());

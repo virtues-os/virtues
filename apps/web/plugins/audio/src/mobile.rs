@@ -63,6 +63,14 @@ impl<R: Runtime> Audio<R> {
       .map_err(Into::into)
   }
 
+  /// Turn listening for the wake phrase on or off.
+  pub fn set_wake_phrase(&self, enabled: bool) -> crate::Result<AudioStatus> {
+    self
+      .0
+      .run_mobile_plugin("setWakePhrase", SetNotifyRequest { enabled })
+      .map_err(Into::into)
+  }
+
   /// Set the quiet-hours window (minutes since local midnight; -1/-1 = off).
   pub fn set_quiet_hours(&self, start: i32, end: i32) -> crate::Result<AudioStatus> {
     self
@@ -92,6 +100,99 @@ impl<R: Runtime> Audio<R> {
     self
       .0
       .run_mobile_plugin("setOverride", SetOverrideRequest { mode, minutes })
+      .map_err(Into::into)
+  }
+
+  /// Start dictation; words arrive over `on_event`.
+  pub fn start_dictation(&self, on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("startDictation", StartDictationRequest { on_event })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Stop dictation.
+  pub fn stop_dictation(&self) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("stopDictation", EmptyRequest {})
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Turn talk back after the wake phrase on or off.
+  pub fn set_wake_talk_back(&self, enabled: bool) -> crate::Result<AudioStatus> {
+    self
+      .0
+      .run_mobile_plugin("setWakeTalkBack", SetNotifyRequest { enabled })
+      .map_err(Into::into)
+  }
+
+  /// Register the page's channel for wakes.
+  pub fn wake_listen(&self, on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("wakeListen", StartDictationRequest { on_event })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Claim one wake for a voice session.
+  pub fn wake_claim(&self, id: u64) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("wakeClaim", WakeClaimRequest { id })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Replace the greetings stored on the phone.
+  pub fn set_greetings(&self, version: String, clips: Vec<String>) -> crate::Result<AudioStatus> {
+    self
+      .0
+      .run_mobile_plugin("setGreetings", GreetingsRequest { version, clips })
+      .map_err(Into::into)
+  }
+
+  /// Start a voice session; events arrive over `on_event`.
+  pub fn voice_open(
+    &self,
+    session: serde_json::Value,
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+  ) -> crate::Result<()> {
+    let session = session.to_string();
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceOpen", VoiceOpenRequest { session, on_event })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Answer one tool call of the voice session.
+  pub fn voice_tool_result(&self, call_id: String, name: String, output: String) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceToolResult", VoiceToolResultRequest { call_id, name, output })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Have the voice session say `text`.
+  pub fn voice_tell(&self, text: String) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceTell", VoiceTellRequest { text })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// End the voice session.
+  pub fn voice_close(&self) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceClose", EmptyRequest {})
+      .map(|_| ())
       .map_err(Into::into)
   }
 }

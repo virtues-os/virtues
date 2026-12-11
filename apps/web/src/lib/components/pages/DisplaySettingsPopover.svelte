@@ -1,18 +1,32 @@
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";
+	import type { Masthead, PageLayout, PagePaper } from "$lib/api/client";
 	import {
 		pageDisplay,
 		type FontMode,
+		type HeadingMode,
 		type TextSize,
-		type WidthMode,
 	} from "$lib/stores/pageDisplay.svelte";
 
 	interface Props {
 		/** Open the page's markdown, read only; absent where the page already shows it. */
 		onViewMarkdown?: () => void;
+		/**
+		 * This page's own layout, kept with the page for everyone who opens
+		 * it: its paper and its report header. Absent where the
+		 * view has no page.
+		 */
+		layout?: { paper: PagePaper; masthead: Masthead | null } | null;
+		onLayout?: (patch: PageLayout) => void;
 	}
 
-	let { onViewMarkdown }: Props = $props();
+	let { onViewMarkdown, layout = null, onLayout }: Props = $props();
+
+	const papers: { value: PagePaper; label: string; title: string }[] = [
+		{ value: "screen", label: "Screen", title: "As wide as the reading column" },
+		{ value: "a4", label: "A4", title: "An A4 sheet, as it prints" },
+		{ value: "letter", label: "Letter", title: "A US Letter sheet, as it prints" },
+	];
 
 	const fontModes: { value: FontMode; label: string }[] = [
 		{ value: "sans", label: "Sans" },
@@ -26,11 +40,9 @@
 		{ value: "l", label: "L" },
 	];
 
-	const widthModes: { value: WidthMode; icon: string; label: string }[] = [
-		{ value: "small", icon: "ri:contract-left-right-line", label: "Narrow" },
-		{ value: "medium", icon: "ri:pause-line", label: "Medium" },
-		{ value: "full", icon: "ri:expand-left-right-line", label: "Wide" },
-		{ value: "page", icon: "ri:file-paper-2-line", label: "Page (A4)" },
+	const headingModes: { value: HeadingMode; label: string; title: string }[] = [
+		{ value: "sized", label: "Sized", title: "Headings step up in size" },
+		{ value: "flat", label: "Flat", title: "Headings at the text's size, marked with # in the margin" },
 	];
 </script>
 
@@ -43,7 +55,7 @@
 					class="seg"
 					class:active={pageDisplay.fontMode === opt.value}
 					style:font-family={opt.value === "serif"
-						? "var(--font-serif, Georgia, serif)"
+						? "var(--font-serif-ui, Georgia, serif)"
 						: opt.value === "mono"
 							? "var(--font-mono, monospace)"
 							: "var(--font-sans, sans-serif)"}
@@ -71,29 +83,59 @@
 	</div>
 
 	<div class="row">
-		<span class="row-label">Width</span>
+		<span class="row-label">Headings</span>
 		<div class="segmented">
-			{#each widthModes as opt (opt.value)}
+			{#each headingModes as opt (opt.value)}
 				<button
-					class="seg seg-icon"
-					class:active={pageDisplay.widthMode === opt.value}
-					title={opt.label}
-					onclick={() => pageDisplay.setWidth(opt.value)}
+					class="seg"
+					class:active={pageDisplay.headingMode === opt.value}
+					title={opt.title}
+					onclick={() => pageDisplay.setHeadingMode(opt.value)}
 				>
-					<Icon icon={opt.icon} width="15" />
+					{opt.label}
 				</button>
 			{/each}
 		</div>
 	</div>
 
+	{#if layout && onLayout}
+		{@const l = layout}
+		<div class="divider"></div>
+		<p class="section-label">This page</p>
+		<div class="row">
+			<span class="row-label">Paper</span>
+			<div class="segmented">
+				{#each papers as opt (opt.value)}
+					<button class="seg" class:active={l.paper === opt.value} title={opt.title} onclick={() => onLayout({ paper: opt.value })}>
+						{opt.label}
+					</button>
+				{/each}
+			</div>
+		</div>
+		<!-- Off hides the header and keeps it, so on brings back what was in it. -->
+		{@const shown = !!l.masthead && !l.masthead.hidden}
+		<button
+			class="focus-toggle"
+			aria-pressed={shown}
+			onclick={() =>
+				onLayout({
+					masthead: l.masthead ? { ...l.masthead, hidden: shown } : { label: "Report", byline: "Written by you" },
+				})}
+		>
+			<Icon icon="mynaui:file-text" width="16" />
+			<span class="focus-label">Report header</span>
+			<span class="focus-state" class:on={shown}>{shown ? "On" : "Off"}</span>
+		</button>
+	{/if}
+
 	<div class="divider"></div>
 
-	<button class="focus-toggle" onclick={() => pageDisplay.toggleFocus()}>
+	<button class="focus-toggle" aria-pressed={pageDisplay.focusMode} onclick={() => pageDisplay.toggleFocus()}>
 		<Icon
 			icon={pageDisplay.focusMode
-				? "ri:focus-2-fill"
-				: "ri:focus-2-line"}
-			width="15"
+				? "mynaui:target-solid"
+				: "mynaui:target"}
+			width="16"
 		/>
 		<span class="focus-label">Focus mode</span>
 		<span class="focus-state" class:on={pageDisplay.focusMode}>
@@ -102,9 +144,17 @@
 		<kbd class="focus-kbd">⌘⇧F</kbd>
 	</button>
 
+	<button class="focus-toggle" aria-pressed={pageDisplay.spellcheck} onclick={() => pageDisplay.toggleSpellcheck()}>
+		<Icon icon={pageDisplay.spellcheck ? "mynaui:check" : "mynaui:check"} width="16" />
+		<span class="focus-label">Spell check</span>
+		<span class="focus-state" class:on={pageDisplay.spellcheck}>
+			{pageDisplay.spellcheck ? "On" : "Off"}
+		</span>
+	</button>
+
 	{#if onViewMarkdown}
 		<button class="focus-toggle" onclick={onViewMarkdown}>
-			<Icon icon="ri:markdown-line" width="15" />
+			<Icon icon="mynaui:hash" width="16" />
 			<span class="focus-label">View as markdown</span>
 		</button>
 	{/if}
@@ -114,7 +164,7 @@
 	.display-settings {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
+		gap: 8px;
 		padding: 12px;
 		min-width: 220px;
 	}
@@ -136,7 +186,7 @@
 		gap: 2px;
 		padding: 2px;
 		background: var(--color-surface-elevated);
-		border-radius: 7px;
+		border-radius: var(--radius-md);
 	}
 
 	.seg {
@@ -149,26 +199,35 @@
 		background: transparent;
 		color: var(--color-foreground-muted);
 		font-size: 12px;
-		font-weight: 500;
-		border-radius: 5px;
+		font-weight: 400;
+		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
-	}
-
-	.seg-icon {
-		padding: 4px 6px;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.seg:hover {
 		color: var(--color-foreground);
 	}
 
+	/* Raised by a hairline, not a shadow: the pane draws none. */
 	.seg.active {
 		background: var(--color-background);
 		color: var(--color-foreground);
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+		outline: 1px solid var(--color-border);
+		outline-offset: -1px;
+	}
+
+	.section-label {
+		margin: 0;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
+	}
+
+	.seg:disabled {
+		opacity: 0.4;
+		cursor: default;
 	}
 
 	.divider {
@@ -184,11 +243,11 @@
 		border: none;
 		background: transparent;
 		color: var(--color-foreground-muted);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.focus-toggle:hover {
@@ -200,12 +259,12 @@
 		flex: 1;
 		text-align: left;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 
 	.focus-state {
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--color-foreground-subtle);
 	}
 
@@ -214,11 +273,8 @@
 	}
 
 	.focus-kbd {
-		font-size: 10px;
-		font-family: var(--font-mono, monospace);
+		font-size: 12px;
+		font-family: var(--font-sans, sans-serif);
 		color: var(--color-foreground-subtle);
-		background: var(--color-surface-elevated);
-		padding: 1px 5px;
-		border-radius: 4px;
 	}
 </style>

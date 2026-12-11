@@ -49,12 +49,16 @@ export interface ChatChrome {
 	project?: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'accent_color' | 'archived_at'> | null;
 	/** The project's menu, anchored to whatever was tapped. */
 	showProjectMenu?: (e: MouseEvent) => void;
+	/** The chat's own menu (pin, rename, delete), for a saved chat. */
+	showChatMenu?: (e: MouseEvent) => void;
 }
 
 const shellMobile = detectShellFlag();
 let viewportMobile = $state(detectViewport());
 let drawerOpen = $state(false);
+let searchOpen = $state(false);
 let chatChrome = $state<ChatChrome | null>(null);
+let backgroundOpen = $state(false);
 
 if (typeof window !== "undefined" && !shellMobile) {
 	window.addEventListener("resize", () => {
@@ -87,11 +91,35 @@ export const mobileLayout = {
 	},
 	closeDrawer() {
 		drawerOpen = false;
+		searchOpen = false;
+	},
+	/**
+	 * Search, in the menu's place: the menu takes the whole width and its
+	 * foot becomes the search field (MobileDrawer). It opens the menu if it
+	 * was shut, so anything can start a search with this.
+	 */
+	get searchOpen(): boolean {
+		return searchOpen;
+	},
+	openSearch() {
+		drawerOpen = true;
+		searchOpen = true;
+	},
+	/** Back to the menu, which stays open. */
+	closeSearch() {
+		searchOpen = false;
 	},
 	get chatChrome(): ChatChrome | null {
 		return chatChrome;
 	},
 	setChatChrome(chrome: ChatChrome | null) {
 		chatChrome = chrome;
+	},
+	/** The background popover, which on the phone opens from the chat's ⋯ menu. */
+	get backgroundOpen(): boolean {
+		return backgroundOpen;
+	},
+	set backgroundOpen(next: boolean) {
+		backgroundOpen = next;
 	},
 };

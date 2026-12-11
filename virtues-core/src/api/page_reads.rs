@@ -36,7 +36,7 @@ fn turn_tag(turn: &str) -> String {
 /// says it saw, and a replace written from that part drops the rest. So in
 /// a turn only a base that turn made serves: a later one reads again, or
 /// takes the open page's base, which each turn makes afresh. Outside a turn
-/// (the CLI, an applet's run), any base serves.
+/// (the CLI, a skill's run), any base serves.
 pub fn serves_turn(base: &str, turn: Option<&str>) -> bool {
     match turn {
         None => true,

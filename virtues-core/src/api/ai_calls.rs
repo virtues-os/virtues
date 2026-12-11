@@ -19,6 +19,7 @@
 
 use serde::Serialize;
 use sqlx::PgPool;
+use virtues_registry::models::ModelSlot;
 
 /// One paid AI call to record. Cost is micros-USD from the gateway `usage.cost`.
 #[derive(Debug, Clone, Default)]
@@ -35,9 +36,15 @@ pub struct AiCall {
     /// `route == "wallet"`.** No upstream but our own gateway reports a price,
     /// so a BYO row lands at 0, and 0 there means unknown — never free.
     pub cost_micros: i64,
-    /// Which purse paid: `wallet` or `byo`. See [`Route`].
+    /// Which purse paid: `wallet`, `byo` or `chatgpt_plan`. See [`Route`].
     pub route: Route,
-    pub applet_run_id: Option<String>,
+    /// The role the call was made for. The caller's own slot when it has
+    /// one, else [`slot_of`] the model it asked for. `None` is unknown.
+    pub slot: Option<ModelSlot>,
+    /// The chat the call was made for. A request's cost is the sum over its
+    /// work chat. `None` for a temporary chat, which leaves no trace.
+    pub chat_id: Option<String>,
+    pub skill_run_id: Option<String>,
 }
 
 /// Which purse paid for a call.
@@ -53,6 +60,9 @@ pub enum Route {
     Wallet,
     /// Direct to the user's own endpoint. Tokens are known; cost is not.
     Byo,
+    /// To the person's ChatGPT plan (`api::chatgpt_plan`). Tokens are known;
+    /// cost is not, since the plan reports none and bills its own limits.
+    ChatgptPlan,
 }
 
 impl Route {
@@ -60,6 +70,7 @@ impl Route {
         match self {
             Route::Wallet => "wallet",
             Route::Byo => "byo",
+            Route::ChatgptPlan => "chatgpt_plan",
         }
     }
 }
@@ -74,9 +85,10 @@ pub struct AiSpendBucket {
     /// Wallet spend only. BYO calls contribute tokens to this bucket but never
     /// money, because their price is unknown to us — see [`Route`].
     pub cost_micros: i64,
-    /// How many of `calls` went out on the user's own key. When this equals
-    /// `calls`, `cost_micros` is 0 because we cannot know it, and the UI must
-    /// say so rather than render "$0.00".
+    /// How many of `calls` went out off the wallet: on the user's own key or
+    /// their ChatGPT plan. When this equals `calls`, `cost_micros` is 0
+    /// because we cannot know it, and the UI must say so rather than render
+    /// "$0.00".
     pub byo_calls: i64,
 }
 
@@ -88,8 +100,9 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
         r#"
         INSERT INTO app_ai_calls
             (id, feature, model, prompt_tokens, completion_tokens,
-             reasoning_tokens, cost_micros, route, applet_run_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             reasoning_tokens, cost_micros, route, chat_id, skill_run_id,
+             model_slot)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(id)
@@ -100,13 +113,15 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
     .bind(call.reasoning_tokens)
     .bind(call.cost_micros)
     .bind(call.route.as_str())
-    .bind(&call.applet_run_id)
+    .bind(&call.chat_id)
+    .bind(&call.skill_run_id)
+    .bind(call.slot.map(|slot| slot.as_str()))
     .execute(pool)
     .await?;
 
     // The same call, on the log side. The row is the ledger a person reads
     // back in the Usage tab; this line is what lets the *other* half of a
-    // question be answered — a chat turn that spent oddly, or an applet run
+    // question be answered — a chat turn that spent oddly, or a skill run
     // that burned its budget, is now one filter away from the lines that
     // produced it, because the enclosing span already carries `run_id` or
     // `chat_id`/`turn_id`.
@@ -125,6 +140,41 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
         "ai call recorded"
     );
     Ok(())
+}
+
+/// The role a call asking for `model` was made for: the slot whose model in
+/// use (the owner's pin, else the default) is `model`.
+///
+/// `None` when no slot uses the model, when more than one does, or when the
+/// owner's pins cannot be read. One model can fill several slots, and then
+/// the model does not say which one asked. A caller that knows its slot
+/// passes it and does not ask here.
+pub async fn slot_of(pool: &PgPool, model: &str) -> Option<ModelSlot> {
+    let profile = match crate::api::assistant_profile::get_assistant_profile(pool).await {
+        Ok(profile) => profile,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not read the model pins; recording this call with no role");
+            return None;
+        }
+    };
+    let in_use = |slot: ModelSlot| {
+        let pin = match slot {
+            ModelSlot::Lite => profile.lite_model_id.as_deref(),
+            ModelSlot::Standard => profile.standard_model_id.as_deref(),
+            ModelSlot::Deep => profile.deep_model_id.as_deref(),
+            ModelSlot::Image => profile.image_model_id.as_deref(),
+            _ => None,
+        };
+        match pin.filter(|id| !id.trim().is_empty()) {
+            Some(id) => id == model,
+            None => crate::api::model_catalog::model_for_slot(slot) == model,
+        }
+    };
+    let mut using = ModelSlot::all().into_iter().filter(|slot| in_use(*slot));
+    match (using.next(), using.next()) {
+        (Some(slot), None) => Some(slot),
+        _ => None,
+    }
 }
 
 /// Spend grouped by feature since `month_start` (a SQL timestamp boundary),
@@ -150,7 +200,7 @@ pub async fn spend_by_feature(
                -- Wallet rows only. Summing BYO cost would report someone
                -- else's bill as Virtues spend, at a value we invented.
                COALESCE(SUM(cost_micros) FILTER (WHERE route = 'wallet'), 0)::bigint AS cost_micros,
-               COUNT(*) FILTER (WHERE route = 'byo')                         AS byo_calls
+               COUNT(*) FILTER (WHERE route <> 'wallet')                     AS byo_calls
         FROM app_ai_calls
         WHERE created_at >= $1
         GROUP BY COALESCE(feature, 'other')
@@ -225,11 +275,42 @@ pub async fn spend_by_model(
                -- Wallet rows only. Summing BYO cost would report someone
                -- else's bill as Virtues spend, at a value we invented.
                COALESCE(SUM(cost_micros) FILTER (WHERE route = 'wallet'), 0)::bigint AS cost_micros,
-               COUNT(*) FILTER (WHERE route = 'byo')                         AS byo_calls
+               COUNT(*) FILTER (WHERE route <> 'wallet')                     AS byo_calls
         FROM app_ai_calls
         WHERE created_at >= $1
         GROUP BY COALESCE(model, 'unknown')
         ORDER BY cost_micros DESC
+        "#,
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await
+}
+
+/// How many calls one model answered for one role.
+#[derive(Debug, PartialEq, Serialize, sqlx::FromRow)]
+pub struct RoleCalls {
+    pub model: String,
+    /// A [`ModelSlot`] name. `None` for calls recorded with no role.
+    pub slot: Option<String>,
+    pub calls: i64,
+}
+
+/// Calls since `since`, counted per model and role. The Data dashboard sums
+/// these by role for a role's count, and by model where two roles share one.
+pub async fn calls_by_role(
+    pool: &PgPool,
+    since: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<RoleCalls>, sqlx::Error> {
+    sqlx::query_as::<_, RoleCalls>(
+        r#"
+        SELECT COALESCE(model, 'unknown') AS model,
+               model_slot                 AS slot,
+               COUNT(*)                   AS calls
+        FROM app_ai_calls
+        WHERE created_at >= $1
+        GROUP BY 1, 2
+        ORDER BY 1, 2
         "#,
     )
     .bind(since)
@@ -251,8 +332,8 @@ pub struct AiCallRow {
     pub completion_tokens: i64,
     pub reasoning_tokens: i64,
     pub cost_micros: i64,
-    /// `wallet` | `byo`. On a byo row `cost_micros` is 0-as-unknown, and the
-    /// grid shows the token counts instead of a price.
+    /// `wallet` | `byo` | `chatgpt_plan`. Off the wallet `cost_micros` is
+    /// 0-as-unknown, and the grid shows the token counts instead of a price.
     pub route: String,
 }
 
@@ -285,7 +366,7 @@ pub struct AiCallPage {
 /// One page of calls, newest first by default.
 ///
 /// Paged rather than a fixed `LIMIT 100`: the log is the only window onto a
-/// runaway (an applet burning the wallet in a loop writes thousands of rows in
+/// runaway (a skill burning the wallet in a loop writes thousands of rows in
 /// an hour), and a page that silently stops at 100 hides exactly the case it
 /// exists to catch — while shipping every row to the browser would be worse.
 pub async fn list_calls(pool: &PgPool, q: AiCallsQuery) -> Result<AiCallPage, sqlx::Error> {
@@ -371,7 +452,9 @@ mod tests {
                 reasoning_tokens: 0,
                 cost_micros: 5_000,
                 route: Route::Wallet,
-                applet_run_id: None,
+                slot: Some(ModelSlot::Standard),
+                chat_id: None,
+                skill_run_id: None,
             },
         )
         .await
@@ -387,7 +470,9 @@ mod tests {
                 // A BYO row: its tokens count, its price does not.
                 cost_micros: 0,
                 route: Route::Byo,
-                applet_run_id: None,
+                slot: None,
+                chat_id: None,
+                skill_run_id: None,
             },
         )
         .await
@@ -411,5 +496,76 @@ mod tests {
 
         let to = chrono::Utc::now() + chrono::Duration::minutes(1);
         assert_eq!(wallet_spend_between(&pool, since, to).await.unwrap(), 5_000);
+    }
+
+    /// Calls are counted per model and role, with a row of their own for
+    /// calls that carry no role, and nothing from before the window.
+    #[sqlx::test]
+    async fn calls_are_counted_per_model_and_role(pool: PgPool) {
+        let since = chrono::Utc::now() - chrono::Duration::days(1);
+        assert!(calls_by_role(&pool, since).await.unwrap().is_empty());
+
+        let call = |model: &str, slot| AiCall { feature: "chat".into(), model: model.into(), slot, ..Default::default() };
+        for c in [
+            call("m1", Some(ModelSlot::Standard)),
+            call("m1", Some(ModelSlot::Standard)),
+            call("m1", Some(ModelSlot::Lite)),
+            call("m1", None),
+            call("plan-model", Some(ModelSlot::Standard)),
+        ] {
+            record_ai_call(&pool, &c).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO app_ai_calls (id, feature, model, model_slot, created_at) \
+             VALUES ('aic_old', 'chat', 'm1', 'standard', now() - interval '3 days')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let row = |model: &str, slot: Option<&str>, calls| RoleCalls {
+            model: model.into(),
+            slot: slot.map(str::to_string),
+            calls,
+        };
+        assert_eq!(
+            calls_by_role(&pool, since).await.unwrap(),
+            vec![
+                row("m1", Some("lite"), 1),
+                row("m1", Some("standard"), 2),
+                row("m1", None, 1),
+                row("plan-model", Some("standard"), 1),
+            ]
+        );
+    }
+
+    /// A model's role is the one slot using it: the owner's pin when a slot
+    /// has one, else the slot's default. A model two slots use, or none, has
+    /// no role to name.
+    #[sqlx::test]
+    async fn a_models_role_is_the_one_slot_using_it(pool: PgPool) {
+        use crate::api::model_catalog::model_for_slot;
+        let standard = model_for_slot(ModelSlot::Standard);
+        let lite = model_for_slot(ModelSlot::Lite);
+        assert_eq!(slot_of(&pool, &standard).await, Some(ModelSlot::Standard));
+        assert_eq!(slot_of(&pool, "example/in-no-slot").await, None);
+
+        // Chat pinned to its own model: the pin has the role, and the
+        // default it replaced has none.
+        sqlx::query("UPDATE app_assistant_profile SET standard_model_id = 'example/pinned'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(slot_of(&pool, "example/pinned").await, Some(ModelSlot::Standard));
+        assert_eq!(slot_of(&pool, &standard).await, None);
+
+        // Chat pinned to the model the background role uses: two slots on
+        // one model.
+        sqlx::query("UPDATE app_assistant_profile SET standard_model_id = $1")
+            .bind(&lite)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(slot_of(&pool, &lite).await, None);
     }
 }

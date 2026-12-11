@@ -21,7 +21,7 @@
 
 <script lang="ts">
 	import { onDestroy, untrack, type Snippet } from 'svelte';
-	import { prefersReducedMotion } from 'svelte/motion';
+	import { motion } from '$lib/stores/motion.svelte';
 	import { cubicOut, quintOut } from 'svelte/easing';
 	import type { TransitionConfig } from 'svelte/transition';
 	import { animate } from 'motion';
@@ -169,7 +169,7 @@
 		};
 	}
 
-	const reduced = $derived(prefersReducedMotion.current);
+	const reduced = $derived(motion.reduced);
 	const uid = $props.id();
 
 	let rootEl = $state<HTMLDivElement>();
@@ -490,7 +490,7 @@
 			node.style.top = '0';
 		}
 		if (dir === 'instant') return { duration: 0 };
-		if (prefersReducedMotion.current) {
+		if (motion.reduced) {
 			return phase === 'in' ? { duration: FAST, css: (t) => `opacity: ${t}` } : { duration: 0 };
 		}
 		const sign = (dir || 1) * (phase === 'in' ? 1 : -1);
@@ -511,7 +511,7 @@
 		let sized = false;
 		const observer = new ResizeObserver(() => {
 			const width = inner.getBoundingClientRect().width;
-			const glide = sized && !prefersReducedMotion.current && performance.now() < widthArmedUntil;
+			const glide = sized && !motion.reduced && performance.now() < widthArmedUntil;
 			animate(frame, { width }, glide ? MORPH : JUMP);
 			sized = true;
 		});
@@ -754,7 +754,7 @@
 	}
 	.total {
 		color: var(--color-foreground);
-		font-weight: 500;
+		font-weight: 400;
 		white-space: nowrap;
 	}
 	.period {
@@ -913,9 +913,6 @@
 	.cell[data-level='4'] {
 		background: var(--level-4);
 	}
-	.cell:focus-visible {
-		outline-color: var(--color-foreground);
-	}
 	/* Days after the last day keep the year's shape: blank, not zero. */
 	.cell[data-future] {
 		border: 1px solid var(--level-0);
@@ -940,7 +937,7 @@
 		transition:
 			background-color 320ms var(--ease-premium) var(--delay),
 			transform 420ms var(--spring) var(--delay),
-			opacity 360ms var(--ease-enter) var(--delay);
+			opacity 360ms var(--ease-premium) var(--delay);
 	}
 	.grid[data-highlight] .cell:not([data-empty]) {
 		opacity: 0.2;
@@ -1062,12 +1059,8 @@
 	.swatch[data-level='4']::before {
 		background: var(--level-4);
 	}
-	.swatch[aria-pressed='true']::before,
-	.swatch:focus-visible::before {
+	.swatch[aria-pressed='true']::before {
 		outline-color: var(--color-foreground);
-	}
-	.swatch:focus-visible {
-		outline: none;
 	}
 
 	/* One bubble for the whole grid. The outer layer glides between cells; the
@@ -1088,22 +1081,22 @@
 		display: block;
 		padding: 8px 12px;
 		border: 1px solid color-mix(in oklab, var(--color-background) 14%, var(--color-foreground));
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: var(--color-foreground);
 		color: var(--color-background);
 		opacity: 0;
 		transform: translateX(-50%) scale(0.96);
 		transform-origin: 50% 100%;
 		transition:
-			opacity 120ms var(--ease-premium),
-			transform 120ms var(--ease-premium);
+			opacity var(--motion-exit) var(--ease-premium),
+			transform var(--motion-exit) var(--ease-premium);
 		will-change: transform, opacity;
 	}
 	.bubble[data-open] {
 		opacity: 1;
 		transform: translateX(-50%) scale(1);
 		transition:
-			opacity var(--duration-fast) var(--ease-enter),
+			opacity var(--duration-fast) var(--ease-premium),
 			transform 280ms var(--spring);
 	}
 	.tip-body {
@@ -1130,7 +1123,7 @@
 	}
 	.tip-primary {
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 1.3;
 		font-variant-numeric: tabular-nums;
 	}

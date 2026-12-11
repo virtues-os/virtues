@@ -11,12 +11,14 @@
 	//   • portrait — an identity image beside the facts: a person's photo (round)
 	//                or an org's logo (rounded square).
 	//   • line     — no image: a quiet glyph + title + facts.
-	// Titles inherit the page font (--editor-font-family) at normal weight;
+	// Titles inherit the page font (--prose-family) at normal weight;
 	// captions are quiet natural case. Full facts shown; deeper transclusion
 	// (a page's text, an org's people) is a later step needing new data.
 	import Icon from "$lib/components/Icon.svelte";
 	import { backendUrl } from "$lib/config/backend";
+	import { kindOfLink } from "$lib/document/media-kind";
 	import MovementMap from "$lib/components/timeline/MovementMap.svelte";
+	import { initials } from "$lib/utils/initials";
 	import { refIcon } from "$lib/utils/refRoutes";
 	import { getRefSummary, type RefSummary } from "$lib/utils/refSummary";
 
@@ -43,8 +45,7 @@
 		}
 	});
 
-	const IMAGE_EXT = /\.(jpe?g|png|gif|webp|svg|bmp|ico|heic)$/i;
-	const isImage = $derived((mimeType?.startsWith("image/") ?? false) || IMAGE_EXT.test(label));
+	const isImage = $derived((mimeType?.startsWith("image/") ?? false) || kindOfLink("", label) === "image");
 	const fileImageUrl = $derived(
 		type === "file" && isImage && id ? backendUrl(`/api/drive/files/${id}/download`) : "",
 	);
@@ -63,12 +64,14 @@
 		person: "Person", place: "Place", org: "Organization",
 		page: "Page", chat: "Chat", space: "Space", file: "File",
 		day: "Day", year: "Year", source: "Source", link: "Link",
-		record: "Record",
+		record: "Record", query: "Query",
 	};
 	const typeLabel = $derived((type && TYPE_LABEL[type]) || "Reference");
 
 	const title = $derived(summary?.name || label);
-	const cover = $derived(summary?.avatarUrl || "");
+	// A person's picture is usually a box path, which an <img> in the Mac and
+	// phone apps' own copies only reaches through `backendUrl`.
+	const cover = $derived(summary?.avatarUrl ? backendUrl(summary.avatarUrl) : "");
 
 	// Caption: type/domain, then address, then every fact value we fetched.
 	// Quiet, natural case; may wrap to a second line.
@@ -91,12 +94,6 @@
 
 	// Monogram fallback so an image-less person/org still has a visual anchor
 	// with real mass (Gmail/Notion style) instead of a floating glyph.
-	function initials(name: string): string {
-		const parts = name.trim().split(/\s+/).filter(Boolean);
-		if (!parts.length) return "?";
-		if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-		return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-	}
 	const usesMonogram = $derived(!cover && (type === "person" || type === "org"));
 </script>
 
@@ -145,7 +142,7 @@
 	/* Title belongs to the writing — inherits the reader's page font at normal
 	   weight; never bold, never a hardcoded sans. */
 	.ref-title {
-		font-family: var(--editor-font-family, var(--font-serif));
+		font-family: var(--prose-family, var(--font-serif));
 		font-size: 1.0625rem;
 		font-weight: 400;
 		color: var(--color-foreground);
@@ -181,7 +178,7 @@
 	}
 	.ref-figure-media {
 		width: 100%;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		overflow: hidden;
 		background: var(--color-surface-elevated);
 	}
@@ -215,7 +212,7 @@
 	.ref-anchor {
 		width: 44px;
 		height: 44px;
-		border-radius: 9px;
+		border-radius: var(--radius-lg);
 		flex-shrink: 0;
 	}
 	.ref-anchor.round {
@@ -232,7 +229,7 @@
 		color: var(--color-foreground-muted);
 		font-family: var(--font-sans);
 		font-size: 0.9375rem;
-		font-weight: 500;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		user-select: none;
 	}

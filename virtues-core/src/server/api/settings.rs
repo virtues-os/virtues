@@ -1,5 +1,6 @@
 //! Owner and box settings: profile, assistant profile, models, streams,
-//! billing, updates, and the places and Unsplash proxies.
+//! billing, keys, saved passwords, updates, and the places and Unsplash
+//! proxies.
 
 use axum::{
     extract::{Path, Query, State},
@@ -20,11 +21,36 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         // ─── Billing settings (BYO key) ───────────────────────────────
         // BYO routes inference around virtues-api entirely: box calls
-        // upstream directly. Save/delete are sudo-gated (change_byo_key);
-        // status is a non-secret read for the Billing page.
+        // upstream directly. Save and delete need the app's owner proof
+        // (api/owner_proof.rs); status is a non-secret read for the Billing
+        // page.
         .route("/api/settings/byo-key",   get(crate::api::settings_byo::status_handler)
                                           .post(crate::api::settings_byo::save_handler)
                                           .delete(crate::api::settings_byo::delete_handler))
+        // ─── Use your ChatGPT plan (api/chatgpt_plan) ────────────────
+        // The second kind of BYO credential: text goes to the person's plan
+        // while they are signed in. Start, finish and sign-out need the
+        // app's owner proof, as saving and clearing the BYO key do; the
+        // status is a non-secret read.
+        .route("/api/ai/chatgpt",         get(crate::api::chatgpt_plan::status_handler)
+                                          .delete(crate::api::chatgpt_plan::delete_handler))
+        .route("/api/ai/chatgpt/start",   post(crate::api::chatgpt_plan::start_handler))
+        .route("/api/ai/chatgpt/finish",  post(crate::api::chatgpt_plan::finish_handler))
+        .route("/api/ai/chatgpt/confirmation", post(crate::api::chatgpt_plan::confirmation_handler))
+        // ─── Keys ─────────────────────────────────────────────────────
+        // Names only, except `value`, which Settings calls when the owner
+        // asks to see one, with the app's owner proof. No tool calls these
+        // (api/keys.rs).
+        .route("/api/keys", get(keys_overview_handler))
+        .route("/api/keys/:name", put(set_key_handler).delete(delete_key_handler))
+        .route("/api/keys/:name/value", get(reveal_key_handler))
+        // ─── Passwords (Drive) ────────────────────────────────────────
+        // Saved logins. The list carries no passwords; `secret` is what the
+        // page calls when the owner opens one, with the app's owner proof.
+        // No tool calls these (api/passwords.rs).
+        .route("/api/passwords", get(list_passwords_handler).post(create_password_handler))
+        .route("/api/passwords/:id", put(update_password_handler).delete(delete_password_handler))
+        .route("/api/passwords/:id/secret", get(reveal_password_handler))
         // ─── Web bundle (the box IS the update server) ────────────────
         // What UI build this box serves, and the build itself. A client can
         // be AHEAD of its box: an app update bakes newer UI, and the client
@@ -37,9 +63,13 @@ pub fn routes() -> Router<AppState> {
         .route("/api/billing/auto-topup",      post(crate::api::billing_state::set_auto_topup_handler))
         // Setup wizard transitions (agents/build/onboarding.md) — session-authed; the
         // wizard reads progress from the public /api/setup/state.
-        .route("/api/setup/subscribe/start",   post(crate::api::setup::subscribe_start_handler))
         .route("/api/setup/login/start",       post(crate::api::setup::login_start_handler))
         .route("/api/setup/link/poll",         post(crate::api::setup::link_poll_handler))
+        // Meet yourself, Setup's last step: start the one-time setup pass
+        // (safe to call again) and read what it has made (api/setup_pass.rs).
+        .route("/api/setup/pass",              post(crate::api::setup_pass::start_handler))
+        .route("/api/setup/meet",              get(crate::api::setup_pass::meet_handler))
+        .route("/api/setup/readiness",         get(crate::api::setup_ready::readiness_handler))
         // Profile API
         .route(
             "/api/profile",
@@ -54,11 +84,38 @@ pub fn routes() -> Router<AppState> {
             "/api/places/details",
             get(places_details_handler),
         )
+        // The composer's mic: a single-use token for one live dictation
+        // session (api/dictation.rs).
+        .route("/api/dictation/token", post(crate::api::dictation::token_handler))
+        // Talking to the assistant out loud: one voice session's token,
+        // instructions and tools (api/voice.rs).
+        .route("/api/voice/session", post(crate::api::voice::session_handler))
+        .route("/api/voice/ask", post(crate::api::voice::ask_handler))
+        .route("/api/voice/wait", post(crate::api::voice::wait_handler))
+        .route("/api/voice/steps", post(crate::api::voice::steps_handler))
+        .route("/api/voice/voices", get(crate::api::voice::voices_handler))
+        .route("/api/voice/transcript", post(crate::api::voice::transcript_handler))
+        .route("/api/voice/greetings", get(crate::api::voice_greetings::greetings_handler))
+        .route("/api/voice/greetings/:voice/:index", get(crate::api::voice_greetings::clip_handler))
         // Assistant Profile API
         .route(
             "/api/assistant-profile",
             get(get_assistant_profile_handler).put(update_assistant_profile_handler),
         )
+        // Changed lately, at the top of the Settings page: what the owner
+        // changed (recorded by the two profile saves above), pairings, and
+        // what needs them (api/settings_changes.rs).
+        .route("/api/settings/changes", get(settings_changes_handler))
+        .route("/api/settings/changes/:id/undo", post(undo_settings_change_handler))
+        // Return in the Settings search field: the assistant drafts changes,
+        // and the owner applies the ones they accept.
+        .route("/api/settings/draft", post(settings_draft_handler))
+        .route("/api/settings/draft/apply", post(apply_settings_draft_handler))
+        // What the assistant can do: one switch per capability.
+        .route("/api/settings/capabilities", get(list_capabilities_handler))
+        .route("/api/settings/capabilities/:id", put(set_capability_handler))
+        // A sample reply in the style notes being typed.
+        .route("/api/settings/style-preview", post(style_preview_handler))
         // Models API
         .route("/api/models", get(list_models_handler))
         .route(
@@ -80,10 +137,17 @@ pub fn routes() -> Router<AppState> {
             post(create_billing_portal_handler),
         )
         .route("/api/billing/subscribe", post(subscribe_billing_handler))
+        // The servers on this account, and removing one (owner-proven).
+        .route("/api/billing/servers", get(billing_servers_handler))
+        .route("/api/billing/servers/remove", post(remove_billing_server_handler))
+        // Delete the Virtues account this server is linked to (owner-proven).
+        .route("/api/account/delete", post(delete_account_handler))
         // Wallet balance + recent ledger (proxied from virtues-api /v1/usage).
         .route("/api/billing/usage", get(billing_usage_handler))
         // Box-local AI spend breakdown (app_ai_calls) for the Usage tab.
         .route("/api/usage/summary", get(usage_summary_handler))
+        // AI calls per model and role over the last N days, for the Data dashboard.
+        .route("/api/usage/models", get(usage_models_handler))
         // Paged individual AI calls (app_ai_calls) for the Usage page's log.
         .route("/api/telemetry/ai-calls", get(ai_calls_handler))
         // Device-authorization link flow (web "Connect subscription").
@@ -97,6 +161,13 @@ pub fn routes() -> Router<AppState> {
         )
         // Unsplash API (cover image search)
         .route("/api/unsplash/search", post(unsplash_search_handler))
+        // Home backgrounds: the installed styles and their pictures, the ones
+        // the catalog offers, and downloading one (api/backgrounds.rs). The
+        // apps load pictures from this server only.
+        .route("/api/backgrounds", get(backgrounds_handler))
+        .route("/api/backgrounds/files/*path", get(background_file_handler))
+        .route("/api/backgrounds/downloads", get(background_downloads_handler))
+        .route("/api/backgrounds/install/:style", post(background_install_handler))
         // System (operator surface — apps + logs)
         // Live host snapshot + persisted history for the System/Telemetry views.
         .route(
@@ -107,13 +178,6 @@ pub fn routes() -> Router<AppState> {
             "/api/system/history",
             get(crate::api::system_telemetry::history_handler),
         )
-        // Box network management (Settings → Box → Network) — the authed
-        // successors to the setup-phase /api/provision/* surface, which
-        // correctly evaporates at claim time, so a box on a captive guest
-        // network still has a way to leave. See api/network.rs.
-        .route("/api/network/status", get(crate::api::network::status_handler))
-        .route("/api/network/scan",   get(crate::api::network::scan_handler))
-        .route("/api/network/join",   post(crate::api::network::join_handler))
         // The rendezvous, named and switchable (agents/record/open-relay.md).
         .route(
             "/api/network/relay",
@@ -132,27 +196,6 @@ pub fn routes() -> Router<AppState> {
             "/api/system/update/apply",
             post(apply_update_handler),
         )
-        // The box's attached screen (Settings → Display). Deliberately NOT in
-        // the loopback-only /api/display/* family: that module's uniform
-        // box-local rule is its security argument, and these are the paired
-        // device's side of the glass — panel facts, the ambient face choice,
-        // and the restart verb. Nothing here carries the setup phrase.
-        .route(
-            "/api/system/display",
-            get(crate::api::system_display::get_display_settings_handler),
-        )
-        .route(
-            "/api/system/display/face",
-            put(crate::api::system_display::set_display_face_handler),
-        )
-        .route(
-            "/api/system/display/hours",
-            put(crate::api::system_display::set_display_hours_handler),
-        )
-        .route(
-            "/api/system/display/restart",
-            post(crate::api::system_display::restart_display_handler),
-        )
 }
 
 
@@ -165,12 +208,126 @@ pub async fn get_profile_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::profile::get_profile(state.db.pool()).await)
 }
 
+/// GET /api/keys — sign-ins and named keys, by name.
+pub async fn keys_overview_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::keys::overview(state.db.pool()).await)
+}
+
+#[derive(Deserialize)]
+pub struct SetKeyBody {
+    value: String,
+}
+
+/// PUT /api/keys/:name — add or replace a key's value.
+pub async fn set_key_handler(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<SetKeyBody>,
+) -> Response {
+    match crate::api::keys::set_key(state.db.pool(), &name, &body.value).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// DELETE /api/keys/:name
+pub async fn delete_key_handler(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    match crate::api::keys::delete_key(state.db.pool(), &name).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// GET /api/keys/:name/value — the value, when the owner asks to see it.
+/// Needs the app's owner proof, so a direct request from another process on
+/// the owner's Mac, through the app's loopback port, cannot read it. Each reveal is a `key_revealed` row in
+/// the auth log (`api::audit`).
+pub async fn reveal_key_handler(
+    State(state): State<AppState>,
+    crate::api::owner_proof::OwnerProven(user): crate::api::owner_proof::OwnerProven,
+    Path(name): Path<String>,
+) -> Response {
+    match crate::api::keys::reveal_key(state.db.pool(), &name).await {
+        Ok(value) => {
+            let detail = serde_json::json!({ "name": &name });
+            crate::api::audit::record(state.db.pool(), Some(&user.device_id), "key_revealed", detail, None, None)
+                .await;
+            Json(serde_json::json!({ "value": value })).into_response()
+        }
+        Err(e) => error_response(e),
+    }
+}
+
+/// GET /api/passwords — saved logins, without passwords.
+pub async fn list_passwords_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::passwords::list(state.db.pool()).await)
+}
+
+/// POST /api/passwords — save a login.
+pub async fn create_password_handler(
+    State(state): State<AppState>,
+    Json(body): Json<crate::api::passwords::LoginInput>,
+) -> Response {
+    api_response(crate::api::passwords::create(state.db.pool(), body).await)
+}
+
+/// PUT /api/passwords/:id — edit a login.
+pub async fn update_password_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<crate::api::passwords::LoginInput>,
+) -> Response {
+    api_response(crate::api::passwords::update(state.db.pool(), &id, body).await)
+}
+
+/// DELETE /api/passwords/:id
+pub async fn delete_password_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match crate::api::passwords::delete(state.db.pool(), &id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// GET /api/passwords/:id/secret — the password and notes, when the owner
+/// opens a login. Needs the app's owner proof and writes a
+/// `password_revealed` row, like a key's value.
+pub async fn reveal_password_handler(
+    State(state): State<AppState>,
+    crate::api::owner_proof::OwnerProven(user): crate::api::owner_proof::OwnerProven,
+    Path(id): Path<String>,
+) -> Response {
+    let revealed = crate::api::passwords::reveal(state.db.pool(), &id).await;
+    if revealed.is_ok() {
+        let detail = serde_json::json!({ "login_id": &id });
+        crate::api::audit::record(state.db.pool(), Some(&user.device_id), "password_revealed", detail, None, None)
+            .await;
+    }
+    api_response(revealed)
+}
+
 /// Update user profile
 pub async fn update_profile_handler(
     State(state): State<AppState>,
     Json(request): Json<crate::api::profile::UpdateProfileRequest>,
 ) -> Response {
-    api_response(crate::api::profile::update_profile(state.db.pool(), request).await)
+    let pool = state.db.pool();
+    let _saving = crate::api::settings_changes::saving().await;
+    // The record before the save, for Changed lately. If it can't be read
+    // there is nothing to compare against: the save goes ahead, unrecorded.
+    let before = match crate::api::profile::get_profile(pool).await {
+        Ok(p) => serde_json::to_value(p).ok(),
+        Err(e) => {
+            tracing::warn!("changed lately: profile unreadable before save: {e}");
+            None
+        }
+    };
+    let result = crate::api::profile::update_profile(pool, request).await;
+    if let (Some(before), Ok(after)) = (&before, &result) {
+        if let Ok(after) = serde_json::to_value(after) {
+            crate::api::settings_changes::record_diff(pool, before, &after, crate::api::settings_changes::PROFILE_FIELDS).await;
+        }
+    }
+    api_response(result)
 }
 
 // =============================================================================
@@ -187,7 +344,98 @@ pub async fn update_assistant_profile_handler(
     State(state): State<AppState>,
     Json(request): Json<crate::api::assistant_profile::UpdateAssistantProfileRequest>,
 ) -> Response {
-    api_response(crate::api::assistant_profile::update_assistant_profile(state.db.pool(), request).await)
+    let pool = state.db.pool();
+    let _saving = crate::api::settings_changes::saving().await;
+    // The record before the save, for Changed lately. If it can't be read
+    // there is nothing to compare against: the save goes ahead, unrecorded.
+    let before = match crate::api::assistant_profile::get_assistant_profile(pool).await {
+        Ok(p) => serde_json::to_value(p).ok(),
+        Err(e) => {
+            tracing::warn!("changed lately: assistant profile unreadable before save: {e}");
+            None
+        }
+    };
+    let result = crate::api::assistant_profile::update_assistant_profile(pool, request).await;
+    if let (Some(before), Ok(after)) = (&before, &result) {
+        if let Ok(after) = serde_json::to_value(after) {
+            crate::api::settings_changes::record_diff(pool, before, &after, crate::api::settings_changes::ASSISTANT_FIELDS).await;
+            crate::api::settings_changes::record_theme(pool, before, &after).await;
+        }
+    }
+    api_response(result)
+}
+
+// =============================================================================
+// Changed lately
+// =============================================================================
+
+/// GET /api/settings/changes — the settings changed and devices paired in the last four weeks.
+pub async fn settings_changes_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::settings_changes::lately(&state.db).await)
+}
+
+#[derive(Deserialize)]
+pub struct SettingsDraftBody {
+    text: String,
+    /// The appearance values the page has now, which live in the browser.
+    #[serde(default)]
+    app: serde_json::Value,
+}
+
+/// POST /api/settings/draft — the settings agent's card for what was typed. Saves nothing.
+pub async fn settings_draft_handler(State(state): State<AppState>, Json(body): Json<SettingsDraftBody>) -> Response {
+    api_response(crate::api::settings_draft::draft(state.db.pool(), &body.text, &body.app).await)
+}
+
+#[derive(Deserialize)]
+pub struct ApplySettingsDraftBody {
+    changes: Vec<crate::api::settings_draft::ApplyChange>,
+}
+
+/// POST /api/settings/draft/apply — save the drafted changes the owner accepted.
+pub async fn apply_settings_draft_handler(
+    State(state): State<AppState>,
+    Json(body): Json<ApplySettingsDraftBody>,
+) -> Response {
+    api_response(
+        crate::api::settings_draft::apply_draft(state.db.pool(), body.changes)
+            .await
+            .map(|()| serde_json::json!({ "ok": true })),
+    )
+}
+
+/// GET /api/settings/capabilities — each thing the assistant can do, on or off.
+pub async fn list_capabilities_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::capabilities::list(state.db.pool()).await)
+}
+
+#[derive(Deserialize)]
+pub struct SetCapabilityBody {
+    on: bool,
+}
+
+/// PUT /api/settings/capabilities/:id — turn one on or off. Returns them all.
+pub async fn set_capability_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SetCapabilityBody>,
+) -> Response {
+    api_response(crate::api::capabilities::set(state.db.pool(), &id, body.on).await)
+}
+
+#[derive(Deserialize)]
+pub struct StylePreviewBody {
+    notes: String,
+}
+
+/// POST /api/settings/style-preview — a sample reply in these notes' style. Saves nothing.
+pub async fn style_preview_handler(State(state): State<AppState>, Json(body): Json<StylePreviewBody>) -> Response {
+    api_response(crate::api::style_preview::preview(state.db.pool(), &body.notes).await)
+}
+
+/// POST /api/settings/changes/:id/undo — write a change's old value back.
+pub async fn undo_settings_change_handler(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    api_response(crate::api::settings_changes::undo(state.db.pool(), id).await.map(|()| serde_json::json!({ "ok": true })))
 }
 
 // =============================================================================
@@ -229,13 +477,30 @@ pub struct StreamDaysQuery {
     /// and a stoppage without the cells becoming unreadably thin.
     #[serde(default)]
     pub days: Option<i64>,
+    /// Cut each day in the server's home timezone. Without it days are UTC.
+    #[serde(default)]
+    pub home: Option<bool>,
 }
 
 pub async fn stream_days_handler(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<StreamDaysQuery>,
 ) -> Response {
-    api_response(crate::api::stream_health::stream_days(&state.db, q.days.unwrap_or(84)).await)
+    let days = q.days.unwrap_or(84);
+    if !q.home.unwrap_or(false) {
+        return api_response(crate::api::stream_health::stream_days(&state.db, days).await);
+    }
+    let zone = home_zone(state.db.pool()).await;
+    api_response(crate::api::stream_health::stream_days_in(&state.db, days, zone).await)
+}
+
+/// The server's home timezone, or UTC when it is unset or not a zone chrono
+/// knows. The same fallback as [`crate::timezone::home_today`].
+async fn home_zone(pool: &sqlx::PgPool) -> chrono_tz::Tz {
+    crate::timezone::home_timezone_or_utc(pool, chrono::Utc::now().date_naive())
+        .await
+        .parse()
+        .unwrap_or(chrono_tz::UTC)
 }
 
 // =============================================================================
@@ -380,6 +645,135 @@ pub async fn create_billing_portal_handler(State(pool): State<sqlx::PgPool>) -> 
     }
 }
 
+/// GET /api/billing/servers — the servers on this box's account. Same
+/// 200-with-`{error, code}` contract as the other billing doors.
+pub async fn billing_servers_handler(State(pool): State<sqlx::PgPool>) -> Response {
+    let api_key = match crate::virtues_api::renew::read_api_key(&pool).await {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            return (StatusCode::OK, Json(serde_json::json!({ "servers": [], "unlinked": true }))).into_response()
+        }
+        Err(e) => {
+            tracing::warn!("billing servers [vault_unreadable]: {e}");
+            return (StatusCode::OK, Json(serde_json::json!({ "error": "Couldn't list your servers. Try again.", "code": "vault_unreadable" }))).into_response();
+        }
+    };
+    let http = crate::http_client::virtues_api_client();
+    match crate::virtues_api::renew::fetch_servers(&http, &crate::virtues_api::atlas_url(), &api_key).await {
+        Ok((200, body)) => (StatusCode::OK, Json(body)).into_response(),
+        Ok((status, body)) => {
+            let code = body["error"]["code"].as_str().unwrap_or("unknown").to_string();
+            tracing::warn!("billing servers [{code}]: atlas answered {status}");
+            (StatusCode::OK, Json(serde_json::json!({ "error": "Couldn't list your servers. Try again.", "code": code }))).into_response()
+        }
+        Err(e) => {
+            tracing::warn!("billing servers [atlas_unreachable]: {e}");
+            (StatusCode::OK, Json(serde_json::json!({ "error": "Couldn't reach the Virtues billing service. Try again.", "code": "atlas_unreachable" }))).into_response()
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct RemoveServerBody {
+    pub id: String,
+}
+
+/// POST /api/billing/servers/remove — stop another server on this account
+/// from using it. Owner-proven: it takes a server offline from Virtues AI.
+pub async fn remove_billing_server_handler(
+    State(state): State<AppState>,
+    crate::api::owner_proof::OwnerProven(user): crate::api::owner_proof::OwnerProven,
+    Json(body): Json<RemoveServerBody>,
+) -> Response {
+    let pool = state.db.pool();
+    let refuse = |code: &str, message: &str| {
+        (StatusCode::OK, Json(serde_json::json!({ "error": message, "code": code }))).into_response()
+    };
+    let api_key = match crate::virtues_api::renew::read_api_key(pool).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return refuse("not_linked", "Connect your Virtues account first."),
+        Err(e) => {
+            tracing::warn!("remove server [vault_unreadable]: {e}");
+            return refuse("vault_unreadable", "Couldn't remove that server. Try again.");
+        }
+    };
+    let http = crate::http_client::virtues_api_client();
+    match crate::virtues_api::renew::remove_server(&http, &crate::virtues_api::atlas_url(), &api_key, &body.id).await {
+        Ok((200, _)) => {
+            let detail = serde_json::json!({ "server": body.id.chars().take(12).collect::<String>() });
+            crate::api::audit::record(pool, Some(&user.device_id), "server_removed", detail, None, None).await;
+            (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
+        }
+        Ok((status, body)) => {
+            let code = body["error"]["code"].as_str().unwrap_or("unknown").to_string();
+            tracing::warn!("remove server [{code}]: atlas answered {status}");
+            let message = if code == "this_server" {
+                "That is this server, and a server can't remove itself."
+            } else {
+                "Couldn't remove that server. Try again."
+            };
+            refuse(&code, message)
+        }
+        Err(e) => {
+            tracing::warn!("remove server [atlas_unreachable]: {e}");
+            refuse("atlas_unreachable", "Couldn't reach the Virtues billing service. Try again.")
+        }
+    }
+}
+
+/// POST /api/account/delete — delete the Virtues account this server is
+/// linked to (`virtues_api::delete_account`). Owner-proven: it cancels the
+/// subscription and cannot be undone. Same 200-with-`{error, code}` contract
+/// as the billing doors.
+#[derive(serde::Deserialize, Default)]
+pub struct DeleteAccountBody {
+    /// The owner chose to delete although banks are connected elsewhere.
+    #[serde(default)]
+    pub allow_banks: bool,
+}
+
+pub async fn delete_account_handler(
+    State(state): State<AppState>,
+    crate::api::owner_proof::OwnerProven(user): crate::api::owner_proof::OwnerProven,
+    body: Option<Json<DeleteAccountBody>>,
+) -> Response {
+    let allow_banks = body.map(|Json(b)| b.allow_banks).unwrap_or_default();
+    use crate::virtues_api::delete_account::{delete, Outcome};
+    let pool = state.db.pool();
+    let refuse = |code: &str, message: &str| {
+        (StatusCode::OK, Json(serde_json::json!({ "error": message, "code": code }))).into_response()
+    };
+    match delete(pool, allow_banks).await {
+        Ok(Outcome::Deleted) => {
+            crate::api::audit::record(pool, Some(&user.device_id), "account_deleted", serde_json::json!({}), None, None).await;
+            (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
+        }
+        Ok(Outcome::NotLinked) => refuse("not_linked", "This server isn't connected to a Virtues account."),
+        Ok(Outcome::BanksKept) => refuse(
+            "banks_kept",
+            "A bank couldn't be removed yet, so your account wasn't deleted. Try again in a few minutes.",
+        ),
+        // The app asks whether to delete anyway, naming the count.
+        Ok(Outcome::BanksElsewhere(banks)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "error": "Banks are still connected on another server, so your account wasn't deleted.",
+                "code": "banks_elsewhere",
+                "banks": banks,
+            })),
+        )
+            .into_response(),
+        Ok(Outcome::Failed(code)) if code == "atlas_unreachable" => {
+            refuse(&code, "Couldn't reach the Virtues billing service. Try again.")
+        }
+        Ok(Outcome::Failed(code)) => refuse(&code, "Couldn't delete your account. Try again."),
+        Err(e) => {
+            tracing::warn!("account deletion failed: {e:#}");
+            refuse("internal", "Couldn't delete your account. Try again.")
+        }
+    }
+}
+
 /// POST /api/billing/subscribe — a Stripe Checkout URL for the account this
 /// box is linked to. The door for a linked FREE account (0017): the connect
 /// flow would start a new device link and mint a second account, and the
@@ -429,10 +823,17 @@ pub async fn subscribe_billing_handler(State(pool): State<sqlx::PgPool>) -> Resp
 /// entries: [{ ts, micros, kind, real_micros }] }`, or a clean `{error}`
 /// (never a 500) when not linked / the proxy is unreachable.
 pub async fn billing_usage_handler(State(pool): State<sqlx::PgPool>) -> Response {
-    if !crate::virtues_api::renew::has_api_key(&pool).await.unwrap_or(false) {
+    // Fully local dev presents `VIRTUES_API_KEY` verbatim (virtues_api::client)
+    // and reports itself subscribed (api::subscription), so it counts as linked
+    // here too.
+    let dev_key = crate::middleware::auth::is_dev()
+        && std::env::var("VIRTUES_API_KEY").is_ok_and(|k| !k.is_empty());
+    // absent-ok: a vault read that fails is treated as not linked, which shows
+    // the connect prompt instead of a balance; the handler never 500s.
+    if !dev_key && !crate::virtues_api::renew::has_api_key(&pool).await.unwrap_or(false) {
         return (
             StatusCode::OK,
-            Json(serde_json::json!({ "error": "Connect your Virtues account to see your balance." })),
+            Json(serde_json::json!({ "unlinked": true, "error": "Connect your Virtues account to see your balance." })),
         )
             .into_response();
     }
@@ -450,13 +851,14 @@ pub async fn billing_usage_handler(State(pool): State<sqlx::PgPool>) -> Response
     }
 }
 
-/// GET /api/usage/summary — box-local AI spend breakdown for the Usage tab.
+/// GET /api/usage/summary — what AI has cost this month, from the box's own
+/// call log (`app_ai_calls`, each call priced by the gateway's `usage.cost`).
 ///
-/// Reads `app_ai_calls` (the per-call cost log) and returns spend grouped by
-/// feature and by model since the start of the current UTC month, plus the
-/// month boundary. The wallet headline (balance/month-to-date) comes from the
-/// separate `/api/billing/usage` proxy — this endpoint is purely the local
-/// "where did my money go" detail. No egress.
+/// Spend since the start of the current UTC month by feature, by model and
+/// by day, plus last month to the same point. The cost page adds its month
+/// total from these rows, so the total, the chart, the kinds and the call
+/// list all come from one log and agree. The balance is the wallet's
+/// (`/api/billing/usage`). No egress.
 pub async fn usage_summary_handler(State(state): State<AppState>) -> Response {
     use chrono::Datelike;
     let now = chrono::Utc::now();
@@ -477,12 +879,10 @@ pub async fn usage_summary_handler(State(state): State<AppState>) -> Response {
         Ok(v) => v,
         Err(e) => return error_response(e.into()),
     };
-    // The Billing chart: the last 14 UTC days, today included. Days with no
-    // calls are absent from the rows; the client fills the run.
-    let since = (now - chrono::Duration::days(13)).date_naive().and_hms_opt(0, 0, 0)
-        .map(|dt| dt.and_utc())
-        .unwrap_or(now);
-    let by_day = match crate::api::ai_calls::spend_by_day(pool, since).await {
+    // The cost page's chart: each UTC day of this month so far, the same
+    // span as the month's total and its kinds. Days with no calls are absent
+    // from the rows; the client fills the run.
+    let by_day = match crate::api::ai_calls::spend_by_day(pool, month_start).await {
         Ok(v) => v,
         Err(e) => return error_response(e.into()),
     };
@@ -514,6 +914,33 @@ pub async fn usage_summary_handler(State(state): State<AppState>) -> Response {
         })),
     )
         .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UsageModelsQuery {
+    /// How many days, ending with today. One by default.
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
+/// GET /api/usage/models?days=N: calls per model and role over the last N
+/// days, today included, with each day cut in the server's home timezone.
+/// That is the span `/api/streams/days?home=true` counts arrivals over, so
+/// the Data dashboard's two "today" numbers cover the same hours.
+/// `/api/usage/summary` has spend per model for the calendar month, which is
+/// the billing page's span.
+pub async fn usage_models_handler(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<UsageModelsQuery>,
+) -> Response {
+    let days = q.days.unwrap_or(1).clamp(1, 365);
+    let zone = home_zone(state.db.pool()).await;
+    let first = chrono::Utc::now().with_timezone(&zone).date_naive() - chrono::Duration::days(days - 1);
+    let (since, _) = crate::api::day_summary::day_bounds(first, Some(zone.name()));
+    match crate::api::ai_calls::calls_by_role(state.db.pool(), since).await {
+        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Err(e) => error_response(e.into()),
+    }
 }
 
 /// GET /api/telemetry/ai-calls — one page of the AI-call log for the Usage page
@@ -615,9 +1042,22 @@ pub async fn update_status_handler() -> Response {
 
 /// PUT /api/system/update/channel — follow stable or prerelease.
 pub async fn set_channel_handler(
+    State(state): State<AppState>,
     Json(request): Json<crate::api::updates::SetChannelRequest>,
 ) -> Response {
-    api_response(crate::api::updates::set_channel(request))
+    // Read both before and after the call, not from its result: the channel
+    // can change even when the auto-install part then fails.
+    let (channel_before, auto_before) = (crate::api::updates::channel_name(), crate::cli::auto_update::enabled());
+    let result = crate::api::updates::set_channel(request);
+    let (channel_after, auto_after) = (crate::api::updates::channel_name(), crate::cli::auto_update::enabled());
+    let pool = state.db.pool();
+    if channel_after != channel_before {
+        crate::api::settings_changes::record(pool, "update-channel", "update_channel", &serde_json::json!(channel_before), &serde_json::json!(channel_after)).await;
+    }
+    if auto_after != auto_before {
+        crate::api::settings_changes::record(pool, "auto-install", "auto_update", &serde_json::json!(auto_before), &serde_json::json!(auto_after)).await;
+    }
+    api_response(result)
 }
 
 /// POST /api/system/update/apply — start an upgrade.
@@ -633,5 +1073,42 @@ pub async fn apply_update_handler() -> Response {
     match crate::api::updates::apply() {
         Ok(body) => (StatusCode::ACCEPTED, Json(body)).into_response(),
         Err(e) => api_response::<crate::api::updates::ApplyResponse>(Err(e)),
+    }
+}
+
+/// GET /api/backgrounds — the installed styles, the ones the catalog offers,
+/// and any download in progress or failed.
+pub async fn backgrounds_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::backgrounds::list(state.db.pool()).await)
+}
+
+/// GET /api/backgrounds/downloads — downloads in progress and failed, without
+/// the manifests and previews, for a picker following a download.
+pub async fn background_downloads_handler() -> Response {
+    Json(crate::api::backgrounds::downloads()).into_response()
+}
+
+/// POST /api/backgrounds/install/:style — start downloading a style from the
+/// catalog. Returns at once; GET /api/backgrounds reports the progress.
+pub async fn background_install_handler(State(state): State<AppState>, Path(style): Path<String>) -> Response {
+    match crate::api::backgrounds::install(state.db.pool(), &style).await {
+        Ok(()) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "style": style }))).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// GET /api/backgrounds/files/*path — one picture of an installed style.
+/// Cached for a day: a rebuild of a style can rewrite a file in place.
+pub async fn background_file_handler(Path(path): Path<String>) -> Response {
+    match crate::api::backgrounds::file(&path).await {
+        Ok(file) => (
+            [
+                (axum::http::header::CONTENT_TYPE, file.content_type),
+                (axum::http::header::CACHE_CONTROL, "private, max-age=86400"),
+            ],
+            file.bytes,
+        )
+            .into_response(),
+        Err(e) => error_response(e),
     }
 }

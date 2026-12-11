@@ -7,9 +7,34 @@
 
 use std::path::PathBuf;
 
+use crate::platform::Layout;
+
 pub struct InstallConfig {
     pub install_prefix: PathBuf,
     pub data_dir: PathBuf,
+    /// The platform's [`Layout::platform`], for the few paths and values that
+    /// differ by platform.
+    pub platform: &'static str,
+    /// The platform's [`Layout::service_user`]. Its group has the same name.
+    pub service_user: &'static str,
+    /// Where Postgres comes from. Pre-flight decides it on Linux.
+    pub postgres: PostgresSource,
+    /// The platform's [`Layout::postgres_user`], for the bundled Postgres.
+    pub postgres_user: &'static str,
+    /// The platform's [`Layout::postgres_root`], for the bundled Postgres.
+    pub postgres_root: PathBuf,
+    /// `--artifacts <dir>`: read the release's assets from this folder,
+    /// under the names the release gives them, instead of downloading them.
+    pub artifacts_dir: Option<PathBuf>,
+    /// `--from-app <login>`: the desktop app started this install for that
+    /// login, which joins the console group.
+    pub app_login: Option<String>,
+    /// `--appliance`: this machine is a dedicated server, so the install also
+    /// sets the operating system's policy for one: automatic security
+    /// updates and firewall rules on Linux, the application firewall on a
+    /// Mac, and a UTF-8 system locale on Linux. Without it each of those is
+    /// one line of advice, and a re-run changes none that is already set.
+    pub appliance: bool,
     pub github_owner: String,
     pub github_repo: String,
     /// Override the release-asset base URL (defaults to the GitHub
@@ -27,19 +52,8 @@ pub struct InstallConfig {
     /// GGUF file name the embedding sidecar loads: EmbeddingGemma 2 (Q8_0,
     /// stored at its native 768 dims). Must stay in sync with virtues-core's
     /// `inference_report::{EMBED_GGUF, EMBED_GGUF_SHA256}`, which `virtues
-    /// upgrade` uses to move installed boxes to it.
+    /// update` uses to move installed boxes to it.
     pub embed_gguf: String,
-    /// QNN context-binary names for the Dragon NPU path (Hexagon v68). These are
-    /// the QAIRT-compiled artifacts the `virtues-qnnd` daemon loads: gte-small
-    /// embed (idx 0) + answerai-colbert-small@256 rerank (idx 1). Fetched from
-    /// the same `models-*` bucket as the GGUFs, SHA-verified. Must agree with the
-    /// tokenizers shipped beside them and with `search::qnn_client` in core.
-    pub qnn_embed_bin: String,
-    pub qnn_rerank_bin: String,
-    /// Tokenizer files for the QNN path (BERT WordPiece), fetched into
-    /// `tok_gte/` and `tok_colbert/` under the QNN models dir. `search::qnn_client`
-    /// loads them by that layout.
-    pub qnn_tokenizers: Vec<(String, String)>,
     /// Production environment URLs. Written into the box's env file so
     /// the runtime daemon talks to the real atlas/virtues-api instead of
     /// the localhost dev defaults baked into the box code.
@@ -48,14 +62,35 @@ pub struct InstallConfig {
 }
 
 impl InstallConfig {
-    pub fn recommended_defaults() -> Self {
+    /// The platform's layout, unless `INSTALL_PREFIX` or `DATA_DIR` names
+    /// another place.
+    pub fn recommended_defaults(layout: &Layout) -> Self {
+        Self::at(
+            layout,
+            std::env::var_os("INSTALL_PREFIX")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(layout.prefix)),
+            std::env::var_os("DATA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(layout.data_dir)),
+        )
+    }
+
+    /// The defaults, installed at `install_prefix` with its state in
+    /// `data_dir`. Tests use it so their paths don't depend on the
+    /// environment they run in.
+    pub fn at(layout: &Layout, install_prefix: PathBuf, data_dir: PathBuf) -> Self {
         Self {
-            install_prefix: std::env::var_os("INSTALL_PREFIX")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/usr/local")),
-            data_dir: std::env::var_os("DATA_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/var/lib/virtues")),
+            install_prefix,
+            data_dir,
+            platform: layout.platform,
+            service_user: layout.service_user,
+            postgres: PostgresSource::Bundled,
+            postgres_user: layout.postgres_user,
+            postgres_root: PathBuf::from(layout.postgres_root),
+            artifacts_dir: None,
+            app_login: None,
+            appliance: false,
             github_owner: std::env::var("VIRTUES_GITHUB_OWNER")
                 .unwrap_or_else(|_| "virtues-os".to_string()),
             github_repo: std::env::var("VIRTUES_GITHUB_REPO")
@@ -72,13 +107,6 @@ impl InstallConfig {
                 )
             }),
             embed_gguf: "embeddinggemma-2-Q8_0.gguf".to_string(),
-            qnn_embed_bin: "gte_v68_vtcm2.bin".to_string(),
-            qnn_rerank_bin: "cb256_v68_vtcm2.bin".to_string(),
-            // (relative-dest, asset-name) — dest is under the QNN models dir.
-            qnn_tokenizers: vec![
-                ("tok_gte/tokenizer.json".to_string(), "tok_gte-tokenizer.json".to_string()),
-                ("tok_colbert/tokenizer.json".to_string(), "tok_colbert-tokenizer.json".to_string()),
-            ],
             atlas_url: "https://atlas.virtues.com".to_string(),
             virtues_api_url: "https://api.virtues.com".to_string(),
         }
@@ -111,12 +139,7 @@ impl InstallConfig {
     /// the release audit test below holds the models release to this list.
     #[cfg(test)]
     pub fn models_release_assets(&self) -> Vec<String> {
-        let mut assets = vec![
-            self.embed_gguf.clone(),
-            self.qnn_embed_bin.clone(),
-            self.qnn_rerank_bin.clone(),
-        ];
-        assets.extend(self.qnn_tokenizers.iter().map(|(_dest, asset)| asset.clone()));
+        let mut assets = vec![self.embed_gguf.clone()];
         assets.extend(["arm64", "x64"].map(Self::pdfium_asset_for));
         assets
     }
@@ -128,8 +151,33 @@ impl InstallConfig {
         self.models_dir().join("pdfium")
     }
 
+    /// On Linux the models release carries libpdfium. The darwin release
+    /// tarball carries `libpdfium.dylib` itself, so on a Mac it is reached
+    /// through the `current` release slot, like the binaries, and moves with
+    /// each release.
     pub fn pdfium_lib_path(&self) -> PathBuf {
-        self.pdfium_dir().join("libpdfium.so")
+        match self.platform {
+            "macos" => self.install_prefix.join("lib/virtues/libpdfium.dylib"),
+            _ => self.pdfium_dir().join("libpdfium.so"),
+        }
+    }
+
+
+    /// The env file's `DATABASE_URL`. For the distro's Postgres, no host
+    /// means its default socket and peer auth. The bundled Postgres listens
+    /// only on its socket in its own root (`postgres::socket_dir`), and the
+    /// server's OS user logs in as the role `virtues` through the cluster's
+    /// ident map, so the URL names both. The socket folder is percent-encoded
+    /// as the host, the form sqlx and libpq both read, which keeps the value
+    /// free of shell characters when the env file is sourced.
+    pub fn database_url(&self) -> String {
+        match self.postgres {
+            PostgresSource::Bundled => format!(
+                "postgres://virtues@{}/virtues",
+                percent_encode(&self.postgres_root.join("run").display().to_string())
+            ),
+            PostgresSource::Distro => "postgres:///virtues".to_string(),
+        }
     }
 
     pub fn env_file_path(&self) -> PathBuf {
@@ -150,51 +198,44 @@ impl InstallConfig {
         self.install_prefix.join("share/virtues")
     }
 
-    /// Where the applet tree (manifests + UI + sources.toml) lands on the box.
+    /// Where the shipped skills (manifests, UI and sources.toml) are on the
+    /// box: `share/virtues/skills`, which the installer writes as
+    /// `VIRTUES_SKILLS_DIR` and core looks for first (`WELL_KNOWN_SKILLS_DIR`
+    /// in `skill_templates`).
     ///
-    /// The installer writes `VIRTUES_APPLETS_DIR=<prefix>/share/virtues/applets`,
-    /// matching `WELL_KNOWN_APPLETS_DIR` in virtues-core.
-    ///
-    /// Safe on an existing box because activation already symlinks BOTH
-    /// `share/virtues/applets` and the legacy `share/virtues/actions` at the
-    /// slot's `applets/` (see `download::atomic_flip`), and core resolves
-    /// `VIRTUES_APPLETS_DIR` then `VIRTUES_ACTIONS_DIR` then the two well-known
-    /// paths. So old env files, new env files, and either directory name all
-    /// land in the same place — which is what made this a rename rather than a
-    /// migration.
+    /// It is a link through `current` to the release slot's `skills/`
+    /// (`download::download_binary`).
     ///
     /// Shipped in the release tarball; not baked into the binary, so a box with
-    /// no copy here has no applets at all.
-    pub fn applets_dir(&self) -> PathBuf {
-        self.install_prefix.join("share/virtues/applets")
+    /// no copy here has no shipped skills at all.
+    pub fn skills_dir(&self) -> PathBuf {
+        self.install_prefix.join("share/virtues/skills")
     }
 
-    /// The WRITABLE applet tree — chat-authored applets and imported packs.
+    /// The writable skills folder: skills you or chat made, and imported packs.
     ///
-    /// Separate from [`Self::applets_dir`] because the two have opposite
+    /// Separate from [`Self::skills_dir`] because the two have opposite
     /// lifecycles: that one is package data the installer replaces wholesale
-    /// on every release, this one is user data that must survive it. They
-    /// used to be the same directory, which meant the slot flip deleted
-    /// authored applets and a fresh box couldn't create them at all (nothing
-    /// made a service-writable directory). virtues-core reads this via
-    /// `VIRTUES_APPLET_STATE_DIR`; the default must match
-    /// `WELL_KNOWN_APPLET_STATE_DIR` in virtues-core.
-    pub fn applet_state_dir(&self) -> PathBuf {
-        self.data_dir.join("applets")
+    /// on every release, this one is user data that must survive it. Core
+    /// reads it from `VIRTUES_SKILL_STATE_DIR`, and its default matches
+    /// `skills` under the state root (`skill_templates::state_root`).
+    /// [`crate::install::move_skill_state`] moves the folder a server
+    /// installed before the rename to skills has at `applets`.
+    pub fn skill_state_dir(&self) -> PathBuf {
+        self.data_dir.join("skills")
     }
 
     /// Where the compiled function-action executables land (libexec = helper
     /// binaries not meant for direct user invocation). virtues-core resolves
-    /// action `command[0]` here via `VIRTUES_ACTIONS_BIN_DIR` (see
-    /// `applet_runner::resolve_program`); the default must match
-    /// `WELL_KNOWN_ACTIONS_BIN_DIR` in virtues-core. Shipped as `actions-bin/`.
-    pub fn applets_bin_dir(&self) -> PathBuf {
+    /// skill `command[0]` here via `VIRTUES_SKILLS_BIN_DIR` (see
+    /// `skill_runner::resolve_program`); the default must match
+    /// `WELL_KNOWN_SKILLS_BIN_DIR` in virtues-core. Shipped as `skills-bin/`.
+    pub fn skills_bin_dir(&self) -> PathBuf {
         self.install_prefix.join("libexec/virtues")
     }
 
-    /// The llama-server binary that hosts both inference sidecars (Dragon
-    /// mode only). Ships in the release tarball (built per-arch in our CI at
-    /// a pinned llama.cpp tag).
+    /// The llama-server binary that hosts the embedding sidecar. Ships in the
+    /// release tarball (built per-arch in our CI at a pinned llama.cpp tag).
     pub fn llama_binary_path(&self) -> PathBuf {
         self.install_prefix.join("bin/llama-server")
     }
@@ -205,43 +246,46 @@ impl InstallConfig {
         self.data_dir.join("models")
     }
 
-    /// The `virtues-qnnd` NPU daemon binary (Dragon only). Ships in the release
-    /// tarball, built for aarch64 by CI against the QAIRT SDK (a build leg that
-    /// only produces a real daemon when `QNN_SDK_ROOT` is set — see
-    /// `crates/virtues-qnnd`).
-    pub fn qnnd_binary_path(&self) -> PathBuf {
-        self.install_prefix.join("bin/virtues-qnnd")
-    }
+}
 
-    /// Where the QNN context binaries + tokenizers live on the box. Matches the
-    /// `VIRTUES_QNND_MODELS_DIR` default that `search::qnn_client` reads.
-    pub fn qnn_models_dir(&self) -> PathBuf {
-        self.models_dir().join("qnn")
-    }
+/// Where an install's Postgres comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostgresSource {
+    /// The build our release ships (`platform::postgres`), every new
+    /// install's.
+    Bundled,
+    /// The distro's packages, which a Linux box installed before the
+    /// bundled Postgres keeps (`platform::linux::choose_postgres`).
+    Distro,
+}
 
-    /// Root of the QAIRT runtime libs this installer fetches and owns, with
-    /// `host/` and `dsp/` beneath it — the two must stay separate directories
-    /// because `LD_LIBRARY_PATH` and `ADSP_LIBRARY_PATH` point at different
-    /// halves of the SDK. Under the models dir so backup/GC treat them like the
-    /// other fetched artifacts. See `qairt.rs` for why we fetch rather than ship.
-    pub fn qnn_managed_lib_dir(&self) -> PathBuf {
-        self.qnn_models_dir().join("lib")
-    }
-
-    /// Directory holding the Qualcomm QAIRT runtime libs (`libQnnHtp.so`,
-    /// `libQnnSystem.so`, the v68 skel/stub) that `virtues-qnnd` dlopen's at
-    /// runtime. These are Qualcomm proprietary — NOT shipped by us — so the
-    /// appliance image must provide them: either on the default loader path
-    /// (ldconfig, `None` here) or at a directory pinned via `VIRTUES_QNN_LIB_DIR`,
-    /// which the daemon unit adds to `LD_LIBRARY_PATH`.
-    pub fn qnn_lib_dir(&self) -> Option<String> {
-        std::env::var("VIRTUES_QNN_LIB_DIR").ok().filter(|s| !s.trim().is_empty())
-    }
+/// Every byte but ASCII letters, digits and `-._~` as `%XX`.
+pub(crate) fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::{linux::Linux, macos::MacOs, Platform};
+
+    #[test]
+    fn each_platform_names_its_database_and_pdfium() {
+        let mut linux = InstallConfig::at(&Linux::LAYOUT, "/usr/local".into(), "/var/lib/virtues".into());
+        assert_eq!(linux.database_url(), "postgres://virtues@%2Fvar%2Flib%2Fvirtues-postgres%2Frun/virtues");
+        linux.postgres = PostgresSource::Distro;
+        assert_eq!(linux.database_url(), "postgres:///virtues", "a distro box's URL is the one it always had");
+        assert_eq!(linux.pdfium_lib_path(), std::path::Path::new("/var/lib/virtues/models/pdfium/libpdfium.so"));
+
+        let mac = InstallConfig::at(&MacOs::LAYOUT, "/usr/local".into(), "/usr/local/var/virtues".into());
+        assert_eq!(mac.database_url(), "postgres://virtues@%2Fusr%2Flocal%2Fvar%2Fvirtues-postgres%2Frun/virtues");
+        assert_eq!(mac.pdfium_lib_path(), std::path::Path::new("/usr/local/lib/virtues/libpdfium.dylib"));
+    }
 
     /// Audit the live models release against `models_release_assets`: every
     /// asset must be downloadable WITH its `.sha256` sidecar (fetch_asset
@@ -257,7 +301,7 @@ mod tests {
         // without it, and the test binary never runs main().
         let _ = rustls::crypto::ring::default_provider().install_default();
 
-        let cfg = InstallConfig::recommended_defaults();
+        let cfg = InstallConfig::recommended_defaults(&<Linux as Platform>::LAYOUT);
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .build()
@@ -268,10 +312,29 @@ mod tests {
                 format!("{}/{name}", cfg.models_base),
                 format!("{}/{name}.sha256", cfg.models_base),
             ] {
-                match client.head(&url).send().await {
-                    Ok(resp) if resp.status().is_success() => {}
-                    Ok(resp) => missing.push(format!("{url} — HTTP {}", resp.status())),
-                    Err(e) => missing.push(format!("{url} — {e}")),
+                // A 4xx is an asset that is not there, which is what this
+                // audit is for. A 5xx or a failed request is GitHub having a
+                // moment, so it gets three tries before it counts.
+                let mut last = String::new();
+                for attempt in 0..3 {
+                    if attempt > 0 {
+                        tokio::time::sleep(std::time::Duration::from_secs(2 * attempt)).await;
+                    }
+                    match client.head(&url).send().await {
+                        Ok(resp) if resp.status().is_success() => {
+                            last.clear();
+                            break;
+                        }
+                        Ok(resp) if resp.status().is_client_error() => {
+                            last = format!("HTTP {}", resp.status());
+                            break;
+                        }
+                        Ok(resp) => last = format!("HTTP {}", resp.status()),
+                        Err(e) => last = e.to_string(),
+                    }
+                }
+                if !last.is_empty() {
+                    missing.push(format!("{url} — {last}"));
                 }
             }
         }

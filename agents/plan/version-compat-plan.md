@@ -1,137 +1,69 @@
 # Version compatibility — when the app outruns the server
 
-How a phone that updates itself keeps working against a server that only
-updates when someone types a command.
+**Status (checked against the code 2026-12-01):** the floor is built. The
+server reports an `api_version` integer in `/health`
+(`virtues-core/src/api_version.rs`), and the app refuses a server below
+`MIN_BOX_API` (`apps/web/src/lib/boxApi.ts`) with one "Your server needs an
+update" screen whose button starts the update
+(`routes/(recovery)/server-update`). See
+[record/local-ui.md](../record/local-ui.md). Left: the CI ratchet, a test
+matrix, and the two open questions below.
 
-## The incident that named it
+## The failure this prevents
 
-`POST /api/chat` required `model` and validated it against the allowed list
-through v0.1.5. v0.1.6 made it optional, so the server resolves the turn's model
-from its slot — the right change, and the one that finally retired
-`default_model_id`, since a seeded default freezes the choice forever.
+`POST /api/chat` once required `model`. A later server release made it
+optional, which was correct. An app built after that change omitted `model`,
+and a server from before it rejected the body with a 422, so chat failed on
+every message with a Retry that failed again. An App Store reviewer was two
+taps from hitting it.
 
-The consequence was not noticed until an App Store reviewer was two taps from
-meeting it. An app built after that change omits `model`; a v0.1.5 server
-rejects the body outright, so **chat fails to deserialize on every message**.
-Not degraded — dead, with "An error occurred" and a Retry that re-fails.
+The asymmetry is permanent. Phones update themselves, and a server updates
+when its owner runs `sudo virtues update` or its nightly pass applies one. So
+the app is the side that runs ahead, and the error appears in the app even
+though the app is the part that is up to date.
 
-Verified both directions against the review server with the app's exact wire
-shape: 422 on v0.1.5, a real answer on v0.1.6.
+A sweep of that release found the rule: **removing or tightening a request
+field is the change that breaks chat.** A new endpoint on an old server is a
+404 on one feature. A removed response field or an added one is safe, because
+unknown fields are ignored.
 
-**The asymmetry is structural and permanent.** Phones update themselves; most
-people have App Store auto-updates on. Servers update when their owner runs
-`sudo virtues upgrade`. So the app is always the side that runs ahead, and every
-wire change is a scheduled outage for anyone who hasn't upgraded — with the
-error pointing at the app, which is the one thing that is not wrong.
+## Rules in force
 
-## What already exists
+- **The API only grows** (`api_version.rs`): new request fields are optional,
+  response fields are added and never removed or retyped, and renames keep
+  the old name as an alias. It is enforced in review.
+- **Raise `API_VERSION`** when the server gains something a UI may depend on,
+  and add a row to the table there. Never lower it or reuse a number.
+- **A feature gates on `boxApiVersion()`**; `MIN_BOX_API` rises only with a
+  release note, because every server below it stops opening the app until it
+  updates.
+- **No `deny_unknown_fields` on a type that crosses the app and server wire.**
+  `crates/virtues-helpers/src/contract.rs` says why for the skill envelope.
+  Two types use it today, in `crates/virtues-door/src/protocol.rs` and
+  `crates/virtues-document/src/contract.rs`.
 
-This is the surprise, and it changes the size of the work. Nearly all the
-plumbing is built; it is simply not connected to anything.
+## What is left
 
-**Both version coordinates already travel.**
+1. **A CI check that fails when a request-type field is removed or made
+   required** without `API_VERSION` and the floor moving. Not found in
+   `tools/` or `ci.yml`. It is the same ratchet shape as
+   `tools/check-swallowed-queries.sh`, and its baseline must be cut in a
+   scratch clone.
+2. **A test matrix.** At least the current app against the two most recent
+   server releases.
+3. **Open: the reverse direction.** An old app against a new server is a
+   permanent case. A newer shell running an older bundle has to keep the
+   commands and the pairing handoff that bundle uses
+   ([build/update-model.md](../build/update-model.md)).
+4. **Open: one mechanism or two.** The shell's command surface version
+   (`COMMAND_SURFACE_VERSION`) solves the same shape of problem, two
+   artifacts shipped separately that must agree. Decide whether one mechanism
+   covers both.
 
-- Server → app: `GET /api/updates` returns `UpdateStatus` with `current`
-  (`CARGO_PKG_VERSION` — its own doc comment calls it "the migration/compat
-  coordinate everything else speaks") alongside `running_version` (release
-  identity from the baked build tag), `running_channel`, and `running_ahead`.
-- App → server: `app_device.device_info->'build'->>'app'` is recorded per
-  device and surfaced as `app_version` in `api/devices.rs`.
-- The app already has the typed client for all of it —
-  `apps/web/src/lib/api/client.ts:263`, comment included: *"Kept because it is
-  the compat coordinate."*
+## Nightly updates do not replace the floor
 
-**Prerelease ordering is already solved.** `cli/upgrade.rs` parses with
-`semver::Version` and compares the baked tag rather than the crate version,
-carrying the scar from the `0.1.0-staging.N` series that every stable server
-correctly refused as a downgrade.
-
-**The forward-compatibility discipline is already written down** — in
-`crates/virtues-helpers/src/contract.rs`, for the applet subprocess envelope:
-optional fields use `#[serde(default)]`, adding one is backward-compatible, and
-**"don't add `deny_unknown_fields`"**. Confirmed nothing in the tree does. That
-is exactly the right rule. It was simply never generalized from the subprocess
-wire to the client↔server wire, which is the one that now spans versions.
-
-So the missing pieces are: *a declared minimum, a comparison, and something to
-say.* Not a subsystem. The earlier estimate in conversation ("a design doc, not
-a sprint task") was wrong about the plumbing, though the design questions below
-are real.
-
-## What the sweep found beyond `model`
-
-Comparing v0.1.5 → v0.1.6 for shapes that cross the wire:
-
-| Change | Direction | Fatal? |
-|---|---|---|
-| `model: String` → `Option<String>` (two request types) | new app → old server | **Yes.** 422 on every chat. |
-| `/api/wiki/chapters` added | new app → old server | 404 on that feature only. |
-| `/api/metrics/activity` removed | old app → new server | 404; the commit retiring it says nothing reads it. |
-| `default_model_id` / `background_model_id` removed | old app → new server | Safe — no `deny_unknown_fields`, so extra fields are ignored. |
-| `interview_started`, `degraded` added to responses | old app → new server | Safe — unknown response fields ignored. |
-
-The pattern: **removing or tightening a REQUEST field is the fatal class.**
-Everything else degrades to a missing feature. That is a small enough rule to
-enforce.
-
-## The design questions that are actually hard
-
-1. **Global minimum or per-capability?** A single "app needs server ≥ X" is
-   coarse: 1.2.16 works against v0.1.5 for everything except chat, and blocking
-   the whole app breaks more than the skew did. Per-capability is a negotiation
-   matrix and does not obviously pay for itself yet.
-2. **When is the check made?** At pair, at app start, or lazily before the first
-   send? Cheapest correct answer is probably at pair plus on reconnect, since
-   the version cannot change without a restart.
-3. **What if the remedy is not in the person's hand?** Telling someone on an
-   iPhone to run `sudo virtues upgrade` assumes shell access to their server.
-   Often they are not near it. The message must be honest about that, and the
-   app should ideally offer to trigger the upgrade remotely (the endpoint
-   exists) rather than only naming the command.
-4. **The reverse direction, forever.** Old app, new server is now a permanent
-   case, not a transitional one.
-5. **The test matrix.** N app versions × M server versions, which does not
-   collapse on its own. Minimum: current app against the two most recent server
-   releases.
-6. **Is this the same mechanism as the plugin ACL lockstep?** That problem —
-   `build.rs` COMMANDS as the single ACL source, and a paired window loading a
-   server-served SPA refusing unresolved commands — is the same shape: two
-   artifacts that must agree, shipped separately. Worth one mechanism, not two.
-
-## Proposed first slice
-
-Small, and it converts the fatal class into a diagnosable one:
-
-1. The app declares `MIN_SERVER_VERSION` at build time — one constant, bumped
-   deliberately whenever a request field is removed or tightened.
-2. On pair and on reconnect, read `current` from `/api/updates` and compare.
-3. On mismatch, a specific message naming the actual remedy, and — where the
-   app can reach it — a button that triggers the upgrade rather than printing a
-   command the person may not be able to run.
-4. A CI check that fails when a request-type field is removed or made required
-   without `MIN_SERVER_VERSION` moving. This is the part that stops the next one
-   happening, and it is the same ratchet shape as
-   `tools/check-swallowed-queries.sh`.
-
-Defer the per-capability lattice until something needs finer granularity than
-"chat works / chat doesn't."
-
-## What not to do
-
-**Nightly auto-upgrade.** It is tempting — it would shrink the skew window to
-under a day — but the repo has already reasoned this through and decided
-against it, in `api/updates.rs`:
-
-> A vendor who auto-ships to a fleet can do it safely because they watch that
-> fleet and halt a bad rollout; virtues deliberately has no such telemetry, so
-> it has no way to notice a bad release and no way to stop one. The human
-> pressing the button IS the halt mechanism — every server that hasn't pressed
-> it is a server a bad build never reached.
-
-It also does not solve this problem. Auto-upgrade fixes *future* skew; it does
-nothing for the fleet already on an old version, because they would need to
-already be running the version that upgrades itself. And it cannot reach a
-server that is off, offline, or deliberately pinned.
-
-If it is revisited, it belongs behind a trustworthy unattended rollback, and as
-a separate decision from this one.
+This plan once listed nightly auto-update under "what not to do". The code
+changed: a nightly pass (`virtues auto-update`) now activates a prepared
+release unless the owner turns it off, and `api/updates.rs` says why. It
+shortens the gap and does not close it. It cannot reach a server that is off,
+offline, pinned, or has the pass turned off.

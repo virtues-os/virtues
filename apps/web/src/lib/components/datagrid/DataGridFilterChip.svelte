@@ -131,7 +131,7 @@
 			<div class="popover" role="menu">
 				{#if def.kind === 'async' && def.searchable}
 					<div class="popover-search">
-						<Icon icon="ri:search-line" width="14" />
+						<Icon icon="mynaui:search" width="14" />
 						<input
 							type="text"
 							bind:value={asyncQuery}
@@ -184,7 +184,7 @@
 		{/snippet}
 	</Popover>
 	{#if active && removable}
-		<IconButton icon="ri:close-line" label="Remove filter" size="xs" onclick={onClear} />
+		<IconButton icon="mynaui:x" label="Remove filter" size="nested" onclick={onClear} />
 	{/if}
 </span>
 
@@ -208,7 +208,7 @@
 		color: var(--color-foreground-muted);
 		background: transparent;
 		border: none;
-		border-radius: 4px;
+		border-radius: var(--radius-sm);
 		cursor: pointer;
 	}
 
@@ -232,11 +232,6 @@
 		text-overflow: ellipsis;
 	}
 
-	.chip-body:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 2px;
-	}
-
 	/* Popover (positioning handled by the floating primitive) */
 	.popover {
 		min-width: 200px;
@@ -248,7 +243,7 @@
 		padding: 0.25rem;
 		background: var(--color-background, #fff);
 		border: 1px solid var(--color-border);
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
 	}
 
@@ -273,10 +268,6 @@
 		border: none;
 		background: transparent;
 		color: var(--color-foreground);
-	}
-
-	.popover-search input:focus {
-		outline: none;
 	}
 
 	.popover-state {

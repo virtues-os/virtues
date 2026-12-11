@@ -71,13 +71,35 @@ pub struct UserProfile {
     /// Timezone of the box's physical home location (IANA). Stable anchor +
     /// fallback floor — NOT the owner's current location. See agents/record/timezone-model.md.
     pub home_timezone: Option<String>,
-    /// Getting-started sections the owner dismissed from Home (section ids).
-    /// Dismissed means gone, not collapsed — the features stay reachable where
-    /// they permanently live. See agents/record/getting-started.md.
+    /// The units the owner reads in: 'us' or 'metric' (`api::profile::Units`).
+    pub units: String,
+    /// How long audio recordings are kept, in days; None keeps them forever
+    /// (`api::recordings`).
+    pub keep_recordings_days: Option<i32>,
+    /// What brings the owner to Virtues (Setup's Welcome question), as one
+    /// of `api::profile::StartWith`'s ids; None when they have not said.
+    pub start_with: Option<String>,
+    /// Setup steps the owner skipped (step ids, `getting_started::STEP_IDS`).
+    /// A skipped step is gone from Setup; the feature stays reachable where
+    /// it permanently lives.
     pub getting_started_dismissed: Vec<String>,
+    /// How the owner arranged the sidebar's doors. None is the shipped
+    /// arrangement (migration 0058).
+    pub sidebar_doors: Option<sqlx::types::Json<SidebarDoors>>,
     // Audit
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// The sidebar's doors as the owner arranged them, by door id. The client
+/// owns the set of doors: an id it no longer knows is skipped when read, and
+/// a door missing from `order` takes its shipped place.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SidebarDoors {
+    #[serde(default)]
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 /// Assistant profile - AI assistant preferences (singleton table)
@@ -93,24 +115,30 @@ pub struct AssistantProfile {
     // .or() fallback then served that snapshot as if the person had pinned it
     // — grok-4.5 outliving its ZDR delisting by a week, breaking every
     // server-side model call routed through it. chat_model_id and
-    // coding_model_id are kept and unread for the same reason (migration 0042).
+    // coding_model_id are kept and unread for the same reason (migration 0042),
+    // as are persona and personas (retired in migration 0035).
     pub lite_model_id: Option<String>,
     pub standard_model_id: Option<String>,
     pub deep_model_id: Option<String>,
     pub image_model_id: Option<String>,
     pub enabled_tools: Option<serde_json::Value>,
     pub ui_preferences: Option<serde_json::Value>,
-    /// Retired persona id. Unread by the prompt since migration 0035; kept a
-    /// release so an older client that still writes it does not fail.
-    pub persona: Option<String>,
-    /// Retired persona definitions: { "items": [...], "hidden": [...] }.
-    /// Unread by the prompt since migration 0035, same reason as `persona`.
-    /// Column is `jsonb` — bind as `serde_json::Value`, not String.
-    pub personas: Option<serde_json::Value>,
+    /// Unread. The assistant reads every kind of record; the column stays
+    /// until the owner decides to drop it.
+    pub reading: serde_json::Value,
     /// How the owner wants to be spoken to, in their own words. Added beneath
     /// the assistant's character in the prompt, never in place of it.
     /// NULL = no notes. Migration 0035.
     pub style_notes: Option<String>,
+    /// Whether the server fills in how long a task takes when one is made
+    /// without a time (`crate::api::tasks::estimate_duration`).
+    pub is_estimating_task_time: bool,
+    /// Whether the server makes suggestions at all
+    /// (`crate::api::suggestions::owner_is_suggesting`).
+    pub is_suggesting: bool,
+    /// The voice for live voice sessions and the spoken greetings, one of
+    /// `crate::api::voice::VOICES`. NULL = the first. Migration 0177.
+    pub voice: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -252,15 +280,6 @@ impl StreamKeyParser {
         ))
     }
 
-    /// Static helper. Its doc used to say "used by stream-encryption key
-    /// derivation" — there is no stream encryption, and this has no callers;
-    /// the comment was the last trace of a feature that was specified in
-    /// `.env.example` and never built.
-    pub fn parse_date_from_key(key: &str) -> crate::error::Result<NaiveDate> {
-        Self::new(key).date().ok_or_else(|| {
-            crate::error::Error::Other(format!("Failed to parse date from storage key: {}", key))
-        })
-    }
 }
 
 #[cfg(test)]

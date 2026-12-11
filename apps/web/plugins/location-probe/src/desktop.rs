@@ -36,6 +36,11 @@ impl<R: Runtime> LocationProbe<R> {
     Ok(PushStatusResponse { status: "unavailable".into() })
   }
 
+  /// The Mac shows its own notices (main.rs), with no page to open.
+  pub fn take_opened_route(&self) -> crate::Result<OpenedRouteResponse> {
+    Ok(OpenedRouteResponse { route: None })
+  }
+
   pub fn status(&self) -> crate::Result<LocationStatusResponse> {
     Ok(LocationStatusResponse { status: "unavailable".into() })
   }
@@ -47,6 +52,11 @@ impl<R: Runtime> LocationProbe<R> {
   /// There is no per-app settings page to open on desktop.
   pub fn open_settings(&self) -> crate::Result<OpenSettingsResponse> {
     Ok(OpenSettingsResponse { opened: false })
+  }
+
+  /// Desktop hands sign-ins to the system browser instead.
+  pub async fn sign_in(&self, _payload: SignInRequest) -> crate::Result<SignInResponse> {
+    Ok(SignInResponse { outcome: "unavailable".into() })
   }
 
   pub fn read_rows(&self, _payload: RowsRequest) -> crate::Result<RowsResponse> {

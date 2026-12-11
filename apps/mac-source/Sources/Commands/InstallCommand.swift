@@ -60,7 +60,7 @@ struct InstallCommand: ParsableCommand {
             let config = Config(
                 deviceId: pair.deviceId,
                 apiEndpoint: pair.endpoint,
-                appletIds: pair.appletIds,
+                skillIds: pair.skillIds,
                 boxNodeId: pair.boxNodeId,
                 relayUrl: pair.relayUrl,
                 createdAt: Date(),
@@ -120,6 +120,10 @@ struct InstallCommand: ParsableCommand {
         <dict>
             <key>Label</key>
             <string>com.virtues.collector</string>
+            <key>AssociatedBundleIdentifiers</key>
+            <array>
+                <string>com.virtues.desktop</string>
+            </array>
 
             <key>ProgramArguments</key>
             <array>

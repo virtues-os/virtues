@@ -1,23 +1,36 @@
 <script lang="ts">
+	/**
+	 * The Pages door: every page you have written, in one list you can
+	 * search, group and sort.
+	 *
+	 * On the phone New page is one wide control pinned under the list, above
+	 * the door bar. Group and Sort are one Arrange button in the top bar, and
+	 * the list has no search field: the menu's search finds pages.
+	 */
 	import type { Tab } from "$lib/tabs/types";
 	import type { PageSummary } from "$lib/api/client";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { pagesStore } from "$lib/stores/pages.svelte";
+	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
-	import { getKeepMenuItems } from "$lib/utils/contextMenuItems";
-	import { notifyTrashed, routeIfOpen } from "$lib/utils/toasts";
+	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
+	import { notifyTrashed, notifyTrashedAll, routeIfOpen, type TrashedOptions } from "$lib/utils/toasts";
+	import { toast } from "svelte-sonner";
 	import { Button, Page } from "$lib";
-	import { onMount } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
-	import { backendUrl } from "$lib/config/backend";
-	import UniversalDataGrid, { type Column } from "$lib/components/datagrid/UniversalDataGrid.svelte";
+	import { onMount } from "svelte";
+	import ListRow from "$lib/components/datagrid/ListRow.svelte";
+	import { formatRelativeTimestamp } from "$lib/utils/dateUtils";
+	import UniversalDataGrid, { type Column, type GroupInfo, type SortChoice } from "$lib/components/datagrid/UniversalDataGrid.svelte";
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	let creating = $state(false);
+	const NO_PROJECT = "Not in a project";
 
-	const pages = $derived(pagesStore.pages);
+	let creating = $state(false);
+	const phone = $derived(mobileLayout.isMobile);
+
 	const loading = $derived(pagesStore.pagesLoading);
 	const error = $derived(pagesStore.pagesError);
 
@@ -25,46 +38,108 @@
 		await pagesStore.loadPages();
 	});
 
-	function formatDate(dateStr: string): string {
+	function isBlank(page: PageSummary): boolean {
+		const title = page.title.trim();
+		return !page.excerpt && (title === "" || title === "Untitled");
+	}
+
+	// Blank drafts stay out of the list. They are still in search and in
+	// the tab they were opened in.
+	const pages = $derived(pagesStore.pages.filter((p) => !isBlank(p)));
+
+	/** A project's id by its name, for the group header's link. */
+	const projectIds = $derived.by(() => {
+		const ids = new Map<string, string>();
+		// A server older than this app sends no `threads`.
+		for (const p of pages) for (const t of p.threads ?? []) ids.set(t.name, t.id);
+		return ids;
+	});
+
+	/** An untitled page shows its first line as its name. */
+	function displayTitle(page: PageSummary): string {
+		const title = page.title.trim();
+		if (title && title !== "Untitled") return title;
+		return page.excerpt || "Untitled";
+	}
+
+	const byTime = (key: "updated_at" | "created_at") => (a: PageSummary, b: PageSummary) =>
+		new Date(b[key]).getTime() - new Date(a[key]).getTime();
+
+	// Groups come in order of appearance, so the order chosen here also orders
+	// the projects and months.
+	const sortChoices: SortChoice<PageSummary>[] = [
+		{ id: "edited", label: "Last edited", compare: byTime("updated_at") },
+		{ id: "created", label: "Created", compare: byTime("created_at") },
+		{
+			id: "title",
+			label: "Title",
+			compare: (a, b) => displayTitle(a).localeCompare(displayTitle(b), undefined, { sensitivity: "base" }),
+		},
+	];
+
+	function startOfDay(d: Date): number {
+		return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+	}
+
+	function daysAgo(dateStr: string): number {
+		return Math.round((startOfDay(new Date()) - startOfDay(new Date(dateStr))) / 86_400_000);
+	}
+
+	function dateGroup(dateStr: string): string {
 		const date = new Date(dateStr);
-		const now = new Date();
-		const diffDays = Math.floor((now.getTime() - date.getTime()) / 86_400_000);
-		if (diffDays === 0) return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-		if (diffDays === 1) return "Yesterday";
-		if (diffDays < 7) return date.toLocaleDateString("en-US", { weekday: "long" });
-		return date.toLocaleDateString("en-US", {
-			month: "short",
-			day: "numeric",
-			year: now.getFullYear() !== date.getFullYear() ? "numeric" : undefined,
+		const days = daysAgo(dateStr);
+		if (days <= 0) return "Today";
+		if (days === 1) return "Yesterday";
+		if (days < 7) return "Earlier this week";
+		const sameYear = date.getFullYear() === new Date().getFullYear();
+		return date.toLocaleDateString("en-US", { month: "long", year: sameYear ? undefined : "numeric" });
+	}
+
+	// Groups come in order of appearance, so the Sort menu orders them too:
+	// with Last edited, the project or month with the latest page comes first.
+	const columns: Column<PageSummary>[] = [
+		{ key: "title", label: "Title", getValue: displayTitle },
+		{ key: "excerpt", label: "Text", hidden: true },
+		{
+			key: "threads",
+			label: "Project",
+			hidden: true,
+			groupable: true,
+			groupSort: "appearance",
+			groupFallback: NO_PROJECT,
+			getValue: (p) => (p.threads ?? []).map((t) => t.name).join(", "),
+			groupValues: (p) => (p.threads ?? []).map((t) => t.name),
+		},
+		{
+			key: "updated_at",
+			label: "Date",
+			hidden: true,
+			groupable: true,
+			groupSort: "appearance",
+			getValue: (p) => dateGroup(p.updated_at),
+		},
+	];
+
+	function lastWritten(group: GroupInfo<PageSummary>): string {
+		const latest = group.items[0];
+		if (!latest) return "";
+		return daysAgo(latest.updated_at) <= 0 ? "Last written today" : `Last written ${formatRelativeTimestamp(latest.updated_at)}`;
+	}
+
+	function openPage(page: PageSummary) {
+		pagesStore.markAsRecent(page.id);
+		windowShellStore.openTabFromRoute(`/page/${page.id}`, {
+			label: page.title,
+			preferEmptyPane: true,
 		});
 	}
 
-	function parseTags(tagsJson: string | null): string[] {
-		if (!tagsJson) return [];
-		try {
-			return JSON.parse(tagsJson);
-		} catch {
-			return [];
-		}
-	}
-
-	function getPageIcon(page: { icon: string | null }): string {
-		return page.icon || "ri:file-text-line";
-	}
-
-	const columns: Column<PageSummary>[] = [
-		{ key: "title", label: "Title", icon: "ri:file-text-line", width: "45%", minWidth: "200px" },
-		{ key: "tags", label: "Tags", icon: "ri:price-tag-3-line", width: "20%", minWidth: "120px", hideOnMobile: true },
-		{ key: "updated_at", label: "Updated", icon: "ri:time-line", width: "17%", minWidth: "100px", getValue: (p) => formatDate(p.updated_at) },
-		{ key: "created_at", label: "Created", icon: "ri:calendar-line", width: "18%", minWidth: "100px", hideOnMobile: true, getValue: (p) => formatDate(p.created_at) },
-	];
-
-	function handlePageClick(page: PageSummary, e?: MouseEvent) {
-		pagesStore.markAsRecent(page.id);
-		const forceNew = !!(e && (e.metaKey || e.ctrlKey));
-		windowShellStore.openTabFromRoute(`/page/${page.id}`, {
-			forceNew,
-			label: page.title,
+	function openProject(name: string, e: MouseEvent) {
+		const id = projectIds.get(name);
+		if (!id) return;
+		windowShellStore.openTabFromRoute(`/project/${id}`, {
+			forceNew: e.metaKey || e.ctrlKey,
+			label: name,
 			preferEmptyPane: true,
 		});
 	}
@@ -75,7 +150,7 @@
 			{
 				id: "open-new-tab",
 				label: "Open in New Tab",
-				icon: "ri:external-link-line",
+				icon: "mynaui:external-link",
 				action: () => {
 					windowShellStore.openTabFromRoute(`/page/${page.id}`, {
 						forceNew: true,
@@ -84,15 +159,11 @@
 					});
 				},
 			},
-			...getKeepMenuItems({
-				url: `/page/${page.id}`,
-				label: page.title,
-				icon: page.icon,
-			}),
+			...getProjectMenuItems(`/page/${page.id}`),
 			{
 				id: "delete",
 				label: "Delete",
-				icon: "ri:delete-bin-line",
+				icon: "mynaui:trash",
 				variant: "destructive",
 				dividerBefore: true,
 				// No confirm: the page goes to Recently deleted and the toast
@@ -107,12 +178,36 @@
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 
+	let deleting = $state(false);
+
+	/** Delete the selected pages. They go to Recently deleted, and one toast's Undo brings them all back. */
+	async function deleteSelected(selected: PageSummary[], clear: () => void) {
+		if (deleting || !selected.length) return;
+		deleting = true;
+		const reopen = new Map(selected.map((p) => [p.id, routeIfOpen(`/page/${p.id}`)]));
+		const results = await Promise.allSettled(selected.map((p) => pagesStore.removePage(p.id)));
+		deleting = false;
+		clear();
+		const done: TrashedOptions[] = [];
+		results.forEach((r, i) => {
+			const p = selected[i];
+			if (r.status === "fulfilled") done.push({ kind: "page", id: p.id, name: displayTitle(p), reopen: reopen.get(p.id) });
+		});
+		notifyTrashedAll(done);
+		const failed = results.length - done.length;
+		if (failed) {
+			toast.error(failed === 1 ? "Your server couldn't delete one page" : `Your server couldn't delete ${failed} pages`, {
+				description: "They're still in the list. Try again",
+			});
+		}
+	}
+
 	async function createNewPage() {
 		if (creating) return;
 		creating = true;
 		try {
 			const page = await pagesStore.createNewPage("Untitled");
-			pagesStore.addPage(page);
+			pagesStore.addPage({ ...page, excerpt: "", threads: [] });
 			pagesStore.markAsRecent(page.id);
 			windowShellStore.openTabFromRoute(`/page/${page.id}`, {
 				label: page.title,
@@ -126,191 +221,161 @@
 	}
 </script>
 
-<Page
-	title="Pages"
-	description={`${pages.length} page${pages.length !== 1 ? "s" : ""}`}
-	maxWidth="wide"
->
-	{#snippet actions()}
-		<Button
-			variant="secondary"
-			size="sm"
-			icon="ri:add-line"
-			loading={creating}
-			onclick={createNewPage}>New page</Button
-		>
-	{/snippet}
+<!-- New page beside the title, where the page has one to sit beside. -->
+{#snippet newPageButton()}
+	<Button
+		variant="secondary"
+		icon="mynaui:plus"
+		loading={creating}
+		onclick={createNewPage}>New page</Button
+	>
+{/snippet}
 
+<Page title="Pages" maxWidth="reading" actions={phone ? undefined : newPageButton}>
 	<UniversalDataGrid
+		arrangeInBar
 		items={pages}
 		{columns}
-		entityType="page"
+		entityType="pages-list"
+		viewModes={["list"]}
+		defaultViewMode="list"
+		defaultGroupBy="threads"
+		showCounts={false}
+		{sortChoices}
+		selectable
+		pageSize={100000}
 		{loading}
 		{error}
-		emptyIcon="ri:file-text-line"
-		emptyMessage="No pages yet"
+		emptyIcon="mynaui:file-text"
+		emptyMessage="Pages you write show up here. Start one with New page."
 		loadingMessage="Loading pages…"
-		searchPlaceholder="Search pages…"
-		onItemClick={handlePageClick}
+		searchPlaceholder="Search pages"
+		onItemClick={openPage}
 		onItemContextMenu={handleContextMenu}
 		onRetry={() => pagesStore.loadPages()}
 	>
-		{#snippet tableRow(page: PageSummary)}
-			{@const tags = parseTags(page.tags)}
-			<td class="col-title">
-				<span class="title-cell">
-					<Icon icon={getPageIcon(page)} width="16" />
-					<span class="title-text">{page.title}</span>
-				</span>
-			</td>
-			<td class="col-tags hide-mobile">
-				{#if tags.length > 0}
-					<div class="tags-row">
-						{#each tags.slice(0, 2) as tag}
-							<span class="tag">{tag}</span>
-						{/each}
-						{#if tags.length > 2}
-							<span class="tag-more">+{tags.length - 2}</span>
-						{/if}
-					</div>
-				{:else}
-					<span class="empty-cell">—</span>
-				{/if}
-			</td>
-			<td class="col-date">{formatDate(page.updated_at)}</td>
-			<td class="col-date hide-mobile">{formatDate(page.created_at)}</td>
+		{#snippet groupHeader(group: GroupInfo<PageSummary>)}
+			{#if projectIds.has(group.key)}
+				<button type="button" class="group-name link" onclick={(e) => openProject(group.key, e)}>{group.key}</button>
+				<span class="group-note">{lastWritten(group)}</span>
+			{:else}
+				<h2 class="group-name">{group.key}</h2>
+			{/if}
 		{/snippet}
 
-		{#snippet card(page: PageSummary)}
-			{@const tags = parseTags(page.tags)}
-			<div class="card-content">
-				<!-- Only pages that have a cover get a cover. The empty state used
-				     to reserve the same 16:9 block and fill it with the page's
-				     icon — the icon that is already on the title line right below
-				     it — so most of a card was a placeholder for something that
-				     wasn't there. On a phone that was ~90px of the 142px card,
-				     and a five-page list scrolled like fifty. -->
-				{#if page.cover_url}
-					<div
-						class="card-cover"
-						style={`background-image: url(${backendUrl(page.cover_url)})`}
-					></div>
-				{/if}
-				<div class="card-body">
-					<div class="card-title-row">
-						<Icon icon={getPageIcon(page)} width="16" />
-						<span class="card-title">{page.title}</span>
-					</div>
-					{#if tags.length > 0}
-						<div class="tags-row">
-							{#each tags.slice(0, 3) as tag}
-								<span class="tag">{tag}</span>
-							{/each}
-						</div>
-					{/if}
-					<div class="card-date">{formatDate(page.updated_at)}</div>
-				</div>
-			</div>
+		{#snippet bulkActions(selected: PageSummary[], clear: () => void)}
+			<Button variant="secondary" icon="mynaui:trash" loading={deleting} onclick={() => deleteSelected(selected, clear)}>Delete</Button>
+		{/snippet}
+
+		<!-- One line a page: the title is what you scan for. -->
+		{#snippet listRow(page: PageSummary)}
+			<ListRow
+				icon={page.icon || "mynaui:file-text"}
+				title={displayTitle(page)}
+				note={formatRelativeTimestamp(page.updated_at)}
+			/>
 		{/snippet}
 	</UniversalDataGrid>
 </Page>
 
+<!-- On the phone New page is pinned under the list. The tab's body is a
+     column, so the list above gives up the room and its last row ends above
+     the control. -->
+{#if phone}
+	<div class="new-dock">
+		<button type="button" class="new-page" disabled={creating} aria-busy={creating} onclick={createNewPage}>
+			<Icon icon={creating ? "mynaui:spinner" : "mynaui:plus"} width="18" class={creating ? "spin" : undefined} />
+			New page
+		</button>
+	</div>
+{/if}
+
 <style>
-
-	.col-title {
-		font-weight: 500;
+	.group-name {
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		font-family: var(--font-serif);
+		font-size: var(--md-h2-size);
+		font-weight: 400;
 		color: var(--color-foreground);
-		padding: 0.625rem 0.75rem;
-	}
-	.title-cell {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		min-width: 0;
-	}
-	.title-cell :global(svg) {
-		flex-shrink: 0;
-		color: var(--color-foreground-muted);
-	}
-	.title-text {
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.col-tags {
-		padding: 0.625rem 0.75rem;
-	}
-	.col-date {
-		color: var(--color-foreground-muted);
-		font-variant-numeric: tabular-nums;
-		font-size: 0.8125rem;
-		padding: 0.625rem 0.75rem;
-	}
-	.empty-cell {
-		color: var(--color-foreground-subtle);
-	}
-	@media (max-width: 768px) {
-		.hide-mobile {
-			display: none;
-		}
-	}
-
-	.tags-row {
-		display: flex;
-		gap: 0.25rem;
-		flex-wrap: wrap;
-	}
-	.tag {
-		display: inline-flex;
-		align-items: center;
-		padding: 0.125rem 0.5rem;
-		font-size: 0.6875rem;
-		font-weight: 500;
-		border-radius: var(--radius-full);
-		background: color-mix(in srgb, var(--wash-ink) 8%, transparent);
-		color: var(--color-foreground-muted);
-	}
-	.tag-more {
-		font-size: 0.6875rem;
-		color: var(--color-foreground-subtle);
-	}
-
-	.card-content {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
 		text-align: left;
-		width: 100%;
 	}
-	/* Rendered only when there is an image to show, so the centering that used
-	   to hold the placeholder icon is gone with it. */
-	.card-cover {
-		aspect-ratio: 16 / 9;
-		background-size: cover;
-		background-position: center;
-		background-color: var(--color-surface-elevated);
-		border-radius: 6px;
+	.group-name.link {
+		/* Room for the focus tint, given back so the name stays aligned. */
+		margin: 0 -0.375rem;
+		padding: 0 0.375rem;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
 	}
-	.card-body {
-		display: flex;
-		flex-direction: column;
-		gap: 0.375rem;
+	.group-name.link:hover {
+		color: var(--color-foreground-muted);
 	}
-	.card-title-row {
+	/* No focus rings: keyboard focus takes the same tint as a focused row. */
+	.group-name.link:focus-visible {
+		background: color-mix(in srgb, var(--wash-ink) 4%, transparent);
+	}
+	.group-note {
+		font-size: 0.8125rem;
+		color: var(--color-foreground-muted);
+	}
+
+	/* The phone's New page control, under the list and above the door bar.
+	   The view ends 8px above the bar already. With the keyboard up the bar
+	   is gone and the view ends at the keys, so the dock keeps that 8px
+	   itself, and the home indicator's room when no keyboard covers it. */
+	.new-dock {
+		position: relative;
+		z-index: 1;
+		flex: none;
+		padding: 0 16px;
+		padding-bottom: max(
+			0px,
+			8px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px) - var(--shell-dock-inset, 0px)
+		);
+		background: var(--color-page);
+	}
+	/* The list fades out as it reaches the control. */
+	.new-dock::before {
+		content: "";
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 100%;
+		height: 24px;
+		background: linear-gradient(to top, var(--color-page), transparent);
+		pointer-events: none;
+	}
+	/* A bordered box like a field, with the words in quiet ink. */
+	.new-page {
 		display: flex;
 		align-items: center;
-		gap: 0.375rem;
-		color: var(--color-foreground);
-	}
-	.card-title {
-		font-weight: 600;
-		font-size: 0.9375rem;
-		line-height: 1.3;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.card-date {
-		font-size: 0.75rem;
+		gap: 12px;
+		width: 100%;
+		height: 48px;
+		padding: 0 16px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-xl);
+		background: var(--color-page);
+		font: inherit;
+		font-size: var(--text-body);
 		color: var(--color-foreground-muted);
+		text-align: left;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.new-page:active {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.new-page:disabled {
+		cursor: default;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.new-page {
+			transition: none;
+		}
 	}
 </style>

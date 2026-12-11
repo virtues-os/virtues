@@ -6,12 +6,15 @@
 -->
 
 <script lang="ts">
+	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
 	import { subjectHref } from "$lib/wiki/links";
 	import type { WikiOrganizationApi } from "$lib/wiki/api";
 	import EntityArticleSection from "./EntityArticleSection.svelte";
+	import WikiCrumbs from "./WikiCrumbs.svelte";
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
 	import NotesRail from "./NotesRail.svelte";
 	import EntityRecordsSection from "./EntityRecordsSection.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import AliasEditor from "./AliasEditor.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import { updateOrganization } from "$lib/wiki/api";
@@ -23,6 +26,8 @@
 	}
 
 	let { page }: Props = $props();
+
+	const width = usePageWidth(() => "reading");
 
 	function formatDate(date: Date): string {
 		return date.toLocaleDateString("en-US", {
@@ -74,7 +79,8 @@
 
 <div class="page-layout">
 	<article class="wiki-article">
-		<div class="page-content">
+		<div style:max-width={width.css} class="page-content">
+			<WikiCrumbs bar path={[{ label: "Organizations", route: "/wiki/orgs" }, { label: page.name }]} />
 			<!-- Header -->
 			<header class="page-header">
 				<!-- `cover_image` has a PUT that accepts it and no client that
@@ -85,7 +91,7 @@
 						<img src={page.cover_image} alt={page.name} />
 					</div>
 				{/if}
-				<h1 class="page-title">{page.name}</h1>
+				<h1 class="page-title" data-page-heading>{page.name}</h1>
 				<!-- A subtitle was read here and never set. -->
 				<div class="page-meta">
 					<span class="meta-item org-badge">{orgLabel(page.organization_type)}</span>
@@ -124,6 +130,9 @@
 					onChanged={() => reloadApp()}
 				/>
 			</section>
+
+			<!-- The conversations your server linked as being about this organization -->
+			<SubjectConversations kind="organization" subjectId={page.id} />
 
 			<!-- The record: every data point that references this organization -->
 			<section class="section" id="the-record">
@@ -182,7 +191,7 @@
 		overflow-y: auto;
 		scrollbar-width: none;
 		-ms-overflow-style: none;
-		padding: 2rem;
+		padding: 0.5rem 2rem 2rem;
 	}
 
 	.wiki-article::-webkit-scrollbar {
@@ -190,9 +199,9 @@
 	}
 
 	.page-content {
-		max-width: 48rem;
 		margin: 0 auto;
-		padding-top: 2rem;
+		/* The crumb row above the header takes the top space. */
+		padding-top: 0.25rem;
 		padding-bottom: 4rem;
 	}
 
@@ -204,7 +213,7 @@
 	.org-logo {
 		width: 64px;
 		height: 64px;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		overflow: hidden;
 		margin-bottom: 1rem;
 		border: 1px solid var(--color-border);
@@ -247,7 +256,7 @@
 
 	.org-badge {
 		color: var(--color-foreground-muted);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.meta-sep {

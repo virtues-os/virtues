@@ -2,7 +2,7 @@
 	import { browser } from "$app/environment";
 	import { onDestroy, onMount } from "svelte";
 	import "leaflet/dist/leaflet.css";
-	import { atlasLayer, compactCredit } from "$lib/map/atlas";
+	import { compactCredit, themedBasemap } from "$lib/map/atlas";
 
 	export type MapPoint = {
 		lat: number;
@@ -41,6 +41,7 @@
 
 	let container: HTMLDivElement | null = null;
 	let map: any = null;
+	let unfollow: (() => void) | null = null;
 	let L: any = null;
 	let layer: any = null;
 	// Persistent hover marker that gets re-positioned (not re-created) on
@@ -238,6 +239,8 @@
 
 		const leaflet = await import("leaflet");
 		L = (leaflet as any).default ?? leaflet;
+		// The map can be gone by the time Leaflet has loaded.
+		if (!container) return;
 
 		map = L.map(container, {
 			zoomControl: interactive,
@@ -260,8 +263,7 @@
 		// never a tile provider; a box with none yet draws the track alone.
 		// The layer carries the data credit.
 		render();
-		const basemap = await atlasLayer("light");
-		if (basemap && map) basemap.addTo(map);
+		unfollow = themedBasemap(map);
 	});
 
 	$effect(() => {
@@ -282,6 +284,7 @@
 	});
 
 	onDestroy(() => {
+		unfollow?.();
 		if (hoverMarker) {
 			try {
 				hoverMarker.remove();
@@ -311,7 +314,7 @@
 	.movement-map {
 		width: 100%;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		overflow: hidden;
 		background: var(--color-surface);
 	}
@@ -332,13 +335,6 @@
 		);
 		background: var(--color-surface);
 	}
-
-	/* Make map tiles more grayscale/muted, but preserve light blue water */
-	/* Preserve blue tones (water) by using a selective filter */
-	/* This makes everything muted/grayscale while keeping water light blue */
-	/* .movement-map :global(.leaflet-tile-container img) {
-		filter: grayscale(0.7) brightness(1.05) contrast(0.95);
-	} */
 
 	.movement-map :global(.leaflet-control-zoom) {
 		border: 1px solid var(--color-border);

@@ -8,7 +8,7 @@
 	import { onDestroy, onMount } from "svelte";
 	import { Editor } from "@tiptap/core";
 	import "$lib/document/document.css";
-	import { contractExtensions } from "$lib/document/schema";
+	import { pageExtensions } from "$lib/document/page-bases";
 	import { pageNodeViews } from "$lib/document/views";
 	import { codeHighlight } from "$lib/document/code";
 	import { links } from "$lib/document/links";
@@ -25,8 +25,8 @@
 			element: host,
 			editable: false,
 			content: html,
-			extensions: [...contractExtensions(pageNodeViews()), codeHighlight(), links(), ProposalsRead],
-			editorProps: { attributes: { class: "doc-prose doc-preview" } },
+			extensions: [...pageExtensions(pageNodeViews()), codeHighlight(), links(), ProposalsRead],
+			editorProps: { attributes: { class: "doc-prose prose doc-preview" } },
 		});
 	});
 
@@ -45,9 +45,11 @@
 
 <div
 	class="document-preview"
-	style:--editor-font-family={pageDisplay.fontFamily}
-	style:--editor-font-size={pageDisplay.fontSize}
-	style:--editor-line-height={pageDisplay.lineHeight}
+	class:prose--article={pageDisplay.article}
+	style:--prose-family={pageDisplay.fontFamily}
+	style:--prose-size={pageDisplay.fontSize}
+	style:--prose-lh={pageDisplay.lineHeight}
+	style:--prose-scale={pageDisplay.scale}
 	bind:this={host}
 ></div>
 

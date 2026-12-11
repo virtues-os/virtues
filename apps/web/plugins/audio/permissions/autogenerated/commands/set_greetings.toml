@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-set-greetings"
+description = "Enables the set_greetings command without any pre-configured scope."
+commands.allow = ["set_greetings"]
+
+[[permission]]
+identifier = "deny-set-greetings"
+description = "Denies the set_greetings command without any pre-configured scope."
+commands.deny = ["set_greetings"]

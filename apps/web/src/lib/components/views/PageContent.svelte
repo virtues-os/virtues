@@ -11,19 +11,25 @@
 	 * the server, which holds the page.
 	 */
 	import { Page } from "$lib";
+	import { copyText } from "$lib/utils/clipboard";
 	import Icon from "$lib/components/Icon.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import IconPicker from "$lib/components/IconPicker.svelte";
+	import CoverImagePicker from "$lib/components/CoverImagePicker.svelte";
+	import { identityOf } from "$lib/refs/identity.svelte";
+	import { kindIcon } from "$lib/utils/iconHelpers";
+	import { accentCss } from "$lib/sidebar/pin-colors";
 	import DocumentEditor from "$lib/components/pages/DocumentEditor.svelte";
 	import MarkdownView from "$lib/components/pages/MarkdownView.svelte";
 	import Modal from "$lib/components/Modal.svelte";
 	import type { DocStats } from "$lib/components/pages/stats";
 	import type { OutlineNav, PageHeading } from "$lib/components/pages/outline";
 	import PageCoverImage from "$lib/components/pages/PageCoverImage.svelte";
-	import PageStatusBar from "$lib/components/pages/PageStatusBar.svelte";
+	import PageStatusNote from "$lib/components/pages/PageStatusNote.svelte";
 	import PageToolbar from "$lib/components/pages/PageToolbar.svelte";
 	import PageProjects from "$lib/components/pages/PageProjects.svelte";
-	import PageOutline from "$lib/components/pages/PageOutline.svelte";
+	import PageMasthead from "$lib/components/pages/PageMasthead.svelte";
+	import Rail from "$lib/components/Rail.svelte";
 	import ReferencesPanel from "$lib/components/pages/ReferencesPanel.svelte";
 	import { Popover } from "$lib/floating";
 	import {
@@ -32,14 +38,19 @@
 		listPublications,
 		request,
 		ApiError,
+		setPageLayout,
 		type Backlink,
+		type Masthead,
 		type PageFormat,
+		type PageLayout,
+		type PagePaper,
 	} from "$lib/api/client";
 	import { toast } from "svelte-sonner";
-	import ShareSheet from "$lib/components/applets/ShareSheet.svelte";
+	import ShareSheet from "$lib/components/skills/ShareSheet.svelte";
 	import { pagesStore } from "$lib/stores/pages.svelte";
-	import { untitled } from "$lib/refs/identity.svelte";
+	import { isUntitled, untitled } from "$lib/refs/identity.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
+	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
 	import type { TreeDocument } from "$lib/yjs";
 	import { cutServerVersion } from "$lib/yjs/versions";
 	import { canPrint, printAlone, printThis } from "$lib/document/print";
@@ -53,6 +64,10 @@
 		type OpenedPage,
 	} from "./pageDocument";
 	import { onDestroy, onMount, tick, untrack } from "svelte";
+	import { motionMs } from "$lib/utils/motion";
+	import { reducedMotion } from "$lib/stores/motion.svelte";
+	import { usePageActions, usePageStatus, usePhoneTitle, type StatusMark } from "$lib/stores/paneActions.svelte";
+	import { aiSession } from "$lib/ai/aiSession.svelte";
 
 	interface Props {
 		/** The page ID to display/edit */
@@ -75,6 +90,105 @@
 		onNavigate,
 	}: Props = $props();
 
+	// On the desktop the top bar (the projects, the page's actions, and find
+	// when it docks there) is the end of the tab's action toolbar. On the
+	// phone the page's actions go to the shell's top bar, and the projects it
+	// is in take the bar's title slot beside the menu button.
+	const toolbar = usePageActions(() => (pageData ? topbar : null), { phone: true });
+	const phoneTitle = usePhoneTitle(() => (pageData && pageId ? pageProjects : null));
+
+	// A page opens in the reading column chat's messages use, so a page and a
+	// chat start their text at one edge when you switch tabs. The page bar
+	// changes it, and offers the A4 sheet the page prints on.
+	const width = usePageWidth(() => "reading", { sheet: true });
+
+	// ── layout: paper and a report's masthead ───────────────────────────────
+	// A page set on paper is that sheet whatever width this device picked,
+	// and prints on it. The layout is
+	// read with the page (`layoutFor` names which), so a click before the
+	// page has loaded never writes the last page's layout onto this one.
+	let paper = $state<PagePaper>("screen");
+	let masthead = $state<Masthead | null>(null);
+	let layoutFor = $state<string | null>(null);
+	const onPaper = $derived(paper !== "screen");
+	/** The masthead as drawn: a hidden one is kept, not shown. */
+	const shownMasthead = $derived(masthead && !masthead.hidden ? masthead : null);
+
+	/**
+	 * Save part of the page's layout, shown at once. A failed save puts back
+	 * what was there, unless the page changed or a newer save started since.
+	 * Resolves whether it saved.
+	 */
+	let layoutSaves = 0;
+	async function saveLayout(patch: PageLayout, id = pageId): Promise<boolean> {
+		if (!id || id !== pageId || layoutFor !== id) return false;
+		const mine = ++layoutSaves;
+		const before = { paper, masthead };
+		if (patch.paper) paper = patch.paper;
+		if (patch.masthead !== undefined) masthead = patch.masthead;
+		try {
+			await setPageLayout(id, patch);
+			return true;
+		} catch (e) {
+			if (id === pageId && mine === layoutSaves) ({ paper, masthead } = before);
+			toast.error("Your server couldn't change the page's layout", {
+				description: e instanceof Error ? e.message : "Nothing changed. Try again",
+			});
+			return false;
+		}
+	}
+
+	// A block page's state, as the action toolbar's status mark. The phone
+	// has no toolbar, and there PageStatusNote says it in the page's corner.
+	const statusMark = $derived.by((): StatusMark | null => {
+		if (!treeDoc) return null;
+		if (aiSession.active) {
+			return {
+				label: "Virtues is writing",
+				tip: "Virtues is writing in this page. Click to stop.",
+				run: () => treeAiDriver.abort(),
+			};
+		}
+		if (aiSession.status === "error") {
+			return {
+				label: "AI couldn't finish",
+				tip: aiSession.error ?? "The model stopped before it finished. Click to dismiss.",
+				icon: "mynaui:danger-circle",
+				tone: "error",
+				run: () => aiSession.reset(),
+			};
+		}
+		if (!isConnected && !connectionGracePeriod) {
+			return { label: "Offline", tip: "Your server can't be reached right now.", icon: "mynaui:wifi-off", tone: "error" };
+		}
+		if (saveError) {
+			return {
+				label: "Couldn't save",
+				tip: "Your server didn't save the page's title, icon or cover. Change it again to retry.",
+				icon: "mynaui:danger-circle",
+				tone: "error",
+			};
+		}
+		// Saved is the usual state and shows nothing. A save of the title,
+		// icon or cover shows Saving only once it has lasted 1.5 seconds, so
+		// a quick save doesn't flash in the bar. The page's text syncs through
+		// Yjs, which reports no pending edits here.
+		if (slowSave) return { label: "Saving", tip: "Your server hasn't confirmed the title, icon or cover yet." };
+		return null;
+	});
+
+	const SLOW_SAVE_MS = 1500;
+	let slowSave = $state(false);
+	$effect(() => {
+		if (!saving) {
+			slowSave = false;
+			return;
+		}
+		const timer = setTimeout(() => (slowSave = true), SLOW_SAVE_MS);
+		return () => clearTimeout(timer);
+	});
+	const status = usePageStatus(() => statusMark);
+
 	interface PageData {
 		id: string;
 		title: string;
@@ -95,6 +209,10 @@
 		format?: PageFormat;
 		/** The newest contract the server reads; absent from a box from before block pages. */
 		box_contract?: number;
+		/** How the page is laid out; absent from a box from before page layout. */
+		paper?: PagePaper;
+		column_count?: 1 | 2;
+		masthead?: Masthead | null;
 		/** `article` for a wiki article or a day page, `page` for a person's own; absent from an older box. */
 		kind?: string;
 	}
@@ -105,10 +223,49 @@
 	/** `--cat-*` token key for the icon, or null. Migration 0079. */
 	let iconColor = $state<string | null>(null);
 	let coverUrl = $state<string | null>(null);
+	// The cover slides only when you add or remove it, not as a page opens.
+	let coverMoves = $state(false);
+	// A removed cover is still sliding out; the icon keeps its place over it
+	// until it has gone.
+	let coverLeaving = $state(false);
+	let headerEl: HTMLDivElement | undefined = $state();
+
+	// With the cover gone the icon moves from over the title to beside it.
+	// The icon and title glide from where they were, and the header's
+	// margin takes up the height it lost, so the text below rises with them.
+	async function settleHeader() {
+		const icon = headerEl?.querySelector<HTMLElement>(".page-icon-btn");
+		const title = headerEl?.querySelector<HTMLElement>(".page-title-input");
+		if (!headerEl || !icon || !title || reducedMotion()) {
+			coverLeaving = false;
+			return;
+		}
+		const was = { icon: icon.getBoundingClientRect(), title: title.getBoundingClientRect(), height: headerEl.offsetHeight };
+		coverLeaving = false;
+		await tick();
+		const now = { icon: icon.getBoundingClientRect(), title: title.getBoundingClientRect(), height: headerEl.offsetHeight };
+		const timing = { duration: motionMs("--motion-state", 150) * 2, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+		icon.animate(
+			[
+				{
+					transformOrigin: "left top",
+					transform: `translate(${was.icon.left - now.icon.left}px, ${was.icon.top - now.icon.top}px) scale(${was.icon.width / now.icon.width})`,
+				},
+				{ transformOrigin: "left top", transform: "none" },
+			],
+			timing,
+		);
+		title.animate(
+			[{ transform: `translate(${was.title.left - now.title.left}px, ${was.title.top - now.title.top}px)` }, { transform: "none" }],
+			timing,
+		);
+		const margin = parseFloat(getComputedStyle(headerEl).marginBottom);
+		headerEl.animate([{ marginBottom: `${margin + was.height - now.height}px` }, { marginBottom: `${margin}px` }], timing);
+	}
 	let showCoverPicker = $state(false);
+	let showIconPicker = $state(false);
 	let loading = $state(false);
 	let saving = $state(false);
-	let hasSaved = $state(false);
 	let saveError = $state(false);
 	let error = $state<string | null>(null);
 	let saveTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -133,6 +290,12 @@
 	let unsubRefused: (() => void) | null = null;
 	// Why the server will not sync this page with this editor, once it says so.
 	let refusedReason = $state<string | null>(null);
+	/** The top bar, which the editor's find bar docks in, in the toolbar's place. */
+	let topbarEl = $state<HTMLElement | null>(null);
+	/** Find is docked in the top bar. */
+	let finding = $state(false);
+	/** The page has scrolled from its top: the top bar draws its bottom edge. */
+	let scrolled = $state(false);
 	// Track sync/connection state reactively (subscribed from Yjs stores)
 	let isSynced = $state(false);
 	let isConnected = $state(false);
@@ -165,6 +328,27 @@
 	let outline = $state<PageHeading[]>([]);
 	/** The block editor's outline navigation, while one is mounted. */
 	let treeNav = $state<OutlineNav | null>(null);
+	/** The scroller's frame and the text column, measured for the rail's gutter. */
+	let frameWidth = $state(0);
+	let columnWidth = $state(0);
+	/** The page's headings on the rail: each keeps its heading, which the nav goes to. */
+	const railHeadings = $derived(
+		outline.map((h) => ({ id: h.id ?? `at-${h.from}`, label: h.text, level: h.level, heading: h })),
+	);
+	/**
+	 * The headings rail stands in the right gutter when the gutter has room
+	 * for it beside the text; otherwise the headings are Contents in the ⋯
+	 * menu (PageToolbar).
+	 */
+	const railShown = $derived(!!treeNav && outline.length > 1 && (frameWidth - columnWidth) / 2 >= 64);
+	/**
+	 * Flat headings hang their #s in the margin left of the text. A margin
+	 * too narrow for a mark and its gap (a phone, a pane beside the sidebar
+	 * and References) would clip them, so they lead the line instead
+	 * (`prose--marks-inline`, prose.css).
+	 */
+	const MARK_MARGIN = 64;
+	const marksInline = $derived(frameWidth > 0 && (frameWidth - columnWidth) / 2 < MARK_MARGIN);
 	/** View as markdown (block pages). */
 	let viewingMarkdown = $state(false);
 	/** The scroller holding the cover, title and text: what Print prints. */
@@ -261,16 +445,6 @@
 			isTyping = false;
 		}, 1000);
 	}
-
-	// Reset hasSaved after a delay so the checkmark fades
-	$effect(() => {
-		if (hasSaved) {
-			const timeout = setTimeout(() => {
-				hasSaved = false;
-			}, 3000);
-			return () => clearTimeout(timeout);
-		}
-	});
 
 	// Reset copied state after a delay
 	$effect(() => {
@@ -388,6 +562,7 @@
 			loading = false;
 			return;
 		}
+		layoutFor = null;
 
 		// Cancel any in-flight fetch
 		loadAbortController?.abort();
@@ -419,10 +594,22 @@
 				signal: loadAbortController.signal,
 			});
 			pageData = data;
+			paper = data.paper ?? "screen";
+			masthead = data.masthead ?? null;
+			layoutFor = data.id;
 			title = data.title;
 			icon = data.icon;
 			iconColor = data.icon_color ?? null;
+			coverMoves = false;
 			coverUrl = data.cover_url;
+			void tick().then(() => (coverMoves = true));
+			// The page as just read is newer than the page list, which may have
+			// loaded before an icon was changed in another window. Without this
+			// the heading would follow the list's stale icon below.
+			pagesStore.updatePageLocally(data.id, {
+				icon: data.icon,
+				icon_color: data.icon_color ?? null,
+			});
 
 			// Update label
 			onLabelChange?.(data.title);
@@ -524,7 +711,6 @@
 			if (pageData && title !== pageData.title) {
 				// Set typing state for title changes too
 				isTyping = true;
-				hasSaved = false;
 				saveError = false;
 				if (typingTimeout) clearTimeout(typingTimeout);
 				typingTimeout = setTimeout(() => {
@@ -554,6 +740,23 @@
 		});
 	});
 
+	// An icon or color picked elsewhere (a tab, a pin, the sidebar) reaches
+	// the heading, so the page, its tab and its pin show one icon. Without
+	// this the heading kept the icon it loaded with, and the next title save
+	// sent that old icon back over the new one.
+	$effect(() => {
+		const id = pageData?.id;
+		if (!id) return;
+		const stored = pagesStore.pages.find((p) => p.id === id);
+		if (!stored) return;
+		const storedIcon = stored.icon ?? null;
+		const storedColor = stored.icon_color ?? null;
+		untrack(() => {
+			if (icon !== storedIcon) icon = storedIcon;
+			if (iconColor !== storedColor) iconColor = storedColor;
+		});
+	});
+
 	async function save() {
 		if (!pageData || saving) return;
 
@@ -563,19 +766,17 @@
 
 		saving = true;
 		saveError = false;
-		hasSaved = false;
 
 		try {
 			// Use store method - handles API call, cache invalidation, and sidebar refresh
 			// NOTE: Content is NOT sent here - it's synced via Yjs WebSocket
 			// The Yjs server handles debounced content persistence
+			// The icon is not sent here: it is saved on its own when picked, so a
+			// title save can't overwrite an icon changed in another window.
 			await pagesStore.savePage(pageData.id, {
 				title,
-				icon,
 				cover_url: coverUrl,
 			});
-
-			hasSaved = true;
 
 			// Update internal state to match saved title
 			if (pageData) {
@@ -593,17 +794,16 @@
 		if (!pageData) return;
 
 		try {
-			// Use store method - handles tab closing, API call, cache invalidation, sidebar refresh
+			// The store closes every tab showing the page, so there is nowhere
+			// left to navigate: the tab beside it comes to the front, as on close.
 			await pagesStore.removePage(pageData.id);
-			// Navigate to pages list
-			onNavigate?.("/pages");
 		} catch (err) {
 			console.error("Failed to delete page:", err);
 		}
 	}
 
 	function handleBackClick() {
-		onNavigate?.("/pages");
+		onNavigate?.("/page");
 	}
 
 	function handleTitleKeydown(e: KeyboardEvent) {
@@ -622,7 +822,7 @@
 			// Never the API's `content`, which can trail the page by the 2s
 			// debounced save: the server's live copy of the page.
 			const { markdown } = await getPageMarkdown(pageId);
-			await navigator.clipboard.writeText(markdown);
+			await copyText(markdown);
 			copied = true;
 		} catch (err) {
 			console.error("Failed to copy markdown:", err);
@@ -649,13 +849,83 @@
 	});
 </script>
 
+{#snippet iconPicker(close: () => void)}
+	<IconPicker
+		value={icon}
+		onSelect={(value) => {
+			icon = value;
+			onIconChange?.(value);
+			if (pageData) {
+				pagesStore.updatePageLocally(pageData.id, { icon: value });
+				void pagesStore.savePage(pageData.id, { icon: value }).catch((err) => {
+					console.error("Failed to save page icon:", err);
+					saveError = true;
+				});
+			}
+		}}
+		{close}
+		color={iconColor}
+		onColorSelect={(value) => {
+			// Saved on its own rather than through `save()`: that path sends
+			// the title and cover together, and picking a color shouldn't drag
+			// a half-typed title to the server with it.
+			iconColor = value;
+			if (pageData) {
+				pagesStore.updatePageLocally(pageData.id, { icon_color: value });
+				void pagesStore.savePage(pageData.id, { icon_color: value });
+			}
+		}}
+		label={identityOf(`/page/${pageId}`).title}
+		fallback={kindIcon(`/page/${pageId}`)}
+	/>
+{/snippet}
+
+{#snippet pageProjects()}
+	{#if pageId}
+		<PageProjects url={`/page/${pageId}`} bar />
+	{/if}
+{/snippet}
+
+{#snippet topbar()}
+	{#if pageData}
+	<!-- Top bar: the projects (left) and the page's actions (right), one row -->
+	<div class="page-topbar" class:scrolled={scrolled && !toolbar.inToolbar} class:in-toolbar={toolbar.inToolbar} data-print="hide" bind:this={topbarEl}>
+	<!-- The projects this page is in: the page's "where it lives", in
+	     the corner a chat says it. -->
+	{#if pageId && !phoneTitle.inBar}
+		<PageProjects url={`/page/${pageId}`} />
+	{/if}
+	<PageToolbar
+		{finding}
+		contents={!railShown && treeNav && outline.length > 1
+			? outline.map((h) => ({ label: h.text, go: () => treeNav?.scrollTo(h) }))
+			: null}
+		{copied}
+		{pageId}
+		{format}
+		{isShared}
+		referencesActive={showReferences}
+		onToggleReferences={toggleReferences}
+		onShare={() => (sharing = true)}
+		onCopyMarkdown={copyMarkdown}
+		counts={treeDoc ? { words: wordCount, characters: charCount, links: linkCount } : null}
+		onViewMarkdown={format === "tree" ? () => (viewingMarkdown = true) : undefined}
+		onPrint={format === "tree" && canPrint ? printPage : undefined}
+		onDelete={deletePage}
+		layout={layoutFor === pageId ? { paper, masthead } : null}
+		onLayout={saveLayout}
+	/>
+	</div>
+	{/if}
+{/snippet}
+
 <Page padding="none" scrollable={false}>
 	{#if loading}
 		<div class="flex items-center justify-center h-full">
-			<Icon icon="ri:loader-4-line" width="20" class="spin" />
+			<Icon icon="mynaui:spinner" width="20" class="spin" />
 		</div>
 	{:else if error}
-		<div class="max-w-2xl mx-auto p-4">
+		<div class="mx-auto p-4" style:max-width={width.css}>
 			<div
 				class="p-4 bg-error-subtle border border-error rounded-lg text-error"
 			>
@@ -666,71 +936,37 @@
 			</div>
 		</div>
 	{:else if pageData}
-		<div class="page-layout">
-			<!-- Top bar: TOC (left) + page actions (right), one classic row -->
-			<div class="page-topbar" data-print="hide">
-			<PageOutline
-				headings={outline}
-				nav={treeNav}
-			/>
-			<!-- The projects this page is in, beside the outline: the page's
-			     "where it lives", in the corner a chat says it. -->
-			{#if pageId}
-				<PageProjects url={`/page/${pageId}`} />
+		<div class="page-layout" class:under-phone-bar={phoneTitle.inBar}>
+			{#if !toolbar.inToolbar}
+				{@render topbar()}
 			{/if}
-			<PageToolbar
-				{icon}
-				{coverUrl}
-				{copied}
-				{pageId}
-				{format}
-				bind:showCoverPicker
-				{isShared}
-				referencesActive={showReferences}
-				onToggleReferences={toggleReferences}
-				onShare={() => (sharing = true)}
-				onIconColorSelect={(value) => {
-				iconColor = value;
-				if (pageData) {
-					void pagesStore.savePage(pageData.id, { icon_color: value });
-				}
-			}}
-			onIconSelect={(value) => {
-					icon = value;
-					if (pageData) {
-						pagesStore.updatePageLocally(pageData.id, { icon: value });
-					}
-					onIconChange?.(value);
-					save();
-				}}
-				onCoverSelect={(url) => {
-					coverUrl = url;
-					save();
-				}}
-				onCopyMarkdown={copyMarkdown}
-				onViewMarkdown={format === "tree" ? () => (viewingMarkdown = true) : undefined}
-				onPrint={format === "tree" && canPrint ? printPage : undefined}
-				onDelete={deletePage}
-			/>
-			</div>
 
 			<!-- Body: scrollable editor + optional References rail -->
 			<div class="page-body">
+			<!-- The scroller in a frame that holds still, so the headings rail
+			     stands beside the column while the page moves. -->
+			<div class="page-scroll-frame" bind:clientWidth={frameWidth}>
 			<!-- Main Content Area -->
 			<div
 				class="page-content"
+				class:prose--article={pageDisplay.article}
+				class:on-sheet={width.width === "sheet" || onPaper}
 				bind:this={printRootEl}
-				style:--editor-font-family={pageDisplay.fontFamily}
-				style:--editor-font-size={pageDisplay.fontSize}
-				style:--editor-line-height={pageDisplay.lineHeight}
+				onscroll={(e) => (scrolled = e.currentTarget.scrollTop > 0)}
+				style:--prose-family={pageDisplay.fontFamily}
+				style:--prose-size={pageDisplay.fontSize}
+				style:--prose-lh={pageDisplay.lineHeight}
+				style:--prose-scale={pageDisplay.scale}
 			>
 				<!-- Cover Image - above title, full bleed -->
 				{#if coverUrl}
 					<PageCoverImage
 						{coverUrl}
-						widthMode={pageDisplay.widthMode}
+						moves={coverMoves}
+						ongone={settleHeader}
 						onChangeCover={() => (showCoverPicker = true)}
 						onRemoveCover={() => {
+							coverLeaving = coverMoves;
 							coverUrl = null;
 							save();
 						}}
@@ -739,13 +975,65 @@
 
 				<div
 					class="page-inner"
-					class:width-small={pageDisplay.widthMode === "small"}
-					class:width-medium={pageDisplay.widthMode === "medium"}
-					class:width-full={pageDisplay.widthMode === "full"}
-					class:width-page={pageDisplay.widthMode === "page"}
+					bind:clientWidth={columnWidth}
+					class:width-sheet={width.width === "sheet" || onPaper}
+					class:paper-letter={paper === "letter"}
+					class:paper-a4={paper === "a4"}
+					class:on-paper={onPaper}
+					class:has-masthead={!!shownMasthead}
+					style:max-width={width.width === "sheet" || onPaper ? undefined : width.css}
+					class:prose--marks-inline={marksInline}
 				>
+					{#if shownMasthead && pageData}
+						{#key pageId}
+							<PageMasthead masthead={shownMasthead} part="top" writtenAt={pageData.created_at} {onPaper} />
+						{/key}
+					{/if}
 					<!-- Header -->
-					<div class="page-header">
+					<div bind:this={headerEl} class="page-header" class:covered={(!!coverUrl || coverLeaving) && !!icon}>
+						<!-- Add an icon or a cover, over the title as the pointer nears it. -->
+						<div class="page-adders" data-print="hide">
+							{#if !icon}
+								<Popover bind:open={showIconPicker} placement="bottom-start">
+									{#snippet trigger({ toggle })}
+										<button
+											class="page-adder"
+											class:is-open={showIconPicker}
+											onclick={toggle}
+											aria-haspopup="dialog"
+											aria-expanded={showIconPicker}
+										>
+											<Icon icon="mynaui:smile" width="14" />
+											Add icon
+										</button>
+									{/snippet}
+									{#snippet children({ close })}
+										{@render iconPicker(close)}
+									{/snippet}
+								</Popover>
+							{/if}
+							<button
+								class="page-adder"
+								class:hidden-adder={!!coverUrl}
+								class:is-open={showCoverPicker}
+								onclick={() => (showCoverPicker = true)}
+								aria-haspopup="dialog"
+								aria-expanded={showCoverPicker}
+								tabindex={coverUrl ? -1 : 0}
+							>
+								<Icon icon="mynaui:image" width="14" />
+								Add cover
+							</button>
+							<CoverImagePicker
+								open={showCoverPicker}
+								value={coverUrl}
+								onSelect={(url) => {
+									coverUrl = url;
+									save();
+								}}
+								close={() => (showCoverPicker = false)}
+							/>
+						</div>
 						{#if icon}
 							<Popover placement="bottom-start">
 								{#snippet trigger({ toggle })}
@@ -755,7 +1043,11 @@
 										title="Change icon"
 									>
 										{#if icon && icon.includes(":")}
-											<Icon {icon} width="28" />
+											<Icon
+												{icon}
+												width="24"
+												style={iconColor ? `color: ${accentCss(iconColor)}` : undefined}
+											/>
 										{:else if icon}
 											<span class="page-icon-emoji"
 												>{icon}</span
@@ -764,46 +1056,39 @@
 									</button>
 								{/snippet}
 								{#snippet children({ close })}
-									<IconPicker
-										value={icon}
-										onSelect={(value) => {
-											icon = value;
-											if (pageData) {
-												pagesStore.updatePageLocally(
-													pageData.id,
-													{ icon: value },
-												);
-											}
-											onIconChange?.(value);
-											save();
-										}}
-										{close}
-										color={iconColor}
-										onColorSelect={(value) => {
-											// Saved on its own rather than through
-											// `save()`: that path sends title, icon
-											// and cover together, and picking a
-											// color shouldn't drag a half-typed
-											// title to the server with it.
-											iconColor = value;
-											if (pageData) {
-												void pagesStore.savePage(pageData.id, {
-													icon_color: value,
-												});
-											}
-										}}
-									/>
+									{@render iconPicker(close)}
 								{/snippet}
 							</Popover>
 						{/if}
+						<!-- A default title is shown muted and selected on focus, so the
+						     first keystroke names the page. -->
 						<textarea
 							bind:value={title}
 							placeholder="Untitled"
+							class:untitled={isUntitled(title, "page")}
+							onfocus={(e) => {
+								if (isUntitled(title, "page")) e.currentTarget.select();
+							}}
 							onkeydown={handleTitleKeydown}
 							rows="1"
 							class="page-title-input"
+							data-page-heading
 						></textarea>
 					</div>
+					{#if shownMasthead && pageData}
+						{#key pageId}
+							{@const id = pageId}
+							<PageMasthead
+								masthead={shownMasthead}
+								part="below"
+								writtenAt={pageData.created_at}
+								{onPaper}
+								editable={!refusedReason}
+								onAbstract={(text) =>
+									shownMasthead ? saveLayout({ masthead: { ...shownMasthead, abstract: text || undefined } }, id) : Promise.resolve(false)}
+							/>
+						{/key}
+					{/if}
 
 					<!-- Editor area: overlay pattern to avoid destroying the editor -->
 					<div class="page-editor-area" bind:this={editorContainerEl}>
@@ -813,7 +1098,7 @@
 						{#if !opened || stillLoading(opened, isSynced, refusedReason) || (treeDoc && isSynced && !$converterSettled)}
 							<div class="editor-loading" data-print="hide">
 								<Icon
-									icon="ri:loader-4-line"
+									icon="mynaui:spinner"
 									width="16"
 									class="spin"
 								/>
@@ -827,8 +1112,11 @@
 									{pageId}
 									pageTitle={title}
 									article={pageData?.kind === "article"}
-									editable={!treeDoc.readOnly}
+									editable={!treeDoc.readOnly && !refusedReason}
+									sheet={width.width === "sheet"}
 									ai={treeAiDriver}
+									findHost={topbarEl}
+									onFindOpen={(open) => (finding = open)}
 									placeholder="Start writing, or press / for commands…"
 									onDocChange={handleDocChange}
 									onOutline={(h) => (outline = h)}
@@ -843,6 +1131,21 @@
 				</div>
 			</div>
 
+			{#if railShown && treeNav}
+				{@const nav = treeNav}
+				<div class="page-rail" data-print="hide">
+					<Rail
+						items={railHeadings}
+						scroller={nav.scroller}
+						topOf={(item) => nav.topOf(item.heading)}
+						go={(item) => nav.scrollTo(item.heading)}
+						side="right"
+						label="Headings on this page"
+					/>
+				</div>
+			{/if}
+			</div>
+
 			{#if showReferences}
 				<ReferencesPanel
 					{backlinks}
@@ -853,20 +1156,9 @@
 			{/if}
 			</div>
 
-			<!-- Bottom Status Bar: a block page's, which is edited here -->
-			{#if treeDoc}
-			<PageStatusBar
-				{linkCount}
-				{wordCount}
-				{charCount}
-				{saving}
-				{isTyping}
-				{hasSaved}
-				{isConnected}
-				{isSynced}
-				{saveError}
-				{connectionGracePeriod}
-			/>
+			<!-- Said only when there is something to act on: a block page's, which is edited here -->
+			{#if treeDoc && !status.inToolbar}
+			<PageStatusNote {isConnected} {saveError} {connectionGracePeriod} />
 			{/if}
 		</div>
 	{/if}
@@ -890,22 +1182,52 @@
 <style>
 	/* Page Layout - flex column to pin status bar at bottom */
 	.page-layout {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
 		min-height: 0;
 	}
+	/* On the phone the page's bar is the shell's, which floats over the top
+	   of the view, so the page starts a little lower to clear it. */
+	.page-layout.under-phone-bar {
+		padding-top: 20px;
+	}
 
-	/* One classic top bar: TOC trigger (left) + page actions (right). Relative so
-	   the outline drawer anchors to it and spans the full width. */
+	/* Three columns: the projects, an empty middle, the page's actions (or
+	   find, docked in their place). Its bottom edge shows once the page
+	   scrolls from its top, so text passing under the bar meets a line
+	   instead of being cut mid-line. */
 	.page-topbar {
 		position: relative;
-		display: flex;
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
 		z-index: var(--z-sticky);
+		border-bottom: 1px solid transparent;
+		transition: border-color var(--motion-hover-out) var(--ease-premium);
+	}
+	/* In the action toolbar: one row at the toolbar's end. */
+	.page-topbar.in-toolbar {
+		display: flex;
+		gap: 8px;
+		border-bottom: none;
+	}
+	.page-topbar.scrolled {
+		border-bottom-color: var(--color-border-subtle, var(--color-border));
+	}
+	/* Each in its column of the one row: with a column alone, the grid
+	   places items in source order, and an item asking for a column behind
+	   the last one placed falls to a new row. */
+	.page-topbar :global(.page-projects) {
+		grid-row: 1;
+		grid-column: 1;
+		justify-self: start;
+		max-width: 100%;
 	}
 	.page-topbar :global(.page-toolbar) {
-		flex: 1;
+		grid-row: 1;
+		grid-column: 3;
 	}
 
 	/* Body - editor + optional references rail, side by side */
@@ -916,45 +1238,79 @@
 		overflow: hidden;
 	}
 
+	.page-scroll-frame {
+		position: relative;
+		flex: 1;
+		display: flex;
+		min-width: 0;
+	}
+
+	/* The rail places itself against the frame's right edge (Rail.svelte). */
+	.page-rail {
+		display: contents;
+	}
+
 	/* Main Content Area - scrollable */
+	/* Room over the title for Add icon and Add cover, clear of the page bar. */
 	.page-content {
 		flex: 1;
 		min-width: 0;
 		overflow-y: auto;
-		padding: 2rem 1.5rem;
-		padding-bottom: 4rem;
+		padding: 3rem var(--reading-gutter) 4rem;
 	}
 
 	.page-inner {
 		margin: 0 auto;
-		transition: max-width 0.2s ease-out;
-	}
-
-	.page-inner.width-small {
-		max-width: 32rem; /* ~512px */
-	}
-
-	.page-inner.width-medium {
-		max-width: 42rem; /* ~672px, similar to max-w-2xl */
-	}
-
-	.page-inner.width-full {
-		max-width: 100%;
+		transition: max-width var(--motion-hover-out) ease-out;
 	}
 
 	/* The A4 sheet, title and all: 210 mm wide with 20 mm margins, as it
 	   prints. The block editor's own sheet (`.doc-page-view`) folds into it,
 	   so the title is not left outside the page it heads. */
-	.page-inner.width-page {
+	.page-inner.width-sheet {
 		box-sizing: border-box;
 		max-width: 210mm;
 		min-height: 297mm;
 		padding: 20mm;
-		border: 1px solid var(--color-border-subtle, var(--color-border));
-		background: var(--color-background);
+		background: var(--color-page);
+		box-shadow:
+			0 1px 2px rgba(0, 0, 0, 0.06),
+			0 8px 28px rgba(0, 0, 0, 0.06);
+	}
+	/* The sheet lies on a gray ground, as a page on a desk. */
+	.page-content.on-sheet {
+		background: var(--color-surface-elevated);
 	}
 
-	.page-inner.width-page :global(.doc-page-view) {
+	/* US Letter: 8.5 by 11 inches, with the same margins. */
+	.page-inner.width-sheet.paper-letter {
+		max-width: 8.5in;
+		min-height: 11in;
+	}
+
+
+	/* A report reads as a paper: its text in the article's serif, whatever
+	   face this device picked for pages, and its title centered between its
+	   running head and byline. */
+	/* The editor sets the device's face on its own root, so the report's is
+	   set again on the document inside it. */
+	.page-inner.has-masthead :global(.ProseMirror) {
+		--prose-family: var(--md-article-family);
+		--prose-size: var(--md-article-size);
+		--prose-lh: var(--md-article-lh);
+		font-family: var(--md-article-family);
+		font-size: var(--md-article-size);
+		line-height: var(--md-article-lh);
+	}
+	.page-inner.has-masthead .page-title-input {
+		text-align: center;
+	}
+	/* On paper a report's title sits flush left, as a journal sets it. */
+	.page-inner.has-masthead.on-paper .page-title-input {
+		text-align: left;
+	}
+
+	.page-inner.width-sheet :global(.doc-page-view) {
 		width: auto;
 		min-height: 0;
 		padding: 0;
@@ -962,39 +1318,123 @@
 	}
 
 	@media (max-width: 230mm) {
-		.page-inner.width-page {
+		.page-inner.width-sheet {
 			padding: 16px;
-			border: none;
+			box-shadow: none;
+			min-height: 0;
+		}
+		.page-content.on-sheet {
+			background: var(--color-background);
+		}
+		.page-inner.width-sheet.paper-letter {
 			min-height: 0;
 		}
 	}
 
-	/* Page Header — title hugs the body so it reads as one document
-	   (the editor's own .cm-content adds ~8px on top of this). */
+	/* Page Header: a step of room under the title, which stays a clear size
+	   above the page's own first heading (36px over --md-h1-size, 26px at
+	   medium text and 29px at large). */
 	.page-header {
+		position: relative;
 		display: flex;
 		align-items: flex-start;
 		gap: 12px;
-		margin-bottom: 0.5rem;
+		margin-bottom: 1rem;
+	}
+
+	/* Add icon and Add cover: hung above the title, so the title never moves,
+	   and shown as the pointer comes over the title, a key reaches them, or
+	   their picker is open. The buttons fade, not the row, because each
+	   picker opens inside the row and would fade with it. Faded, they take
+	   no clicks. On a screen with no hover they stay, faint. */
+	.page-adders {
+		position: absolute;
+		bottom: 100%;
+		left: 0;
+		display: flex;
+		gap: 4px;
+		padding-bottom: 4px;
+		/* Over a cover, the row takes no clicks until it shows. Its padding
+		   then bridges the title to the buttons, so the hover holds. */
+		pointer-events: none;
+	}
+
+	.page-header:hover .page-adders,
+	.page-adders:has(.is-open) {
+		pointer-events: auto;
+	}
+
+	.page-adder {
+		opacity: 0;
+		pointer-events: none;
+		transition:
+			opacity var(--motion-hover-out) var(--ease-premium),
+			background var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.page-header:hover .page-adder,
+	.page-adder:focus-visible,
+	.page-adder.is-open {
+		opacity: 1;
+		pointer-events: auto;
+		transition-duration: var(--motion-hover-in);
+	}
+
+	@media (hover: none) {
+		.page-adder {
+			opacity: 0.7;
+			pointer-events: auto;
+		}
+	}
+
+	.page-adder {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 26px;
+		padding: 0 8px;
+		border: none;
+		border-radius: var(--radius-md);
+		background: none;
+		font-size: 13px;
+		color: var(--color-foreground-subtle);
+		cursor: pointer;
+	}
+
+	.page-adder:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground-muted);
+	}
+
+	/* The page has a cover: the button stays only as the anchor its picker
+	   opens from when the cover asks for a change. */
+	.page-adder.hidden-adder {
+		visibility: hidden;
 	}
 
 	/* 400, and it must stay equal to the shared copy's title (normal weight,
 	   in api/publish_page.rs) or the same page reads differently to its author
 	   and its reader.
 	   The 500 was never drawn either way: the serif ships one cut and the request
-	   resolves back to the regular in silence (agents/build/typography.md). At
-	   32px in full ink above the body the title already leads the document. */
+	   resolves back to the regular in silence (agents/build/design.md, "Type"). At
+	   36px, the page title's size on the type scale (agents/build/design.md),
+	   in full ink above the body the title leads the document. */
 	.page-title-input {
 		flex: 1;
 		font-family: var(--font-serif, Georgia, serif);
-		font-size: 2rem;
+		font-size: var(--text-title);
 		font-weight: 400;
 		line-height: 1.2;
 		color: var(--color-foreground);
 		background: transparent;
 		border: none;
 		outline: none;
-		padding: 0;
+		/* A textarea clips to its box, and the serif's descenders (the p of
+		   "page") and accents reach past a 1.2 line. The padding makes room
+		   for them and the margin takes it back, so the title sits where it
+		   would with none. */
+		padding: 0.1em 0 0.25em;
+		margin: -0.1em 0 -0.25em;
 		resize: none;
 		field-sizing: content;
 	}
@@ -1003,29 +1443,63 @@
 		color: var(--color-foreground-subtle);
 	}
 
+	.page-title-input.untitled {
+		color: var(--color-foreground-subtle);
+	}
+
 	/* Page Icon Button */
+	/* The icon is a paper tile, as a project's is: beside the title, or with a
+	   cover half over the cover's bottom edge, ringed in the page's ground. */
 	.page-icon-btn {
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		flex-shrink: 0;
+		width: 44px;
+		height: 44px;
 		padding: 0;
-		border: none;
-		background: none;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-page);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: all 150ms;
-		flex-shrink: 0;
-		/* Offset to align icon with first line of title (title: 2rem * 1.2 line-height = 38.4px, icon: 28px) */
-		margin-top: 5px;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
 	.page-icon-btn:hover {
+		background: var(--hover-bg);
 		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
 	}
 
 	.page-icon-emoji {
-		font-size: 1.75rem;
+		font-size: 1.5rem;
 		line-height: 1;
+	}
+
+	.page-header.covered {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+
+	.page-header.covered .page-icon-btn {
+		position: relative;
+		z-index: 1;
+		width: 48px;
+		height: 48px;
+		margin-top: -24px;
+		outline: 3px solid var(--color-page);
+	}
+
+	/* With an icon the cover meets the title block, and the tile hangs over its edge. */
+	.page-content:has(.page-header.covered) :global(.cover-image-wrapper) {
+		margin-bottom: 0;
+	}
+
+	/* Bold in a page is a step heavier than in a chat reply (500). Avenir
+	   has no 600, so this draws its Bold, 700. */
+	.page-content {
+		--prose-strong-weight: 600;
 	}
 
 	/* Editor Area */
@@ -1081,27 +1555,29 @@
 			color: black;
 		}
 
+		/* Each sheet prints on its own size (named pages, document.css). */
+		.page-inner.paper-a4 {
+			page: a4-sheet;
+		}
+		.page-inner.paper-letter {
+			page: letter-sheet;
+		}
+
+		/* A figure, a table or a code block is kept whole across sheets. */
+		.page-inner :global(.ProseMirror > :is(.doc-widget, table, pre, .tableWrapper)) {
+			break-inside: avoid;
+		}
+
 		/* Paper has its own margins (`@page`, document.css). */
-		.page-inner.width-page {
+		.page-inner.width-sheet,
+		.page-inner.width-sheet.paper-letter {
 			max-width: none;
 			min-height: 0;
 			padding: 0;
-			border: none;
+			box-shadow: none;
+		}
+		.page-content.on-sheet {
+			background: none;
 		}
 	}
-
-	/* Spinning animation */
-	:global(.spin) {
-		animation: spin 1s linear infinite;
-	}
-
-	@keyframes spin {
-		from {
-			transform: rotate(0deg);
-		}
-		to {
-			transform: rotate(360deg);
-		}
-	}
-
 </style>

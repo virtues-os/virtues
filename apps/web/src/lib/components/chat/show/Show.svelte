@@ -6,30 +6,33 @@
 	(virtues-core tools/show.rs). So this never renders anything the model
 	wrote as markup, and every figure on it came out of the record.
 
-	Unframed, like the rest of the box's turn (design-grammar §2): no border
-	and no ground of its own, a chart at the full width of the column.
+	Unframed, like the rest of the box's turn (design.md, "Framed and unframed blocks"): no border
+	and no ground of its own, a chart at the full width of the column. A
+	next step (choices) draws nothing here: the row under the reply shows it
+	(ReplyFoot.svelte).
 -->
 <script lang="ts">
-	import { isShowOutput, type ShowOutput } from "./show";
+	import { isKitMark, isShowOutput, type ShowOutput } from "./show";
+	import Drawing from "./Drawing.svelte";
 	import ShowChart from "./ShowChart.svelte";
+	import ShowMark from "./ShowMark.svelte";
 	import ShowNumbers from "./ShowNumbers.svelte";
 	import ShowTable from "./ShowTable.svelte";
 	import ShowMap from "./ShowMap.svelte";
-	import ShowTimeline from "./ShowTimeline.svelte";
-	import ShowChoices from "./ShowChoices.svelte";
+	import ShowSeries from "./ShowSeries.svelte";
 
 	interface Props {
 		part: { state?: string; input?: Record<string, unknown>; output?: unknown };
-		/** The newest turn, finished: its reply buttons can be pressed. */
-		active: boolean;
+		/** Read by nothing. TODO(2026-12-10): remove once DayFigure and ChartBlock stop passing it. */
+		active?: boolean;
 		/** The turn is still running, so a call without a result is in progress. */
 		working: boolean;
-		/** Send a reply button's words; false when the chat could not take them. */
-		onChoose?: (text: string) => Promise<boolean>;
 		/** Open the rows a figure was drawn from, where the chat can. */
 		onOpenRows?: (ref: string) => void;
+		/** Draw the line under the figure. A page's chart block draws its own. */
+		foot?: boolean;
 	}
-	let { part, active, working, onChoose, onOpenRows }: Props = $props();
+	let { part, working, onOpenRows, foot = true }: Props = $props();
 
 	const out = $derived(part.state === "output-available" && isShowOutput(part.output) ? (part.output as ShowOutput) : null);
 	// A call the turn ended without answering (stopped, cut off) draws
@@ -38,19 +41,40 @@
 	const title = $derived(out ? out.title : typeof part.input?.title === "string" ? part.input.title : null);
 	const columns = $derived(out?.columns ?? []);
 	const rows = $derived(out?.rows ?? []);
-	const kind = $derived(out?.kind ?? (part.input?.kind as string | undefined));
+	// While a call runs, its kind comes from the call: `chart` (the field the
+	// tool offers, virtues_registry::chart_marks), or `kind` and `purpose` from
+	// calls written before it. Numbers hold the short placeholder, so the
+	// reply doesn't jump.
+	function kindOfCall(input: Record<string, unknown> | undefined): string | undefined {
+		const chart = input?.chart ?? input?.purpose;
+		// Figures with series stay in the sentence, so nothing holds space here.
+		if (input?.series && typeof input.series === "object") return "series";
+		if (typeof input?.kind === "string") return input.kind;
+		if (chart === "choices") return "choices";
+		if (chart === "in_sentence" || chart === "numbers") return "numbers";
+		return undefined;
+	}
+	const kind = $derived(out?.kind ?? kindOfCall(part.input as Record<string, unknown> | undefined));
+	// Figures that carry their rows open from the sentence; when none of them
+	// can be found there, the plain row of figures is drawn here instead.
+	let unplaced = $state(false);
+	const inSentence = $derived(!!out && out.kind === "numbers" && !!out.series && Object.keys(out.series).length > 0 && !unplaced);
 </script>
 
-{#if out || (drawing && kind !== "choices")}
-	<figure class="show" class:choices={kind === "choices"} aria-busy={drawing}>
-		{#if title && kind !== "choices"}
+{#if out && inSentence}
+	<ShowSeries {out} {working} {onOpenRows} onUnplaced={() => (unplaced = true)} />
+{:else if kind !== "choices" && (out || (drawing && kind !== "series"))}
+	<figure class="show" aria-busy={drawing}>
+		{#if title}
 			<figcaption class="title">{title}</figcaption>
 		{/if}
 
 		{#if !out}
-			<div class="drawing" class:short={kind === "numbers"}></div>
+			<Drawing short={kind === "numbers"} />
+		{:else if isKitMark(out.mark)}
+			<ShowMark out={{ ...out, mark: out.mark }} {onOpenRows} />
 		{:else if out.kind === "chart"}
-			<ShowChart {columns} {rows} mark={out.mark ?? "bar"} />
+			<ShowChart {columns} {rows} />
 		{:else if out.kind === "numbers" && rows[0]}
 			<ShowNumbers {columns} row={rows[0]} />
 		{:else if out.kind === "table"}
@@ -58,12 +82,10 @@
 		{:else if out.kind === "map"}
 			<ShowMap {rows} />
 		{:else if out.kind === "timeline"}
-			<ShowTimeline {rows} />
-		{:else if out.kind === "choices"}
-			<ShowChoices options={out.options ?? []} {active} {onChoose} />
+			<ShowMark out={{ ...out, mark: "timeline" }} {onOpenRows} />
 		{/if}
 
-		{#if out && out.kind !== "choices"}
+		{#if foot && out}
 			<div class="source">
 				<span>{out.kind === "numbers" ? "From your records" : `From ${rows.length === 1 ? "1 row" : `${rows.length} rows`} of your records`}</span>
 				{#if out.ref && onOpenRows && out.kind !== "table"}
@@ -79,9 +101,6 @@
 		margin: 1.25rem 0 1.5rem;
 		min-width: 0;
 	}
-	.show.choices {
-		margin: 0.5rem 0 1rem;
-	}
 	.title {
 		font-family: var(--font-serif);
 		font-weight: 400;
@@ -89,34 +108,6 @@
 		line-height: 1.35;
 		color: var(--color-foreground);
 		margin-bottom: 0.5rem;
-	}
-	.drawing {
-		height: 200px;
-		border-radius: 12px;
-		background: linear-gradient(
-			90deg,
-			var(--color-surface) 0%,
-			var(--color-surface-elevated) 50%,
-			var(--color-surface) 100%
-		);
-		background-size: 200% 100%;
-		animation: drawing 1.4s ease-in-out infinite;
-	}
-	.drawing.short {
-		height: 64px;
-	}
-	@keyframes drawing {
-		from {
-			background-position: 100% 0;
-		}
-		to {
-			background-position: -100% 0;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.drawing {
-			animation: none;
-		}
 	}
 	.source {
 		display: flex;
@@ -131,9 +122,5 @@
 		all: unset;
 		cursor: pointer;
 		color: var(--color-primary);
-	}
-	.source button:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
 	}
 </style>

@@ -14,7 +14,6 @@
 
 	import Icon from '$lib/components/Icon.svelte';
 	import { onMount, tick } from 'svelte';
-	import { fade } from 'svelte/transition';
 	import { menuKey, type MenuCommand } from '$lib/components/menuCommand';
 	import { FloatingContent, useClickOutside } from '$lib/floating';
 	import { focusOwner, pointFocusAt } from '$lib/components/contextMenu/activeDescendant';
@@ -116,7 +115,7 @@
 	options={{ placement: 'bottom-start', offset: 4, flip: true, shift: true, padding: 8 }}
 	class="slash-menu-container"
 >
-	<div bind:this={menuEl} class="slash-menu" transition:fade={{ duration: 100 }}>
+	<div bind:this={menuEl} class="slash-menu">
 		<div class="commands" id={LIST_ID} role="listbox" aria-label="Commands">
 			{#if flatCommands.length === 0}
 				<div class="empty" role="presentation">No matching commands</div>
@@ -132,7 +131,7 @@
 						onmouseenter={() => (selectedIndex = index)}
 						type="button"
 					>
-						<Icon icon={cmd.icon} width="17" />
+						<Icon icon={cmd.icon} width="16" />
 						<span class="command-label">{cmd.label}</span>
 					</button>
 				{/each}
@@ -144,7 +143,7 @@
 <style>
 	/* FloatingContent wrapper styles */
 	:global(.slash-menu-container) {
-		--z-floating: 101;
+		--z-floating: calc(var(--z-overlay) + 1);
 		padding: 0;
 		background: transparent;
 		border: none;
@@ -158,8 +157,8 @@
 		width: 232px;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 12px;
-		box-shadow: 0 10px 32px rgba(0, 0, 0, 0.1);
+		border-radius: var(--card-radius);
+		box-shadow: var(--shadow-float);
 		z-index: var(--z-overlay);
 		overflow: hidden;
 	}
@@ -180,22 +179,22 @@
 	.command-item {
 		display: flex;
 		align-items: center;
-		gap: 11px;
+		gap: 8px;
 		width: 100%;
-		padding: 7px 10px;
+		padding: 6px 10px;
 		border: none;
 		background: none;
 		text-align: left;
 		cursor: pointer;
 		/* The icon inherits this, so the whole row lifts together on select. */
 		color: var(--color-foreground-muted);
-		border-radius: 8px;
+		border-radius: var(--radius-md);
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
-	/* A thumb's 44pt, inside the row (design-grammar §6). */
+	/* A thumb's 44pt, inside the row (design.md, "Primitives"). */
 	@media (pointer: coarse) {
 		.command-item {
 			min-height: 44px;
@@ -203,15 +202,17 @@
 	}
 
 	/* One highlight, driven by keyboard AND hover (mouseenter moves the
-	   selection), so the menu never shows two candidate rows at once. */
+	   selection), so the menu never shows two candidate rows at once. The
+	   hover ground, as every other menu's row (MenuItem): the accent is for
+	   what is on or can be pressed, and every row here can. */
 	.command-item.selected {
-		background: var(--color-primary-subtle);
+		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}
 
 	.command-label {
-		font-size: 13.5px;
-		font-weight: 450;
+		font-size: var(--chrome-label-font-size);
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 </style>

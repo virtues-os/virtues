@@ -9,12 +9,14 @@
 	 * Uses the floating UI system for smart positioning.
 	 */
 
-	import Icon from '$lib/components/Icon.svelte';
-	import { fade } from 'svelte/transition';
+	import IconButton from '$lib/components/IconButton.svelte';
 	import { FloatingContent, useClickOutside, useEscapeKey } from '$lib/floating';
 	import type { VirtualAnchor } from '$lib/floating';
 	import { TOOLBAR_OFFSET } from '$lib/document/toolbar';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
+
+	/** On touch every button is 44pt (design.md, "Primitives"): this bar is how a phone formats. */
+	const touch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 
 	type MarkType = 'strong' | 'em' | 'underline' | 'code' | 'strikethrough' | 'link';
 
@@ -70,12 +72,12 @@
 	}
 
 	const buttons: FormatButton[] = [
-		{ mark: 'strong', icon: 'ri:bold', label: 'Bold', shortcut: 'mod+b' },
-		{ mark: 'em', icon: 'ri:italic', label: 'Italic', shortcut: 'mod+i' },
-		{ mark: 'underline', icon: 'ri:underline', label: 'Underline', shortcut: 'mod+u' },
-		{ mark: 'code', icon: 'ri:code-line', label: 'Code', shortcut: 'mod+e' },
-		{ mark: 'strikethrough', icon: 'ri:strikethrough', label: 'Strikethrough', shortcut: 'mod+shift+s' },
-		{ mark: 'link', icon: 'ri:link', label: 'Link', shortcut: '' },
+		{ mark: 'strong', icon: 'mynaui:type-bold', label: 'Bold', shortcut: 'mod+b' },
+		{ mark: 'em', icon: 'mynaui:type-italic', label: 'Italic', shortcut: 'mod+i' },
+		{ mark: 'underline', icon: 'mynaui:type-underline', label: 'Underline', shortcut: 'mod+u' },
+		{ mark: 'code', icon: 'mynaui:code', label: 'Code', shortcut: 'mod+e' },
+		{ mark: 'strikethrough', icon: 'mynaui:minus', label: 'Strikethrough', shortcut: 'mod+shift+s' },
+		{ mark: 'link', icon: 'mynaui:link', label: 'Link', shortcut: '' },
 	];
 
 	function handleButtonClick(e: MouseEvent, mark: MarkType) {
@@ -98,41 +100,34 @@
 	<div
 		bind:this={toolbarEl}
 		class="selection-toolbar"
-		transition:fade={{ duration: 100 }}
 		onmousedown={handleMouseDown}
 		role="toolbar"
 		aria-label="Text formatting"
 		tabindex="-1"
 	>
 		{#if onAskAi}
-			<button
-				type="button"
-				class="toolbar-btn toolbar-btn-ai"
+			<IconButton
+				icon="mynaui:sparkles"
+				label="Ask AI"
+				size={touch ? "touch" : "control"}
 				onclick={(e) => {
 					e.preventDefault();
 					e.stopPropagation();
 					onAskAi?.();
 				}}
-				title="Ask AI"
-				aria-label="Ask AI"
-			>
-				<Icon icon="ri:sparkling-2-line" width="16" />
-			</button>
+			/>
 			{#if marks}<span class="toolbar-sep"></span>{/if}
 		{/if}
 		{#each marks ? buttons : [] as btn}
 			<!-- Its state is said, not only drawn: a screen reader on a phone reads this bar. -->
-			<button
-				type="button"
-				class="toolbar-btn"
-				class:active={activeMarks[btn.mark]}
+			<IconButton
+				icon={btn.icon}
+				label={btn.label}
+				shortcut={btn.shortcut ? shortcuts.format(btn.shortcut) : undefined}
+				size={touch ? "touch" : "control"}
+				pressed={!!activeMarks[btn.mark]}
 				onclick={(e) => handleButtonClick(e, btn.mark)}
-				title={btn.shortcut ? `${btn.label} (${shortcuts.format(btn.shortcut)})` : btn.label}
-				aria-label={btn.label}
-				aria-pressed={activeMarks[btn.mark]}
-			>
-				<Icon icon={btn.icon} width="16" />
-			</button>
+			/>
 		{/each}
 	</div>
 </FloatingContent>
@@ -140,7 +135,7 @@
 <style>
 	/* FloatingContent wrapper styles */
 	:global(.selection-toolbar-container) {
-		--z-floating: 102;
+		--z-floating: calc(var(--z-overlay) + 2);
 		padding: 0;
 		background: transparent;
 		border: none;
@@ -150,12 +145,12 @@
 	.selection-toolbar {
 		display: flex;
 		align-items: center;
-		gap: 1px;
-		padding: 3px;
+		gap: 4px;
+		padding: 4px;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 9px;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.13);
+		border-radius: var(--card-radius);
+		box-shadow: var(--shadow-float);
 	}
 
 	/* Arrow pointing down (default when placement is top) */
@@ -206,53 +201,10 @@
 		z-index: 1;
 	}
 
-	.toolbar-btn {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border: none;
-		background: transparent;
-		border-radius: 6px;
-		cursor: pointer;
-		color: var(--color-foreground-muted);
-		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
-	}
-
-	/* A thumb's 44pt, inside the button (design-grammar §6): on touch this
-	   bar sits under the selection and is how a phone formats. */
-	@media (pointer: coarse) {
-		.toolbar-btn {
-			width: 44px;
-			height: 44px;
-		}
-	}
-
-	.toolbar-btn:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-	}
-
-	.toolbar-btn.active {
-		background: var(--color-primary-subtle);
-		color: var(--color-primary);
-	}
-
-	.toolbar-btn:hover.active {
-		background: var(--color-primary-subtle);
-	}
-
-	.toolbar-btn-ai {
-		color: var(--color-primary);
-	}
-
 	.toolbar-sep {
 		width: 1px;
 		align-self: stretch;
-		margin: 3px 3px;
+		margin: 4px 0;
 		background: var(--color-border-subtle, var(--color-border));
 	}
 </style>

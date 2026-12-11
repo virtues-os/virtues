@@ -1,4 +1,5 @@
-//! The actual install steps — typed ports of bash install.sh's functions.
+//! The Linux backend's install steps (`platform::linux` runs them in order)
+//! — typed ports of bash install.sh's functions.
 //!
 //! Each function is one logical install operation that the bash version
 //! handled inside a `step "Label" cmd` invocation. The cliclack spinner
@@ -11,40 +12,42 @@
 //! enable is a no-op on enabled units); a few we guard explicitly
 //! (env file: skip if exists, never rotate the encryption key).
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tokio::process::Command;
 
-use crate::config::InstallConfig;
+use crate::config::{InstallConfig, PostgresSource};
 use crate::mode::{InferenceMode, ValidationReport};
+use crate::platform::postgres as pg;
+use crate::platform::shell::{give_tree, owner, read_private, write_private};
 use crate::steps::{run_step, PkgMgr, Target};
 use crate::ui;
 
 // ────────────────────────────────────────────────────────────────────────
-// System dependencies (apt/dnf): Postgres, Avahi, ca-certs
+// System dependencies (apt/dnf): ca-certs, tmux, libgomp, and Postgres on a
+// box that keeps the distro's
 // ────────────────────────────────────────────────────────────────────────
 
-pub async fn install_deps(target: &Target) -> Result<()> {
+/// The system packages. `distro_postgres` is a box that keeps the distro's
+/// Postgres (`linux::choose_postgres`); every other install runs the bundled
+/// one (`platform::postgres`) and takes no Postgres package.
+pub async fn install_deps(target: &Target, distro_postgres: bool) -> Result<()> {
     match target.pkg_mgr {
-        PkgMgr::Apt => install_deps_apt(target).await,
-        PkgMgr::Dnf => install_deps_dnf().await,
+        PkgMgr::Apt => install_deps_apt(target, distro_postgres).await,
+        PkgMgr::Dnf => install_deps_dnf(distro_postgres).await,
+        PkgMgr::Pacman => install_deps_pacman(distro_postgres).await,
     }
 }
 
-async fn install_deps_apt(target: &Target) -> Result<()> {
-    // apt-get update before anything; needed to refresh package lists.
-    let mut cmd = apt();
-    cmd.args(["update", "-qq"]);
-    run_step("apt index", cmd).await?;
-
-    // PGDG repo for Postgres 18 on Ubuntu 22.04 + 24.04 (default repos
-    // ship older PGs). add_pgdg_repo() is idempotent.
-    add_pgdg_repo(target).await?;
-
-    apt_install("Postgres 18 + pgvector", &["postgresql-18", "postgresql-18-pgvector"]).await?;
-    apt_install("Avahi (mDNS)", &["avahi-daemon", "avahi-utils", "libnss-mdns"]).await?;
+async fn install_deps_apt(target: &Target, distro_postgres: bool) -> Result<()> {
+    // Pre-flight already refreshed the package lists and decided where
+    // Postgres 18 comes from. add_pgdg_repo() is idempotent.
+    if distro_postgres {
+        add_pgdg_repo(target).await?;
+        apt_install("Postgres 18 + pgvector", &["postgresql-18", "postgresql-18-pgvector"]).await?;
+    }
     apt_install("ca-certificates + curl", &["ca-certificates", "curl"]).await?;
     // The web terminal runs its shell inside tmux so a closed tab or a dropped
     // connection detaches instead of killing whatever is running. Without tmux
@@ -60,12 +63,106 @@ async fn install_deps_apt(target: &Target) -> Result<()> {
     // Found on a fresh 24.04 arm64 box on 2026-09-03, restart counter at 54.
     apt_install("libgomp (llama-server runtime)", &["libgomp1"]).await?;
 
-    systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
-    systemctl(&["enable", "--now", "avahi-daemon"], "Enable avahi-daemon").await?;
+    if distro_postgres {
+        systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
+    }
     Ok(())
 }
 
-async fn install_deps_dnf() -> Result<()> {
+/// Automatic OS security patching, with `--appliance`.
+///
+/// The system layer (kernel, OpenSSL, Postgres, everything from the package
+/// manager) is not carried in a Virtues release, so `virtues update` cannot
+/// patch it. The distro's own updater closes that: the server pulls security
+/// fixes on a timer and applies them itself.
+///
+/// Security updates only, never feature updates, so an unwatched server never
+/// moves a package to a new feature version under itself. No automatic
+/// reboot: userspace fixes apply at once, and a kernel fix waits for the next
+/// reboot the owner chooses.
+///
+/// Fedora is skipped with a pointer to `dnf-automatic`: its configuration has
+/// not been tested here.
+///
+/// Without `--appliance` it changes nothing and says how to turn them on.
+/// A box an earlier run already set up keeps its updates either way.
+pub async fn enable_security_updates(target: &Target, appliance: bool) -> Result<()> {
+    if !appliance {
+        if target.pkg_mgr == PkgMgr::Apt && Path::new(UNATTENDED_CONF_PATH).exists() {
+            ui::skip("Automatic OS security updates are on, from an earlier install");
+        } else {
+            ui::skip(security_updates_advice(target.pkg_mgr));
+        }
+        return Ok(());
+    }
+    match target.pkg_mgr {
+        PkgMgr::Apt => enable_unattended_upgrades().await,
+        PkgMgr::Dnf => {
+            ui::skip("Automatic security updates: turn on dnf-automatic to have Fedora apply them");
+            Ok(())
+        }
+        PkgMgr::Pacman => {
+            ui::skip(security_updates_advice(PkgMgr::Pacman));
+            Ok(())
+        }
+    }
+}
+
+async fn enable_unattended_upgrades() -> Result<()> {
+    apt_install("Automatic security updates", &["unattended-upgrades"]).await?;
+
+    fs::create_dir_all("/etc/apt/apt.conf.d").context("mkdir apt.conf.d")?;
+    fs::write(
+        "/etc/apt/apt.conf.d/20auto-upgrades",
+        "APT::Periodic::Update-Package-Lists \"1\";\n\
+         APT::Periodic::Unattended-Upgrade \"1\";\n",
+    )
+    .context("writing 20auto-upgrades")?;
+    fs::write(UNATTENDED_CONF_PATH, UNATTENDED_CONF).context("writing 52virtues-unattended")?;
+
+    // The timers ship disabled on some server images; enable them explicitly.
+    for timer in ["apt-daily.timer", "apt-daily-upgrade.timer"] {
+        systemctl_try(&["enable", "--now", timer]).await;
+    }
+    ui::ok("Automatic OS security updates on (security fixes only, no automatic reboot)");
+    Ok(())
+}
+
+const UNATTENDED_CONF_PATH: &str = "/etc/apt/apt.conf.d/52virtues-unattended";
+
+/// The line an install without `--appliance` prints instead of turning on
+/// security updates.
+fn security_updates_advice(pkg_mgr: PkgMgr) -> &'static str {
+    match pkg_mgr {
+        PkgMgr::Apt => {
+            "Automatic OS security updates: left as they are. To turn them on, run sudo apt install \
+             unattended-upgrades, or install again with --appliance."
+        }
+        PkgMgr::Dnf => "Automatic OS security updates: left as they are. To turn them on, set up dnf-automatic.",
+        // Arch has one rolling set of packages and no security-only updates,
+        // so there is nothing an unwatched server could safely apply itself.
+        PkgMgr::Pacman => {
+            "Automatic OS security updates: Arch has no security-only updates, so they stay yours to run \
+             (sudo pacman -Syu)."
+        }
+    }
+}
+
+const UNATTENDED_CONF: &str = r#"// Installed by virtues-installer.
+// Security fixes only, never feature updates on an unwatched server.
+Unattended-Upgrade::Allowed-Origins {
+    "${distro_id}:${distro_codename}-security";
+    "${distro_id}ESMApps:${distro_codename}-apps-security";
+    "${distro_id}ESM:${distro_codename}-infra-security";
+};
+// Never reboot the server out from under its owner. Userspace fixes apply
+// immediately; a kernel fix waits for the next reboot.
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
+"#;
+
+async fn install_deps_dnf(distro_postgres: bool) -> Result<()> {
     // UNVERSIONED, unlike the apt path's pinned `postgresql-18`, so a Fedora
     // box gets whatever its release ships — 16 or 17 today. That asymmetry is
     // known and tolerated rather than accidental: Fedora is a DIY-only target,
@@ -74,10 +171,11 @@ async fn install_deps_dnf() -> Result<()> {
     //
     // The cost lands in ONE place, so it is worth naming: `pg_dump` output from
     // a newer server cannot be read by an older `pg_restore`. A backup taken on
-    // an appliance (18) will not restore onto a Fedora DIY box on 16. If that
+    // a Debian or Ubuntu box (18) will not restore onto a Fedora box on 16. If that
     // ever needs to work, this is the line to change.
-    dnf_install("Postgres + pgvector", &["postgresql-server", "postgresql-contrib", "pgvector"]).await?;
-    dnf_install("Avahi (mDNS)", &["avahi", "nss-mdns"]).await?;
+    if distro_postgres {
+        dnf_install("Postgres + pgvector", &["postgresql-server", "postgresql-contrib", "pgvector"]).await?;
+    }
     dnf_install("ca-certificates + curl", &["ca-certificates", "curl"]).await?;
     // See the apt path: tmux is what makes web-terminal sessions survive a
     // dropped connection.
@@ -87,28 +185,40 @@ async fn install_deps_dnf() -> Result<()> {
     // Fedora spells the package without the soname suffix.
     dnf_install("libgomp (llama-server runtime)", &["libgomp"]).await?;
 
-    if !Path::new("/var/lib/pgsql/data/base").exists() {
-        let mut cmd = Command::new("postgresql-setup");
-        cmd.arg("--initdb");
-        run_step("Init Postgres cluster", cmd).await?;
+    if distro_postgres {
+        if !Path::new("/var/lib/pgsql/data/base").exists() {
+            let mut cmd = Command::new("postgresql-setup");
+            cmd.arg("--initdb");
+            run_step("Init Postgres cluster", cmd).await?;
+        }
+        systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
     }
-
-    systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
-    systemctl(&["enable", "--now", "avahi-daemon"], "Enable avahi-daemon").await?;
     Ok(())
 }
 
-async fn add_pgdg_repo(target: &Target) -> Result<()> {
-    // Only add PGDG on Ubuntu versions where default repos ship < PG18.
-    let needs_pgdg = matches!(
-        (target.distro.as_str(), target.distro_version.as_str()),
-        ("ubuntu", "22.04" | "24.04" | "25.04" | "25.10"),
-    );
-    if !needs_pgdg {
-        return Ok(());
+async fn install_deps_pacman(distro_postgres: bool) -> Result<()> {
+    // A new install always runs the bundled Postgres, and this installer has
+    // never set up Arch's own, so there is no such box to keep.
+    if distro_postgres {
+        bail!("This machine's Virtues database is in Arch's own Postgres, which the installer doesn't manage.");
     }
+    // sudo: the installer and the server run commands as the service user
+    // with it, and a minimal Arch has none.
+    pacman_install("ca-certificates, curl + sudo", &["ca-certificates", "curl", "sudo"]).await?;
+    // See the apt path: tmux is what makes web-terminal sessions survive a
+    // dropped connection.
+    pacman_install("tmux (terminal sessions)", &["tmux"]).await?;
+    // See the apt path: llama-server links libgomp. Arch ships it in gcc-libs.
+    pacman_install("gcc-libs (llama-server runtime)", &["gcc-libs"]).await
+}
 
-    apt_install("apt key tooling", &["curl", "ca-certificates", "lsb-release", "gnupg"]).await?;
+async fn add_pgdg_repo(target: &Target) -> Result<()> {
+    // Only when the distro's own archive has no Postgres 18 (pre-flight).
+    let Some(codename) = target.pgdg.as_deref() else {
+        return Ok(());
+    };
+
+    apt_install("apt key tooling", &["curl", "ca-certificates", "gnupg"]).await?;
 
     fs::create_dir_all("/usr/share/postgresql-common/pgdg")
         .context("creating /usr/share/postgresql-common/pgdg")?;
@@ -122,8 +232,6 @@ async fn add_pgdg_repo(target: &Target) -> Result<()> {
     ]);
     run_step("PGDG signing key", cmd).await?;
 
-    // Get the distro codename for the PGDG repo URL.
-    let codename = lsb_codename().await?;
     let line = format!(
         "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
          https://apt.postgresql.org/pub/repos/apt {codename}-pgdg main\n"
@@ -134,14 +242,6 @@ async fn add_pgdg_repo(target: &Target) -> Result<()> {
     let mut cmd = apt();
     cmd.args(["update", "-qq"]);
     run_step("Refresh apt index w/ PGDG", cmd).await
-}
-
-async fn lsb_codename() -> Result<String> {
-    let out = Command::new("lsb_release").args(["-cs"]).output().await?;
-    if !out.status.success() {
-        return Err(anyhow!("lsb_release -cs failed"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 fn apt() -> Command {
@@ -164,7 +264,36 @@ async fn dnf_install(label: &str, pkgs: &[&str]) -> Result<()> {
     run_step(label, cmd).await
 }
 
-async fn systemctl(args: &[&str], label: &str) -> Result<()> {
+/// Install the packages of `pkgs` this machine doesn't have. One it has is
+/// left at the version it is, because on Arch updating a single package
+/// ahead of the rest of the system (a partial upgrade) can leave it built
+/// against newer libraries than the machine has. For the same reason the
+/// package lists are not refreshed first (`-Sy`): a stale list fails here,
+/// and the person upgrades the whole system.
+async fn pacman_install(label: &str, pkgs: &[&str]) -> Result<()> {
+    let mut missing = Vec::new();
+    for pkg in pkgs {
+        // `-Q` succeeds for an installed package, or for one that another
+        // installed package provides.
+        let have = Command::new("pacman").args(["-Qq", pkg]).output().await.is_ok_and(|o| o.status.success());
+        if !have {
+            missing.push(*pkg);
+        }
+    }
+    if missing.is_empty() {
+        ui::skip(&format!("{label}: already installed"));
+        return Ok(());
+    }
+    let mut cmd = Command::new("pacman");
+    cmd.args(["-S", "--noconfirm"]);
+    cmd.args(&missing);
+    run_step(label, cmd).await.context(
+        "pacman couldn't install a package Virtues needs. If its package lists are out of date, run \
+         sudo pacman -Syu, then run the installer again",
+    )
+}
+
+pub(crate) async fn systemctl(args: &[&str], label: &str) -> Result<()> {
     let mut cmd = Command::new("systemctl");
     cmd.args(args);
     run_step(label, cmd).await
@@ -193,7 +322,7 @@ fn install_file(path: &str, body: &str) -> Result<()> {
 /// SHA-verified.
 ///
 /// No reranker: search doesn't rerank (see `search::query` in core), and
-/// `virtues upgrade` retires the one older installs ran.
+/// `virtues update` retires the one older installs ran.
 pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
     let bin = cfg.llama_binary_path();
     if !bin.exists() {
@@ -209,11 +338,12 @@ pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
     fs::create_dir_all(&models_dir)
         .with_context(|| format!("creating {}", models_dir.display()))?;
     crate::download::fetch_model(cfg, &cfg.embed_gguf).await?;
-    // The sidecars run as `virtues` (created earlier in the flow); the
-    // GGUFs only need to be readable, but keep ownership uniform.
-    let mut cmd = Command::new("chown");
-    cmd.args(["-R", "virtues:virtues", models_dir.to_str().unwrap()]);
-    let _ = cmd.output().await;
+    // The sidecars run as `virtues` (created earlier in the flow). The GGUFs
+    // only need to be readable, so a failure here doesn't stop the install;
+    // the ownership is kept uniform when it can be (`give_tree`).
+    if let Ok(service) = owner(cfg.service_user, cfg.service_user) {
+        let _ = give_tree(&models_dir, None, service);
+    }
 
     // GPU offload depends on the sidecar user being in the host's GPU groups
     // (create_user added `virtues` to them); the hardened unit drops all caps
@@ -227,10 +357,7 @@ pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
 
     // Write + (re)start the unit. restart rather than just enable --now so an
     // installer re-run picks up unit/binary changes.
-    let body = EMBED_UNIT_TEMPLATE
-        .replace("__SUPP_GROUPS__", &supp_groups)
-        .replace("__BIN__", &bin.display().to_string())
-        .replace("__MODEL__", &models_dir.join(&cfg.embed_gguf).display().to_string());
+    let body = embed_unit(&bin, &models_dir.join(&cfg.embed_gguf), &supp_groups);
     fs::write("/etc/systemd/system/virtues-embed.service", body)
         .context("writing virtues-embed.service")?;
     systemctl(&["daemon-reload"], "Install the inference sidecar unit").await?;
@@ -239,269 +366,23 @@ pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
 }
 
 /// libpdfium — native PDF text extraction for the `document_extraction`
-/// action (researcher-plan D1). Mode-independent (CPU parse; runs the same on
-/// the Dragon and a DIY box), SHA-verified from the models bucket like every
+/// action (agents/record/researcher.md D1). Mode-independent (a CPU parse),
+/// SHA-verified from the models bucket like every
 /// other model asset, skipped when already present.
 pub async fn install_pdfium(cfg: &InstallConfig) -> Result<()> {
     crate::download::fetch_asset(cfg, &cfg.pdfium_asset(), cfg.pdfium_lib_path()).await?;
-    let mut cmd = Command::new("chown");
-    cmd.args(["-R", "virtues:virtues", cfg.pdfium_dir().to_str().unwrap()]);
-    let _ = cmd.output().await;
+    // As for the models: readable is enough, so a failure doesn't stop it.
+    if let Ok(service) = owner(cfg.service_user, cfg.service_user) {
+        let _ = give_tree(&cfg.pdfium_dir(), None, service);
+    }
     Ok(())
-}
-
-/// Provision the Dragon NPU daemon: fetch the QAIRT context binaries +
-/// tokenizers, then install + start `virtues-qnnd.service`. Replaces the
-/// llama-server sidecar on our board — but serves the SAME llama-compatible
-/// HTTP inference contract on :18181, so the runtime talks to it through
-/// `VIRTUES_EMBED_URL` like any other endpoint. (It also loads a ColBERT
-/// reranker and serves it on :18182; search doesn't call it.)
-///
-/// Depends on two things this installer does NOT produce: the `virtues-qnnd`
-/// binary in the tarball (CI must build it for aarch64 with `QNN_SDK_ROOT`) and
-/// the Qualcomm QAIRT runtime libs on the appliance image (proprietary — see
-/// `QNN_UNIT_TEMPLATE`).
-pub async fn install_qnn(cfg: &InstallConfig) -> Result<()> {
-    let bin = cfg.qnnd_binary_path();
-    if !bin.exists() {
-        return Err(anyhow!(
-            "virtues-qnnd not found at {} — this tarball has no NPU daemon \
-             (the aarch64 build leg needs QNN_SDK_ROOT to produce a real one)",
-            bin.display()
-        ));
-    }
-
-    let qnn_dir = cfg.qnn_models_dir();
-    fs::create_dir_all(&qnn_dir).with_context(|| format!("creating {}", qnn_dir.display()))?;
-
-    // Context binaries + tokenizers (SHA-verified, skipped if already present).
-    for name in [&cfg.qnn_embed_bin, &cfg.qnn_rerank_bin] {
-        crate::download::fetch_asset(cfg, name, qnn_dir.join(name)).await?;
-    }
-    for (dest_rel, asset) in &cfg.qnn_tokenizers {
-        crate::download::fetch_asset(cfg, asset, qnn_dir.join(dest_rel)).await?;
-    }
-
-    let mut cmd = Command::new("chown");
-    cmd.args(["-R", "virtues:virtues", qnn_dir.to_str().unwrap()]);
-    let _ = cmd.output().await;
-
-    // The daemon opens the Hexagon DSP node (`/dev/fastrpc-cdsp`, `render`
-    // group) — the same detection the GPU path uses covers it.
-    let supp_groups = match gpu_access_groups().await.as_slice() {
-        [] => String::new(),
-        groups => format!("SupplementaryGroups={}\n", groups.join(" ")),
-    };
-    // QAIRT runtime libs (Qualcomm-proprietary — not shipped by us). Prefer an
-    // explicit VIRTUES_QNN_LIB_DIR, else auto-detect libQnnHtp.so under the usual
-    // roots (a QAIRT SDK unpack, a Radxa QAIRT install, …). Both
-    // LD_LIBRARY_PATH (host) and ADSP_LIBRARY_PATH (DSP skel) must point there.
-    //
-    // Missing libs is a REFUSAL to install the unit, not a warning we print on
-    // the way past. Enabling a daemon we have just proven cannot load its own
-    // runtime buys nothing and costs a permanent crash loop: `Restart=on-failure`
-    // at `RestartSec=5` is two starts per ten seconds, which never trips
-    // systemd's default rate limit, so it restarts every five seconds forever.
-    // One box ran that loop for ten days — 169k restarts, a 1GB journal, and a
-    // core of CPU burnt continuously — while the installer's warning sat far
-    // above in a scrollback nobody re-read.
-    let qnn_env = match detect_qnn_libs(cfg).await {
-        Some((host, adsp)) => {
-            ui::ok(&format!("QNN runtime libs: {host}"));
-            format!("Environment=LD_LIBRARY_PATH={host}\nEnvironment=ADSP_LIBRARY_PATH={adsp}\n")
-        }
-        // `detect_qnn_libs` returning None spans two very different worlds: the
-        // baked appliance image, where the libs sit on the default loader path
-        // and the unit correctly needs no env at all, and a box that simply has
-        // no QAIRT on it. A bounded `find` cannot tell those apart, so ask the
-        // loader instead — that is the question that actually matters.
-        None if loader_has_lib("libQnnHtp.so").await => {
-            ui::ok("QNN runtime libs: on the default loader path");
-            String::new()
-        }
-        // Nothing on the box: fetch the libs from Qualcomm's own public
-        // distribution. This is the ordinary path for a DIY Dragon — the lab
-        // box only works because someone hand-unpacked a 1.44 GB SDK into
-        // /qairt-extract, which nobody else is going to do.
-        None => match crate::qairt::ensure_libs(cfg).await {
-            Ok((host, dsp)) => format!(
-                "Environment=LD_LIBRARY_PATH={host}\nEnvironment=ADSP_LIBRARY_PATH={dsp};/usr/lib/dsp/cdsp\n",
-                host = host.display(),
-                dsp = dsp.display(),
-            ),
-            Err(e) => {
-                // A previous install may have left the loop running; stopping
-                // it is the useful half of this branch.
-                systemctl_try(&["disable", "--now", "virtues-qnnd"]).await;
-                ui::warn(&format!(
-                    "could not obtain the QAIRT runtime libs ({e}) — NPU daemon NOT installed, \
-                     so this box has no embedding endpoint and semantic search will \
-                     not work. Unpack the QAIRT Community SDK on the box by hand, point \
-                     VIRTUES_QNN_LIB_DIR at its lib/aarch64-*-linux-*/ directory, and re-run \
-                     this installer."
-                ));
-                return Ok(());
-            }
-        },
-    };
-
-    let body = QNN_UNIT_TEMPLATE
-        .replace("__SUPP_GROUPS__", &supp_groups)
-        .replace("__QNN_ENV__", &qnn_env)
-        .replace("__BIN__", &bin.display().to_string())
-        .replace("__EMBED_BIN__", &qnn_dir.join(&cfg.qnn_embed_bin).display().to_string())
-        .replace("__RERANK_BIN__", &qnn_dir.join(&cfg.qnn_rerank_bin).display().to_string())
-        .replace("__QNN_DIR__", &qnn_dir.display().to_string());
-    fs::write("/etc/systemd/system/virtues-qnnd.service", body)
-        .context("writing virtues-qnnd.service")?;
-    arm_hardware_watchdog()?;
-
-    // Also applies the watchdog drop-in: `daemon-reload` re-reads system.conf.d
-    // (verified on the lab Dragon; no daemon-reexec needed).
-    systemctl(&["daemon-reload"], "Install NPU daemon unit").await?;
-    systemctl(&["enable", "virtues-qnnd"], "Enable NPU daemon").await?;
-    systemctl(&["restart", "virtues-qnnd"], "Start NPU daemon").await
-}
-
-/// Where the watchdog drop-in lives. Uninstall removes it by this path, which
-/// must match `system_repairs::WATCHDOG_DROPIN` in core.
-const WATCHDOG_DROPIN: &str = "/etc/systemd/system.conf.d/10-virtues-watchdog.conf";
-
-/// Have systemd ping the SoC's hardware watchdog, so a hung kernel reboots the
-/// box instead of waiting for someone to pull the plug.
-///
-/// This lives beside the NPU daemon because the NPU is what hangs the kernel.
-/// Loading a context binary the cDSP can't map crashes the cDSP, and this
-/// kernel's FastRPC driver (6.18.2-3-qcom) then frees reserved DMA pages as the
-/// process exits. The box logged `BUG: Bad page state` sixty times and stopped
-/// answering on every interface. There was no OOM and no panic, so nothing
-/// rebooted it. `qnnd` shares that cDSP, so any Dragon can hit it.
-///
-/// Dragon only, DIY included, because we are the ones driving its NPU. A
-/// server with no NPU work from us keeps its own systemd settings. Skipped
-/// when there is no `/dev/watchdog0`.
-///
-/// 30 s is inside `qcom_wdt`'s 32 s hardware maximum. systemd pings at half the
-/// interval, so a healthy box never comes close. `RebootWatchdogSec` keeps its
-/// default of 10 min, which already covers a hung shutdown.
-fn arm_hardware_watchdog() -> Result<()> {
-    if !Path::new("/dev/watchdog0").exists() {
-        ui::skip("No hardware watchdog on this board");
-        return Ok(());
-    }
-    install_file(WATCHDOG_DROPIN, WATCHDOG_CONF)?;
-    ui::ok("Hardware watchdog on: a hung box reboots itself within 30 s");
-    Ok(())
-}
-
-/// One copy for the installer (fresh installs) and core's `dragon-watchdog`
-/// repair (the existing fleet, on upgrade), so the two can't drift.
-const WATCHDOG_CONF: &str = include_str!("../../../virtues-core/src/cli/watchdog.conf");
-
-/// Host-lib directories inside a QAIRT SDK, best first.
-///
-/// A QAIRT unpack ships the same `libQnnHtp.so` for every target it supports —
-/// the lab Dragon has SIX copies, including `x86_64-linux-clang` and
-/// `aarch64-android`. Order here is deliberate: `aarch64-oe-linux-gcc11.2` is
-/// the variant the lab box has actually been running against (Ubuntu 24.04,
-/// glibc 2.39), so it leads despite "oe" suggesting Yocto. The rest follow as
-/// plausible aarch64-Linux fallbacks.
-const QNN_HOST_LIB_DIRS: &[&str] = &[
-    "aarch64-oe-linux-gcc11.2",
-    "aarch64-ubuntu-gcc9.4",
-    "aarch64-oe-linux-gcc9.3",
-    "aarch64-oe-linux-gcc8.2",
-];
-
-/// The directory containing a named QNN `.so`, via a bounded `find` under the
-/// roots a QAIRT SDK unpack typically lands in (never a full-FS scan).
-///
-/// Ranked, not `head -1`. This used to take whatever the find emitted first,
-/// which is filesystem order — so on a box carrying a full SDK the winner was
-/// arbitrary among six candidates, and two of them (x86_64, android) would have
-/// pointed `LD_LIBRARY_PATH` at libraries that cannot load on this box at all.
-/// It happened to land on a working directory on the lab Dragon; nothing made
-/// that reproducible on the next one.
-async fn find_lib_dir(name: &str) -> Option<String> {
-    let script = format!(
-        "find /opt /usr/lib /usr/local/lib /qairt* \"$HOME\" \
-         /usr/lib/python3*/dist-packages /usr/local/lib/python3*/dist-packages \
-         -maxdepth 8 -name {name} 2>/dev/null"
-    );
-    let out = Command::new("bash").arg("-c").arg(&script).output().await.ok()?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    rank_lib_dirs(stdout.lines())
-}
-
-/// Pick the best directory from `find` hits for a QNN `.so`. Split out from the
-/// shell-out so the ranking is testable; see `tests` below for the six-candidate
-/// case the lab Dragon actually presents.
-fn rank_lib_dirs<'a>(hits: impl Iterator<Item = &'a str>) -> Option<String> {
-    let dirs: Vec<&str> = hits
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .filter_map(|l| Path::new(l).parent()?.to_str())
-        // Wrong-platform builds are never a fallback — a mis-set
-        // LD_LIBRARY_PATH is worse than no LD_LIBRARY_PATH, because the failure
-        // surfaces as an opaque dlopen error at daemon start rather than as the
-        // clean "no libs" refusal.
-        .filter(|d| !d.contains("x86_64") && !d.contains("android") && !d.contains("windows"))
-        .collect();
-
-    // Preferred host triples first.
-    for want in QNN_HOST_LIB_DIRS {
-        if let Some(d) = dirs.iter().find(|d| d.ends_with(want)) {
-            return Some((*d).to_string());
-        }
-    }
-    // The DSP skel arrives through this same function and matches no host
-    // triple; its canonical home is the SDK's unsigned dir. Prefer that over a
-    // loose copy someone left in a working directory.
-    if let Some(d) = dirs.iter().find(|d| d.ends_with("hexagon-v68/unsigned")) {
-        return Some((*d).to_string());
-    }
-    dirs.iter()
-        .find(|d| d.contains("aarch64"))
-        .or_else(|| dirs.first())
-        .map(|d| (*d).to_string())
-}
-
-/// Can the dynamic loader resolve `name` with no help from us? `ldconfig -p`
-/// prints the ld.so cache, which is the same thing the daemon's `dlopen` will
-/// consult — so this answers "would it load if the unit set no LD_LIBRARY_PATH",
-/// which a `find` over candidate directories cannot.
-async fn loader_has_lib(name: &str) -> bool {
-    let script = format!("ldconfig -p 2>/dev/null | grep -qF -- {name}");
-    match Command::new("bash").arg("-c").arg(&script).output().await {
-        Ok(out) => out.status.success(),
-        Err(_) => false,
-    }
-}
-
-/// Resolve `(LD_LIBRARY_PATH, ADSP_LIBRARY_PATH)` for the QNN daemon. These are
-/// DIFFERENT directories in the QAIRT SDK layout: the host libs (`libQnnHtp.so`,
-/// `libQnnSystem.so`) live under `lib/<host-triple>/`, but the DSP skel the
-/// Hexagon actually loads (`libQnnHtpV68Skel.so`) lives under
-/// `lib/hexagon-v68/unsigned/`. Pointing ADSP at the host dir → "Failed to load
-/// skel" and the daemon dies (learned on-device). LD = host dir; ADSP = skel dir
-/// as a `;`-separated list, with the standard Radxa DSP path `/usr/lib/dsp/cdsp`
-/// appended. `VIRTUES_QNN_LIB_DIR` overrides the host dir. `None` → libs are on
-/// the default loader path (baked image); the unit needs no env.
-async fn detect_qnn_libs(cfg: &InstallConfig) -> Option<(String, String)> {
-    let host = match cfg.qnn_lib_dir() {
-        Some(dir) => dir,
-        None => find_lib_dir("libQnnHtp.so").await?,
-    };
-    let skel = find_lib_dir("libQnnHtpV68Skel.so").await.unwrap_or_else(|| host.clone());
-    Some((host, format!("{skel};/usr/lib/dsp/cdsp")))
 }
 
 /// The standard Linux groups that gate access to GPU device nodes
 /// (`/dev/dri/*` and friends). The llama-server sidecars run unprivileged as
 /// `virtues`; without membership in these groups the GPU backend can't open
 /// its device nodes and init fails, so llama.cpp silently falls back to CPU.
-/// This exists for the Dragon image's GPU (offload via Vulkan/OpenCL — the
-/// mechanism is generic). We only wire up groups that actually exist on the
+/// The mechanism is generic (offload via Vulkan/OpenCL). We only wire up groups that actually exist on the
 /// host: a CPU-only host has neither and correctly stays on CPU.
 async fn gpu_access_groups() -> Vec<&'static str> {
     let mut groups = Vec::new();
@@ -519,22 +400,24 @@ async fn gpu_access_groups() -> Vec<&'static str> {
     groups
 }
 
+/// The embedding sidecar's unit, for the sidecar at `bin` serving `model`.
+/// `supp_groups` is a `SupplementaryGroups=` line or empty.
+fn embed_unit(bin: &Path, model: &Path, supp_groups: &str) -> String {
+    EMBED_UNIT_TEMPLATE
+        .replace("__SUPP_GROUPS__", supp_groups)
+        .replace("__BIN__", &bin.display().to_string())
+        .replace("__ARGS__", &crate::platform::embed_sidecar_args(model).join(" "))
+}
+
 /// Shared shape: loopback-only, runs as `virtues`, read-only filesystem
-/// (the GGUF is mmap'd read-only; PrivateTmp covers scratch).
+/// (the GGUF is mmap'd read-only; PrivateTmp covers scratch). The
+/// sidecar's flags are `platform::embed_sidecar_args`, which explains each.
 ///
-/// Flags:
-/// - **`-ngl 0` (CPU).** EmbeddingGemma's activations can't run fp16, so fp16
-///   GPU paths force fp32 and are *slower than CPU* (and CPU is fine for
-///   background embedding). `--pooling mean` is EmbeddingGemma's pooling.
-/// - `-c/-b/-ub 2048` right-sizes context. The model does longer, but our
-///   chunks are ≤512 tok, so 2048 is ample and 8K would just bloat KV +
-///   compute buffers (~0.5 GB) for unused reach.
-/// - `-np 1`: single-tenant box; 1 slot vs the auto-4 saves ~0.9 GB of
-///   per-slot buffers (the bigger memory win). Concurrent requests queue,
-///   which is fine here.
-/// - `--cache-ram 0`: disables the prompt cache (an up-to-8 GB reservation)
-///   — useless for embedding, where every input is unique.
-/// Together these cut the sidecar from ~2.5 GB RSS to ~1 GB.
+/// The resource lines (low CPU and I/O weight, a memory ceiling) are core's
+/// `cli::model_set::SIDECAR_LIMITS`, which explains the numbers; a test there
+/// fails if these drift from it. Existing boxes get them from the
+/// `sidecar-limits` system repair on their next update.
+///
 /// `__SUPP_GROUPS__` is replaced at install time with a `SupplementaryGroups=`
 /// line for whatever GPU groups exist (see `gpu_access_groups`), or removed
 /// entirely on a CPU-only host — an undefined supplementary group would make
@@ -543,9 +426,9 @@ const EMBED_UNIT_TEMPLATE: &str = r#"[Unit]
 Description=Virtues embedding sidecar (llama-server, embeddinggemma-2)
 Documentation=https://virtues.com/docs
 After=network.target
-# Cap the restart loop (see QNN_UNIT_TEMPLATE): Restart=on-failure at
-# RestartSec=5 is 2 starts/10s and never trips systemd's default burst of 5, so
-# a permanently-broken sidecar loops forever with no `failed` unit to see.
+# Cap the restart loop: Restart=on-failure at RestartSec=5 is 2 starts/10s and
+# never trips systemd's default burst of 5, so a permanently-broken sidecar
+# loops forever with no `failed` unit to see.
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -553,9 +436,19 @@ StartLimitBurst=5
 Type=simple
 User=virtues
 Group=virtues
-__SUPP_GROUPS__ExecStart=__BIN__ --embedding --pooling mean -m __MODEL__ --host 127.0.0.1 --port 18181 -c 2048 -b 2048 -ub 2048 -np 1 --cache-ram 0 -ngl 0
+__SUPP_GROUPS__ExecStart=__BIN__ __ARGS__
 Restart=on-failure
 RestartSec=5
+
+# Low CPU and I/O priority so a backfill yields to chat and the server, and a
+# memory ceiling so a runaway sidecar is killed and restarted before the box
+# runs out of memory.
+CPUWeight=20
+IOWeight=20
+Nice=10
+MemoryHigh=2560M
+MemoryMax=3G
+MemorySwapMax=0
 
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -571,83 +464,24 @@ CapabilityBoundingSet=
 [Install]
 WantedBy=multi-user.target
 "#;
-
-/// The Dragon NPU daemon unit. `virtues-qnnd` loads the two QAIRT context
-/// binaries once and serves the box's llama-compatible HTTP inference contract
-/// on loopback :18181/:18182 (its internal engine loop stays on :7788 — see
-/// `crates/virtues-qnnd`); `--models-dir` points it at the tokenizers shipped
-/// next to the context binaries. `--burst` pins the HTP to its performance
-/// power corners. `__SUPP_GROUPS__` grants access to the DSP device node
-/// (`/dev/fastrpc-cdsp`, `render` group). `__QNN_ENV__` sets both
-/// `LD_LIBRARY_PATH` (host-side `libQnnHtp.so`/`libQnnSystem.so`) and
-/// `ADSP_LIBRARY_PATH` (the DSP-side `libQnnHtpV68Skel.so`, loaded onto the
-/// Hexagon) to the detected QAIRT lib dir — verified sufficient on-device. Empty
-/// when the libs are already on the default loader path (appliance image).
-///
-/// `StartLimit*` caps the restart loop. Without it `Restart=on-failure` at
-/// `RestartSec=5` is two starts per ten seconds, which stays under systemd's
-/// default burst of five, so a daemon that can never start restarts every five
-/// seconds indefinitely — observed at 169k restarts, a 1GB journal and a core
-/// of CPU burnt. The tradeoff is deliberate: five failures inside five minutes
-/// and the unit stops and stays stopped, which does mean a genuinely transient
-/// failure needs a manual `systemctl reset-failed`. A unit sitting visibly in
-/// `failed` is a better artifact than one hiding a permanent fault behind an
-/// `activating` that never lands.
-const QNN_UNIT_TEMPLATE: &str = r#"[Unit]
-Description=Virtues NPU inference daemon (virtues-qnnd, Hexagon v68)
-Documentation=https://virtues.com/docs
-After=network.target
-StartLimitIntervalSec=300
-StartLimitBurst=5
-
-[Service]
-Type=simple
-User=virtues
-Group=virtues
-# The Hexagon DSPs load firmware from the rootfs, but the kernel's first
-# request comes at ~0.8s — before the rootfs is mounted — and NOTHING ever
-# retries: no unit, no udev hook, nothing. Both remoteprocs then sit offline
-# for the life of the boot, and every qnnd start dies in transport setup
-# (QNN error 14001) until StartLimit parks the unit. Found on the first
-# fresh-board master build, 2026-08-18. The `+` prefix runs this as root and
-# outside the sandbox (User=, ProtectKernelTunables= do not apply), which it
-# needs to write /sys; it starts any offline DSP and waits for the fastrpc
-# node to appear before the daemon reaches for it.
-ExecStartPre=+/bin/sh -c 'for r in /sys/class/remoteproc/remoteproc*; do [ "$(cat $r/state 2>/dev/null)" = offline ] && echo start > $r/state || :; done; i=0; while [ ! -e /dev/fastrpc-cdsp ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done'
-__SUPP_GROUPS____QNN_ENV__ExecStart=__BIN__ __EMBED_BIN__ __RERANK_BIN__ --burst --port 7788 --models-dir __QNN_DIR__
-Restart=on-failure
-RestartSec=5
-
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-ProtectKernelTunables=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-LockPersonality=true
-SystemCallArchitectures=native
-CapabilityBoundingSet=
-
-[Install]
-WantedBy=multi-user.target
-"#;
-
-// ────────────────────────────────────────────────────────────────────────
-// Locale — every box surface assumes UTF-8
-// ────────────────────────────────────────────────────────────────────────
 
 /// Ensure the system locale is UTF-8 (`C.UTF-8` — built into glibc on every
 /// target distro; no `locales` package or locale-gen needed).
 ///
 /// This is an install step, not a render-time fallback, on purpose: the
-/// brand mark (`∴`), the half-block QR in the setup handoff, and the
-/// box-drawing rules are all multibyte UTF-8, and a `LANG=C` minimal image
+/// brand mark (`∴`) and the box-drawing rules in the setup handoff are
+/// multibyte UTF-8, and a `LANG=C` minimal image
 /// (or a tmux/screen started under one) renders them as diamonds/mojibake
 /// at the worst possible moment — onboarding. Provisioning the locale once
 /// keeps every render path single-path. (A terminal that still mangles
 /// glyphs after this has a client-side font problem the box can't fix.)
-pub async fn ensure_utf8_locale() -> Result<()> {
+///
+/// The system default is OS policy, so it is set only with `--appliance`.
+/// Neither Postgres nor the server depends on it: the bundled cluster is made
+/// with its own locale (`postgres::initdb_argv`), and a box on the distro's
+/// Postgres made its cluster long ago. This run's own children get `C.UTF-8`
+/// either way, which glibc always has and which changes nothing on disk.
+pub async fn ensure_utf8_locale(persist: bool) -> Result<()> {
     // `locale charmap` reports the charmap of the locale that ACTUALLY
     // resolved — not what the env claims. The distinction matters: ssh
     // forwards the client's LANG (e.g. en_US.UTF-8), but if the box never
@@ -673,6 +507,15 @@ pub async fn ensure_utf8_locale() -> Result<()> {
         ui::skip("Locale already UTF-8");
         return Ok(());
     }
+    if !persist {
+        ui::skip(
+            "System locale: left as it is, and it isn't UTF-8. To set it, run sudo localectl \
+             set-locale LANG=C.UTF-8, or install again with --appliance.",
+        );
+        std::env::set_var("LANG", "C.UTF-8");
+        std::env::set_var("LC_ALL", "C.UTF-8");
+        return Ok(());
+    }
 
     // Persist the system default. localectl writes /etc/default/locale (or
     // /etc/locale.conf); fall back to writing the file directly on images
@@ -685,44 +528,163 @@ pub async fn ensure_utf8_locale() -> Result<()> {
         ui::ok("System locale → C.UTF-8 (wrote /etc/default/locale)");
     }
 
-    // Make THIS run consistent too: the vars survive the exec into
-    // `virtues init` (sudo's default env_keep preserves LANG/LC_*), so the
-    // very first handoff/QR already renders under a UTF-8 locale. LC_ALL too:
-    // a forwarded-but-ungenerated LC_ALL would otherwise override LANG.
+    // Make THIS run consistent too: the vars reach `virtues pair` at the end
+    // (sudo's default env_keep preserves LANG/LC_*), so the pairing code and
+    // its QR code render under a UTF-8 locale. LC_ALL too: a
+    // forwarded-but-ungenerated LC_ALL would otherwise override LANG.
     std::env::set_var("LANG", "C.UTF-8");
     std::env::set_var("LC_ALL", "C.UTF-8");
     Ok(())
 }
 
 // ────────────────────────────────────────────────────────────────────────
-// mDNS — hostname + Avahi service advertisement
+// Firewall — the ports pairing and the app need
 // ────────────────────────────────────────────────────────────────────────
 
-pub async fn configure_mdns() -> Result<()> {
-    let current = hostname().await?;
-    if current != "virtues" {
-        if std::env::var("VIRTUES_KEEP_HOSTNAME").as_deref() == Ok("1") {
-            ui::warn(&format!(
-                "Keeping hostname '{current}' (VIRTUES_KEEP_HOSTNAME=1). \
-                 Reachable at https://{current}.local, not virtues.local."
-            ));
+/// The server's iroh UDP port, which the apps use to reach it directly on
+/// the same network. Must match `virtues_iroh::DEFAULT_IROH_PORT`, which
+/// this crate does not depend on.
+const IROH_PORT: u16 = 51820;
+
+/// Open what a device on the same network needs when a firewall is on:
+/// TCP 8000 (pairing, the app's address), mDNS on UDP 5353 (the server's own
+/// advertisement, `server::presence` in core, answers there) and the iroh UDP
+/// port. Fedora Server and RHEL turn firewalld on by default, and with it
+/// closed, pairing fails while the install reports success.
+///
+/// Only firewalld or ufw that is already running is looked at. With `apply`
+/// (`--appliance`) it adds what is missing; without it, it changes nothing
+/// and prints the command that would. A rule that is already open is left
+/// alone and not claimed, so uninstall (which closes exactly the returned
+/// rules, through the manifest) never closes something the owner opened, and
+/// the manifest keeps the rules an earlier run claimed
+/// (`write_install_manifest`). A failure warns and names the command, because
+/// the server still runs and a device away from home reaches it through the
+/// relay.
+///
+/// Returns what was added, as `firewalld:port:8000/tcp`,
+/// `firewalld:service:mdns` or `ufw:8000/tcp`.
+pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
+    let quiet_ok = |prog: &str, args: &[&str]| {
+        let mut c = std::process::Command::new(prog);
+        c.args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        c.status().is_ok_and(|s| s.success())
+    };
+    let iroh = format!("{IROH_PORT}/udp");
+    let mut added = Vec::new();
+
+    if quiet_ok("firewall-cmd", &["--state"]) {
+        let wanted = [("port", "8000/tcp".to_string()), ("service", "mdns".to_string()), ("port", iroh.clone())];
+        let missing: Vec<&(&str, String)> = wanted
+            .iter()
+            .filter(|(kind, what)| !quiet_ok("firewall-cmd", &["--permanent", &format!("--query-{kind}={what}")]))
+            .collect();
+        let command = format!(
+            "sudo firewall-cmd --permanent{} && sudo firewall-cmd --reload",
+            missing.iter().map(|(kind, what)| format!(" --add-{kind}={what}")).collect::<String>()
+        );
+        if missing.is_empty() {
+            ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
+        } else if !apply {
+            ui::skip_and_keep(&firewall_advice(&command));
         } else {
-            let mut cmd = Command::new("hostnamectl");
-            cmd.args(["set-hostname", "virtues"]);
-            run_step(&format!("Hostname → virtues (was {current})"), cmd).await?;
+            let mut ok = true;
+            for (kind, what) in missing {
+                let add = format!("--add-{kind}={what}");
+                let done = quiet_ok("firewall-cmd", &["--permanent", &add]) && quiet_ok("firewall-cmd", &[&add]);
+                if done {
+                    added.push(format!("firewalld:{kind}:{what}"));
+                }
+                ok &= done;
+            }
+            if ok {
+                ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
+            } else {
+                ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
+            }
         }
-    } else {
-        ui::skip("Hostname already 'virtues'");
+        return Ok(added);
     }
 
-    install_file("/etc/avahi/services/virtues.service", AVAHI_SERVICE)?;
+    let status = std::process::Command::new("ufw").arg("status").output().ok();
+    let status = status
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .filter(|s| s.contains("Status: active"));
+    if let Some(status) = status {
+        let open_already = |rule: &str| status.lines().any(|l| l.split_whitespace().next() == Some(rule));
+        let missing: Vec<&str> = ["8000/tcp", "5353/udp", iroh.as_str()].into_iter().filter(|r| !open_already(r)).collect();
+        let command = missing.iter().map(|r| format!("sudo ufw allow {r}")).collect::<Vec<_>>().join(" && ");
+        if missing.is_empty() {
+            ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
+        } else if !apply {
+            ui::skip_and_keep(&firewall_advice(&command));
+        } else {
+            let mut ok = true;
+            for rule in missing {
+                if quiet_ok("ufw", &["allow", rule]) {
+                    added.push(format!("ufw:{rule}"));
+                } else {
+                    ok = false;
+                }
+            }
+            if ok {
+                ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
+            } else {
+                ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
+            }
+        }
+    }
+    Ok(added)
+}
 
-    let mut cmd = Command::new("bash");
-    cmd.args([
-        "-c",
-        "systemctl reload avahi-daemon 2>/dev/null || systemctl restart avahi-daemon",
-    ]);
-    run_step("Advertise _http._tcp via avahi-daemon", cmd).await
+/// The line an install without `--appliance` prints for a running firewall
+/// that keeps devices on the network from the server.
+fn firewall_advice(command: &str) -> String {
+    format!(
+        "Firewall: left as it is, so devices on your network can't find or reach this server yet. \
+         To open what they need, run {command}, or install again with --appliance."
+    )
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// Hostname
+// ────────────────────────────────────────────────────────────────────────
+
+/// With `apply` (`--appliance`), name the machine `virtues`, so it answers
+/// as `virtues.local`. Without it the machine keeps its name, because it
+/// may be someone's own computer and not one given over to Virtues. The
+/// server advertises itself under whichever name the machine has
+/// (`server::presence` in core).
+pub async fn configure_hostname(apply: bool) -> Result<()> {
+    let current = hostname().await?;
+    if current == "virtues" {
+        ui::skip("Hostname already 'virtues'");
+        return Ok(());
+    }
+    if !apply {
+        ui::skip(&hostname_advice(&current));
+        return Ok(());
+    }
+    if std::env::var("VIRTUES_KEEP_HOSTNAME").as_deref() == Ok("1") {
+        ui::warn(&format!(
+            "Keeping hostname '{current}' (VIRTUES_KEEP_HOSTNAME=1). \
+             Reachable at http://{current}.local:8000, not virtues.local."
+        ));
+        return Ok(());
+    }
+    let mut cmd = Command::new("hostnamectl");
+    cmd.args(["set-hostname", "virtues"]);
+    run_step(&format!("Hostname → virtues (was {current})"), cmd).await
+}
+
+/// The line an install without `--appliance` prints for a machine that
+/// keeps its name.
+fn hostname_advice(current: &str) -> String {
+    format!(
+        "Hostname: left as '{current}', so this server answers at http://{current}.local:8000. To name \
+         this machine virtues, run sudo hostnamectl set-hostname virtues, or install again with --appliance."
+    )
 }
 
 async fn hostname() -> Result<String> {
@@ -734,19 +696,6 @@ async fn hostname() -> Result<String> {
         Ok(String::from_utf8_lossy(&h.stdout).trim().to_string())
     }
 }
-
-const AVAHI_SERVICE: &str = r#"<?xml version="1.0" standalone='no'?>
-<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
-<service-group>
-  <name replace-wildcards="yes">Virtues on %h</name>
-  <service>
-    <type>_http._tcp</type>
-    <port>8000</port>
-    <txt-record>path=/</txt-record>
-    <txt-record>service=virtues</txt-record>
-  </service>
-</service-group>
-"#;
 
 // ────────────────────────────────────────────────────────────────────────
 // System user + data directory
@@ -772,28 +721,8 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
     // Add `virtues` to the host's GPU-access groups so the inference sidecars
     // can reach the GPU device nodes (else they silently run on CPU — see
     // gpu_access_groups + the sidecar units). Runs on both the fresh and
-    // already-exists paths so upgrades of older boxes pick it up; `usermod -aG`
+    // already-exists paths so updates of older boxes pick it up; `usermod -aG`
     // is additive and idempotent. No-op on a CPU-only host (no such groups).
-    // And to `input`, so `maintenance::reset_button` can read the power key.
-    //
-    // `/dev/input/event0` is `root:input` mode 660 and the service runs as
-    // `virtues`, which is in `video` and `render` and was in nothing else — so
-    // the watcher opened the device, failed, and returned. The button would
-    // have shipped built, wired, and dead, announcing nothing worse than a
-    // warning every sixty seconds. Caught on hardware; it is not reproducible
-    // anywhere without a real input node.
-    //
-    // Unconditional, unlike the GPU groups: `input` exists on every systemd
-    // host, and a box with no power key simply never finds one to watch.
-    // Supplementary groups are fixed at process start, so this only takes
-    // effect on the service restart at the end of this install — which is why
-    // it sits here rather than beside the appliance profile.
-    {
-        let mut cmd = Command::new("usermod");
-        cmd.args(["-aG", "input", "virtues"]);
-        run_step("Grant 'virtues' input access (the case button)", cmd).await?;
-    }
-
     let gpu_groups = gpu_access_groups().await;
     if !gpu_groups.is_empty() {
         let mut cmd = Command::new("usermod");
@@ -805,61 +734,69 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
         .await?;
     }
 
-    // `applets` is the writable applet tree. It MUST exist and MUST be owned
+    // `skills` is the writable skills folder. It MUST exist and MUST be owned
     // by the service user before first boot: chat authoring does
     // `create_dir_all` under it as `virtues`, and when nothing created it the
     // failure was a bare `mkdir failed: Permission denied` with no indication
-    // of which directory or why.
-    for sub in &["lake", "models", "secrets", "applets"] {
+    // of which directory or why. A server from before the rename has it as
+    // `applets`, which moves first, so nothing makes an empty `skills` beside it.
+    move_skill_state(&cfg.data_dir)?;
+    for sub in &["lake", "models", "skills"] {
         fs::create_dir_all(cfg.data_dir.join(sub))
             .with_context(|| format!("creating {}/{sub}", cfg.data_dir.display()))?;
     }
-    migrate_applets_out_of_shipped_tree(cfg)?;
     // chown -R virtues:virtues, EXCEPT the Postgres cluster.
     //
-    // The cluster lives at `<data dir>/postgresql` on a relocated appliance, and
-    // it belongs to `postgres` — a recursive chown over the whole data dir takes
-    // it too, and Postgres then cannot read its own files:
+    // Appliance boxes from earlier installers keep their cluster at
+    // `<data dir>/postgresql`, symlinked from `/var/lib/postgresql`. This
+    // installer no longer moves the cluster there, but a reinstall over one of
+    // those boxes still finds it, and it belongs to `postgres`. A recursive
+    // chown over the whole data dir takes it too, and Postgres then cannot read
+    // its own files:
     //
     //     FATAL: could not open file "global/pg_filenode.map": Permission denied
     //
-    // Which is exactly what happened on the test box the first time this ran
-    // after the relocation landed: the move succeeded, Postgres served, and then
-    // this line four steps later broke it. The failure surfaces as `createuser`
-    // failing, which reads like a Postgres problem and is really an ownership
-    // one — worth the paragraph, because the next person will meet it as a
-    // confusing error about a role.
+    // The failure surfaces as `createuser` failing, which reads like a Postgres
+    // problem and is really an ownership one. On a box without that directory
+    // the prune matches nothing.
     //
     // `-prune` rather than a chown of each sibling: subdirectories here are not
-    // a fixed list (lake, models, secrets, applets, journal, backups, upgrade
+    // a fixed list (lake, models, skills, journal, backups, update
     // staging, and whatever comes next), and enumerating them means the next
     // one added is silently left with root ownership.
-    let mut cmd = Command::new("find");
-    cmd.args([
-        cfg.data_dir.to_str().unwrap(),
-        "-path",
-        &cfg.data_dir.join("postgresql").display().to_string(),
-        "-prune",
-        "-o",
-        "-exec",
-        "chown",
-        "virtues:virtues",
-        "{}",
-        "+",
-    ]);
-    run_step("chown data dir (not the Postgres cluster)", cmd).await?;
+    //
+    // The service account owns this tree, so the walk follows no link it
+    // put there and leaves alone a file with a second name, which could be
+    // a root-owned file hard-linked in (`give_tree`). Linux turns on
+    // `fs.protected_hardlinks` by default, but a host can turn it off. Plain
+    // `chown -R` would hand whatever a planted link points at to the
+    // service account.
+    //
+    // The walk also skips what disappears under it. An install over a
+    // running server walks a tree the server is writing in, and `find` there
+    // failed the install when a temporary file was gone before its `chown`.
+    //
+    // The state root itself may be a link a person made to another disk, so
+    // it is resolved first. The service account has sudo on Linux, and could
+    // gain nothing by making that link itself.
+    let top = fs::canonicalize(&cfg.data_dir).unwrap_or_else(|_| cfg.data_dir.clone());
+    give_tree(&top, Some(&top.join("postgresql")), owner(cfg.service_user, cfg.service_user)?)
+        .context("giving the data dir to the service account")?;
+    ui::ok("chown data dir (not the Postgres cluster)");
 
-    let secrets = cfg.data_dir.join("secrets");
-    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700))
-        .with_context(|| format!("chmod 0700 {}", secrets.display()))?;
     ui::ok(&format!("Data dir ready ({})", cfg.data_dir.display()));
 
-    // Passwordless sudo for the owner's admin shell. `virtues` is a system
-    // account with no password, so interactive sudo has nothing to authenticate
+    // Passwordless sudo, on every install: the server's own updates depend on
+    // it (`sudo -n systemd-run … virtues prepare`, core's
+    // `service::request_root_verb`), as do the sandbox for model code and the
+    // door, so it is part of the server rather than OS policy, and
+    // `--appliance` doesn't decide it. It also backs the owner's admin shell.
+    // `virtues` is a system account with no password, so interactive sudo has nothing to authenticate
     // against — NOPASSWD is the only thing that works, not just a convenience.
-    // Safe here because the only way to reach a `virtues` shell is the
-    // auth-gated web terminal (WG/SPKI + session); there's no local login
-    // (shell is /usr/sbin/nologin). Drop-file at 0440, the mode sudo requires.
+    // Safe here because the only way to reach a `virtues` shell is the web
+    // terminal, which takes a paired device with the app's owner proof or
+    // the console socket's owner (`console_socket.rs`); there's no local
+    // login (shell is /usr/sbin/nologin). Drop-file at 0440, the mode sudo requires.
     let sudoers = "/etc/sudoers.d/virtues";
     fs::write(sudoers, "virtues ALL=(ALL) NOPASSWD: ALL\n")
         .with_context(|| format!("writing {sudoers}"))?;
@@ -916,9 +853,9 @@ pub async fn provision_db() -> Result<()> {
 /// The NOLOGIN privilege-separation roles the schema depends on — created here
 /// as `postgres`, not by the migrations that declare them.
 ///
-/// These are CLUSTER objects, not database objects. Migration 0052
-/// (`virtues_face_reader`) and 0054 (`virtues_applet_writer`) each open with a
-/// guarded `CREATE ROLE … NOLOGIN`, and migrations run at pool connect as the
+/// These are CLUSTER objects, not database objects. The migrations that
+/// first made the reader and the writer opened with a guarded
+/// `CREATE ROLE … NOLOGIN`, and migrations run at pool connect as the
 /// `virtues` LOGIN role — which `provision_db` above deliberately creates with
 /// `--no-createrole`. So the installer handed the server a role and then the
 /// server's own schema demanded a privilege that same installer had just
@@ -932,6 +869,9 @@ pub async fn provision_db() -> Result<()> {
 /// still cannot mint roles of its own — and turns each migration's guarded
 /// CREATE into the no-op it was written to be.
 ///
+/// NOLOGIN here because their passwords derive from the encryption key, which
+/// does not exist yet. `set_db_logins` gives them their logins once it does.
+///
 /// `WITH ADMIN OPTION` is load-bearing, not belt-and-braces. Each migration
 /// follows its CREATE with `GRANT <role> TO current_user` so the pool can
 /// `SET ROLE` into it, and since PG16 a GRANT on a role requires ADMIN OPTION
@@ -939,11 +879,17 @@ pub async fn provision_db() -> Result<()> {
 /// migration fails one line later on the GRANT — the same outage wearing a
 /// more confusing error.
 async fn provision_separation_roles() -> Result<()> {
-    // Must agree with virtues-core/migrations: 0052 (face reader), 0054
-    // (applet writer). A role declared there without a line here reintroduces
-    // exactly the failure this function exists to prevent.
-    for role in ["virtues_face_reader", "virtues_applet_writer"] {
-        if !psql_exists(&format!("SELECT 1 FROM pg_roles WHERE rolname='{role}'")).await? {
+    for (role, former) in SEPARATION_ROLES.into_iter().zip(FORMER_SEPARATION_ROLES) {
+        let exists = |name: &str| {
+            let sql = format!("SELECT 1 FROM pg_roles WHERE rolname='{name}'");
+            async move { psql_exists(&sql).await }
+        };
+        if !exists(role).await? && exists(former).await? {
+            let mut cmd = Command::new("sudo");
+            cmd.args(["-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-c"]);
+            cmd.arg(format!("ALTER ROLE {former} RENAME TO {role}"));
+            run_step(&format!("Rename Postgres role '{former}' to '{role}'"), cmd).await?;
+        } else if !exists(role).await? {
             let mut cmd = Command::new("sudo");
             cmd.args(["-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-c"]);
             cmd.arg(format!("CREATE ROLE {role} NOLOGIN"));
@@ -964,7 +910,26 @@ async fn provision_separation_roles() -> Result<()> {
     Ok(())
 }
 
-/// Appliance-durability tuning for the Postgres cluster.
+/// The NOLOGIN roles [`provision_separation_roles`] creates, on every
+/// platform. Must agree with core's `database::restricted::Login::role`.
+pub(crate) const SEPARATION_ROLES: [&str; 2] = ["virtues_view_reader", "virtues_skill_writer"];
+
+/// Each of [`SEPARATION_ROLES`] under its name before the rename to skills,
+/// which a cluster from before it has. The installer renames the role rather
+/// than make a second one, so its grants and what it owns go with it.
+pub(crate) const FORMER_SEPARATION_ROLES: [&str; 2] = ["virtues_face_reader", "virtues_applet_writer"];
+
+/// The WAL and checkpoint settings [`harden_postgres`] explains, set with
+/// `ALTER SYSTEM` on every platform. All of them apply on a reload.
+pub(crate) const DURABILITY_SETTINGS: [(&str, &str); 5] = [
+    ("wal_compression", "lz4"),
+    ("checkpoint_timeout", "15min"),
+    ("checkpoint_completion_target", "0.9"),
+    ("max_wal_size", "4GB"),
+    ("min_wal_size", "1GB"),
+];
+
+/// Durability tuning for the Postgres cluster.
 ///
 /// Two problems this fixes, both invisible until the day power is yanked from
 /// a box in someone's home:
@@ -1004,13 +969,7 @@ async fn harden_postgres() -> Result<()> {
 
     // WAL/checkpoint tuning via ALTER SYSTEM (writes postgresql.auto.conf).
     // All reloadable — no restart needed.
-    for (k, v) in [
-        ("wal_compression", "lz4"),
-        ("checkpoint_timeout", "15min"),
-        ("checkpoint_completion_target", "0.9"),
-        ("max_wal_size", "4GB"),
-        ("min_wal_size", "1GB"),
-    ] {
+    for (k, v) in DURABILITY_SETTINGS {
         let mut cmd = Command::new("sudo");
         cmd.args([
             "-u", "postgres", "psql", "-c",
@@ -1064,37 +1023,22 @@ async fn psql_exists(sql: &str) -> Result<bool> {
 const GEMMA_QUERY_PROMPT: &str = "task: search result | query: ";
 const GEMMA_DOC_PROMPT: &str = "title: none | text: ";
 
-/// The inference-related env keys, per mode. Dragon: mode marker + the loopback
-/// daemon URLs. Bundled: the loopback sidecars + Gemma's prompts. Manual: mode
+/// The inference-related env keys, per mode. Bundled: the loopback sidecar +
+/// Gemma's prompts. Manual: mode
 /// marker, the user's endpoint URLs, plus the fingerprint + dims recorded by
 /// `mode::validate_manual` — the runtime re-embeds the probe strings at boot
 /// and refuses to serve search against a silently-swapped model.
 fn inference_env_keys(
-    cfg: &InstallConfig,
     mode: &InferenceMode,
     validation: Option<&ValidationReport>,
 ) -> Vec<(&'static str, String)> {
     match mode {
-        // Dragon: `virtues-qnnd` serves the SAME llama-compatible HTTP contract
-        // as the llama-server sidecar (gte-small 384-d embed on the Hexagon
-        // NPU), so core needs nothing QNN-specific — just the standard URL. No fingerprint pin (it's our compiled model; the
-        // runtime's /v1/models + dim probes cover identity).
-        // VIRTUES_QNND_MODELS_DIR stays for the resolution report (which
-        // context binaries to list) and the daemon's tokenizer default.
-        InferenceMode::Dragon => vec![
-            ("VIRTUES_INFERENCE", "dragon".to_string()),
-            ("VIRTUES_EMBED_URL", "http://127.0.0.1:18181".to_string()),
-            (
-                "VIRTUES_QNND_MODELS_DIR",
-                cfg.qnn_models_dir().display().to_string(),
-            ),
-        ],
         // Bundled: the portable CPU llama-server sidecars on loopback, serving
         // EmbeddingGemma 2.
         //
         // Its settings are written HERE, as configuration, because they are facts
         // about a model — not about Virtues. They used to be constants inside the
-        // binary (`DRAGON_STORED_DIM = 256`, Gemma's prompt formats as the
+        // binary (a stored width of 256, Gemma's prompt formats as the
         // fallback for every endpoint), which meant the box could only ever run
         // the one model those constants described, and any other model silently
         // got Gemma's prompt glued onto its inputs.
@@ -1162,19 +1106,21 @@ pub async fn write_env_file(
     mode: &InferenceMode,
     validation: Option<&ValidationReport>,
 ) -> Result<()> {
+    // The service account owns the folder, so the file is read and written
+    // without following a link it may have put in its place.
     let path = cfg.env_file_path();
-    if path.exists() {
+    if let Some(existing) = read_private(&path)? {
         // Existing file — append any missing required keys without touching
         // anything already in there. Critical: never rotate the encryption
         // key (would invalidate every stored credential).
-        return merge_env_file(&path, cfg, mode, validation).await;
+        return merge_env_file(&path, existing, cfg, mode, validation).await;
     }
     let key = openssl_rand_base64_32().await?;
     let now = chrono_utc_iso();
     let mut body = format!(
         "# Generated by virtues-installer on {now}.\n\
-         # DATABASE_URL omits host -> Unix socket -> peer auth, no password.\n\
-         DATABASE_URL=postgres:///virtues\n\
+         # DATABASE_URL names a Unix socket -> peer auth, no password.\n\
+         DATABASE_URL={database_url}\n\
          VIRTUES_ENCRYPTION_KEY={key}\n\
          ENVIRONMENT=production\n\
          STATIC_DIR={static_dir}\n\
@@ -1183,30 +1129,26 @@ pub async fn write_env_file(
          VIRTUES_API_URL={api}\n\
          VIRTUES_MODELS_DIR={models_dir}\n\
          VIRTUES_PDFIUM_PATH={pdfium_path}\n\
-         VIRTUES_APPLETS_DIR={applets_dir}\n\
-         VIRTUES_APPLET_STATE_DIR={applet_state_dir}\n\
-         VIRTUES_APPLETS_BIN_DIR={applets_bin_dir}\n\
+         VIRTUES_SKILLS_DIR={skills_dir}\n\
+         VIRTUES_SKILL_STATE_DIR={skill_state_dir}\n\
+         VIRTUES_SKILLS_BIN_DIR={skills_bin_dir}\n\
          INSTALL_PREFIX={install_prefix}\n",
         install_prefix = cfg.install_prefix.display(),
+        database_url = cfg.database_url(),
         static_dir = cfg.web_dir().display(),
         pdfium_path = cfg.pdfium_lib_path().display(),
         storage_path = cfg.data_dir.join("lake").display(),
         atlas = cfg.atlas_url,
         api = cfg.virtues_api_url,
         models_dir = cfg.models_dir().display(),
-        applets_dir = cfg.applets_dir().display(),
-        applet_state_dir = cfg.applet_state_dir().display(),
-        applets_bin_dir = cfg.applets_bin_dir().display(),
+        skills_dir = cfg.skills_dir().display(),
+        skill_state_dir = cfg.skill_state_dir().display(),
+        skills_bin_dir = cfg.skills_bin_dir().display(),
     );
-    for (k, v) in inference_env_keys(cfg, mode, validation) {
+    for (k, v) in inference_env_keys(mode, validation) {
         body.push_str(&format!("{k}={v}\n"));
     }
-    fs::write(&path, body).with_context(|| format!("writing {}", path.display()))?;
-    let mut cmd = Command::new("chown");
-    cmd.args(["virtues:virtues", path.to_str().unwrap()]);
-    let _ = cmd.output().await;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("chmod 0600 {}", path.display()))?;
+    write_private(&path, &body, 0o600, Some(owner(cfg.service_user, cfg.service_user)?))?;
     ui::ok(&format!("Wrote {}", path.display()));
     Ok(())
 }
@@ -1220,44 +1162,64 @@ pub async fn write_env_file(
 /// VIRTUES_API_URL, added in v0.1.1.
 async fn merge_env_file(
     path: &std::path::Path,
+    existing: String,
     cfg: &InstallConfig,
     mode: &InferenceMode,
     validation: Option<&ValidationReport>,
 ) -> Result<()> {
-    let existing = fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
 
     // Parse keys present (lines like KEY=...). Comment lines + blanks
     // are ignored.
-    let present: std::collections::HashSet<String> = existing
+    let values: std::collections::HashMap<String, String> = existing
         .lines()
         .filter_map(|l| {
             let l = l.trim();
             if l.is_empty() || l.starts_with('#') {
                 return None;
             }
-            l.split_once('=').map(|(k, _)| k.trim().to_string())
+            l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
         })
         .collect();
+    // The keys before the rename to skills give their values to the new
+    // keys where those name somewhere someone chose, and are removed.
+    let old = |k: &str| values.get(k).filter(|v| !v.is_empty()).cloned();
+    let skill_state = old("VIRTUES_APPLET_STATE_DIR")
+        .map(|v| former_skill_state(cfg, &v))
+        .unwrap_or_else(|| cfg.skill_state_dir().display().to_string());
+    let shipped_before = [cfg.share_virtues_dir().join("applets"), cfg.share_virtues_dir().join("actions")];
+    let skills_dir = old("VIRTUES_APPLETS_DIR")
+        .filter(|v| !shipped_before.iter().any(|p| Path::new(v) == p))
+        .unwrap_or_else(|| cfg.skills_dir().display().to_string());
+    let skills_bin = old("VIRTUES_APPLETS_BIN_DIR")
+        .or_else(|| old("VIRTUES_ACTIONS_BIN_DIR"))
+        .unwrap_or_else(|| cfg.skills_bin_dir().display().to_string());
+    let removed: Vec<&str> = OLD_ENV_KEYS.iter().copied().filter(|k| values.contains_key(*k)).collect();
+    let existing: String = existing
+        .lines()
+        .filter(|l| !l.trim().split_once('=').is_some_and(|(k, _)| removed.contains(&k.trim())))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let present: std::collections::HashSet<String> =
+        values.keys().filter(|k| !removed.contains(&k.as_str())).cloned().collect();
 
     // The full list of keys this installer would write on a fresh
     // install. Anything missing gets appended.
     let mut want: Vec<(&str, String)> = vec![
-        ("DATABASE_URL", "postgres:///virtues".to_string()),
+        ("DATABASE_URL", cfg.database_url()),
         ("ENVIRONMENT", "production".to_string()),
         ("STATIC_DIR", cfg.web_dir().display().to_string()),
         ("STORAGE_PATH", cfg.data_dir.join("lake").display().to_string()),
         ("VIRTUES_ATLAS_URL", cfg.atlas_url.clone()),
         ("VIRTUES_API_URL", cfg.virtues_api_url.clone()),
         ("VIRTUES_MODELS_DIR", cfg.models_dir().display().to_string()),
-        ("VIRTUES_APPLETS_DIR", cfg.applets_dir().display().to_string()),
-        ("VIRTUES_APPLET_STATE_DIR", cfg.applet_state_dir().display().to_string()),
-        ("VIRTUES_APPLETS_BIN_DIR", cfg.applets_bin_dir().display().to_string()),
+        ("VIRTUES_SKILLS_DIR", skills_dir),
+        ("VIRTUES_SKILL_STATE_DIR", skill_state),
+        ("VIRTUES_SKILLS_BIN_DIR", skills_bin),
     ];
-    want.extend(inference_env_keys(cfg, mode, validation));
+    want.extend(inference_env_keys(mode, validation));
 
     let missing: Vec<&(&str, String)> = want.iter().filter(|(k, _)| !present.contains(*k)).collect();
-    if missing.is_empty() {
+    if missing.is_empty() && removed.is_empty() {
         ui::skip(&format!("Env file at {} already complete", path.display()));
         return Ok(());
     }
@@ -1270,7 +1232,7 @@ async fn merge_env_file(
     for (k, v) in &missing {
         body.push_str(&format!("{k}={v}\n"));
     }
-    fs::write(path, body).with_context(|| format!("writing {}", path.display()))?;
+    write_private(path, &body, 0o600, Some(owner(cfg.service_user, cfg.service_user)?))?;
     ui::ok(&format!(
         "Added {} missing keys to {}",
         missing.len(),
@@ -1319,877 +1281,153 @@ pub async fn run_bringup(cfg: &InstallConfig) -> Result<()> {
         bin = bin.display(),
     );
     let mut cmd = Command::new("sudo");
-    cmd.args(["-u", "virtues", "bash", "-c", &cmd_str]);
-    run_step("Load env + run virtues bringup", cmd).await
+    cmd.args(["-u", cfg.service_user, "bash", "-c", &cmd_str]);
+    run_step("Load env + run virtues bringup", cmd).await?;
+    run_root_repairs(cfg, &["migrate", "--check"], None).await;
+    Ok(())
+}
+
+/// Give the two restricted Postgres roles their logins before the server
+/// first starts. SQL that chat or a skill writes logs in as them, and a box
+/// refuses to run that SQL without them (core's `database::restricted`).
+///
+/// This runs core's own `db-logins` system repair, the one every update
+/// runs, so the installer holds no second copy of it. `virtues migrate`
+/// started as root runs the system repairs before it drops to the service
+/// user. Linux passes `--check`, which applies no migration; the Mac runs it
+/// whole. It needs the key in the env file, which is why it comes after
+/// `write_env_file`, and root, because the server's role has no CREATEROLE.
+/// A failure is not fatal, since the box still serves everything else.
+/// `health_check` reports it. `cwd` names the folder to run it from, since
+/// the CLI reads a `.env` in its working folder; `None` keeps the
+/// installer's own.
+pub(crate) async fn run_root_repairs(cfg: &InstallConfig, args: &[&str], cwd: Option<&Path>) {
+    let bin = cfg.binary_path();
+    let mut cmd = Command::new(&bin);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let out = cmd
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    match out {
+        Ok(o) => {
+            // The repairs print one line each when they change or fail
+            // something, in the same shape as this installer's own lines.
+            for line in String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.contains("system repair `")) {
+                println!("{line}");
+            }
+            if !o.status.success() {
+                let stderr = String::from_utf8_lossy(&o.stderr);
+                ui::warn(&format!(
+                    "`virtues {}` failed ({}): {}",
+                    args.join(" "),
+                    o.status,
+                    stderr.lines().last().unwrap_or("").trim()
+                ));
+            }
+        }
+        Err(e) => ui::warn(&format!("could not run {} {}: {e}", bin.display(), args.join(" "))),
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────
 // systemd unit
 // ────────────────────────────────────────────────────────────────────────
 
-pub async fn install_systemd_unit(cfg: &InstallConfig, appliance: bool) -> Result<()> {
-    let body = SYSTEMD_UNIT_TEMPLATE
-        .replace("__BIN__", &cfg.binary_path().display().to_string())
-        .replace("__DATA_DIR__", &cfg.data_dir.display().to_string());
-    fs::write("/etc/systemd/system/virtues.service", body)
+pub async fn install_systemd_unit(cfg: &InstallConfig) -> Result<()> {
+    fs::write("/etc/systemd/system/virtues.service", server_unit(cfg))
         .context("writing /etc/systemd/system/virtues.service")?;
-
-    // FIRST-BOOT IS APPLIANCE-ONLY. It claims a blank NVMe, relocates the
-    // journal, creates the Postgres cluster on the data disk, and mints the
-    // encryption key from the deprovision marker — every one of which is an
-    // appliance-image concern. On a DIY box $DATA_DIR is a plain directory on
-    // the root filesystem, the installer wrote the env + key directly, and
-    // there is no marker — so the unit would do nothing useful and one thing
-    // actively harmful: §1's blank-NVMe claim loop has no appliance gate, so a
-    // DIY machine with a spare unpartitioned NVMe would get it formatted, and
-    // §1e would growpart the owner's root partition. So it is installed and
-    // enabled only on an appliance. (Found in the second-bench audit,
-    // 2026-08-19.)
-    if appliance {
-        install_firstboot_unit(cfg)?;
-    }
-
-    systemctl(&["daemon-reload"], "Install systemd unit").await?;
-
-    if appliance {
-        // Ordered Before=virtues.service, so it must be enabled or the ordering
-        // never applies — an enabled-but-inert oneshot is the normal steady state.
-        systemctl(&["enable", "virtues-firstboot"], "Enable first-boot unit").await?;
-    }
-    Ok(())
+    systemctl(&["daemon-reload"], "Install systemd unit").await
 }
 
-/// Turn a general-purpose Linux box into a Virtues appliance.
-///
-/// Everything here was found by provisioning a Dragon by hand and watching what
-/// a stock Radxa image does wrong when it is the *only* thing a person will
-/// ever see:
-///
-/// * **`NetworkManager-wait-online` must go.** It blocks boot until a
-///   connection comes up, then fails after 30–60s if none does. On a brand-new
-///   appliance there is no configured network — that is the entire premise of
-///   the onboarding we're about to run — so it is guaranteed to time out on
-///   every first boot, adding a minute and a red FAILED to the one screen the
-///   owner is watching hardest. A box whose first job is "help me get online"
-///   cannot block on being online. Measured: 11.6s → 9.9s and zero failed units.
-/// * **The desktop session must go.** GNOME owns the DRM device, so the kiosk
-///   cannot have it. Disabled rather than purged: reversible, and the packages
-///   cost disk we have plenty of.
-/// * **The display kiosk goes in.** `cage` + WebKit on bare DRM — no X, no
-///   session, no snap. See the module docs on `DISPLAY_UNIT_TEMPLATE` for why
-///   it is not Chromium.
-///
-/// Idempotent, like every other step: re-running the installer on a working
-/// appliance converges.
-pub async fn apply_appliance_profile(cfg: &InstallConfig) -> Result<()> {
-    // Kiosk runtime. `libwebkit2gtk-4.1-0` is already the Tauri webview on
-    // Linux, so this is the same engine the desktop app uses.
-    apt_install(
-        "Install display runtime (cage + WebKit)",
-        &[
-            "cage",
-            "seatd",
-            "python3-gi",
-            "gir1.2-webkit2-4.1",
-            "gir1.2-gtk-3.0",
-            // BLE provisioning (maintenance::ble_provision): the Improv service
-            // needs bluetoothd running. Radxa's image ships it, but the appliance
-            // profile must not depend on that staying true.
-            "bluez",
-            // growpart, for firstboot §1e: masters are cut shrunk
-            // (tools/shrink-image.sh) and the first boot on real hardware grows
-            // the rootfs back to fill whatever card it landed on.
-            "cloud-guest-utils",
-        ],
-    )
-    .await?;
-
-    // Boot text on the glass. From power to cage the panel used to be pure
-    // black — `quiet splash` hides the kernel and systemd entirely, so nobody
-    // can tell a booting box from a dead one until the kiosk paints
-    // (2026-08-19 bench feedback). With them dropped, fbcon scrolls the boot on
-    // the panel and cage takes the VT over when it starts; the shim's
-    // diagnostic page covers everything after that.
-    //
-    // The Dragon boots SYSTEMD-BOOT, not GRUB (agents/build/appliance-image.md) — the
-    // cmdline lives in the `options` line of each loader entry, so that is the
-    // real edit. An earlier version only touched /etc/default/grub, which the
-    // product has none of, so the step reported success while changing nothing.
-    // GRUB is kept as a fallback for non-Dragon appliance hosts.
-    let mut cmdline = Command::new("sh");
-    cmdline.args([
-        "-c",
-        "changed=0; \
-         for d in /boot/efi/loader/entries /boot/loader/entries; do \
-             [ -d \"$d\" ] || continue; \
-             for e in \"$d\"/*.conf; do \
-                 [ -f \"$e\" ] || continue; \
-                 grep -qE '^options .*\\b(quiet|splash)\\b' \"$e\" || continue; \
-                 sed -i -E '/^options /{s/\\b(quiet|splash)\\b//g; s/  +/ /g; s/ +$//}' \"$e\"; \
-                 changed=1; \
-             done; \
-         done; \
-         if [ -f /etc/default/grub ] && command -v update-grub >/dev/null 2>&1; then \
-             sed -i -E '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/\\b(quiet|splash)\\b//g' /etc/default/grub && \
-             update-grub >/dev/null 2>&1; changed=1; \
-         fi; \
-         [ \"$changed\" = 1 ] && echo 'boot messages will show on the panel' \
-                             || echo 'no loader entries or GRUB found - boot stays quiet'",
-    ]);
-    run_step("Show boot messages on the panel", cmdline).await?;
-
-    // BLE provisioning needs bluetoothd up from boot; installing bluez does
-    // not reliably enable it on a server image.
-    systemctl(&["enable", "--now", "bluetooth"], "Enable bluetooth service").await?;
-
-    systemctl_try(&["enable", "--now", "seatd"]).await;
-
-    enable_unattended_security_upgrades().await?;
-
-    // Let the service user drive NetworkManager.
-    //
-    // virtues.service runs as `User=virtues`, and polkit refuses networking
-    // control to unprivileged users — so `nmcli device wifi hotspot` fails with
-    // "Not authorized to control networking" and the setup AP never rises. On a
-    // DIY box that is correct and we leave it alone; on an appliance the box IS
-    // the network administrator, and there is no human at a console to
-    // authenticate to.
-    //
-    // Scoped to the three actions onboarding actually needs rather than the
-    // whole `org.freedesktop.NetworkManager.*` tree: raise the AP, join a
-    // network, and persist the resulting connection.
-    install_file("/etc/polkit-1/rules.d/50-virtues-network.rules", POLKIT_NETWORK_RULE)?;
-    ui::ok("NetworkManager control granted to the virtues user");
-
-    // The data disk is real on an appliance, so Postgres must wait for it.
-    install_postgres_mount_guard(cfg)?;
-
-    // Hand the power key to us.
-    //
-    // The button behind the case is the appliance's only physical control, and
-    // logind owns it by default — so the first press powers the box off, which
-    // is both the wrong action and an unrecoverable one for an owner who has
-    // opened the case precisely because they cannot reach their box.
-    //
-    // `ignore` rather than a different logind action, because none of logind's
-    // options is what we want: it can power off, reboot, suspend, hibernate or
-    // lock, and cannot run this. `maintenance::reset_button` reads the evdev
-    // node itself once logind stops consuming the key.
-    //
-    // A drop-in, so an apt upgrade of systemd does not overwrite it, and so the
-    // reason is legible next to the setting rather than buried in a vendor file.
-    install_file("/etc/systemd/logind.conf.d/10-virtues-power-key.conf", LOGIND_POWER_KEY)?;
-    // reload-or-restart rather than restart: restarting logind on a box with an
-    // active session kills it.
-    systemctl_try(&["reload-or-restart", "systemd-logind"]).await;
-    ui::ok("Power key handed to Virtues (hold 3s to forget devices)");
-
-    // Retire the captive-portal plumbing, on every run.
-    //
-    // Two artifacts used to go in here so a phone joining the setup AP would
-    // have its connectivity probe answered by the box and a captive sheet
-    // opened onto `/provision`: a dnsmasq drop-in resolving EVERY name to
-    // 10.42.0.1, and a unit that added an iptables :80 → :8000 REDIRECT at
-    // boot. Both are gone with `/portal` (see `server/mod.rs`) — the browser
-    // flow they served could provision wifi and then strand the owner, because
-    // pairing needs a held iroh key that a browser tab does not have.
-    //
-    // Removed rather than merely not-written, because an appliance built
-    // before this shipped still has them, and a reinstall is the moment we can
-    // reach them. A wildcard-DNS drop-in and a boot-time NAT rule for a subnet
-    // that no longer comes up are two loaded guns aimed at whichever future
-    // network happens to reuse 10.42.0.0/24.
-    retire_captive_artifacts().await;
-
-    // Boot: no display manager, no waiting on a network we don't have, and no
-    // second update channel.
-    //
-    // `systemd-sysupdate` is the vendor image's own OS auto-updater. It was
-    // found ENABLED AND FAILING on the lab board — harmless there only because
-    // it has no config to act on. Masked rather than disabled: a distro package
-    // update can re-enable a disabled unit, and the entire argument for WebKit
-    // over Chromium was refusing to put a self-updating release channel
-    // underneath ours. It applies at least as strongly to one that updates the
-    // whole operating system.
-    for args in [
-        vec!["disable", "NetworkManager-wait-online.service"],
-        vec!["mask", "systemd-sysupdate.timer"],
-        vec!["mask", "systemd-sysupdate.service"],
-        vec!["mask", "systemd-sysupdate-reboot.timer"],
-        vec!["mask", "systemd-sysupdate-reboot.service"],
-        vec!["disable", "gdm"],
-        vec!["disable", "gdm3"],
-        vec!["disable", "sddm"],
-        vec!["disable", "lightdm"],
-        vec!["set-default", "multi-user.target"],
-    ] {
-        // Absent units are the normal case — most boxes have exactly one
-        // display manager, or none — so a failure here is not interesting.
-        systemctl_try(&args).await;
-    }
-    ui::ok("Boot trimmed (no desktop session, no wait-online, no vendor auto-update)");
-
-    // The kiosk shim + unit.
-    install_file("/usr/local/lib/virtues/display.py", DISPLAY_SHIM)?;
-    fs::write(
-        "/etc/systemd/system/virtues-display.service",
-        DISPLAY_UNIT_TEMPLATE.replace("__DATA_DIR__", &cfg.data_dir.display().to_string()),
-    )
-    .context("writing virtues-display.service")?;
-
-    systemctl_try(&["daemon-reload"]).await;
-
-    systemctl(&["enable", "virtues-display"], "Install display kiosk").await
+/// The server's unit. It waits for whichever Postgres the box runs: the
+/// distro's on its default socket, or the bundled one's unit and socket.
+fn server_unit(cfg: &InstallConfig) -> String {
+    let (pg_unit, pg_ready) = match cfg.postgres {
+        PostgresSource::Distro => ("postgresql.service".to_string(), "pg_isready -h /var/run/postgresql".to_string()),
+        PostgresSource::Bundled => (
+            format!("{BUNDLED_POSTGRES_UNIT}.service"),
+            format!(
+                "{} -h {}",
+                pg::tool(cfg, "pg_isready").display(),
+                pg::socket_dir(cfg).display()
+            ),
+        ),
+    };
+    SYSTEMD_UNIT_TEMPLATE
+        .replace("__BIN__", &cfg.binary_path().display().to_string())
+        .replace("__ARGS__", &crate::platform::SERVER_ARGS.join(" "))
+        .replace("__DATA_DIR__", &cfg.data_dir.display().to_string())
+        .replace("__PG_UNIT__", &pg_unit)
+        .replace("__PG_READY__", &pg_ready)
 }
 
-/// Automatic OS security patching.
-///
-/// The system layer (kernel, WebKit, OpenSSL, everything from apt) is NOT
-/// carried in a Virtues release slot, so `virtues upgrade` cannot patch it —
-/// which would leave a fielded box unable to close a third-party CVE without an
-/// operator SSHing in per box. Ubuntu's own `unattended-upgrades` closes that:
-/// the box pulls the SECURITY pocket on a timer and applies it itself.
-///
-/// Scoped to the security origins only — never feature updates — because a box
-/// nobody watches must not silently move a package to a new feature version
-/// under itself. Security backports within a release are ABI-stable, so this
-/// patches WebKit/Postgres/etc in place without breaking the appliance, which
-/// is exactly why nothing is blacklisted: the CVE fix is the point.
-///
-/// `Automatic-Reboot false` on purpose: a personal appliance must never yank
-/// itself offline mid-use. Userspace patches apply at once; a kernel fix waits
-/// for the next natural reboot. A scheduled-maintenance-window reboot, gated on
-/// "is it safe right now", is a deliberate later feature, not this.
-async fn enable_unattended_security_upgrades() -> Result<()> {
-    apt_install("Automatic security updates", &["unattended-upgrades"]).await?;
+/// The bundled Postgres's systemd unit, without `.service`.
+pub(crate) const BUNDLED_POSTGRES_UNIT: &str = "virtues-postgres";
 
-    fs::create_dir_all("/etc/apt/apt.conf.d").context("mkdir apt.conf.d")?;
-    fs::write(
-        "/etc/apt/apt.conf.d/20auto-upgrades",
-        "APT::Periodic::Update-Package-Lists \"1\";\n\
-         APT::Periodic::Unattended-Upgrade \"1\";\n",
-    )
-    .context("writing 20auto-upgrades")?;
-    fs::write(
-        "/etc/apt/apt.conf.d/52virtues-unattended",
-        UNATTENDED_CONF,
-    )
-    .context("writing 52virtues-unattended")?;
-
-    // The timers ship disabled on a server image; enable them explicitly.
-    for timer in ["apt-daily.timer", "apt-daily-upgrade.timer"] {
-        systemctl_try(&["enable", "--now", timer]).await;
-    }
-    ui::ok("Automatic OS security updates enabled (security pocket only, no auto-reboot)");
-    Ok(())
+/// The bundled Postgres's unit file.
+pub(crate) fn postgres_unit_path() -> &'static str {
+    "/etc/systemd/system/virtues-postgres.service"
 }
 
-const UNATTENDED_CONF: &str = r#"// Installed by virtues-installer (appliance profile).
-// Security-pocket only — never feature updates on an unwatched box.
-Unattended-Upgrade::Allowed-Origins {
-    "${distro_id}:${distro_codename}-security";
-    "${distro_id}ESMApps:${distro_codename}-apps-security";
-    "${distro_id}ESM:${distro_codename}-infra-security";
-};
-// Never reboot a personal appliance out from under its owner. Userspace
-// patches apply immediately; a kernel fix waits for the next natural reboot.
-Unattended-Upgrade::Automatic-Reboot "false";
-Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
-Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
-"#;
-
-/// Tear down the captive-portal artifacts an older appliance install left.
-///
-/// Best-effort throughout: every step is "remove a thing that is probably not
-/// there", and a box that never had them must not see an error. The one part
-/// that matters is ordering — stop the unit before deleting it, so its
-/// `ExecStop` gets to remove the iptables rule it added. Deleting the unit
-/// first would strand a NAT rule with nothing left that knows how to undo it.
-///
-/// REMOVE AFTER: every appliance imaged before 2026-08-17 has been reinstalled
-/// or reimaged. Then delete this function, its call in
-/// `apply_appliance_profile`, and the comment above that call.
-async fn retire_captive_artifacts() {
-    const UNIT: &str = "virtues-captive-redirect";
-    const UNIT_PATH: &str = "/etc/systemd/system/virtues-captive-redirect.service";
-    const DNSMASQ_CONF: &str =
-        "/etc/NetworkManager/dnsmasq-shared.d/00-virtues-captive.conf";
-
-    let existed = std::path::Path::new(UNIT_PATH).exists()
-        || std::path::Path::new(DNSMASQ_CONF).exists();
-
-    for args in [["stop", UNIT], ["disable", UNIT]] {
-        systemctl_try(&args).await;
-    }
-    let _ = fs::remove_file(UNIT_PATH);
-    let _ = fs::remove_file(DNSMASQ_CONF);
-
-    // The ExecStop above only fires if the unit was loaded and active. Clear
-    // the rule directly too — an appliance that was hard-powered mid-life
-    // never ran it, and the rule is re-added at every boot by a unit we just
-    // deleted, so this is the last chance anything will remove it.
-    let mut ipt = Command::new("iptables");
-    ipt.args([
-        "-t", "nat", "-D", "PREROUTING", "-s", "10.42.0.0/24", "-p", "tcp",
-        "--dport", "80", "-j", "REDIRECT", "--to-port", "8000",
-    ]);
-    let _ = ipt.output().await;
-
-    if existed {
-        systemctl_try(&["daemon-reload"]).await;
-        ui::ok("Removed the retired captive-portal DNS + :80 redirect");
-    }
+/// The bundled Postgres's unit: its own account, its socket only, ordered
+/// before the server.
+pub(crate) fn postgres_unit(cfg: &InstallConfig) -> String {
+    POSTGRES_UNIT_TEMPLATE
+        .replace("__USER__", cfg.postgres_user)
+        .replace("__ROOT__", &cfg.postgres_root.display().to_string())
+        .replace("__EXEC__", &pg::server_argv(cfg).join(" "))
 }
 
-/// The drop-in itself. A raw string like `DISPLAY_UNIT_TEMPLATE` and
-/// `SYSTEMD_UNIT_TEMPLATE`, rather than a `format!` with `\n\` continuations —
-/// those carry the source's indentation into the generated file, and a systemd
-/// drop-in whose `[Unit]` header is indented four spaces reads as broken even
-/// though systemd strips it.
-const PG_MOUNT_GUARD_TEMPLATE: &str = r#"# Installed by virtues-installer.
-#
-# The Virtues state root is its own filesystem on an appliance (a blank NVMe
-# claimed at first boot). fstab carries `nofail` so a missing disk never blocks
-# boot — the box must still come up far enough to say so on its display — but
-# Postgres must NOT start without it, or it initdb's a fresh empty cluster onto
-# the boot card and every check reports healthy while the owner's record sits
-# unmounted on a disk nobody asked for.
-#
-# The template's own `RequiresMountsFor=/var/lib/postgresql/%I` does not cover
-# this: that path is a SYMLINK into the data dir here, and the dependency is
-# taken on the path as written, not on what it resolves to.
-#
-# After= the first-boot unit, which is what CREATES the cluster on a freshly
-# claimed disk. Without it Postgres races ahead on a virgin unit, finds nothing,
-# and fails — recoverably, but with a red unit on the one screen the owner is
-# watching hardest.
-#
-# ExecStartPre fires ONLY when fstab declares a data disk, and that condition is
-# the whole correction. The first version of this asked `mountpoint -q` flatly —
-# which bricks a board whose ROOT is already the NVMe and whose state root is a
-# directory on it. That is not a hypothetical layout; it is what the lab board
-# is, and running the installer on it would have left Postgres refusing to start
-# with no way for the owner to find out why. Verified before shipping it.
-#
-# So: fstab entry means "this box was given a data disk", and then the mount is
-# required. No entry means the data lives on the root filesystem by design, and
-# there is nothing to wait for.
-#
-# WHAT THIS DELIBERATELY DOES NOT DO is refuse when a disk that SHOULD be here
-# is absent, and that is a trade rather than an oversight. virtues.service waits
-# on pg_isready, and the panel is served by virtues.service — so a Postgres that
-# refuses takes the display with it, and the owner gets a black screen instead
-# of the "Storage disconnected" message written for exactly this moment. A box
-# running on the wrong disk is recoverable and says so on the glass; a box that
-# will not boot says nothing at all. See `crate::data_disk` for the half that
-# reports it.
-[Unit]
-RequiresMountsFor=__DATA_DIR__
-After=virtues-firstboot.service
-# Never park. The vendor unit ships no Restart=, so any failure after a start
-# attempt — a lost mount race, a crash mid-recovery — left the instance down
-# FOREVER while the postgresql.service umbrella (a oneshot wrapper) reported
-# active over it, and virtues.service burned its own start-limit polling a
-# socket that could never appear. (The 2026-08-25 bench wedge itself was the
-# never-started variant — a truncated start.conf skipping the generator —
-# repaired in firstboot §1c'; this drop-in covers the started-then-failed
-# class.) A cluster that is genuinely broken restart-loops instead of
-# parking: on an appliance in someone's home, a loop that heals the moment
-# the cause clears beats a unit that stays dead until a reboot.
-StartLimitIntervalSec=0
-
-[Service]
-ExecStartPre=/bin/sh -c '! grep -qE "[[:space:]]__DATA_DIR__[[:space:]]" /etc/fstab || mountpoint -q __DATA_DIR__'
-Restart=on-failure
-RestartSec=10
-"#;
-
-/// Stops logind consuming the power key, so `maintenance::reset_button` can
-/// read it. Without this the first press of the only button on the product
-/// powers the box off.
-const LOGIND_POWER_KEY: &str = r#"# Installed by virtues-installer (appliance profile).
-#
-# The button behind the case forgets this box's paired devices when it is held
-# for three seconds. It does NOT power the box off, and it does not erase
-# anything: the record, the network, the account and the four-word phrase all
-# survive. See maintenance::reset_button and agents/build/onboarding-paradigm.md.
-#
-# HandlePowerKeyLongPress is set too, or logind claims the long press even
-# while ignoring the short one - which is exactly the gesture we need.
-[Login]
-HandlePowerKey=ignore
-HandlePowerKeyLongPress=ignore
-"#;
-
-/// Lets `User=virtues` raise the setup AP and join a network. See
-/// `apply_appliance_profile` for why an appliance needs this and a DIY box
-/// must not get it.
-const POLKIT_NETWORK_RULE: &str = r#"// Installed by virtues-installer (appliance profile).
-// The box administers its own network during onboarding; there is no human at
-// a console to authenticate to. Scoped to what onboarding needs, not the whole
-// NetworkManager action tree.
-polkit.addRule(function(action, subject) {
-    if (subject.user !== "virtues") { return undefined; }
-    switch (action.id) {
-        case "org.freedesktop.NetworkManager.network-control":
-        case "org.freedesktop.NetworkManager.wifi.share.protected":
-        case "org.freedesktop.NetworkManager.settings.modify.system":
-            return polkit.Result.YES;
-    }
-    return undefined;
-});
-"#;
-
-/// The kiosk unit.
-///
-/// **Why WebKit and not Chromium.** On Ubuntu 24.04 arm64 `chromium-browser`
-/// resolves to a snap transition stub, which would drag snapd — a second,
-/// self-updating release channel — onto an appliance whose whole update story
-/// is ours. `cog`/WPE has no arm64 candidate. `libwebkit2gtk-4.1-0` is a
-/// first-class deb and is what Tauri already links against on Linux, so the
-/// display and the desktop app share an engine.
-///
-/// **The DRM guard.** The same image ships to boxes with and without a screen,
-/// so the unit starts only when a connector actually reports one. Checked in
-/// ExecStartPre rather than a `Condition`, because the answer lives in the
-/// *contents* of the sysfs file, not in its existence.
-///
-/// **`-s` is not optional.** Without it cage grabs the keyboard and swallows
-/// Ctrl+Alt+F<n>, so there is no way to reach a text console — and on an
-/// appliance the kiosk is running at exactly the moments you most need one. It
-/// cost us a box: while the setup AP was up (so no network) with the kiosk
-/// holding the keyboard (so no console), the only remaining recovery was
-/// pulling the power. A physically-present owner must always be able to get a
-/// login prompt.
-const DISPLAY_UNIT_TEMPLATE: &str = r#"[Unit]
-Description=Virtues display (cage + WebKit kiosk)
+const POSTGRES_UNIT_TEMPLATE: &str = r#"[Unit]
+Description=Postgres for Virtues
 Documentation=https://virtues.com/docs
-# After=virtues.service narrows the first-boot race: the panel is served BY
-# virtues.service, and first boot is the longest boot there is (firstboot
-# claims the NVMe and creates the Postgres cluster before virtues can start).
-# Ordering-only, not Wants= — the kiosk must still come up to say "Storage
-# disconnected" when virtues can't run. And with Type=simple this only orders
-# process start, not listening, so the shim's retry remains the guarantee.
-After=systemd-user-sessions.service seatd.service virtues.service
-Wants=seatd.service
-# Cap the restart loop. Restart=always + RestartSec=5 is 2 starts/10s, under
-# systemd's default burst of 5 — so a headless board (ExecStartPre's DRM guard
-# fails) or a crash-looping kiosk would restart forever. With the cap it parks
-# after 5 and shows up in `systemctl --failed`, which on a headless board is
-# the correct end state.
-StartLimitIntervalSec=300
-StartLimitBurst=5
+Before=virtues.service
+# As in virtues.service: never start on an empty folder of the boot disk
+# when the data disk isn't mounted.
+RequiresMountsFor=__ROOT__
 
 [Service]
 Type=simple
-Environment=XDG_RUNTIME_DIR=/run/user/0
-Environment=LIBSEAT_BACKEND=seatd
-Environment=WLR_BACKENDS=drm
-Environment=GDK_BACKEND=wayland
-# The shim's diagnostic page reports provisioning facts about the data dir
-# (file presence only, never contents), so it needs to know where it is.
-Environment=VIRTUES_DATA_DIR=__DATA_DIR__
-EnvironmentFile=-__DATA_DIR__/virtues.env
-# Pin the panel's EDID for every re-probe, when the image ships a blob. The
-# panel's DDC wire reproducibly fails on forced re-detect (Hours' wake), which
-# would fall the connector back to VESA modes and stretch the glass; the
-# pinned blob makes every wake deterministic. RUNTIME module param, not kernel
-# cmdline: on the Q6A the boot chain bakes bootargs into the device tree and
-# /boot/extlinux is decorative (verified 2026-08-26 — /etc/kernel/cmdline +
-# u-boot-update regenerate an append line nothing reads), and Hours' re-detects
-# are post-boot by definition, so the param set here is always in time.
-# `-` prefix: a missing blob or read-only sysfs must not stop the kiosk.
-ExecStartPre=-/bin/sh -c "[ -f /usr/lib/firmware/edid/virtues-panel-1080.bin ] && echo HDMI-A-1:edid/virtues-panel-1080.bin > /sys/module/drm/parameters/edid_firmware"
-# The connected-connector guard keeps a headless board from crash-looping
-# cage. The marker-file escape is Hours: while the sleep engine holds the
-# panel's connector forced off (api::system_display::sleep_engine), a restart
-# of this unit — an upgrade's restart_display fires one — must still start,
-# or the unit parks in --failed against a connector the box darkened on
-# purpose. Cage survives losing its outputs AND starts with zero outputs
-# (both hardware-verified 2026-08-26); the page draws to nobody until wake
-# re-detects the connector and wlroots hotplugs it back.
-ExecStartPre=/bin/sh -c "mkdir -p /run/user/0; chmod 700 /run/user/0; grep -qx connected /sys/class/drm/*/status || [ -e /run/virtues-display-asleep ]"
-ExecStart=/usr/bin/cage -s -- /usr/bin/python3 /usr/local/lib/virtues/display.py
-# The box's own server may still be starting; the shim retries, and a crash
-# should put the display back rather than leave a black screen.
-Restart=always
+User=__USER__
+Group=__USER__
+ExecStart=__EXEC__
+ExecReload=/bin/kill -HUP $MAINPID
+# SIGINT is Postgres's fast shutdown, which ends sessions instead of waiting
+# for the server to close them. KillMode=mixed sends it to the postmaster
+# alone, which then stops its own processes.
+KillMode=mixed
+KillSignal=SIGINT
+# WAL replay after an unclean shutdown can take minutes on a large index, so
+# a start is never cut short.
+TimeoutStartSec=infinity
+TimeoutStopSec=120
+Restart=on-failure
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
 "#;
 
-/// The WebKit shim the kiosk runs.
-///
-/// **The zoom is not cosmetic and must not be "fixed" to 1.0.** The 7" panel
-/// reports itself as 53×30 cm in its EDID — a ~24" monitor — when it is
-/// physically 15.5×8.7 cm. Every DPI heuristic in the stack believes the EDID,
-/// so WebKit computes ~92 DPI against a real 315, sets devicePixelRatio to 1,
-/// and renders the whole UI 3.28× too small: body text lands at 1.4 mm tall,
-/// which is unreadable at any distance. Measured with a CSS `10cm` rule that
-/// came out 3 cm on glass. Never trust EDID-derived DPI on this hardware.
-///
-/// The zoom is DERIVED from the connected connector's pixel mode, not pinned:
-/// `mode_width / 585`, so every panel renders the same 585×329 CSS canvas the
-/// /display page is designed against (585 = 1920/3.28, the validated 7"
-/// layout). A pinned 3.28 was correct only for a 1080p panel — a bench panel
-/// running 800×480 got a 244-px-wide viewport and drew the setup screen as
-/// overlapping billboard text (2026-08-25). The EDID's physical size is still
-/// never trusted; the MODE is real. `VIRTUES_DISPLAY_ZOOM` remains as a
-/// per-box override via the env file.
-///
-/// Python + GTK because it is what the apt-installable WebKit binding gives
-/// us. Two jobs now: show the real UI, and — after a short grace window when
-/// the real UI won't load — show a locally-generated diagnostic page instead
-/// of a blank screen (the 2026-08-19 field lesson; see the shim's docstring).
-/// The intended end state is the Tauri app in kiosk mode, which shares this
-/// engine.
-const DISPLAY_SHIM: &str = include_str!("../assets/display.py");
-
-/// The first-boot oneshot: mint this unit's own encryption key.
-///
-/// Exists because `virtues deprovision` strips `VIRTUES_ENCRYPTION_KEY` before
-/// a box is imaged — a key minted on the master would be baked into the image
-/// and shared by every clone, so it has to be minted per unit, here, on the
-/// customer's first boot.
-///
-/// Everything else identity-shaped already self-mints: systemd repopulates an
-/// empty `machine-id`, sshd regenerates host keys, and the box's iroh secret is
-/// created by `load_or_create_secret` when `virtues.service` first starts. The
-/// encryption key is the one secret that must exist *before* the service comes
-/// up, because the unit reads it from the env file — hence a separate oneshot
-/// ordered `Before=virtues.service` rather than folding it into bringup.
-///
-/// **It mints only when the marker is present.** A box that lost its key some
-/// other way — a botched edit, a half-restored backup — must fail loudly, not
-/// receive a fresh key: the old ciphertext is still on disk and still parses,
-/// so a silent rotation turns every stored credential into undecryptable
-/// garbage with nothing in the logs to say why.
-fn install_firstboot_unit(cfg: &InstallConfig) -> Result<()> {
-    let data_dir = cfg.data_dir.display().to_string();
-
-    let script = FIRSTBOOT_SCRIPT.replace("__DATA_DIR__", &data_dir);
-    fs::write("/usr/local/sbin/virtues-firstboot.sh", script)
-        .context("writing /usr/local/sbin/virtues-firstboot.sh")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            "/usr/local/sbin/virtues-firstboot.sh",
-            fs::Permissions::from_mode(0o750),
-        )
-        .context("chmod virtues-firstboot.sh")?;
-    }
-
-    fs::write(
-        "/etc/systemd/system/virtues-firstboot.service",
-        FIRSTBOOT_UNIT_TEMPLATE,
-    )
-    .context("writing /etc/systemd/system/virtues-firstboot.service")?;
-    Ok(())
-}
-
-/// The Postgres major version this box has a cluster config for, e.g. `18`.
-///
-/// Read from `/etc/postgresql`, which is where Debian keeps cluster
-/// configuration — deliberately not from the data directory, because this is
-/// also called when the data directory is the thing that does not exist yet.
-/// Highest version wins if a box somehow carries two.
-pub fn pg_cluster_version() -> Option<String> {
-    let mut versions: Vec<u32> = fs::read_dir("/etc/postgresql")
-        .ok()?
-        .flatten()
-        .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
-        .collect();
-    versions.sort_unstable();
-    versions.last().map(|v| v.to_string())
-}
-
-/// Where a relocated cluster lives, and the symlink that points at it.
-pub fn pg_link_path() -> &'static Path {
-    Path::new("/var/lib/postgresql")
-}
-pub fn pg_relocated_dir(data_dir: &Path) -> std::path::PathBuf {
-    data_dir.join("postgresql")
-}
-/// The pre-move copy, kept until an operator removes it. See below.
-const PG_PRE_MOVE: &str = "/var/lib/postgresql.pre-move";
-
-/// Move the Postgres cluster onto the data disk.
-///
-/// ## Why, in one number
-///
-/// The lab box carried 3.0 GB of Postgres and 8.9 GB of lake. The lake was
-/// already on the data disk; Postgres was not — so the busiest writer on the
-/// box, the one doing a WAL flush per transaction forever, was landing on the
-/// the boot medium — a microSD card on the Q6A, which is the weakest storage on
-/// the board and the one that wears out under database load. `storage.rs` warns
-/// about exactly this; getting the writes off it is acting on that warning.
-///
-/// ## Why a symlink rather than `data_directory`
-///
-/// Debian's `postgresql.conf` has a `data_directory` setting, and pointing it
-/// at the data disk is the obvious move. It is the wrong one. That path is also
-/// known to `pg_createcluster`, `pg_dropcluster`, `pg_upgradecluster`, the
-/// `postgresql@.service` template's own `RequiresMountsFor`, and every apt
-/// maintainer script — and each of those would then need to be told, or would
-/// quietly disagree with us at the worst moment (a major-version upgrade).
-///
-/// Symlinking `/var/lib/postgresql` moves the whole tree and leaves every one
-/// of those working on vanilla paths that resolve through it. We verified the
-/// unit carries no `ProtectSystem`/`ReadWritePaths` sandbox that a symlink out
-/// of `/var/lib` would trip.
-///
-/// ## Why the original is copied and kept, not moved
-///
-/// This is the only copy of the owner's database. So: stop, **copy**, swap the
-/// symlink in, start, and prove it serves — and only then is the original
-/// redundant. It is left at `/var/lib/postgresql.pre-move` for the operator to
-/// remove, because a rollback that exists is worth more than the disk it costs.
-/// `virtues image-check` reports it as a finding, so it cannot ship inside an
-/// image by being forgotten.
-pub async fn relocate_postgres_to_data_dir(cfg: &InstallConfig) -> Result<()> {
-    let link = pg_link_path();
-    let dest = pg_relocated_dir(&cfg.data_dir);
-
-    // Already done. Checked on the symlink itself (`symlink_metadata`), because
-    // `Path::is_symlink` on a link whose TARGET is missing must still say yes —
-    // which is exactly the state a freshly imaged unit is in.
-    if let Ok(md) = fs::symlink_metadata(link) {
-        if md.file_type().is_symlink() {
-            ui::skip(&format!(
-                "Postgres already lives on the data disk ({})",
-                dest.display()
-            ));
-            return Ok(());
-        }
-    }
-
-    let Some(ver) = pg_cluster_version() else {
-        ui::warn("No Postgres cluster config in /etc/postgresql — skipping relocation");
-        return Ok(());
-    };
-
-    // A box whose fstab declares the data disk but does not have it mounted is
-    // MID-PROVISIONING: virtues-firstboot claims and mounts it on the next
-    // boot, and until then the pg mount guard refuses every start below the
-    // unmounted path — correctly. Attempting the move here can only produce
-    // copy → guard refuses → rollback, forever, with an error that reads as a
-    // broken cluster ("/var/lib/postgresql/18/main is not accessible") when
-    // nothing is broken at all. Found in the field 2026-08-19, on a freshly
-    // imaged clone that ran sh-pre before its claiming reboot. Defer with the
-    // same instruction build-dragon.sh gives for the same state.
-    let fstab_declares = fs::read_to_string("/etc/fstab")
-        .map(|s| s.contains("LABEL=virtues-data"))
-        .unwrap_or(false);
-    if fstab_declares {
-        let mounted = Command::new("mountpoint")
-            .args(["-q", &cfg.data_dir.display().to_string()])
-            .status()
-            .await
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !mounted {
-            return Err(anyhow!(
-                "the data disk is declared in fstab but {} is not mounted — this box \
-                 has not claimed it yet.\n       Reboot (virtues-firstboot claims and \
-                 mounts the disk), then re-run this installer.",
-                cfg.data_dir.display()
-            ));
-        }
-    }
-
-    fs::create_dir_all(&cfg.data_dir)
-        .with_context(|| format!("mkdir {}", cfg.data_dir.display()))?;
-
-    // Stop it — naming BOTH the wrapper and the instance, and the second name
-    // is the fix for a copy that raced a shutdown. `postgresql@<ver>-main` is
-    // `PartOf=postgresql.service`, so stopping the wrapper does propagate — but
-    // `systemctl stop` only WAITS for the units named on the command line, and
-    // the wrapper is a one-shot that stops instantly. The propagated stop of
-    // the instance runs asynchronously, and on 2026-08-18 the copy below beat
-    // it: the copied pg_wal ended 8 bytes short of the shutdown checkpoint that
-    // the copied pg_control pointed at (Postgres writes the WAL record first,
-    // pg_control second — the copy read them on opposite sides of that write),
-    // and the relocated cluster PANICked with "could not locate a valid
-    // checkpoint record". Naming the instance makes systemctl wait for it.
-    systemctl(
-        &["stop", "postgresql", &format!("postgresql@{ver}-main")],
-        "Stop Postgres for the move",
-    )
-    .await?;
-
-    // Belt and braces: the postmaster pid file is removed as the very last act
-    // of a shutdown, after the checkpoint is on disk. If it is still there,
-    // the copy below would be of a cluster that is still writing.
-    for _ in 0..30u8 {
-        if !Path::new(&format!("{}/{ver}/main/postmaster.pid", link.display())).exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    }
-
-    // Copy. `-a` carries ownership and modes, and both matter: Postgres refuses
-    // to start on a data directory that is group- or world-readable.
-    if dest.exists() {
-        // A previous interrupted run. The cluster we are about to trust must be
-        // a complete copy of the one we have, not a merge with a partial one.
-        fs::remove_dir_all(&dest)
-            .with_context(|| format!("clearing a partial {}", dest.display()))?;
-    }
-    fs::create_dir_all(&dest).with_context(|| format!("mkdir {}", dest.display()))?;
-    let mut cp = Command::new("cp");
-    cp.args(["-a", &format!("{}/.", link.display()), &dest.display().to_string()]);
-    run_step(
-        &format!("Copy the Postgres cluster to {}", dest.display()),
-        cp,
-    )
-    .await?;
-
-    // Swap. Rename rather than delete — until Postgres has actually served from
-    // the copy, the original is the only thing we know works.
-    let _ = fs::remove_dir_all(PG_PRE_MOVE);
-    fs::rename(link, PG_PRE_MOVE)
-        .with_context(|| format!("moving {} aside", link.display()))?;
-    std::os::unix::fs::symlink(&dest, link)
-        .with_context(|| format!("symlink {} -> {}", link.display(), dest.display()))?;
-
-    // Start, and prove it serves. A failure here is recoverable precisely
-    // because the original is still there, so say how.
-    let mut start = Command::new("systemctl");
-    start.args(["start", &format!("postgresql@{ver}-main")]);
-    let started = start.status().await.map(|s| s.success()).unwrap_or(false);
-    let serving = started && pg_is_ready().await;
-    if !serving {
-        // Put it back. An installer that leaves a box without a database
-        // because it was tidying disk layout is worse than one that never
-        // tried. The rename is CHECKED: if it fails, the link was already
-        // removed and /var/lib/postgresql would simply not exist — a dangling
-        // half-rollback that presents as a destroyed cluster.
-        let _ = fs::remove_file(link);
-        if let Err(e) = fs::rename(PG_PRE_MOVE, link) {
-            ui::warn(&format!(
-                "rollback could not restore {}: {e} — the untouched cluster is at \
-                 {PG_PRE_MOVE}; restore it by hand: mv {PG_PRE_MOVE} {}",
-                link.display(),
-                link.display()
-            ));
-        }
-        let mut back = Command::new("systemctl");
-        back.args(["start", &format!("postgresql@{ver}-main")]);
-        let _ = back.status().await;
-        return Err(anyhow!(
-            "Postgres would not serve from {} — rolled back to {}. \
-             The cluster is untouched; check `journalctl -u postgresql@{ver}-main`.",
-            dest.display(),
-            link.display()
-        ));
-    }
-
-    ui::ok(&format!("Postgres cluster moved to {}", dest.display()));
-    ui::warn(&format!(
-        "the pre-move copy is at {PG_PRE_MOVE} — remove it once you're satisfied: rm -rf {PG_PRE_MOVE}"
-    ));
-    Ok(())
-}
-
-/// Is Postgres accepting connections?
-async fn pg_is_ready() -> bool {
-    for _ in 0..30 {
-        let ok = Command::new("pg_isready")
-            .args(["-q", "-h", "/var/run/postgresql"])
-            .status()
-            .await
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            return true;
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    }
-    false
-}
-
-/// Refuse to start Postgres when the data disk is absent.
-///
-/// `virtues.service` already carries `RequiresMountsFor=<data dir>`, and its
-/// comment explains why: without the data disk, Postgres `initdb`s a fresh
-/// empty cluster and the box looks perfectly healthy while being empty. But
-/// the guard was on the wrong unit. `virtues.service` waits for Postgres
-/// (`ExecStartPre` polls `pg_isready`), so Postgres starts FIRST — and by the
-/// time our guard declined to run, the empty cluster it was protecting against
-/// had already been created.
-///
-/// A drop-in rather than an edit to the vendor unit: `postgresql@.service` is
-/// distro-owned and an apt upgrade would overwrite anything written into it.
-///
-/// **DIY boxes get nothing.** There is one disk on a self-hosted server by
-/// definition, `data_dir` is a plain directory on it, and both checks here
-/// would be wrong there — `mountpoint` would fail on a perfectly good install.
-/// We are a guest on that machine and its Postgres is not ours to constrain.
-fn install_postgres_mount_guard(cfg: &InstallConfig) -> Result<()> {
-    let body = PG_MOUNT_GUARD_TEMPLATE
-        .replace("__DATA_DIR__", &cfg.data_dir.display().to_string());
-    install_file(
-        "/etc/systemd/system/postgresql@.service.d/10-virtues-data-mount.conf",
-        &body,
-    )?;
-    ui::ok("Postgres will not start without the data disk");
-    Ok(())
-}
-
-const FIRSTBOOT_UNIT_TEMPLATE: &str = r#"[Unit]
-Description=Virtues first boot — claim the data disk, mint this unit's secrets
-Documentation=https://virtues.com/docs
-# Before BOTH, and Postgres is the one that is easy to forget. This claims the
-# data disk and creates the cluster on it; Postgres starting first would find
-# the symlink target missing and fail, and would then need a second, manual
-# start after we had fixed it up underneath.
-Before=virtues.service postgresql.service
-DefaultDependencies=yes
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-# The claim is minutes of work — mkfs on an NVMe plus a several-hundred-MB
-# seed copy that grows with the model set — and a oneshot inherits systemd's
-# 90s DefaultTimeoutStartSec. At 90s the copy is SIGKILLed mid-flight, which is
-# exactly the interrupted-claim state §0 exists to repair, on every unit once
-# models outgrow the default. Postgres already got `infinity` for its own
-# long recovery; the longer-running unit did not, until now.
-TimeoutStartSec=infinity
-ExecStart=/usr/local/sbin/virtues-firstboot.sh
-
-[Install]
-WantedBy=multi-user.target
-"#;
-
-/// Per-unit appliance provisioning, idempotent across boots. Only the KEY MINT
-/// (§2) is marker-gated; the disk claim, journal relocation, cluster creation,
-/// growpart, ssh-key mint and loud-fail all run on their own guards every boot
-/// (each a no-op once satisfied). So "does nothing without the marker" is false
-/// — do not remove the marker expecting the script to go inert.
-const FIRSTBOOT_SCRIPT: &str = include_str!("../assets/virtues-firstboot.sh");
-
 const SYSTEMD_UNIT_TEMPLATE: &str = r#"[Unit]
 Description=Virtues — your data, on your hardware
 Documentation=https://virtues.com/docs
-After=postgresql.service network-online.target
-Wants=postgresql.service network-online.target
+After=__PG_UNIT__ network-online.target
+Wants=__PG_UNIT__ network-online.target
 # Cap the restart loop. Without it, a box that cannot serve (a bad build, a
 # config it won't accept) burns one 120s TimeoutStartSec cycle after another
-# forever, with no `failed` unit to see — the exact pathology QNN_UNIT_TEMPLATE
-# fixed for one unit and left on the rest. 5 in 600s, then park.
+# forever, with no `failed` unit to see. 5 in 600s, then park.
 StartLimitIntervalSec=600
 StartLimitBurst=5
 
-# The data directory is its own filesystem on the appliance (a blank NVMe
-# claimed at first boot). fstab carries `nofail` so a missing disk never blocks
-# boot — the box must still come up far enough to say so on the display — but
-# the app must NOT start without it. Otherwise Postgres cheerfully initdb's a
-# fresh empty cluster onto the boot card and the box looks perfectly healthy while
-# being empty, which is the same silent-divergence class as a mis-numbered
-# migration. `nofail` for the boot, RequiresMountsFor for the app.
+# The data directory may be its own filesystem (a separate data disk, as on
+# appliance boxes from earlier installers). The app must not start without it mounted.
+# Otherwise Postgres initdb's a fresh empty cluster onto the boot disk and the
+# box looks healthy while being empty. When the data directory is a plain
+# directory on the root filesystem, this only orders the unit after that mount.
 RequiresMountsFor=__DATA_DIR__
 
 [Service]
@@ -2198,8 +1436,8 @@ User=virtues
 Group=virtues
 WorkingDirectory=__DATA_DIR__
 EnvironmentFile=-__DATA_DIR__/virtues.env
-ExecStartPre=/bin/sh -c 'until pg_isready -h /var/run/postgresql -d virtues -U virtues -t 1 >/dev/null 2>&1; do sleep 1; done'
-ExecStart=__BIN__ server --host [::] --port 8000
+ExecStartPre=/bin/sh -c 'until __PG_READY__ -d virtues -U virtues -t 1 >/dev/null 2>&1; do sleep 1; done'
+ExecStart=__BIN__ __ARGS__
 ExecStopPost=__BIN__ report-crash
 TimeoutStartSec=120
 Restart=on-failure
@@ -2217,9 +1455,10 @@ RestartSec=5
 #   ProtectSystem/ProtectHome         — /usr,/etc,/home mounted read-only.
 #   ProtectKernel*/ControlGroups      — blocked sysctl + cgroup writes.
 #   RestrictNamespaces                — blocked containers (podman/unshare).
-# The box is a single-tenant, owner-operated appliance; that shell IS the admin
-# surface and its security boundary is the WG/SPKI + session auth in front of
-# /ws/terminal, not this sandbox. TRADE-OFF: the network-facing app on :8000
+# The box is a single-tenant, owner-operated server; that shell IS the admin
+# surface and its security boundary is the auth in front of /ws/terminal (a
+# paired device with the owner proof, or the console socket's owner), not
+# this sandbox. TRADE-OFF: the network-facing app on :8000
 # runs in this same unit, so an RCE in the app now escalates to root — accepted
 # deliberately for an owner-operated box. The inference sidecars keep their full
 # sandbox; only this human-facing unit is opened up.
@@ -2235,15 +1474,16 @@ WantedBy=multi-user.target
 // Post-install health check
 // ────────────────────────────────────────────────────────────────────────
 
-/// `check_sidecars` is true only in Dragon mode — a manual-inference box has
-/// no local sidecar units and no GGUFs on disk, and probing for them would
-/// report phantom issues on every healthy install.
+/// The sidecar is probed only in bundled mode: a manual-inference box has no
+/// local sidecar unit and no GGUFs on disk, and probing for them would report
+/// phantom issues on every healthy install.
 pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u32> {
     let mut issues = 0u32;
 
     // Postgres reachable via peer auth (no password prompt, no TCP).
     let pg = Command::new("sudo")
-        .args(["-u", "virtues", "psql", "-d", "virtues", "-c", "SELECT 1"])
+        .args(["-u", cfg.service_user])
+        .args(pg::server_check_argv(cfg))
         .stdin(std::process::Stdio::null())
         .output()
         .await?;
@@ -2254,86 +1494,92 @@ pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u
         issues += 1;
     }
 
-    if let InferenceMode::Dragon = mode {
-        // `install_qnn` declines to install the unit at all when QAIRT is absent,
-        // and says so at length there. Repeating it here as "not responding, check
-        // journalctl" would send the operator to the logs of a unit that does not
-        // exist, so name the real state instead.
-        if !Path::new("/etc/systemd/system/virtues-qnnd.service").exists() {
-            ui::warn(
-                "NPU daemon not installed (no QAIRT runtime on this box) — no embedding \
-                 endpoint, so semantic search is unavailable",
-            );
-            issues += 1;
-        } else {
-            // NPU daemon serving the HTTP contract on loopback. It takes a few
-            // seconds to load both context binaries after `systemctl start` — retry.
-            let mut up = false;
-            // :18181 is the daemon's HTTP contract listener, which only binds after
-            // its internal engine loop came up — so one probe proves the whole chain.
-            for _ in 0..10 {
-                if tokio::net::TcpStream::connect("127.0.0.1:18181").await.is_ok() {
-                    up = true;
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-            if up {
-                ui::ok("NPU daemon serving the inference contract on :18181/:18182");
-            } else {
-                ui::warn("virtues-qnnd not responding on :18181 — journalctl -u virtues-qnnd");
-                issues += 1;
-            }
-        }
-        // Context binaries + tokenizers on disk.
-        let qnn_dir = cfg.qnn_models_dir();
-        for f in [cfg.qnn_embed_bin.as_str(), cfg.qnn_rerank_bin.as_str()] {
-            if qnn_dir.join(f).is_file() {
-                ui::ok(&format!("NPU model present: {f}"));
-            } else {
-                ui::warn(&format!("NPU model missing: {} — re-run the installer", qnn_dir.join(f).display()));
-                issues += 1;
-            }
-        }
-    } else if let InferenceMode::Bundled = mode {
-        // The inference sidecar responding. /health returns 200 only once the
-        // model is loaded, so this also catches a bad/missing GGUF. Model load
-        // can take a few seconds after `systemctl start` — retry briefly.
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(3))
-            .build()?;
-        for (port, unit) in [(18181u16, "virtues-embed")] {
-            let url = format!("http://127.0.0.1:{port}/health");
-            let mut up = false;
-            for _ in 0..10 {
-                if matches!(client.get(&url).send().await, Ok(r) if r.status().is_success()) {
-                    up = true;
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-            if up {
-                ui::ok(&format!("{unit} responding on :{port}"));
-            } else {
-                ui::warn(&format!(
-                    "{unit} not responding on :{port} — journalctl -u {unit}"
-                ));
-                issues += 1;
-            }
-        }
+    let mut probe = Command::new("sudo");
+    probe.args(["-u", cfg.service_user, "bash", "-c", &query_probe(cfg)]);
+    issues += check_sql(probe).await?;
 
-        // The GGUF on disk.
-        let p = cfg.models_dir().join(&cfg.embed_gguf);
-        if p.is_file() {
-            ui::ok(&format!("Model present: {}", cfg.embed_gguf));
-        } else {
-            ui::warn(&format!("Model missing: {} — re-run the installer", p.display()));
-            issues += 1;
-        }
+    if let InferenceMode::Bundled = mode {
+        issues += check_embed(cfg, "virtues-embed", "journalctl -u virtues-embed").await?;
     } else {
         ui::skip("Manual inference — endpoints validated earlier, no local sidecars to probe");
     }
 
+    issues += check_binary(cfg).await;
+    Ok(issues)
+}
+
+/// The shell program for [`check_sql`]: the env file loaded as `run_bringup`
+/// loads it, then the installed binary's `query` verb.
+pub(crate) fn query_probe(cfg: &InstallConfig) -> String {
+    format!(
+        "set -a; . '{env_file}'; set +a; exec '{bin}' query 'SELECT 1'",
+        env_file = cfg.env_file_path().display(),
+        bin = cfg.binary_path().display(),
+    )
+}
+
+/// Chat and skill SQL, run through the installed binary's own `query` verb
+/// as the service account (`probe` runs [`query_probe`]), which takes the
+/// path chat's `sql_query` takes. A binary that runs that SQL on the
+/// restricted logins refuses without them, and its error names the fix. An
+/// older binary needs no login, so this reports a problem only where the
+/// installed version has one. Returns the number of issues found.
+pub(crate) async fn check_sql(mut probe: Command) -> Result<u32> {
+    let sql = probe.stdin(std::process::Stdio::null()).output().await?;
+    if sql.status.success() {
+        ui::ok("Chat and skills can run SQL");
+        Ok(0)
+    } else {
+        let stderr = String::from_utf8_lossy(&sql.stderr);
+        let why = stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no error output");
+        ui::warn(&format!(
+            "Chat and skills cannot run SQL. `virtues query 'SELECT 1'` failed: {}",
+            why.trim_start_matches("error: ")
+        ));
+        Ok(1)
+    }
+}
+
+/// The embedding sidecar responding, and its GGUF on disk. `unit` names the
+/// service and `logs` says where its log is. Returns the number of issues.
+pub(crate) async fn check_embed(cfg: &InstallConfig, unit: &str, logs: &str) -> Result<u32> {
+    let mut issues = 0;
+    // The inference sidecar responding. /health returns 200 only once the
+    // model is loaded, so this also catches a bad/missing GGUF. Model load
+    // can take a few seconds after the service starts — retry briefly.
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?;
+    let port = 18181u16;
+    let url = format!("http://127.0.0.1:{port}/health");
+    let mut up = false;
+    for _ in 0..10 {
+        if matches!(client.get(&url).send().await, Ok(r) if r.status().is_success()) {
+            up = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    if up {
+        ui::ok(&format!("{unit} responding on :{port}"));
+    } else {
+        ui::warn(&format!("{unit} not responding on :{port} — {logs}"));
+        issues += 1;
+    }
+
+    // The GGUF on disk.
+    let p = cfg.models_dir().join(&cfg.embed_gguf);
+    if p.is_file() {
+        ui::ok(&format!("Model present: {}", cfg.embed_gguf));
+    } else {
+        ui::warn(&format!("Model missing: {} — re-run the installer", p.display()));
+        issues += 1;
+    }
+    Ok(issues)
+}
+
+/// `virtues --version` on the installed binary. Returns the number of issues.
+pub(crate) async fn check_binary(cfg: &InstallConfig) -> u32 {
     // Binary --version (now clean, observability init is skipped for
     // trivial subcommands in v0.1.1).
     let ver = Command::new(cfg.binary_path()).arg("--version").output().await;
@@ -2341,201 +1587,505 @@ pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u
         Ok(o) if o.status.success() => {
             let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
             ui::ok(&format!("virtues binary OK: {v}"));
+            0
         }
         _ => {
             ui::warn("virtues --version probe failed");
-            issues += 1;
+            1
         }
     }
-
-    Ok(issues)
 }
 
 /// Write `install.json` — the box's topology manifest, the single place that
 /// records what shape this install is (which inference profile, which sidecar
-/// units exist, where models live). `virtues upgrade`/`doctor` READ this
+/// units exist, where models live). `virtues update`/`doctor` READ this
 /// instead of sniffing unit files, so what-to-restart is declared, not
-/// guessed (the guessing is what once restarted the wrong sidecars and never
-/// restarted qnnd). Rewritten on every install run — the installer is the
+/// guessed (the guessing is what once restarted the wrong sidecars). Rewritten on every install run — the installer is the
 /// only writer.
 ///
-/// ## Why `appliance` and `units` live here
+/// ## Why `units` lives here
 ///
 /// Three consumers used to each keep their own idea of what an install
-/// contains, and all three were wrong in different directions.
-/// `setup_ap::is_appliance()` tested for `virtues-display.service` on disk —
-/// which gates BLE provisioning, the setup AP and the account requirement off
-/// a file that a headless appliance may legitimately not have.
-/// `uninstall.rs` carried a hardcoded unit list that still named
-/// `virtues-wireguard` (deleted long ago) and had never heard of the display,
-/// first-boot or captive units. `upgrade.rs` restarted a third subset.
+/// contains, and all three were wrong in different directions: `uninstall.rs`
+/// carried a hardcoded unit list naming units long deleted, and `update.rs`
+/// restarted a different subset. So the installer, the thing that actually
+/// creates the units, declares the full set once, and the others read it. A
+/// unit that stops being installed stops being listed.
 ///
-/// So the installer — the thing that actually creates them — declares the
-/// full set once, and the others read it. A field added here is a field all
-/// three see; a unit that stops being installed stops being listed.
+/// `platform` and `service_user` say which operating system and account the
+/// server was set up with (core's `install_manifest`), and a platform's
+/// [`Services`] say what its service manager runs.
 pub fn write_install_manifest(
     cfg: &InstallConfig,
     mode: &InferenceMode,
-    appliance: bool,
+    firewall: &[String],
+    services: &Services,
 ) -> Result<()> {
-    let (profile, sidecars): (&str, Vec<&str>) = match mode {
-        InferenceMode::Dragon => ("dragon", vec!["virtues-qnnd"]),
-        InferenceMode::Bundled => ("bundled", vec!["virtues-embed"]),
-        InferenceMode::Manual { .. } => ("manual", vec![]),
+    let profile = match mode {
+        InferenceMode::Bundled => "bundled",
+        InferenceMode::Manual { .. } => "manual",
     };
 
-    // Every unit this installer writes, in the order a teardown should stop
-    // them: the display first (it renders the server that is about to go),
-    // then the server, then what the server depends on.
-    let mut units: Vec<&str> = Vec::new();
-    if appliance {
-        units.push("virtues-display");
-    }
-    units.push("virtues");
-    units.extend(sidecars.iter().copied());
-    units.push("virtues-firstboot");
-
-    // Files outside the unit directory that only exist because we put them
-    // there. Uninstall needs the list; nothing else should have to know it.
-    let mut extra_files: Vec<String> = vec![
-        "/usr/local/sbin/virtues-firstboot.sh".to_string(),
-    ];
-    if appliance {
-        extra_files.push("/usr/local/lib/virtues/display.py".to_string());
-        extra_files.push("/etc/polkit-1/rules.d/50-virtues-network.rules".to_string());
-        extra_files.push(
-            "/etc/systemd/system/postgresql@.service.d/10-virtues-data-mount.conf".to_string(),
-        );
-        extra_files.push("/etc/systemd/logind.conf.d/10-virtues-power-key.conf".to_string());
-    }
-
-    let manifest = serde_json::json!({
-        "profile": profile,
-        // Is this a guided product (our hardware, or `--appliance`) rather
-        // than somebody's own Linux server? Decides whether the box may
-        // administer its own radio, require an account, and serve Improv.
-        "appliance": appliance,
-        "sidecars": sidecars,
-        "units": units,
-        "extra_files": extra_files,
-        "data_dir": cfg.data_dir,
-        "models_dir": cfg.models_dir(),
-        "written_by": env!("CARGO_PKG_VERSION"),
-    });
     let path = cfg.share_virtues_dir().join("install.json");
+    let earlier = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    // Firewall rules this installer opened, across reinstalls: a reinstall
+    // finds its own earlier rules already open and adds nothing, so what the
+    // last manifest claimed is kept.
+    let mut firewall: Vec<String> = firewall.to_vec();
+    if let Some(earlier) = earlier
+        .as_ref()
+        .and_then(|v| v.get("firewall").cloned())
+        .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+    {
+        for rule in earlier {
+            if !firewall.contains(&rule) {
+                firewall.push(rule);
+            }
+        }
+    }
+
+    let mut manifest = manifest_json(cfg, profile, &firewall, services);
+    // Where each state location is, for root (core's `paths::STATE_LOCATIONS`
+    // and `cli::storage`). The service account can write the env file, so a
+    // location set there and not here is only reported, and the operator
+    // moves it with `virtues storage set-path`. The one exception is in
+    // `state_paths_json`.
+    let env = read_private(&cfg.env_file_path())?;
+    let state_paths = state_paths_json(cfg, earlier.as_ref(), env.as_deref());
+    for line in env_location_warnings(&state_paths, env.as_deref()) {
+        ui::warn(&line);
+    }
+    manifest["state_paths"] = state_paths;
     fs::write(&path, serde_json::to_vec_pretty(&manifest).expect("manifest serializes"))
         .with_context(|| format!("writing {}", path.display()))?;
     ui::ok(&format!("Wrote topology manifest → {}", path.display()));
     Ok(())
 }
 
-/// One-time rescue: move authored applets out of the shipped tree.
-///
-/// Before the state root existed, chat-authored applets were written into
-/// `<share>/virtues/{applets,actions}/user/` — inside the tree the installer
-/// replaces on every release. Boxes built that way still have them there, and
-/// leaving them puts user data one slot-flip away from being displaced.
-///
-/// Runs as root, which is what makes it possible at all: the shipped tree is
-/// root-owned, so virtues-core (running as `virtues`) cannot move anything out
-/// of it itself. Merges rather than clobbers, and never overwrites something
-/// already in the state root — a slug present in both means the state copy is
-/// the live one.
-///
-/// REMOVE AFTER: every box installed before 2026-07-21 (when the state root
-/// arrived) has run an installer that includes this. Then delete this function
-/// and its call.
-fn migrate_applets_out_of_shipped_tree(cfg: &InstallConfig) -> Result<()> {
-    let dest_root = cfg.applet_state_dir().join("user");
-    let mut moved = 0usize;
+/// The state locations core lets the env file move, each with its folder
+/// under the state root by default. Keep in step with core's
+/// `paths::STATE_LOCATIONS`.
+const STATE_LOCATIONS: &[(&str, &str)] = &[
+    ("STORAGE_PATH", "lake"),
+    ("VIRTUES_SKILL_STATE_DIR", "skills"),
+    ("VIRTUES_BACKUP_RECIPIENT", "backup-recipient"),
+    ("VIRTUES_BACKGROUNDS_DIR", "backgrounds"),
+    ("VIRTUES_CODE_DIR", "code"),
+    ("VIRTUES_MAPS_DIR", "maps"),
+    ("VIRTUES_MODELS_DIR", "models"),
+    ("VIRTUES_PAGE_CONVERSION_DIR", "page-conversion"),
+    ("VIRTUES_PUBLICATIONS_DIR", "publications"),
+];
 
-    for legacy_parent in ["applets", "actions"] {
-        let src_root = cfg.share_virtues_dir().join(legacy_parent).join("user");
-        if !src_root.is_dir() {
-            continue;
-        }
-        for entry in fs::read_dir(&src_root)
-            .with_context(|| format!("reading {}", src_root.display()))?
+/// The manifest's `state_paths`: for each location, the absolute path the
+/// earlier manifest (`earlier`) recorded, so a re-run keeps what root
+/// already trusts, or else its folder under the state root.
+///
+/// One exception takes a path from the env file (`env`): a Linux box whose
+/// earlier manifest holds no locations at all, which is a box installed
+/// before the manifest recorded them. Its operator may have moved the lake
+/// by setting `STORAGE_PATH` there by hand, and the box runs on that today.
+/// Writing the default over it would leave root looking at an empty folder.
+/// Core's first update on such a box records the same values for the same
+/// reason (`cli::storage`). The service user has sudo on Linux, so the env
+/// file gains it nothing there. A Mac never takes one.
+pub(crate) fn state_paths_json(cfg: &InstallConfig, earlier: Option<&serde_json::Value>, env: Option<&str>) -> serde_json::Value {
+    let recorded = earlier.and_then(|m| m.get("state_paths")).and_then(|r| r.as_object()).filter(|r| !r.is_empty());
+    let from_env = if cfg.platform == "linux" && earlier.is_some() && recorded.is_none() { env_locations(env) } else { Vec::new() };
+    let mut out = serde_json::Map::new();
+    for (key, name) in STATE_LOCATIONS {
+        // The skills folder's entry under its key before the rename to
+        // skills, which this install moves (`move_skill_state`).
+        let from_former = (*key == "VIRTUES_SKILL_STATE_DIR")
+            .then(|| recorded.and_then(|r| r.get("VIRTUES_APPLET_STATE_DIR")).and_then(|v| v.as_str()))
             .flatten()
-        {
-            let src = entry.path();
-            if !src.is_dir() {
-                continue;
-            }
-            let dest = dest_root.join(entry.file_name());
-            if dest.exists() {
-                ui::warn(&format!(
-                    "applet {} already present in the state dir — leaving the copy at {} alone",
-                    dest.display(),
-                    src.display()
-                ));
-                continue;
-            }
-            fs::create_dir_all(&dest_root)
-                .with_context(|| format!("creating {}", dest_root.display()))?;
-            fs::rename(&src, &dest)
-                .with_context(|| format!("moving {} -> {}", src.display(), dest.display()))?;
-            moved += 1;
-        }
-        // Only removes the now-empty `user/` shell; a non-empty one (something
-        // was skipped above) is left for the operator to look at.
-        let _ = fs::remove_dir(&src_root);
+            .map(|v| former_skill_state(cfg, v));
+        let value = recorded
+            .and_then(|r| r.get(*key))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or(from_former)
+            .or_else(|| from_env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()))
+            .filter(|v| Path::new(v).is_absolute())
+            .unwrap_or_else(|| cfg.data_dir.join(name).display().to_string());
+        out.insert(key.to_string(), serde_json::json!(value));
     }
+    serde_json::Value::Object(out)
+}
 
-    if moved > 0 {
-        ui::ok(&format!(
-            "Moved {moved} authored applet(s) into {}",
-            dest_root.display()
-        ));
+/// The env keys before the rename to skills, which a re-run removes.
+const OLD_ENV_KEYS: &[&str] =
+    &["VIRTUES_APPLET_STATE_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_DIR", "VIRTUES_ACTIONS_BIN_DIR"];
+
+/// Where a skills folder named under the old key is now: `<data dir>/skills`
+/// for the default `<data dir>/applets`, which [`move_skill_state`] moved,
+/// and the same path for a folder someone chose.
+fn former_skill_state(cfg: &InstallConfig, value: &str) -> String {
+    if Path::new(value) == cfg.data_dir.join("applets") {
+        cfg.skill_state_dir().display().to_string()
+    } else {
+        value.to_string()
     }
+}
+
+/// Move the writable skills folder from its name before the rename to
+/// skills, `<data dir>/applets`, to `<data dir>/skills`, leaving no old name.
+/// A link `applets -> skills`, which release A left, is removed. Core's
+/// `skill-folders` repair does the same on an update
+/// (`cli/system_repairs.rs`); the installer does it first because it creates
+/// `skills` and writes the env file and install.json under the new name.
+///
+/// A `skills` that is an empty folder, which an earlier run of an installer
+/// may have made, is replaced. One that holds anything stops the install, so
+/// two folders are never merged by guess.
+pub(crate) fn move_skill_state(data_dir: &Path) -> Result<()> {
+    let old = data_dir.join("applets");
+    let new = data_dir.join("skills");
+    let Ok(old_meta) = fs::symlink_metadata(&old) else {
+        return Ok(());
+    };
+    if old_meta.file_type().is_symlink() && fs::read_link(&old).is_ok_and(|t| t == Path::new("skills")) {
+        fs::remove_file(&old).with_context(|| format!("removing the link {}", old.display()))?;
+        return Ok(());
+    }
+    if let Ok(meta) = fs::symlink_metadata(&new) {
+        let empty = meta.is_dir() && fs::read_dir(&new).is_ok_and(|mut d| d.next().is_none());
+        if !empty {
+            anyhow::bail!(
+                "both {} and {} exist. Move what you want to keep into {}, remove {}, and run the installer again",
+                old.display(),
+                new.display(),
+                new.display(),
+                old.display()
+            );
+        }
+        fs::remove_dir(&new).with_context(|| format!("removing the empty {}", new.display()))?;
+    }
+    fs::rename(&old, &new).with_context(|| format!("moving {} to {}", old.display(), new.display()))?;
+    ui::ok(&format!("Moved {} to {}", old.display(), new.display()));
     Ok(())
 }
 
+/// Each state location the env file text sets to something, as `(key, value)`.
+fn env_locations(env: Option<&str>) -> Vec<(&str, String)> {
+    let mut out = Vec::new();
+    for line in env.unwrap_or_default().lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let (key, value) = (key.trim(), value.trim().trim_matches('"'));
+        if !value.is_empty() && STATE_LOCATIONS.iter().any(|(k, _)| *k == key) {
+            out.push((key, value.to_string()));
+        }
+    }
+    out
+}
+
+
+/// A sentence for each location the env file (`env`) sets to something
+/// other than what `state_paths` records. Root goes by `state_paths`, so
+/// a box whose operator moved a location by hand in the env file needs it
+/// moved again with `virtues storage set-path`, which records it for root.
+pub(crate) fn env_location_warnings(state_paths: &serde_json::Value, env: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (key, value) in env_locations(env) {
+        let Some(recorded) = state_paths.get(key).and_then(|v| v.as_str()) else { continue };
+        if Path::new(&value) != Path::new(recorded) {
+            out.push(format!(
+                "The env file sets {key} to {value}, but install.json says {recorded}, so root uses {recorded}. \
+                 If {value} is where it really is, run: sudo virtues storage set-path {key} {value}"
+            ));
+        }
+    }
+    out
+}
+
+/// The manifest's contents, which [`write_install_manifest`] writes.
+pub(crate) fn manifest_json(cfg: &InstallConfig, profile: &str, firewall: &[String], services: &Services) -> serde_json::Value {
+    let mut manifest = serde_json::json!({
+        "profile": profile,
+        "sidecars": services.sidecars,
+        "units": services.units,
+        "firewall": firewall,
+        "data_dir": cfg.data_dir,
+        "models_dir": cfg.models_dir(),
+        "platform": cfg.platform,
+        "service_user": cfg.service_user,
+        "written_by": env!("CARGO_PKG_VERSION"),
+    });
+    if !services.extra_files.is_empty() {
+        manifest["extra_files"] = serde_json::json!(services.extra_files);
+    }
+    if let Some(postgres) = &services.postgres {
+        manifest["postgres"] = postgres.clone();
+    }
+    manifest
+}
+
+/// What a platform's service manager runs, for the install manifest.
+pub struct Services {
+    /// Every unit (systemd) or job label (launchd) the installer writes, in
+    /// the order a teardown should stop them: the server first, then what
+    /// the server depends on.
+    pub units: Vec<String>,
+    /// The inference sidecars among `units`.
+    pub sidecars: Vec<String>,
+    /// Files outside `/etc/systemd/system` that exist only because the
+    /// installer put them there, which uninstall removes after stopping
+    /// `units`.
+    pub extra_files: Vec<String>,
+    /// The manifest's `postgres` object, for the bundled Postgres
+    /// (`postgres::manifest_entry`). `None` is the distro's.
+    pub postgres: Option<serde_json::Value>,
+}
+
+/// The systemd units a Linux install writes: `virtues`, the embedding
+/// sidecar when search runs on this machine's CPU, and the bundled Postgres
+/// last, since the others depend on it.
+pub fn systemd_units(cfg: &InstallConfig, mode: &InferenceMode) -> Services {
+    let sidecars: Vec<String> = match mode {
+        InferenceMode::Bundled => vec!["virtues-embed".to_string()],
+        InferenceMode::Manual { .. } => Vec::new(),
+    };
+    let mut units = vec!["virtues".to_string()];
+    units.extend(sidecars.iter().cloned());
+    let postgres = (cfg.postgres == PostgresSource::Bundled).then(|| {
+        units.push(BUNDLED_POSTGRES_UNIT.to_string());
+        pg::manifest_entry(cfg, BUNDLED_POSTGRES_UNIT)
+    });
+    Services { units, sidecars, extra_files: Vec::new(), postgres }
+}
+
+
 #[cfg(test)]
-mod tests {
-    use super::rank_lib_dirs;
+mod unit_tests {
+    use super::*;
 
-    /// The exact shape the lab Dragon presents: one QAIRT unpack, six copies of
-    /// `libQnnHtp.so`, emitted by `find` in filesystem order. The old `head -1`
-    /// took whichever came first, so a re-extract could silently hand the daemon
-    /// x86_64 or Android libraries.
+    /// The units take their command lines from the arguments the launchd
+    /// plists also use. This pins the lines a Linux box runs.
     #[test]
-    fn host_libs_never_resolve_to_the_wrong_platform() {
-        let base = "/qairt-extract/qairt/2.42.0.251225/lib";
-        // Deliberately worst-case order: the two unusable builds lead.
-        let hits = [
-            format!("{base}/x86_64-linux-clang/libQnnHtp.so"),
-            format!("{base}/aarch64-android/libQnnHtp.so"),
-            format!("{base}/aarch64-ubuntu-gcc9.4/libQnnHtp.so"),
-            format!("{base}/aarch64-oe-linux-gcc11.2/libQnnHtp.so"),
-            format!("{base}/aarch64-oe-linux-gcc9.3/libQnnHtp.so"),
-        ];
-        assert_eq!(
-            rank_lib_dirs(hits.iter().map(String::as_str)),
-            Some(format!("{base}/aarch64-oe-linux-gcc11.2")),
-            "must pick the variant proven on-device, not the first find hit"
+    fn the_systemd_units_keep_their_command_lines() {
+        let embed = embed_unit(
+            Path::new("/usr/local/bin/llama-server"),
+            Path::new("/var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf"),
+            "",
         );
+        assert!(embed.contains(
+            "\nExecStart=/usr/local/bin/llama-server --embedding --pooling mean -m \
+             /var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf --host 127.0.0.1 --port 18181 \
+             -c 2048 -b 2048 -ub 2048 -np 1 --cache-ram 0 -ngl 0\nRestart=on-failure\n"
+        ));
+        let grouped = embed_unit(Path::new("/b"), Path::new("/m.gguf"), "SupplementaryGroups=video\n");
+        assert!(grouped.contains("\nSupplementaryGroups=video\nExecStart=/b --embedding"));
+        assert!(embed.contains("\nCPUWeight=20\n") && embed.contains("\nMemoryMax=3G\n"));
+
+        let mut cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let server = server_unit(&cfg);
+        assert!(server.contains("\nExecStart=/usr/local/bin/virtues server --host [::] --port 8000\n"));
+        assert!(server.contains("\nRequiresMountsFor=/var/lib/virtues\n"));
+        assert!(server.contains("\nAfter=virtues-postgres.service network-online.target\nWants=virtues-postgres.service network-online.target\n"));
+        assert!(server.contains(
+            "\nExecStartPre=/bin/sh -c 'until /usr/local/share/virtues/postgres/18/bin/pg_isready -h /var/lib/virtues-postgres/run \
+             -d virtues -U virtues -t 1 >/dev/null 2>&1; do sleep 1; done'\n"
+        ));
+        assert!(!server.contains("__"), "every placeholder is filled");
+        assert!(!embed.contains("__"), "every placeholder is filled");
+
+        // A box on the distro's Postgres keeps the lines it always had.
+        cfg.postgres = PostgresSource::Distro;
+        let server = server_unit(&cfg);
+        assert!(server.contains("\nAfter=postgresql.service network-online.target\nWants=postgresql.service network-online.target\n"));
+        assert!(server.contains(
+            "\nExecStartPre=/bin/sh -c 'until pg_isready -h /var/run/postgresql -d virtues -U virtues -t 1 \
+             >/dev/null 2>&1; do sleep 1; done'\n"
+        ));
+        assert!(!server.contains("__"));
     }
 
-    /// The skel matches no host triple, and boxes accumulate loose copies next
-    /// to the context binaries. The SDK's unsigned dir is the canonical one.
+    /// The whole manifest a new Linux install writes, and the one a distro
+    /// box writes, which differs from what it wrote before only by
+    /// `platform` and `service_user`.
     #[test]
-    fn skel_prefers_the_sdk_dir_over_a_stray_copy() {
-        let hits = [
-            "/home/radxa/npu/libQnnHtpV68Skel.so",
-            "/qairt-extract/qairt/2.42.0.251225/lib/hexagon-v68/unsigned/libQnnHtpV68Skel.so",
-        ];
-        assert_eq!(
-            rank_lib_dirs(hits.into_iter()),
-            Some("/qairt-extract/qairt/2.42.0.251225/lib/hexagon-v68/unsigned".to_string())
+    fn the_manifest_records_the_bundled_postgres() {
+        let mut cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
         );
+        let mut manifest = manifest_json(&cfg, "bundled", &[], &systemd_units(&cfg, &InferenceMode::Bundled));
+        manifest["written_by"] = "x".into();
+        assert_eq!(
+            manifest,
+            serde_json::json!({
+                "profile": "bundled",
+                "sidecars": ["virtues-embed"],
+                "units": ["virtues", "virtues-embed", "virtues-postgres"],
+                "firewall": [],
+                "data_dir": "/var/lib/virtues",
+                "models_dir": "/var/lib/virtues/models",
+                "platform": "linux",
+                "service_user": "virtues",
+                "written_by": "x",
+                "postgres": {
+                    "bundled": true,
+                    "bin_dir": "/usr/local/share/virtues/postgres/18/bin",
+                    "data_dir": "/var/lib/virtues-postgres/data",
+                    "socket_dir": "/var/lib/virtues-postgres/run",
+                    "os_user": "virtues-postgres",
+                    "root": "/var/lib/virtues-postgres",
+                    "unit": "virtues-postgres",
+                },
+            })
+        );
+
+        cfg.postgres = PostgresSource::Distro;
+        let manifest = manifest_json(&cfg, "bundled", &[], &systemd_units(&cfg, &InferenceMode::Bundled));
+        assert!(manifest.get("postgres").is_none(), "no object means the distro's Postgres");
+        assert!(manifest.get("extra_files").is_none());
     }
 
-    /// An x86-only find result is "no usable libs", which must reach the caller
-    /// as None so install_qnn refuses rather than writing a broken unit.
     #[test]
-    fn wrong_platform_only_is_not_a_fallback() {
-        let hits = ["/opt/qairt/lib/x86_64-linux-clang/libQnnHtp.so"];
-        assert_eq!(rank_lib_dirs(hits.into_iter()), None);
+    fn the_manifest_keeps_the_locations_root_already_recorded() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let fresh = state_paths_json(&cfg, None, None);
+        assert_eq!(fresh["STORAGE_PATH"], "/var/lib/virtues/lake");
+        assert_eq!(fresh["VIRTUES_MODELS_DIR"], "/var/lib/virtues/models");
+        assert_eq!(fresh.as_object().unwrap().len(), STATE_LOCATIONS.len());
+
+        let earlier = serde_json::json!({
+            "state_paths": { "STORAGE_PATH": "/mnt/archive/lake", "VIRTUES_MAPS_DIR": "maps" },
+        });
+        let rerun = state_paths_json(&cfg, Some(&earlier), Some("STORAGE_PATH=/mnt/other/lake\nVIRTUES_CODE_DIR=/mnt/other/code\n"));
+        assert_eq!(rerun["STORAGE_PATH"], "/mnt/archive/lake", "the recorded lake is kept");
+        assert_eq!(rerun["VIRTUES_MAPS_DIR"], "/var/lib/virtues/maps", "a relative value is not a location");
+        assert_eq!(rerun["VIRTUES_CODE_DIR"], "/var/lib/virtues/code", "a missing key is the default, whatever the env file says");
+        assert_eq!(state_paths_json(&cfg, Some(&serde_json::json!({})), None), fresh, "an older manifest has no locations");
+    }
+
+    /// The service account can write the env file, so a location set there
+    /// never reaches the manifest. It only produces a warning.
+    #[test]
+    fn the_manifest_never_takes_a_location_from_the_env_file() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let env = "# Generated\nSTORAGE_PATH=\"/mnt/archive/lake\"\nVIRTUES_CODE_DIR=\nVIRTUES_MODELS_DIR=/var/lib/virtues/models\nPORT=8000\n";
+        let paths = state_paths_json(&cfg, None, Some(env));
+        assert_eq!(paths["STORAGE_PATH"], "/var/lib/virtues/lake", "the env file's lake is not copied");
+
+        let warnings = env_location_warnings(&paths, Some(env));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("sudo virtues storage set-path STORAGE_PATH /mnt/archive/lake"), "{}", warnings[0]);
+        assert!(env_location_warnings(&paths, None).is_empty());
+    }
+
+    /// A Linux box installed before the manifest recorded locations keeps a
+    /// lake its operator moved by hand. A Mac takes nothing from the env file.
+    /// The skills folder moves from `applets` once, leaving no old name, and
+    /// a re-run changes nothing. Release A's link is removed. A `skills`
+    /// with contents stops it.
+    #[test]
+    fn the_skills_state_folder_moves_once() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("applets/user/tides")).unwrap();
+        fs::create_dir_all(d.path().join("skills")).unwrap();
+        move_skill_state(d.path()).unwrap();
+        assert!(d.path().join("skills/user/tides").is_dir());
+        assert!(fs::symlink_metadata(d.path().join("applets")).is_err());
+        move_skill_state(d.path()).unwrap();
+        assert!(d.path().join("skills/user/tides").is_dir());
+
+        std::os::unix::fs::symlink("skills", d.path().join("applets")).unwrap();
+        move_skill_state(d.path()).unwrap();
+        assert!(fs::symlink_metadata(d.path().join("applets")).is_err(), "release A's link is removed");
+
+        let e = tempfile::tempdir().unwrap();
+        fs::create_dir_all(e.path().join("applets")).unwrap();
+        fs::create_dir_all(e.path().join("skills/kept")).unwrap();
+        assert!(move_skill_state(e.path()).is_err());
+        move_skill_state(tempfile::tempdir().unwrap().path()).unwrap();
+    }
+
+
+    /// install.json takes the skills folder from the old key, at its new
+    /// name for the default folder and as it was for one someone chose, and
+    /// keeps no old key.
+    #[test]
+    fn the_skills_location_comes_from_the_old_key() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        for (old, now) in [("/var/lib/virtues/applets", "/var/lib/virtues/skills"), ("/mnt/disk/my-skills", "/mnt/disk/my-skills")] {
+            let earlier = serde_json::json!({ "state_paths": { "VIRTUES_APPLET_STATE_DIR": old } });
+            let paths = state_paths_json(&cfg, Some(&earlier), None);
+            assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], now);
+            assert!(paths.get("VIRTUES_APPLET_STATE_DIR").is_none());
+        }
+    }
+
+    #[test]
+    fn an_older_linux_box_keeps_the_lake_its_env_file_names() {
+        let linux = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let env = "STORAGE_PATH=\"/mnt/archive/lake\"\nVIRTUES_MAPS_DIR=maps\n";
+        let older = serde_json::json!({ "profile": "bundled" });
+        let paths = state_paths_json(&linux, Some(&older), Some(env));
+        assert_eq!(paths["STORAGE_PATH"], "/mnt/archive/lake");
+        assert_eq!(paths["VIRTUES_MAPS_DIR"], "/var/lib/virtues/maps", "a relative value is not a location");
+        assert_eq!(paths["VIRTUES_CODE_DIR"], "/var/lib/virtues/code");
+        assert!(env_location_warnings(&paths, Some(env)).iter().all(|w| !w.contains("STORAGE_PATH")));
+
+        let mac = InstallConfig::at(
+            &<crate::platform::macos::MacOs as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/usr/local/var/virtues".into(),
+        );
+        let paths = state_paths_json(&mac, Some(&older), Some(env));
+        assert_eq!(paths["STORAGE_PATH"], "/usr/local/var/virtues/lake");
+    }
+
+    #[test]
+    fn the_bundled_postgres_runs_as_its_own_account_before_the_server() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let unit = postgres_unit(&cfg);
+        assert!(unit.contains("\nUser=virtues-postgres\nGroup=virtues-postgres\n"));
+        assert!(unit.contains("\nBefore=virtues.service\n"));
+        assert!(unit.contains(
+            "\nExecStart=/usr/local/share/virtues/postgres/18/bin/postgres -D /var/lib/virtues-postgres/data \
+             -k /var/lib/virtues-postgres/run -c listen_addresses=\n"
+        ));
+        assert!(unit.contains("\nRequiresMountsFor=/var/lib/virtues-postgres\n"));
+        assert!(unit.contains("\nKillSignal=SIGINT\n"));
+        assert!(!unit.contains("__"));
+
+        let bundled = systemd_units(&cfg, &InferenceMode::Bundled);
+        assert_eq!(bundled.units, ["virtues", "virtues-embed", "virtues-postgres"]);
+        assert_eq!(bundled.postgres.as_ref().unwrap()["unit"], "virtues-postgres");
+        let mut distro = cfg;
+        distro.postgres = PostgresSource::Distro;
+        let distro = systemd_units(&distro, &InferenceMode::Bundled);
+        assert_eq!(distro.units, ["virtues", "virtues-embed"], "a distro box's units are the ones it always had");
+        assert!(distro.postgres.is_none());
     }
 }

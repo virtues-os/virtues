@@ -1,33 +1,45 @@
 {
 	"sections": [
 		{
-			"title": "Start here",
-			"pages": [{ "slug": "index", "title": "What Virtues is" }]
+			"title": "Introduction",
+			"pages": [{ "slug": "index", "title": "Overview" }]
 		},
 		{
-			"title": "Set up",
+			"title": "Installation",
 			"pages": [
-				{ "slug": "setup/requirements", "title": "What to run it on" },
-				{ "slug": "inference", "title": "Setting up inference" },
-				{ "slug": "setup/accelerators", "title": "Faster search on a GPU or NPU" },
-				{ "slug": "setup/install", "title": "Installing" },
-				{ "slug": "setup/first-boot", "title": "First boot", "planned": true },
+				{ "slug": "setup/prerequisites", "title": "Prerequisites" },
+				{ "slug": "setup/requirements", "title": "System requirements" },
+				{
+					"title": "Installing your server",
+					"pages": [
+						{ "slug": "setup/install", "title": "On Linux" },
+						{ "slug": "setup/install-mac-mini", "title": "On a Mac mini" },
+						{ "slug": "setup/install-macbook", "title": "On a MacBook" }
+					]
+				},
 				{
 					"title": "Connecting your devices",
 					"pages": [
-						{ "slug": "setup/devices/iphone", "title": "iPhone", "planned": true },
-						{ "slug": "setup/devices/mac", "title": "Mac", "planned": true }
+						{ "slug": "setup/devices/mac", "title": "Mac" },
+						{ "slug": "setup/devices/iphone", "title": "iPhone" }
 					]
 				},
 				{
 					"title": "Connecting your sources",
 					"pages": [
-						{ "slug": "setup/sources", "title": "How sources work", "planned": true },
+						{ "slug": "setup/sources", "title": "How sources work" },
 						{ "slug": "setup/sources/google", "title": "Google", "planned": true },
 						{ "slug": "setup/sources/apple-health", "title": "Apple Health", "planned": true },
 						{ "slug": "setup/sources/finance", "title": "Banks & cards", "planned": true }
 					]
 				}
+			]
+		},
+		{
+			"title": "Guides",
+			"pages": [
+				{ "slug": "inference", "title": "Set up a custom embedding server" },
+				{ "slug": "setup/accelerators", "title": "GPU and NPU acceleration" }
 			]
 		},
 		{
@@ -37,14 +49,15 @@
 				{ "slug": "use/asking", "title": "Asking questions", "planned": true },
 				{ "slug": "use/wiki", "title": "People & places", "planned": true },
 				{ "slug": "use/pages-and-projects", "title": "Pages & projects", "planned": true },
-				{ "slug": "use/applets", "title": "Applets", "planned": true }
+				{ "slug": "use/sites", "title": "Sites", "planned": true },
+				{ "slug": "use/backgrounds", "title": "Backgrounds" }
 			]
 		},
 		{
 			"title": "Operate",
 			"pages": [
 				{ "slug": "operate/reach", "title": "Reaching your server" },
-				{ "slug": "operate/upgrading", "title": "Upgrading" },
+				{ "slug": "operate/upgrading", "title": "Updates" },
 				{ "slug": "operate/backup-and-restore", "title": "Backup & restore" },
 				{ "slug": "operate/recovery", "title": "When something breaks" },
 				{ "slug": "operate/access", "title": "Devices & access", "planned": true },
@@ -54,7 +67,7 @@
 		{
 			"title": "Build on it",
 			"pages": [
-				{ "slug": "build/applets", "title": "Writing an applet", "planned": true },
+				{ "slug": "build/sites", "title": "Writing a site", "planned": true },
 				{ "slug": "build/api", "title": "The API", "planned": true },
 				{ "slug": "build/schema", "title": "Schema & ontology", "planned": true }
 			]
@@ -70,7 +83,7 @@
 			"title": "Understand",
 			"pages": [
 				{ "slug": "understand/privacy", "title": "What leaves the box", "planned": true },
-				{ "slug": "understand/byo-ai", "title": "Bring your own AI", "planned": true },
+				{ "slug": "understand/byo-ai", "title": "Bring your own AI" },
 				{ "slug": "understand/glossary", "title": "Glossary" }
 			]
 		}

@@ -32,7 +32,7 @@ impl PdfExtractor {
                 .map_err(|e| Error::Other(format!("pdfium at VIRTUES_PDFIUM_PATH: {e}")));
         }
         // 2. The installer's drop location under the models dir (covers
-        //    upgraded boxes whose env file predates the pdfium line).
+        //    updated boxes whose env file predates the pdfium line).
         if let Ok(models_dir) = std::env::var("VIRTUES_MODELS_DIR") {
             let dir = std::path::Path::new(&models_dir).join("pdfium");
             for candidate in [

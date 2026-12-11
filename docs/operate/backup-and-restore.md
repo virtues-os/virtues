@@ -1,169 +1,204 @@
 ---
 title: Backup & restore
-description: How to protect a Virtues server - minting the recovery key the server will never hold, backing up to a drive, verifying archives, and restoring.
-updated: 2026-08-28
+description: How to back up a Virtues server to a drive, and restore it from an archive.
+updated: 2026-12-08
+reviewed: 2026-12-08
 ---
+## Back up
 
-Your server holds things that exist nowhere else. This page is how you keep them
-when the hardware doesn't.
+On Linux, Virtues backs up every night once you finish the steps below. On a
+Mac, you start each backup yourself.
 
-Read the first section before the others. Backups here are encrypted to a key
-the server deliberately cannot keep, so the order of operations matters more than
-usual: get the key wrong and every archive you ever make is unreadable.
+1. **Register a drive.** Mount an external disk and run this once:
 
-## First: mint the recovery key
+   ```bash
+   sudo virtues volumes add /path/to/mount --name "study drive"
+   ```
 
-Backups are encrypted with [age](https://age-encryption.org), and your server
-stores only the *public* half - enough to write an archive, never enough to
-read one back. Create the keypair once:
+2. **Create the recovery key.** Run this once:
 
-```bash
-sudo virtues backup --init-key
-```
+   ```bash
+   sudo virtues backup --init-key
+   ```
 
-This prints the secret key **once**, in a banner, and writes it nowhere. That
-is the whole design: an attacker who takes the server, and Virtues as a company,
-are equally unable to decrypt your archives. It also means the consequence
-lands entirely on you.
+   The command prints your recovery key once and doesn't save it. Copy it
+   somewhere safe before you press Enter. If you lose it, every archive you've
+   made is unreadable, and nobody, not even Virtues, can recover it for you. In
+   the app's Terminal, hold Shift while you drag to select it: a plain drag
+   copies it to your server's clipboard, not your device's.
 
-**Put the key somewhere it will outlive the server, and make more than one copy.**
-A password manager, a printout in a drawer, a note in a safe - the failure to
-plan for is a house fire or a dropped laptop, not a burglar. There is no
-escrow, no "email me a reset", and no support path that recovers it. Losing
-this key turns every backup you own into noise.
+3. **Store the key.** Keep it somewhere separate from the server, in
+   more than one copy: a password manager, a printout in a drawer, or a note
+   in a safe. Keep it away from your archives: never on the backup drive, and
+   never in the same note or folder.
 
-Until you run that command, `virtues backup` refuses to do anything. It used
-to mint a key automatically, which meant people ended up with archives whose
-key had scrolled off a terminal months earlier.
+4. **Make the first backup.** Run this:
 
-## Making a backup
+   ```bash
+   sudo virtues backup --volume all
+   ```
 
-```bash
-sudo virtues backup
-```
+   The command writes one encrypted archive to every attached drive, named
+   with the time it was taken and ending in `.tar.gz.age`. From then on, your
+   server does the same every night at 4:00 AM in your profile's time zone,
+   and skips drives that aren't attached.
 
-Writes one self-contained encrypted archive to
-`/var/lib/virtues/backups/`, named for the moment it was taken and ending
-`.tar.gz.age`. Use `--output <path>` to put it somewhere else - an external
-drive you mounted by hand, for instance - and `--force` to overwrite an
-existing file.
+5. **Back up any time.** Run `sudo virtues backup`. It writes to
+   `/var/lib/virtues/backups/` (`/usr/local/var/virtues/backups/` on a Mac).
+   Add `--output <path>` to write somewhere else, or `--force` to overwrite an
+   existing file.
 
-### What's inside
+### On a Mac
 
-- The **database**, as a full dump. Your server's identity lives in here too -
-  the network key that *is* this server, the certificate authority, the list of
-  paired devices - so the archive carries who your server is as well as what it
-  knows.
-- The **environment file**, which holds the encryption key that makes the
-  database's stored credentials readable. Without it a dump restores into
-  gibberish, which is why a backup refuses to run when it can't find one.
-- The **data lake** - recordings, uploads, files.
-- **Authored applets**, the ones written on the server rather than shipped with it.
-- A **manifest** recording the binary and schema versions, plus a SHA-256 for
-  every member, which is what makes verification and restore able to detect
-  a damaged archive.
-
-Because the archive includes the environment file, **it is equally as
-sensitive as the server itself.** Treat a backup tarball the way you'd treat the
-machine.
-
-Deliberately *not* included: the downloaded model files, which are large and
-freely re-fetchable, and a handful of machine-local scraps like the saved
-Wi-Fi passphrase and the release channel. A restored server re-downloads and
-re-derives those.
-
-## Backing up to a drive
-
-Plug in an external disk, mount it, and register it once:
+Do steps 2 and 3, then run this whenever you want a backup:
 
 ```bash
-sudo virtues volumes add /path/to/mount --name "study drive"
+sudo virtues backup --output /path/to/archive.tar.gz.age
 ```
 
-The drive is remembered by its filesystem UUID rather than its mount path, so
-it's still recognized after a reboot moves it. Nothing outside the server's own
-subdirectory is ever read or written, so the disk stays usable for whatever
-else lives on it.
+## Restore
 
-```bash
-virtues volumes ls                              # what's registered, and how fresh
-sudo virtues backup --volume all     # write to every attached drive
-```
+Restoring **replaces the server's current state** with the archive's: the database,
+the lake, your skills and sites, and the environment file. Restore deletes any
+file in the lake that isn't in the archive. You can't undo it or preview it
+first.
 
-**This already runs on its own.** A nightly job at 04:00 backs up to every
-registered drive that happens to be attached; drives that aren't plugged in
-are skipped quietly rather than failing. Registering a drive is, in practice,
-the entire setup.
+1. **Get Virtues running.** On a new machine, install Virtues first and make
+   sure its database is running.
+2. **Stop the server.** Restore refuses to run while it's running, unless you
+   add `--force`:
 
-On a drive, the backup splits into a full snapshot of the database, environment
-file and applets, plus separate incremental archives of the lake. Old full
-snapshots are pruned only when the drive starts filling up, and the newest is
-never removed - on a roomy disk you keep a run of them. Lake increments are
-never pruned at all, because the lake is the part that only ever grows and
-can't be re-derived. A run refuses to start if it would leave under a gigabyte
-free.
+   ```bash
+   sudo systemctl stop virtues                       # Linux
+   sudo launchctl bootout system/com.virtues.server  # Mac
+   ```
 
-## Checking that a backup is real
+3. **Restore.** Run this:
 
-An unverified backup is a hope, not a plan:
+   ```bash
+   sudo virtues restore /path/to/archive.tar.gz.age --key-file /path/to/key
+   ```
+
+   To restore from a registered drive, pass its mount path, not its name or
+   id: `sudo virtues restore --from-volume /path/to/mount --key-file /path/to/key`.
+   If an increment is missing from the drive, restore continues without a
+   warning, so check the drive's contents first. After it runs, it prints
+   the commands that start the server and pair a device.
+
+Restore checks the archive before it changes anything. It refuses an archive
+from a newer version of Virtues than the one you run; if that happens,
+[upgrade](/docs/operate/upgrading) first. Otherwise, restore gives you five
+seconds to press Ctrl-C. After it has started replacing data, Ctrl-C leaves the
+server partly restored, so run the restore again.
+
+When restore finishes, it checks that the encryption key in `virtues.env`
+opens the passwords and sign-ins it restored. If it doesn't, restore exits
+with an error. Put the `virtues.env` from the server the backup came from in
+`/var/lib/virtues/` (`/usr/local/var/virtues/` on a Mac), run `sudo virtues
+migrate`, then start the service.
+
+## Check an archive
+
+To check that an archive decrypts and is intact, run this on any machine:
 
 ```bash
 virtues backup --verify /path/to/archive.tar.gz.age --key-file /path/to/key
 ```
 
-This decrypts the archive, extracts it, and re-hashes every file against the
-manifest. It writes nothing and doesn't need a working database, so it's safe
-to run against an old archive on a different machine - which is also the way
-to prove your saved key actually works before you need it to.
+The command re-hashes every file against the manifest and writes nothing. It
+also confirms that your saved recovery key works. Run it by hand from time to
+time, and after `--rotate-key`, once on an archive made before and once on one
+made after. Nothing verifies archives on a schedule.
 
-Do this by hand from time to time. Nothing verifies archives on a schedule
-yet, so silent rot on an old drive would otherwise surface only during a
-restore.
+---
 
-## Restoring
+## How drive backups work
 
-Restoring **replaces this server's state** with the archive's. It is not
-reversible and there is no dry run.
+Your server identifies a drive by its filesystem UUID (an ID the drive
+carries), so it recognizes the drive wherever it's mounted. It reads and
+writes only inside its own folder on the drive.
+
+On a drive, your server saves a full snapshot of the database, environment
+file and skills, and the lake in separate increments that hold only what's
+new. Your server deletes old full snapshots only when the drive starts filling
+up, and never the newest one. It never deletes increments. A backup refuses to
+start if it would leave less than 1 GB free on the drive, or less than
+2 GB on your server's own disk.
+
+## The recovery key
+
+If you press Enter without saving the key, `sudo virtues backup --init-key` refuses to run again and
+names the file to delete. Delete it and run the command again. A new key can't
+open archives made with an old one, which is why the command refuses while a
+key exists.
+
+## Archive contents
+
+An archive holds the database, with your server's network identity and its list
+of paired devices, the environment file (`virtues.env`), the data lake of
+recordings and uploads, your own skills and sites, and a manifest of checksums.
+It doesn't hold the downloaded model files, the release channel or the recovery
+key.
+
+- **Protected only by your recovery key:** every password, sign-in and key your
+  server has saved, and the key that unlocks them. Anyone with an archive and
+  the recovery key can read all of them.
+- **Not encrypted:** the `pre-update-*.dump` files in the backups folder,
+  which each update makes (`pre-upgrade-*.dump` from older releases). Copy only the `.tar.gz.age` files.
+- **Not encrypted:** what a backup drive shows: the archives' timestamps, your
+  server's hostname as a folder name, and a small marker file holding the
+  drive's UUID.
+
+## A key from an earlier release
+
+A key that starts `AGE-SECRET-KEY-1`, without `PQ`, is an older X25519 key. It
+still works, and nothing replaces it for you. The public half is in
+`/var/lib/virtues/backup-recipient` (`/usr/local/var/virtues/backup-recipient`
+on a Mac): a post-quantum key's starts `age1pq1`. To move to a post-quantum
+key, run this:
 
 ```bash
-sudo virtues restore /path/to/archive.tar.gz.age --key-file /path/to/key
+sudo virtues backup --rotate-key
 ```
 
-Unlike backup, this runs as root. From a registered drive, pass the mount
-path - not the volume's name or id:
+The command shows a new recovery key in the same banner as `--init-key`.
+Archives written from then on use the new key. Archives that already exist open
+only with your **previous** key, so keep both. Keep both in one key file, one
+per line. That file opens archives made with either key, and your server
+ignores lines that start with `#`.
 
-```bash
-sudo virtues restore --from-volume /path/to/mount --key-file /path/to/key
+```
+AGE-SECRET-KEY-PQ-1…
+AGE-SECRET-KEY-1…
 ```
 
-Before touching anything, restore checks that the service is stopped, reads
-the manifest, refuses an archive written by a *newer* release than the binary
-you're running, verifies every checksum, and proves it can reach the database.
-Then it gives you five seconds to press Ctrl-C. The version check and the
-checksums cannot be bypassed; if an archive came from a newer release,
-[upgrade](/docs/operate/upgrading) first and restore afterward.
+## How restore works
 
-Restoring from a drive applies the newest full snapshot, then every lake
-increment in order. One caveat worth knowing: if an increment has been deleted
-from the drive, the restore proceeds with the ones it can see rather than
-stopping to tell you a window is missing. Verify the drive's contents before
-relying on a restore that matters.
+The disk needs room for the archive plus 2 GB, because restore extracts it into
+your server's `staging` folder. A backup or restore that is cut off can leave
+an unencrypted copy of your database there. The next one deletes it, or names
+the folder for you to delete.
 
-## What this doesn't do yet
+## Restore on new hardware
 
-Being precise about the edges, since backups are exactly the wrong place for
-optimism:
+- **The recovery key isn't restored.** Run `sudo virtues backup --init-key`
+  on the new machine before its first backup. Archives from the old server
+  still need the old recovery key. Delete the key file you passed to
+  `--key-file` from the server when you're done, or the server can read its own
+  backups again.
+- **Devices paired before the backup reach the restored server.** A device
+  paired after the backup needs to pair again. Don't run the old and new
+  servers at the same time.
+- **Moving your server in the app is coming soon.** **Move your server**, in
+  Settings → Server, is disabled for now.
 
-- **There is no cloud or network destination.** "Off-server" today means a drive
-  you physically plug in. Registering remote storage isn't implemented, so if
-  your only copies live in the same building as the server, a fire takes both.
-- **Nothing escrows your recovery key.** It is a banner printed once; copies
-  are entirely your responsibility.
-- **Nothing verifies archives on a schedule.** `--verify` is manual.
-- **The Settings panel is read-only.** It shows whether backups are current,
-  stale, or failing, but there is no button - backup and restore are terminal
-  verbs today.
+## Limits
 
-If you're moving to new hardware rather than recovering the same server, ask
-first: the archive carries the old server's identity, and what that means for
-your paired devices isn't settled yet.
+- **Backups can't go to a cloud or network destination.** If all your copies
+  are in the same building as the server, a fire can destroy all of them.
+- **Opening an archive without Virtues needs age 1.3 or newer** for a
+  post-quantum key. In an empty folder, run
+  `age -d -i <key file> <archive> | tar xz`.
+- **Settings → Server → Backup is read-only.** It shows whether backups are
+  current, stale or failing, and lists the commands, each with a **Copy**
+  button.

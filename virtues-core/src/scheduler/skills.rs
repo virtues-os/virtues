@@ -1,0 +1,1492 @@
+//! Skill + SkillRun models and CRUD operations
+//!
+//! An `Skill` is a scheduled unit of work: pure configuration, no runtime
+//! state. An `SkillRun` is one execution of an action with full history.
+//!
+//! Behavior is inferred from which fields are populated on the row:
+//! - `run_sql` set  → read-only SQL first; no rows skips the run
+//! - `command` set  → spawn it as a subprocess
+//! - `agent` set    → LLM agent loop (runs after the others if set)
+//! - none set       → nothing to run (a view-only skill)
+//!
+//! `triggers` is a JSON array of what may start the skill:
+//! `cron | manual | tool | webhook | message | data`.
+
+use crate::error::{Error, Result};
+use crate::ids::generate_id;
+use sqlx::{Row, PgPool};
+
+// ID prefixes
+const RUN_PREFIX: &str = "run";
+
+// Run-log text field caps. Agent messages and subprocess stderr can balloon
+// to tens of KB; we store a useful prefix and drop the rest.
+const RESULT_SUMMARY_MAX_BYTES: usize = 8 * 1024;
+const ERROR_MAX_BYTES: usize = 4 * 1024;
+const TRUNCATED_SUFFIX: &str = "… [truncated]";
+
+/// Truncate a string to at most `max` bytes, appending a truncation suffix on
+/// overflow. Respects UTF-8 char boundaries so the result is always valid.
+fn truncate_utf8_bytes(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let suffix_len = TRUNCATED_SUFFIX.len();
+    let budget = max.saturating_sub(suffix_len);
+    let mut end = 0;
+    for (i, _) in s.char_indices() {
+        if i > budget {
+            break;
+        }
+        end = i;
+    }
+    let mut out = String::with_capacity(end + suffix_len);
+    out.push_str(&s[..end]);
+    out.push_str(TRUNCATED_SUFFIX);
+    out
+}
+
+/// A scheduled action — pure configuration, no runtime state.
+///
+/// `command` is the argv to spawn (JSON array in SQL). A bare `command[0]`
+/// (no path separator) resolves to a Cargo-built action binary under
+/// `target/{debug,release}`; anything else (`./x`, `python3`, `node`) runs via
+/// PATH.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Skill {
+    pub id: String,
+    pub owner: String,
+    pub name: String,
+    /// The one-sentence intent the SKILL.md carries — what this skill is for,
+    /// in the user's terms. Reconcile's to own, like `name`.
+    pub description: Option<String>,
+    pub agent: Option<String>,
+    pub schedule: Option<String>,
+    pub enabled: bool,
+    pub config: serde_json::Value,
+    pub triggers: Vec<String>,
+    pub memory: Option<String>,
+    /// Outbound OAuth/API-key actions anchor here (the secret they call with).
+    pub credential_id: Option<String>,
+    /// Device-ingest (webhook) actions anchor here — the owning device whose
+    /// proven iroh key authorizes posts to this action.
+    pub device_id: Option<String>,
+    pub command: Option<Vec<String>>,
+    /// Read-only SQL run before the prompt; its rows go to the prompt, and
+    /// none means a skipped run (`skill_runner::run_sql`).
+    #[serde(default)]
+    pub run_sql: Option<String>,
+    /// Lifecycle: NULL = forever · `"once"` = archive after first success ·
+    /// SQL boolean = archive when it evaluates true (checked post-success).
+    pub until: Option<String>,
+    /// Set when the lifecycle completed; archived skills also get
+    /// `enabled = FALSE` so the scheduler skips them naturally.
+    pub archived_at: Option<crate::types::Timestamp>,
+    /// The scheduled slot most recently handled — fired, or consciously
+    /// declined for catch-up. Derived; the scheduler recomputes it.
+    pub last_slot_at: Option<crate::types::Timestamp>,
+    /// The slot currently owed. Far enough in the past = "expected but didn't
+    /// run". Derived; see [`crate::scheduler::slots`].
+    pub next_due_at: Option<crate::types::Timestamp>,
+    /// Its data trigger, from the file ([`crate::scheduler::watch`]).
+    #[serde(default)]
+    pub watch: Option<crate::scheduler::watch::Watch>,
+    /// How far its data trigger's rows have gone to runs. The box's.
+    #[serde(default)]
+    pub watched_through: Option<crate::types::Timestamp>,
+    pub created_at: crate::types::Timestamp,
+    pub updated_at: crate::types::Timestamp,
+    /// A shipped skill the owner changed: its override file holds what they
+    /// changed, and `reset` returns it to what ships.
+    #[serde(default)]
+    pub has_override: bool,
+}
+
+/// One execution of an action.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SkillRun {
+    pub id: String,
+    pub skill_id: Option<String>,
+    pub status: String,
+    pub started_at: crate::types::Timestamp,
+    pub completed_at: Option<crate::types::Timestamp>,
+    pub records_processed: i64,
+    pub error: Option<String>,
+    pub trigger: String,
+    // Chaining columns (parent_run_id, transform_stage) were dropped
+    // 2026-08-28: never written across 190k real runs, and the functions
+    // that would have written them were deleted long before. Composition,
+    // if ever wanted, returns whole — schema, writers, and readers together.
+    pub result_summary: Option<String>,
+    /// What the user said, for `trigger = "message"` runs. The exchange lives
+    /// on the run — this plus `result_summary` IS the conversation.
+    pub message: Option<String>,
+    /// What this run spent with the model, in micros-USD. Summed from
+    /// `app_ai_calls`, which records the gateway's authoritative per-call
+    /// figure — never re-estimated here. Zero for runs that called no model,
+    /// and for every run before spend was attributed at all.
+    #[serde(default)]
+    pub cost_micros: i64,
+    /// What the run reached through its egress proxy, one entry per host:
+    /// `{host, requests, refused, sent_bytes, received_bytes}`. Empty for a
+    /// run that had no network, which is every run but a sandboxed code one.
+    #[serde(default)]
+    pub requests: serde_json::Value,
+    pub created_at: crate::types::Timestamp,
+    /// What the run made: pages, rows per table, tasks.
+    #[serde(default)]
+    pub made: Vec<RunMade>,
+}
+
+// ============================================================================
+// Skill CRUD
+// ============================================================================
+
+/// Get all actions (for API listing).
+pub async fn get_all_skills(db: &PgPool) -> Result<Vec<Skill>> {
+    let rows = sqlx::query("SELECT * FROM app_skills ORDER BY name")
+        .fetch_all(db)
+        .await?;
+
+    rows.iter().map(skill_from_row).collect()
+}
+
+/// The id a request names, as the row has it now. An id from before ids
+/// became skill names (`app_skills.former_id`) is saved where no migration
+/// can reach it: a paired phone's keychain, a site block in a page, a pin.
+/// It gives the current one. Any other id comes back as it was, so a lookup
+/// after this fails the way it always did.
+pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {
+    let current: Option<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE former_id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    // absent-ok: no row has it as a former id, so it is current or unknown.
+    Ok(current.unwrap_or_else(|| id.to_string()))
+}
+
+pub async fn get_skill(db: &PgPool, skill_id: &str) -> Result<Skill> {
+    let row = sqlx::query("SELECT * FROM app_skills WHERE id = $1")
+        .bind(skill_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("nothing set up on this server has the id {skill_id}")))?;
+
+    skill_from_row(&row)
+}
+
+/// Update an action's persistent memory (markdown scratchpad across runs).
+pub async fn update_memory(db: &PgPool, skill_id: &str, memory: &str) -> Result<()> {
+    let affected = sqlx::query(
+        "UPDATE app_skills SET memory = $1, updated_at = now() WHERE id = $2",
+    )
+    .bind(memory)
+    .bind(skill_id)
+    .execute(db)
+    .await?
+    .rows_affected();
+    if affected == 0 {
+        return Err(Error::NotFound(format!("nothing set up on this server has the id {skill_id}")));
+    }
+    Ok(())
+}
+
+/// Delete an action. Nullifies skill_id on existing runs first (FK safety).
+/// Delete a user-owned skill: its row, its run-history linkage, its on-disk
+/// folder (so reconcile won't resurrect it), and — only when `drop_data` — the
+/// private `skill_<slug>` schema it owns. System rows are refused.
+///
+/// Folder + schema teardown live here so BOTH the HTTP delete and the chat
+/// skill tool's delete tear down identically (one door). `drop_data` defaults
+/// to keeping data: a skill's tables outlive it unless the user opts in.
+pub async fn delete_skill(db: &PgPool, skill_id: &str, drop_data: bool) -> Result<()> {
+    let owner: Option<String> = sqlx::query_scalar("SELECT owner FROM app_skills WHERE id = $1")
+        .bind(skill_id)
+        .fetch_optional(db)
+        .await?;
+    if owner.as_deref() == Some("system") {
+        return Err(crate::Error::InvalidInput("This came with your server. You can turn it off, but not delete it.".into()));
+    }
+
+    // Resolve the on-disk folder BEFORE the row goes away. Only chat-authored
+    // folders (under user/) are ours to remove; builtin/imported folders are
+    // managed by their own lanes.
+    let dir =
+        crate::skill_templates::dir_for_skill_id(skill_id).filter(|d| d.starts_with("user/"));
+
+    sqlx::query("UPDATE app_skill_runs SET skill_id = NULL WHERE skill_id = $1")
+        .bind(skill_id)
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM app_skills WHERE id = $1")
+        .bind(skill_id)
+        .execute(db)
+        .await?;
+
+    // Drop the skill's owned data schema only when the caller opts in. The
+    // schema name is derived from the id (slugs are `[a-z0-9_]`, so it is a
+    // safe unquoted identifier).
+    if drop_data {
+        if let Some(schema) = skill_schema_name(skill_id) {
+            sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+                .execute(db)
+                .await?;
+        }
+    }
+
+    if let Some(d) = dir {
+        let path = crate::skill_templates::resolve_skill_dir(&d);
+        if let Err(e) = std::fs::remove_dir_all(&path) {
+            return Err(crate::Error::Other(format!(
+                "skill row deleted but folder removal failed ({e}); it may reappear on \
+                 reconcile — remove {d} manually"
+            )));
+        }
+        crate::skill_templates::reload_catalog();
+    }
+
+    Ok(())
+}
+
+/// What a skill's own schema is called: this and its slug, `skill_water_log`.
+/// Every place that builds, checks or lists one reads it from here.
+pub const SKILL_SCHEMA_PREFIX: &str = "skill_";
+
+/// The Postgres schema a skill owns for its private tables, or `None` when its
+/// id has no slug. Slugs are `[a-z0-9_]`, so the result is a safe unquoted
+/// identifier.
+pub(crate) fn skill_schema_name(skill_id: &str) -> Option<String> {
+    skill_slug(skill_id).map(|slug| format!("{SKILL_SCHEMA_PREFIX}{slug}"))
+}
+
+/// The slug a skill's schema is named for: its id, which is its name
+/// (`water-log`) or one account's row of it (`google-gmail-sync.<account
+/// id>`), with `-` and `.` as `_`. `None` for an id that gives no safe slug.
+///
+/// Callers that need a name other than the schema (the DDL guard wants
+/// `<slug>`, not `skill_<slug>`) take it from here rather than stripping the
+/// prefix back off, which is how two spellings drifted apart once.
+pub(crate) fn skill_slug(skill_id: &str) -> Option<String> {
+    // A row the id move could not rename (its name was taken, or its old id
+    // spells no name) still holds its old id, and migration 0128 put its
+    // tables in the schema its slug named then: the id without its prefix.
+    // `applet_user_x`, one underscore short, was never a valid id.
+    let named = match (skill_id.strip_prefix("applet_user__"), skill_id.strip_prefix("applet_")) {
+        (Some(yours), _) => yours,
+        (None, Some(rest)) if rest.starts_with("user_") => return None,
+        (None, Some(shipped)) => shipped,
+        (None, None) => skill_id,
+    };
+    let slug = named.replace(['-', '.'], "_");
+    if slug.is_empty()
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return None;
+    }
+    Some(slug)
+}
+
+/// List the base tables in a user skill's owned `skill_<slug>` schema. Empty
+/// when the skill owns no schema (never created one, or isn't a user skill) —
+/// used by the delete confirm to show exactly what `drop_data` would remove.
+pub async fn skill_data_tables(db: &PgPool, skill_id: &str) -> Result<Vec<String>> {
+    let Some(schema) = skill_schema_name(skill_id) else {
+        return Ok(Vec::new());
+    };
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name FROM information_schema.tables \
+         WHERE table_schema = $1 AND table_type = 'BASE TABLE' \
+         ORDER BY table_name",
+    )
+    .bind(&schema)
+    .fetch_all(db)
+    .await?;
+    Ok(tables)
+}
+
+/// Fields that can change on a shipped skill. Its prompt and schedule go
+/// into its override file; `enabled` and `memory` are the box's own state.
+/// `reset` removes the override, returning it to exactly what ships.
+pub const SYSTEM_EDITABLE_FIELDS: &[&str] = &["enabled", "schedule", "agent", "memory", "settings", "reset"];
+
+/// What the box keeps beside the file, written to the row. Every other field
+/// is what the skill is, written to its file (`skill_templates::write_edit`).
+const ROW_FIELDS: &[&str] = &["enabled", "memory", "settings"];
+
+/// Partial update for a skill. `enabled`, `memory` and `settings` (values
+/// by name, `null` to clear one, checked against what the skill declares)
+/// are written to the row. Everything else describes the skill, so it is written to its file,
+/// and the row is rebuilt from the file by a reconcile: the file is the only
+/// source of truth for what a skill is. Shipped skills take only
+/// [`SYSTEM_EDITABLE_FIELDS`].
+///
+/// Unknown field names are rejected (400). `null` clears `agent`, `schedule`
+/// and `memory`.
+pub async fn update_skill(
+    db: &PgPool,
+    skill_id: &str,
+    patch: &serde_json::Value,
+) -> Result<Skill> {
+    let obj = patch
+        .as_object()
+        .ok_or_else(|| Error::InvalidInput("patch must be a JSON object".into()))?;
+    if obj.is_empty() {
+        return get_skill(db, skill_id).await;
+    }
+
+    let current = get_skill(db, skill_id).await?;
+    let is_system = current.owner == "system";
+
+    // Validate every field name up front so we either apply the whole patch
+    // or reject it cleanly.
+    const ALLOWED: &[&str] = &["name", "agent", "schedule", "enabled", "config", "triggers", "memory", "settings", "reset"];
+    for key in obj.keys() {
+        if key == "condition" {
+            return Err(Error::InvalidInput(
+                "a condition is SQL in the skill's `gate` now: set `gate: select 1 where (…)` in its SKILL.md".into(),
+            ));
+        }
+        if !ALLOWED.contains(&key.as_str()) {
+            return Err(Error::InvalidInput(format!(
+                "unknown field '{key}'; allowed: {ALLOWED:?}"
+            )));
+        }
+        if is_system && !SYSTEM_EDITABLE_FIELDS.contains(&key.as_str()) {
+            return Err(Error::InvalidInput(format!(
+                "field '{key}' is the shipped skill's; only {SYSTEM_EDITABLE_FIELDS:?} change on a shipped skill. Fork it to change the rest."
+            )));
+        }
+    }
+    if let Some(s) = obj.get("schedule").and_then(|v| v.as_str()) {
+        validate_cron(s)?;
+    }
+    if let Some(v) = obj.get("enabled") {
+        if !v.is_boolean() {
+            return Err(Error::InvalidInput("enabled must be a bool".into()));
+        }
+    }
+    // What a person set, checked against what the skill declares before
+    // anything is written (`skill_templates::settings`).
+    let settings = match obj.get("settings") {
+        Some(patch) => {
+            let declared = crate::skill_templates::declared_settings(skill_id);
+            Some(
+                crate::skill_templates::settings::merge(&declared, current.config.get("settings"), patch)
+                    .map_err(Error::InvalidInput)?,
+            )
+        }
+        None => None,
+    };
+
+    // Webhook invariant (mirror of reconcile + dispatch guards): if the
+    // patch touches `triggers` and the resulting set contains `webhook`,
+    // the action must already have a credential_id. Reject at write time
+    // rather than at dispatch, so the row never enters a misconfigured
+    // state.
+    if let Some(v) = obj.get("triggers") {
+        if let Some(arr) = v.as_array() {
+            let wants_webhook = arr
+                .iter()
+                .any(|t| t.as_str() == Some("webhook"));
+            if wants_webhook && current.credential_id.is_none() {
+                return Err(Error::InvalidInput(
+                    "webhook trigger requires a credential_id; pair a device or source first".into(),
+                ));
+            }
+        }
+    }
+
+    // What the skill is: into its file, then the row is rebuilt from it.
+    // The reconcile lock keeps a reconcile from reading the catalog between
+    // the write and the reload.
+    let reset = obj.get("reset").and_then(|v| v.as_bool()) == Some(true);
+    let file_patch: serde_json::Map<String, serde_json::Value> = obj
+        .iter()
+        .filter(|(k, _)| !ROW_FIELDS.contains(&k.as_str()) && k.as_str() != "reset")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if reset || !file_patch.is_empty() {
+        {
+            let _reconcile = crate::skill_templates::reconcile_lock().lock().await;
+            if reset {
+                crate::skill_templates::reset_to_shipped(skill_id)?;
+            }
+            if !file_patch.is_empty() {
+                crate::skill_templates::write_edit(skill_id, &file_patch)?;
+            }
+        }
+        crate::skill_templates::reload_and_reconcile(db).await?;
+    }
+
+    // What the box keeps beside the file.
+    if let Some(enabled) = obj.get("enabled").and_then(|v| v.as_bool()) {
+        // Turning a finished skill back on un-finishes it. There is no
+        // coherent "enabled AND archived" state — archiving sets enabled =
+        // FALSE precisely so the scheduler skips it, and leaving archived_at
+        // behind would show a running skill as finished on its own page.
+        let res = sqlx::query(
+            "UPDATE app_skills SET enabled = $1, \
+             archived_at = CASE WHEN $1 THEN NULL ELSE archived_at END, updated_at = now() WHERE id = $2",
+        )
+        .bind(enabled)
+        .bind(skill_id)
+        .execute(db)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(Error::NotFound(format!("nothing set up on this server has the id {skill_id}")));
+        }
+    }
+    if let Some(v) = obj.get("memory") {
+        let memory = match v {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(s) => Some(s.clone()),
+            _ => return Err(Error::InvalidInput("memory must be a string or null".into())),
+        };
+        sqlx::query("UPDATE app_skills SET memory = $1, updated_at = now() WHERE id = $2")
+            .bind(memory)
+            .bind(skill_id)
+            .execute(db)
+            .await?;
+    }
+    if let Some(settings) = settings {
+        write_settings(db, skill_id, settings).await?;
+    }
+
+    get_skill(db, skill_id).await
+}
+
+/// Store a skill's settings values in its row's `config.settings`, beside
+/// the file's config keys. Reconcile replaces those keys and leaves
+/// `settings` alone.
+async fn write_settings(db: &PgPool, skill_id: &str, settings: serde_json::Map<String, serde_json::Value>) -> Result<()> {
+    let res = sqlx::query(
+        "UPDATE app_skills SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{settings}', $1::jsonb), \
+         updated_at = now() WHERE id = $2",
+    )
+    .bind(serde_json::Value::Object(settings))
+    .bind(skill_id)
+    .execute(db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(Error::NotFound(format!("nothing set up on this server has the id {skill_id}")));
+    }
+    Ok(())
+}
+
+/// Validate a cron expression the way the scheduler and the SKILL.md reader
+/// read it: six fields, seconds first.
+fn validate_cron(cron: &str) -> Result<()> {
+    if crate::scheduler::slots::parse(cron).is_none() {
+        return Err(Error::InvalidInput(format!(
+            "Invalid cron expression '{cron}': expected 6 fields, seconds first, such as '0 0 7 * * *' for 07:00 daily"
+        )));
+    }
+    Ok(())
+}
+
+// ============================================================================
+// SkillRun CRUD
+// ============================================================================
+
+/// Create a new run for an action.
+pub async fn create_run(
+    db: &PgPool,
+    skill_id: Option<&str>,
+    trigger: &str,
+) -> Result<SkillRun> {
+    let run_id = generate_id(
+        RUN_PREFIX,
+        &[
+            skill_id.unwrap_or("adhoc"),
+            trigger,
+            &chrono::Utc::now().to_rfc3339(),
+        ],
+    );
+
+    let row = sqlx::query(
+        r#"INSERT INTO app_skill_runs (id, skill_id, trigger)
+           VALUES ($1, $2, $3)
+           RETURNING *"#,
+    )
+    .bind(&run_id)
+    .bind(skill_id)
+    .bind(trigger)
+    .fetch_one(db)
+    .await?;
+
+    // Onboarding: stamp the first init-sync start on the device this skill
+    // collects for. A device's skills carry it as `app_skills.device_id`
+    // (the pairing fan-out); cloud sources and transforms have none, so the
+    // subquery is NULL and nothing changes. Logged, not raised: the run itself
+    // stands either way, but a failure here must not be silent. (It once read
+    // `credentials.device_id`, a column that never existed, and every device's
+    // first sync went unrecorded.)
+    if let Some(aid) = skill_id {
+        if let Err(e) = sqlx::query(
+            "UPDATE app_device SET init_sync_started_at = now() \
+             WHERE id = (SELECT a.device_id FROM app_skills a WHERE a.id = $1) \
+               AND init_sync_started_at IS NULL",
+        )
+        .bind(aid)
+        .execute(db)
+        .await
+        {
+            tracing::warn!(error = %e, skill_id = %aid, "skills: stamping a device's first sync start failed");
+        }
+    }
+
+    run_from_row(&row)
+}
+
+/// Complete a run (success, error, skipped, cancelled).
+pub async fn complete_run(
+    db: &PgPool,
+    run_id: &str,
+    status: &str,
+    records_processed: i64,
+    error: Option<&str>,
+    result_summary: Option<&str>,
+) -> Result<()> {
+    let error = error.map(|s| truncate_utf8_bytes(s, ERROR_MAX_BYTES));
+    let result_summary = result_summary.map(|s| truncate_utf8_bytes(s, RESULT_SUMMARY_MAX_BYTES));
+
+    sqlx::query(
+        r#"UPDATE app_skill_runs
+           SET status = $1, completed_at = now(),
+               records_processed = $2, error = $3, result_summary = $4
+           WHERE id = $5"#,
+    )
+    .bind(status)
+    .bind(records_processed)
+    .bind(error.as_deref())
+    .bind(result_summary.as_deref())
+    .bind(run_id)
+    .execute(db)
+    .await?;
+
+    // Onboarding: a device's first successful run completes its init
+    // backfill. A device's skill runs only when the device pushes, so a
+    // successful run is data arriving. `records_processed` can't be the test,
+    // because a batch the phone sent again writes nothing and completes with
+    // 0, and it is still data arriving. Same anchor and logging as
+    // `create_run` above.
+    if status == "success" {
+        if let Err(e) = sqlx::query(
+            "UPDATE app_device SET init_sync_completed_at = now() \
+             WHERE id = (SELECT a.device_id FROM app_skill_runs r \
+                         JOIN app_skills a ON a.id = r.skill_id WHERE r.id = $1) \
+               AND init_sync_completed_at IS NULL",
+        )
+        .bind(run_id)
+        .execute(db)
+        .await
+        {
+            tracing::warn!(error = %e, run_id = %run_id, "skills: stamping a device's first sync failed");
+        }
+    }
+
+    Ok(())
+}
+
+/// How long a run may sit in `running` before the concurrency gate treats it as
+/// dead. A run whose process crashed (or the box restarted mid-run) leaves a
+/// stale `running` row; without an age bound that row would block the action
+/// forever, since the only reaper (`cleanup_stale_runs`) runs at startup. This is
+/// safely larger than `SUBPROCESS_TIMEOUT` (300s), which actively kills + records
+/// `error` for hangs the box itself observes.
+const RUN_STALE_TTL_SECS: f64 = 600.0;
+
+/// Check if an action has an active (running) run, ignoring runs that have been
+/// `running` longer than [`RUN_STALE_TTL_SECS`] (treated as dead).
+pub async fn has_active_run(db: &PgPool, skill_id: &str) -> Result<bool> {
+    let result = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM app_skill_runs \
+         WHERE skill_id = $1 AND status = 'running' \
+         AND started_at > now() - make_interval(secs => $2))",
+    )
+    .bind(skill_id)
+    .bind(RUN_STALE_TTL_SECS)
+    .fetch_one(db)
+    .await?;
+
+    Ok(result)
+}
+
+/// How many records a finished run processed.
+pub async fn run_records(db: &PgPool, run_id: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT COALESCE(records_processed, 0)::bigint FROM app_skill_runs WHERE id = $1")
+        .bind(run_id)
+        .fetch_one(db)
+        .await?)
+}
+
+/// Add a sentence to a finished run's error.
+pub async fn append_run_error(db: &PgPool, run_id: &str, note: &str) -> Result<()> {
+    sqlx::query("UPDATE app_skill_runs SET error = COALESCE(error, '') || $2 WHERE id = $1")
+        .bind(run_id)
+        .bind(note)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Get the most recent run for an action.
+pub async fn last_run(db: &PgPool, skill_id: &str) -> Result<Option<SkillRun>> {
+    let row = sqlx::query(
+        "SELECT * FROM app_skill_runs WHERE skill_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(skill_id)
+    .fetch_optional(db)
+    .await?;
+
+    row.as_ref().map(run_from_row).transpose()
+}
+
+/// Query runs with filters.
+/// What runs reached through the egress proxy, one JSON object per host:
+/// `{host, requests, refused, sent_bytes, received_bytes}`, `[]` for none.
+/// `runs` is the SQL condition on `q.run_id` that picks the runs.
+fn requests_by_host(runs: &str) -> String {
+    format!(
+        "COALESCE((SELECT json_agg(h ORDER BY h.host) FROM ( \
+           SELECT q.host, count(*) AS requests, count(q.refused_reason) AS refused, \
+                  sum(q.sent_bytes)::bigint AS sent_bytes, \
+                  sum(q.received_bytes)::bigint AS received_bytes \
+             FROM app_skill_run_requests q WHERE {runs} GROUP BY q.host) h), '[]'::json)"
+    )
+}
+
+pub async fn query_runs(
+    db: &PgPool,
+    skill_id: Option<&str>,
+    status: Option<&str>,
+    limit: i64,
+) -> Result<Vec<SkillRun>> {
+    let sql = format!(
+        // The cost of a run is not on the run — it is the sum of the model
+        // calls it made, which live in `app_ai_calls`. Carried here so the
+        // detail page can answer "what did this cost" beside "what did it do",
+        // which is the pairing that makes a spend ceiling a decision rather
+        // than a guess.
+        r#"SELECT r.*, COALESCE((
+                 SELECT SUM(c.cost_micros) FROM app_ai_calls c
+                  WHERE c.skill_run_id = r.id
+               ), 0)::bigint AS cost_micros,
+               {} AS requests
+             FROM app_skill_runs r
+            WHERE ($1 IS NULL OR r.skill_id = $2)
+              AND ($3 IS NULL OR r.status = $4)
+            ORDER BY r.created_at DESC
+            LIMIT $5"#,
+        requests_by_host("q.run_id = r.id")
+    );
+    let rows = sqlx::query(&sql)
+    .bind(skill_id)
+    .bind(skill_id)
+    .bind(status)
+    .bind(status)
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+
+    let mut runs: Vec<SkillRun> = rows.iter().map(run_from_row).collect::<Result<_>>()?;
+    let ids: Vec<String> = runs.iter().map(|r| r.id.clone()).collect();
+    let mut made = made_by_runs(db, &ids).await?;
+    for run in &mut runs {
+        run.made = made.remove(&run.id).unwrap_or_default();
+    }
+    Ok(runs)
+}
+
+/// One line of a skill's log: consecutive runs that shared an outcome.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LogEntry {
+    pub run_id: Option<String>,
+    pub status: String,
+    pub trigger: Option<String>,
+    pub summary: Option<String>,
+    pub message: Option<String>,
+    pub error: Option<String>,
+    pub occurrences: i64,
+    pub first_at: Option<crate::types::Timestamp>,
+    pub last_at: Option<crate::types::Timestamp>,
+    pub cost_micros: i64,
+    /// What these runs reached through the egress proxy, summed per host
+    /// across the runs the line stands for, like `cost_micros`.
+    pub requests: serde_json::Value,
+    /// What the line's latest run made.
+    pub made: Vec<RunMade>,
+}
+
+/// The run log with identical consecutive outcomes collapsed into one row.
+///
+/// 99% of run history on a real box is "the machine ticked and there was
+/// nothing to do" — transcription_resolution alone wrote 1,294 runs in a week,
+/// every one a successful no-op. A raw list is unreadable, and worse, it
+/// hides: 3,449 consecutive errors sat in this box's history behind a window
+/// of recent successes.
+///
+/// The grouping is mechanical rather than semantic — same status, same
+/// summary, same message. Nothing here decides what "did nothing" means, which
+/// matters because `records_processed = 0` does not reliably mean it. An
+/// skill whose output varies (any agent, every message exchange) never
+/// collapses at all.
+pub async fn collapsed_log(db: &PgPool, skill_id: &str, limit: i64) -> Result<Vec<LogEntry>> {
+    // Gaps-and-islands: a global row_number minus a per-outcome row_number is
+    // constant exactly while the outcome repeats, so it names each run.
+    let sql = format!(
+        r#"WITH ordered AS (
+               SELECT r.id, r.status, r.trigger, r.started_at, r.error,
+                      coalesce(r.result_summary, '') AS summary,
+                      coalesce(r.message, '')        AS message,
+                      COALESCE((SELECT SUM(c.cost_micros) FROM app_ai_calls c
+                                 WHERE c.skill_run_id = r.id), 0)::bigint AS cost_micros,
+                      row_number() OVER (ORDER BY r.started_at DESC)
+                    - row_number() OVER (
+                          PARTITION BY r.status,
+                                       coalesce(r.result_summary, ''),
+                                       coalesce(r.message, '')
+                          ORDER BY r.started_at DESC) AS grp
+                 FROM app_skill_runs r
+                WHERE r.skill_id = $1
+           ),
+           grouped AS (
+               SELECT status, summary, message,
+                      count(*)                 AS occurrences,
+                      min(started_at)          AS first_at,
+                      max(started_at)          AS last_at,
+                      sum(cost_micros)::bigint AS cost_micros,
+                      array_agg(id) AS ids,
+                      (array_agg(id      ORDER BY started_at DESC))[1] AS latest_run_id,
+                      (array_agg(trigger ORDER BY started_at DESC))[1] AS trigger,
+                      (array_agg(error   ORDER BY started_at DESC))[1] AS error
+                 FROM ordered
+                GROUP BY grp, status, summary, message
+                ORDER BY max(started_at) DESC
+                LIMIT $2
+           )
+           SELECT g.*, {} AS requests
+             FROM grouped g
+            ORDER BY g.last_at DESC"#,
+        requests_by_host("q.run_id = ANY(g.ids)")
+    );
+    let rows = sqlx::query(&sql)
+    .bind(skill_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+
+    let blank_to_none = |s: String| (!s.is_empty()).then_some(s);
+    let mut lines: Vec<LogEntry> = rows
+        .iter()
+        .map(|r| {
+            Ok(LogEntry {
+                run_id: r.try_get("latest_run_id")?,
+                status: r.try_get("status")?,
+                trigger: r.try_get("trigger")?,
+                summary: blank_to_none(r.try_get("summary")?),
+                message: blank_to_none(r.try_get("message")?),
+                error: r.try_get("error")?,
+                occurrences: r.try_get("occurrences")?,
+                first_at: r.try_get("first_at")?,
+                last_at: r.try_get("last_at")?,
+                cost_micros: r.try_get("cost_micros")?,
+                requests: r.try_get("requests")?,
+                made: Vec::new(),
+            })
+        })
+        .collect::<Result<_>>()?;
+    let ids: Vec<String> = lines.iter().filter_map(|l| l.run_id.clone()).collect();
+    let mut made = made_by_runs(db, &ids).await?;
+    for line in &mut lines {
+        if let Some(id) = &line.run_id {
+            line.made = made.remove(id).unwrap_or_default();
+        }
+    }
+    Ok(lines)
+}
+
+/// Whether a run made the thing an output names or changed something that
+/// was already there (`app_skill_run_outputs.change`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunChange {
+    Made,
+    Changed,
+}
+
+impl RunChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunChange::Made => "made",
+            RunChange::Changed => "changed",
+        }
+    }
+}
+
+/// Record that a run wrote a page: made it, or changed one that was there.
+/// Writing the same page twice in one run is one record, and the first one
+/// stands, so a page a run made and then edited reads as made.
+pub async fn record_page_output(db: &PgPool, run_id: &str, page_id: &str, change: RunChange) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO app_skill_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'page', $2, $3) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(run_id)
+    .bind(page_id)
+    .bind(change.as_str())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Record rows a run wrote into one of its tables, adding to what it wrote
+/// there already.
+pub async fn record_rows_output(db: &PgPool, run_id: &str, table: &str, rows: i64) -> Result<()> {
+    if rows <= 0 {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO app_skill_run_outputs (run_id, kind, ref_id, item_count) VALUES ($1, 'rows', $2, $3) \
+         ON CONFLICT (run_id, kind, ref_id) DO UPDATE SET item_count = app_skill_run_outputs.item_count + EXCLUDED.item_count",
+    )
+    .bind(run_id)
+    .bind(table)
+    .bind(i32::try_from(rows).unwrap_or(i32::MAX))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Record that a run added a task, or changed one that was there.
+pub async fn record_task_output(db: &PgPool, run_id: &str, task_id: &str, change: RunChange) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO app_skill_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'task', $2, $3) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(run_id)
+    .bind(task_id)
+    .bind(change.as_str())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Whether a run wrote rows or added a task, the things a run can make
+/// besides a page and what it says.
+pub async fn run_made_rows(db: &PgPool, run_id: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM app_skill_run_outputs WHERE run_id = $1 AND kind IN ('rows', 'task'))",
+    )
+    .bind(run_id)
+    .fetch_one(db)
+    .await?)
+}
+
+/// One thing a run made or changed: a page (with its title), the rows it
+/// wrote into a table, or a task.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct RunMade {
+    pub kind: String,
+    /// The page or task id, or the table's name.
+    pub ref_id: String,
+    pub title: Option<String>,
+    pub count: i64,
+    /// `made`, or `changed` for a page or task that was already there.
+    pub change: String,
+}
+
+/// What each of `run_ids` made, by run. A page deleted since is left out.
+pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collections::HashMap<String, Vec<RunMade>>> {
+    let rows = sqlx::query(
+        r#"SELECT o.run_id, o.kind, o.ref_id, o.item_count::bigint AS item_count, o.change, p.title
+             FROM app_skill_run_outputs o
+             LEFT JOIN app_pages p ON o.kind = 'page' AND p.id = o.ref_id AND p.deleted_at IS NULL
+            WHERE o.run_id = ANY($1) AND (o.kind <> 'page' OR p.id IS NOT NULL)
+            ORDER BY o.created_at"#,
+    )
+    .bind(run_ids)
+    .fetch_all(db)
+    .await?;
+    let mut out: std::collections::HashMap<String, Vec<RunMade>> = std::collections::HashMap::new();
+    for r in rows {
+        out.entry(r.try_get("run_id")?).or_default().push(RunMade {
+            kind: r.try_get("kind")?,
+            ref_id: r.try_get("ref_id")?,
+            title: r.try_get("title")?,
+            count: r.try_get("item_count")?,
+            change: r.try_get("change")?,
+        });
+    }
+    Ok(out)
+}
+
+/// Note that the owner opened a skill's page, which clears its "new"
+/// Inbox item.
+pub async fn mark_seen(db: &PgPool, skill_id: &str) -> Result<()> {
+    let res = sqlx::query("UPDATE app_skills SET seen_at = now() WHERE id = $1")
+        .bind(skill_id)
+        .execute(db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(Error::NotFound(format!("nothing set up on this server has the id {skill_id}")));
+    }
+    Ok(())
+}
+
+/// A page a skill wrote, with the last time one of its runs wrote it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SkillPage {
+    pub page_id: String,
+    pub title: String,
+    pub written_at: chrono::DateTime<chrono::Utc>,
+    pub run_id: String,
+}
+
+/// The pages a skill's runs wrote, most recently written first. A page
+/// deleted since is left out; the run that wrote it keeps its history.
+pub async fn skill_pages(db: &PgPool, skill_id: &str, limit: i64) -> Result<Vec<SkillPage>> {
+    let rows = sqlx::query(
+        r#"SELECT DISTINCT ON (o.ref_id)
+                  o.ref_id AS page_id, p.title, r.started_at AS written_at, r.id AS run_id
+             FROM app_skill_run_outputs o
+             JOIN app_skill_runs r ON r.id = o.run_id
+             JOIN app_pages p ON p.id = o.ref_id AND p.deleted_at IS NULL
+            WHERE o.kind = 'page' AND r.skill_id = $1
+            ORDER BY o.ref_id, r.started_at DESC"#,
+    )
+    .bind(skill_id)
+    .fetch_all(db)
+    .await?;
+
+    let mut pages = rows
+        .iter()
+        .map(|r| {
+            Ok(SkillPage {
+                page_id: r.try_get("page_id")?,
+                title: r.try_get("title")?,
+                written_at: r.try_get("written_at")?,
+                run_id: r.try_get("run_id")?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    pages.sort_by(|a, b| b.written_at.cmp(&a.written_at));
+    pages.truncate(limit.max(0) as usize);
+    Ok(pages)
+}
+
+/// Record what the user said on a `message` run.
+pub async fn set_run_message(db: &PgPool, run_id: &str, message: &str) -> Result<()> {
+    sqlx::query("UPDATE app_skill_runs SET message = $1 WHERE id = $2")
+        .bind(truncate_utf8_bytes(message, RESULT_SUMMARY_MAX_BYTES))
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Mark all stale running runs as error (called on startup).
+pub async fn cleanup_stale_runs(db: &PgPool) -> Result<u64> {
+    let affected = sqlx::query(
+        r#"UPDATE app_skill_runs
+           SET status = 'error', error = 'interrupted by restart', completed_at = now()
+           WHERE status = 'running'"#,
+    )
+    .execute(db)
+    .await?
+    .rows_affected();
+
+    Ok(affected)
+}
+
+// ============================================================================
+// Row mapping helpers
+// ============================================================================
+
+pub fn skill_from_row(row: &sqlx::postgres::PgRow) -> Result<Skill> {
+    let triggers_val: serde_json::Value = row
+        .try_get("triggers")
+        .unwrap_or_else(|_| serde_json::json!([]));
+    let triggers: Vec<String> = serde_json::from_value(triggers_val).unwrap_or_default();
+
+    let config: serde_json::Value = row
+        .try_get("config")
+        .unwrap_or_else(|_| serde_json::json!({}));
+
+    // `command` is a JSON-encoded Vec<String> argv; None for face-only
+    // (no execution) or pure-agent actions.
+    let command_raw: Option<String> = row.try_get("command").ok();
+    let command: Option<Vec<String>> = command_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok());
+
+    let id: String = row.try_get("id")?;
+    let owner: String = row.try_get("owner")?;
+    let has_override = owner == "system" && crate::skill_templates::has_override(&id);
+    Ok(Skill {
+        id,
+        owner,
+        name: row.try_get("name")?,
+        description: row.try_get("description").ok().flatten(),
+        agent: row.try_get("agent")?,
+        schedule: row.try_get("schedule")?,
+        enabled: row.try_get::<bool, _>("enabled")?,
+        config,
+        triggers,
+        memory: row.try_get("memory")?,
+        credential_id: row.try_get("credential_id")?,
+        device_id: row.try_get("device_id")?,
+        command,
+        // absent-ok: a query that does not select it is not running the skill.
+        run_sql: row.try_get("run_sql").ok().flatten(),
+        until: row.try_get("until").ok().flatten(),
+        archived_at: row.try_get("archived_at").ok().flatten(),
+        last_slot_at: row.try_get("last_slot_at").ok().flatten(),
+        next_due_at: row.try_get("next_due_at").ok().flatten(),
+        // absent-ok, as `run_sql`. A watch this build cannot read is no
+        // watch, which the reader's own checks make rare.
+        watch: row
+            .try_get::<Option<serde_json::Value>, _>("watch")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_value(v).ok()),
+        watched_through: row.try_get("watched_through").ok().flatten(),
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+        has_override,
+    })
+}
+
+/// Derived provenance for the UI: which of the four things made this skill.
+/// `owner` cannot answer that on its own — it is the write-authority field
+/// (reconcile overwrites and GCs `system` rows and leaves `user`/`ai` alone),
+/// and every source fan-out row is `system` under it, so a list faceted on
+/// `owner` files your Gmail sync with the embedding indexer. An anchor is what
+/// makes a row a source's; widening `owner` would cost a migration and blur the
+/// authority it already carries.
+pub fn derived_origin(a: &Skill) -> &'static str {
+    origin_of(&a.owner, a.credential_id.is_some() || a.device_id.is_some())
+}
+
+/// Field-wise twin of [`derived_origin`], for the list handler — which reads
+/// raw rows and never builds an `Skill`. One rule, two callers: the list and
+/// the detail disagreeing about provenance is the drift this avoids.
+pub fn origin_of(owner: &str, anchored: bool) -> &'static str {
+    if anchored {
+        "source"
+    } else if owner == "user" {
+        "user"
+    } else if owner == "ai" {
+        "ai"
+    } else {
+        "system"
+    }
+}
+
+/// What a skill is to the person who meets it, from the parts it has:
+/// three kinds. The rule is read in order: a view makes it a site; a program
+/// makes it one of the server's tasks; what is left is a skill, a prompt,
+/// whether someone starts it from a chat or it starts on its own.
+///
+/// Nothing stores this. A stored kind can disagree with the fields it
+/// summarizes, so every caller asks here.
+pub fn kind_of(has_view: bool, runs_program: bool) -> &'static str {
+    if has_view {
+        "site"
+    } else if runs_program {
+        "server_task"
+    } else {
+        "skill"
+    }
+}
+
+/// Whether something other than a person starts it: a time, new data, or a
+/// post from outside.
+pub fn starts_itself(schedule: Option<&str>, watches: bool, triggers: &[String]) -> bool {
+    schedule.is_some_and(|s| !s.trim().is_empty()) || watches || triggers.iter().any(|t| t == "webhook")
+}
+
+/// [`kind_of`] for a built skill. Whether it has a view is a file on disk,
+/// which the caller reads.
+pub fn derived_kind(a: &Skill, has_view: bool) -> &'static str {
+    kind_of(has_view, a.command.as_ref().is_some_and(|c| !c.is_empty()))
+}
+
+/// Clear the archived state — used when a user explicitly re-authors a
+/// completed skill (re-arm). Distinct from reconcile, which must NOT
+/// un-archive (that would resurrect completed one-shots on every boot).
+pub async fn unarchive_skill(db: &PgPool, skill_id: &str) -> Result<()> {
+    sqlx::query("UPDATE app_skills SET archived_at = NULL WHERE id = $1")
+        .bind(skill_id)
+        .execute(db)
+        .await
+        .map_err(|e| Error::Database(format!("unarchive_skill failed: {e}")))?;
+    Ok(())
+}
+
+/// Archive a skill whose lifecycle completed: stamp `archived_at` and
+/// disable it (the scheduler only loads `enabled = TRUE`, so an archived
+/// skill stops waking without any scheduler-side special case).
+pub async fn archive_skill(db: &PgPool, skill_id: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE app_skills SET archived_at = now(), enabled = FALSE \
+         WHERE id = $1 AND archived_at IS NULL",
+    )
+    .bind(skill_id)
+    .execute(db)
+    .await
+    .map_err(|e| Error::Database(format!("archive_skill failed: {e}")))?;
+    Ok(())
+}
+
+fn run_from_row(row: &sqlx::postgres::PgRow) -> Result<SkillRun> {
+    Ok(SkillRun {
+        id: row.try_get("id")?,
+        skill_id: row.try_get("skill_id")?,
+        status: row.try_get("status")?,
+        started_at: row.try_get("started_at")?,
+        completed_at: row.try_get("completed_at")?,
+        records_processed: row.try_get("records_processed")?,
+        error: row.try_get("error")?,
+        trigger: row.try_get("trigger")?,
+        result_summary: row.try_get("result_summary")?,
+        // Absent from queries that do not ask for it (`SELECT *` on the runs
+        // table alone) — those callers do not show cost, so 0 is right.
+        message: row.try_get("message").ok().flatten(),
+        cost_micros: row.try_get("cost_micros").unwrap_or(0),
+        // absent-ok: a query that does not join the request log has none to show.
+        requests: row.try_get("requests").unwrap_or_else(|_| serde_json::json!([])),
+        created_at: row.try_get("created_at")?,
+        made: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The four kinds, each from the parts that make it, and the order the
+    /// rule reads them in.
+    #[test]
+    fn a_kind_follows_from_the_parts_in_order() {
+        let cron = Some("0 0 7 * * *");
+        let webhook = vec!["webhook".to_string()];
+        let by_hand = vec!["manual".to_string(), "message".to_string()];
+
+        // A prompt is a skill, whether someone starts it or it starts itself.
+        assert_eq!(kind_of(false, false), "skill");
+        assert!(starts_itself(cron, false, &by_hand) && starts_itself(None, true, &by_hand));
+        assert!(starts_itself(None, false, &webhook));
+        assert!(!starts_itself(None, false, &by_hand));
+        assert!(!starts_itself(Some("  "), false, &by_hand), "an empty schedule starts nothing");
+
+        // A program is the server's task.
+        assert_eq!(kind_of(false, true), "server_task");
+
+        // A view wins over everything: a site that refreshes is still a site.
+        assert_eq!(kind_of(true, true), "site");
+        assert_eq!(kind_of(true, false), "site");
+    }
+
+    /// A run's requests show per host on the run and its log line.
+    #[sqlx::test]
+    async fn a_runs_requests_are_summed_per_host(pool: PgPool) {
+        sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ('tides', 'Tides', 'user')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        seed_run(&pool, "tides", "success", "ok", 10).await;
+        let run_id: String = sqlx::query_scalar("SELECT id FROM app_skill_runs LIMIT 1").fetch_one(&pool).await.unwrap();
+        for (host, refused, sent) in [("api.weather.gov", None, 100i64), ("api.weather.gov", None, 50), ("inside.example.com", Some("resolves to a private network address"), 0)] {
+            sqlx::query("INSERT INTO app_skill_run_requests (run_id, host, method, sent_bytes, refused_reason) VALUES ($1, $2, 'CONNECT', $3, $4)")
+                .bind(&run_id).bind(host).bind(sent).bind(refused).execute(&pool).await.unwrap();
+        }
+        let runs = query_runs(&pool, Some("tides"), None, 5).await.unwrap();
+        let log = collapsed_log(&pool, "tides", 5).await.unwrap();
+        assert_eq!(log[0].requests, runs[0].requests, "the log line carries the same summary");
+        assert_eq!(
+            runs[0].requests,
+            serde_json::json!([
+                { "host": "api.weather.gov", "requests": 2, "refused": 0, "sent_bytes": 150, "received_bytes": 0 },
+                { "host": "inside.example.com", "requests": 1, "refused": 1, "sent_bytes": 0, "received_bytes": 0 },
+            ])
+        );
+    }
+
+    /// Settings values go to the row beside the file's config keys, and a
+    /// name the skill does not declare is refused before anything is
+    /// written.
+    #[sqlx::test]
+    async fn settings_are_written_to_the_row_and_checked_first(pool: PgPool) {
+        sqlx::query("INSERT INTO app_skills (id, name, owner, agent, config) VALUES ('trip', 'trip', 'user', 'x', '{\"limits\": {\"timeout_s\": 60}}')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let refused = update_skill(&pool, "trip", &serde_json::json!({ "settings": { "city": "Elmridge" } })).await.unwrap_err();
+        assert!(refused.to_string().contains("`city` is not a setting"), "{refused}");
+        assert!(get_skill(&pool, "trip").await.unwrap().config.get("settings").is_none(), "nothing was written");
+
+        let mut values = serde_json::Map::new();
+        values.insert("city".into(), serde_json::json!("Elmridge"));
+        write_settings(&pool, "trip", values).await.unwrap();
+        let config = get_skill(&pool, "trip").await.unwrap().config;
+        assert_eq!(config, serde_json::json!({ "limits": { "timeout_s": 60 }, "settings": { "city": "Elmridge" } }));
+        assert!(write_settings(&pool, "nope", serde_json::Map::new()).await.is_err());
+    }
+
+    async fn seed_run(pool: &PgPool, skill: &str, status: &str, summary: &str, secs: i64) {
+        sqlx::query(
+            "INSERT INTO app_skill_runs (id, skill_id, status, result_summary, trigger, started_at) \
+             VALUES ($1, $2, $3, $4, 'cron', now() - make_interval(secs => $5))",
+        )
+        .bind(format!("run_{skill}_{secs}"))
+        .bind(skill)
+        .bind(status)
+        .bind(summary)
+        .bind(secs as f64)
+        .execute(pool)
+        .await
+        .expect("seed run");
+    }
+
+    async fn skill_row(pool: &PgPool, id: &str) {
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent) VALUES ($1, $1, 'user', 'x')",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("insert skill");
+    }
+
+    /// The whole point: a poll that finds nothing still writes a run, so most
+    /// of a real box's history is the same line repeated. Collapsing turns
+    /// 1,294 identical rows into one with a count — and, more importantly,
+    /// stops a long run of errors from hiding behind a window of recent
+    /// successes.
+    #[sqlx::test]
+    async fn the_log_collapses_repeats_but_not_distinct_outcomes(pool: PgPool) {
+        skill_row(&pool, "log").await;
+        // Oldest → newest: 3 identical successes, 2 errors, then 2 more of the
+        // same success text as the first group.
+        for (i, (status, summary)) in [
+            ("success", "nothing to do"),
+            ("success", "nothing to do"),
+            ("success", "nothing to do"),
+            ("error", ""),
+            ("error", ""),
+            ("success", "nothing to do"),
+            ("success", "nothing to do"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            seed_run(&pool, "log", status, summary, (700 - i as i64 * 100)).await;
+        }
+
+        let log = collapsed_log(&pool, "log", 50).await.unwrap();
+        assert_eq!(log.len(), 3, "seven runs, three distinct stretches");
+
+        // Newest first.
+        assert_eq!(log[0].status, "success");
+        assert_eq!(log[0].occurrences, 2);
+        // The error stretch survives in the middle — it is NOT merged with the
+        // successes on either side, which is what makes an incident visible.
+        assert_eq!(log[1].status, "error");
+        assert_eq!(log[1].occurrences, 2);
+        assert_eq!(log[2].occurrences, 3);
+        assert_eq!(log[2].summary.as_deref(), Some("nothing to do"));
+    }
+
+    /// A skill whose output differs every run never collapses — which is the
+    /// case for every agent, and for every message exchange.
+    #[sqlx::test]
+    async fn varied_output_never_collapses(pool: PgPool) {
+        skill_row(&pool, "varied").await;
+        for (i, text) in ["first", "second", "third"].iter().enumerate() {
+            seed_run(&pool, "varied", "success", text, 300 - i as i64 * 100).await;
+        }
+        let log = collapsed_log(&pool, "varied", 50).await.unwrap();
+        assert_eq!(log.len(), 3, "three different things said, three lines");
+        assert!(log.iter().all(|e| e.occurrences == 1));
+    }
+
+    /// A run at local noon, `days_ago` days back, so the test never lands on
+    /// a day boundary whatever time it runs.
+    async fn seed_run_on_day(pool: &PgPool, id: &str, skill: &str, status: &str, days_ago: i32) {
+        sqlx::query(
+            "INSERT INTO app_skill_runs (id, skill_id, status, trigger, started_at) \
+             VALUES ($1, $2, $3, 'cron', \
+                     (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '12 hours' \
+                      - make_interval(days => $4)) AT TIME ZONE 'UTC')",
+        )
+        .bind(id)
+        .bind(skill)
+        .bind(status)
+        .bind(days_ago)
+        .execute(pool)
+        .await
+        .expect("seed run on day");
+    }
+
+    async fn page_row(pool: &PgPool, id: &str, title: &str) {
+        sqlx::query("INSERT INTO app_pages (id, title) VALUES ($1, $2)")
+            .bind(id)
+            .bind(title)
+            .execute(pool)
+            .await
+            .expect("seed page");
+    }
+
+    /// A skill's pages come back newest first, once each, and a deleted
+    /// page drops out while its run stays.
+    #[sqlx::test]
+    async fn skill_pages_lists_what_its_runs_wrote(pool: PgPool) {
+        skill_row(&pool, "journal").await;
+        seed_run_on_day(&pool, "run_old", "journal", "success", 2).await;
+        seed_run_on_day(&pool, "run_new", "journal", "success", 0).await;
+        page_row(&pool, "page_a", "Monday").await;
+        page_row(&pool, "page_b", "Wednesday").await;
+        page_row(&pool, "page_gone", "Deleted").await;
+        record_page_output(&pool, "run_old", "page_a", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_old", "page_a", RunChange::Made).await.unwrap(); // twice in one run
+        record_page_output(&pool, "run_old", "page_gone", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_new", "page_b", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_new", "page_a", RunChange::Changed).await.unwrap(); // rewritten later
+        sqlx::query("UPDATE app_pages SET deleted_at = now() WHERE id = 'page_gone'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let pages = skill_pages(&pool, "journal", 10).await.unwrap();
+        let ids: Vec<&str> = pages.iter().map(|p| p.page_id.as_str()).collect();
+        assert_eq!(ids.len(), 2, "each page once, the deleted one gone: {ids:?}");
+        assert!(pages.iter().all(|p| p.run_id == "run_new"), "credited to the latest run that wrote it");
+        assert!(skill_pages(&pool, "other", 10).await.unwrap().is_empty());
+
+        // Each run's history says whether it made the page or changed it.
+        let made = made_by_runs(&pool, &["run_old".into(), "run_new".into()]).await.unwrap();
+        let change = |run: &str, page: &str| {
+            made[run].iter().find(|m| m.ref_id == page).map(|m| m.change.clone()).unwrap_or_default()
+        };
+        assert_eq!(change("run_old", "page_a"), "made");
+        assert_eq!(change("run_new", "page_a"), "changed");
+        assert_eq!(change("run_new", "page_b"), "made");
+    }
+
+    /// Turning a finished skill back on un-finishes it. Without this the row
+    /// lands in a state that cannot be drawn: its page says "Finished" while
+    /// it is switched on and (before the scheduler learned to check) queued to
+    /// run. "Run again" on the detail page is exactly this one PATCH.
+    #[sqlx::test]
+    async fn enabling_a_finished_skill_clears_the_finish(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent, enabled, archived_at) \
+             VALUES ('x', 'X', 'user', 'do a thing', FALSE, now())",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let updated = update_skill(&pool, "x", &serde_json::json!({ "enabled": true }))
+            .await
+            .expect("patch");
+        assert!(updated.enabled);
+        assert!(updated.archived_at.is_none(), "finishing is cleared, not kept");
+    }
+
+    /// Disabling is not finishing, and must not pretend to be.
+    #[sqlx::test]
+    async fn disabling_does_not_finish_an_skill(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent, enabled) \
+             VALUES ('y', 'Y', 'user', 'do a thing', TRUE)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let updated = update_skill(&pool, "y", &serde_json::json!({ "enabled": false }))
+            .await
+            .expect("patch");
+        assert!(!updated.enabled);
+        assert!(updated.archived_at.is_none());
+    }
+
+    /// A skill owns the schema named for its id, and an account's row of a
+    /// sync owns its own.
+    #[test]
+    fn a_skill_owns_the_schema_named_for_its_id() {
+        assert_eq!(skill_schema_name("water-log").as_deref(), Some("skill_water_log"));
+        assert_eq!(skill_schema_name("calorie-tracker").as_deref(), Some("skill_calorie_tracker"));
+        assert_eq!(skill_schema_name("google-mail.cred_1").as_deref(), Some("skill_google_mail_cred_1"));
+        assert_eq!(skill_schema_name(""), None);
+        // A row the id move could not rename keeps the schema it had.
+        assert_eq!(skill_schema_name("applet_user__charts").as_deref(), Some("skill_charts"));
+        assert_eq!(skill_schema_name("applet_user_charts"), None);
+    }
+
+    /// An id from before ids became skill names gives the row's current id;
+    /// any other id comes back as it was.
+    #[sqlx::test]
+    async fn a_former_id_resolves_to_the_current_one(pool: PgPool) {
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "water-log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "applet_nothing").await.unwrap(), "applet_nothing");
+    }
+
+    /// Slugs are interpolated unquoted into SQL, so anything outside
+    /// `[a-z0-9_]` has to be refused rather than escaped.
+    #[test]
+    fn unsafe_slugs_are_refused() {
+        assert_eq!(skill_schema_name("Water Log"), None);
+        assert_eq!(skill_schema_name("Caps"), None);
+        assert_eq!(skill_schema_name("drop\"table"), None);
+    }
+
+    /// A device's first sync is stamped on the device its skill collects
+    /// for, once a run succeeds. It read the device through
+    /// `credentials.device_id`, which never existed, so nothing was stamped.
+    #[sqlx::test]
+    async fn a_devices_first_sync_is_stamped_when_records_arrive(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label) \
+             VALUES ('dev_mac', $1, 'desktop_app', 'Mac')",
+        )
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent, device_id) \
+             VALUES ('mac', 'mac', 'user', 'x', 'dev_mac')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let stamps = || async {
+            sqlx::query_as::<_, (Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>)>(
+                "SELECT init_sync_started_at, init_sync_completed_at FROM app_device WHERE id = 'dev_mac'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+
+        let failed = create_run(&pool, Some("mac"), "webhook").await.unwrap();
+        assert!(stamps().await.0.is_some(), "the start is stamped on the device");
+        complete_run(&pool, &failed.id, "error", 0, Some("x"), None).await.unwrap();
+        assert!(stamps().await.1.is_none(), "a failed run proves nothing arrived");
+
+        // As the ingest path completes: success, with 0 in records_processed
+        // and the count only in the summary.
+        let ok = create_run(&pool, Some("mac"), "webhook").await.unwrap();
+        complete_run(&pool, &ok.id, "success", 0, None, Some("messages: 12 written")).await.unwrap();
+        assert!(stamps().await.1.is_some());
+    }
+}

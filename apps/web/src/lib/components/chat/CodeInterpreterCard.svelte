@@ -5,7 +5,8 @@
 	 * Displays code_interpreter tool results with expandable code and output.
 	 * Matches EditDiffCard design pattern.
 	 */
-	import { slide } from "svelte/transition";
+	import { slide } from "$lib/utils/transitions";
+	import { copyText } from "$lib/utils/clipboard";
 	import Icon from "$lib/components/Icon.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import { backendUrl } from "$lib/config/backend";
@@ -42,17 +43,17 @@
 	const statusConfig = $derived(
 		{
 			running: {
-				icon: "ri:loader-4-line",
+				icon: "mynaui:spinner",
 				label: "Running code",
 				spinning: true,
 			},
 			success: {
-				icon: "ri:check-line",
+				icon: "mynaui:check",
 				label: "Code executed",
 				spinning: false,
 			},
 			error: {
-				icon: "ri:error-warning-line",
+				icon: "mynaui:danger-circle",
 				label: "Execution failed",
 				spinning: false,
 			},
@@ -92,7 +93,7 @@
 		if (!text) return;
 
 		try {
-			await navigator.clipboard.writeText(text);
+			await copyText(text);
 			copySuccess = true;
 			setTimeout(() => {
 				copySuccess = false;
@@ -121,15 +122,15 @@
 			{#if outputText()}
 				<IconButton
 					icon={copySuccess
-						? "ri:check-line"
-						: "ri:file-copy-line"}
+						? "mynaui:check"
+						: "mynaui:copy"}
 					label={copySuccess ? "Copied" : "Copy output"}
-					size="sm"
+					size="nested"
 					onclick={handleCopy}
 				/>
 			{/if}
 			<Icon
-				icon={expanded ? "ri:arrow-up-s-line" : "ri:arrow-down-s-line"}
+				icon={expanded ? "mynaui:chevron-up" : "mynaui:chevron-down"}
 				width="18"
 			/>
 		</div>
@@ -141,7 +142,7 @@
 			<!-- Code input section -->
 			<div class="section">
 				<div class="section-label">
-					<Icon icon="ri:code-s-slash-line" width="14" />
+					<Icon icon="mynaui:code" width="14" />
 					<span>Code</span>
 				</div>
 				<div class="code-view">
@@ -158,8 +159,8 @@
 					>
 						<Icon
 							icon={status === "error"
-								? "ri:error-warning-line"
-								: "ri:terminal-line"}
+								? "mynaui:danger-circle"
+								: "mynaui:terminal"}
 							width="14"
 						/>
 						<span>{status === "error" ? "Error" : "Output"}</span>
@@ -185,7 +186,7 @@
 	.code-card {
 		margin: 0.5rem 0;
 		border: 1px solid var(--color-border);
-		border-radius: 0.5rem;
+		border-radius: var(--radius-lg);
 		background: var(--color-surface);
 		overflow: hidden;
 		font-size: 0.8125rem;
@@ -203,7 +204,7 @@
 		display: block;
 		max-width: 100%;
 		height: auto;
-		border-radius: 0.25rem;
+		border-radius: var(--radius-sm);
 	}
 
 	.code-card.error {
@@ -220,12 +221,12 @@
 		background: var(--color-surface);
 		border: none;
 		cursor: pointer;
-		color: var(--color-text);
-		transition: background 0.15s ease;
+		color: var(--color-foreground);
+		transition: background var(--motion-state) ease;
 	}
 
 	.card-header:hover {
-		background: var(--color-surface-hover);
+		background: var(--hover-bg);
 	}
 
 	.header-left {
@@ -241,20 +242,11 @@
 	}
 
 	.status-icon.spinning {
-		animation: spin 1s linear infinite;
-	}
-
-	@keyframes spin {
-		from {
-			transform: rotate(0deg);
-		}
-		to {
-			transform: rotate(360deg);
-		}
+		animation: virtues-spin 1s linear infinite;
 	}
 
 	.status-label {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.duration {
@@ -290,7 +282,7 @@
 		gap: 0.375rem;
 		padding: 0.5rem 0.75rem;
 		font-size: 0.6875rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 		background: var(--color-surface-elevated);
 	}
@@ -314,7 +306,7 @@
 		padding: 0.75rem;
 		white-space: pre-wrap;
 		word-break: break-word;
-		color: var(--color-text);
+		color: var(--color-foreground);
 	}
 
 	/* Output view */
@@ -328,7 +320,7 @@
 	}
 
 	.output-view.error {
-		background: rgba(var(--color-error-rgb, 239, 68, 68), 0.05);
+		background: color-mix(in srgb, var(--color-error) 5%, transparent);
 	}
 
 	.output-text {
@@ -336,7 +328,7 @@
 		padding: 0.75rem;
 		white-space: pre-wrap;
 		word-break: break-word;
-		color: var(--color-text);
+		color: var(--color-foreground);
 	}
 
 	.output-view.error .output-text {

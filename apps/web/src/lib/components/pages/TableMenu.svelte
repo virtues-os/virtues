@@ -8,6 +8,7 @@
 -->
 <script lang="ts">
 	import type { Editor } from "@tiptap/core";
+	import { onDestroy } from "svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import { FloatingContent, type VirtualAnchor } from "$lib/floating";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
@@ -44,7 +45,7 @@
 		return tableActions(editor);
 	});
 	/**
-	 * On touch every action is a 44pt button (design-grammar §6): a 28px one's
+	 * On touch every action is a 44pt button (design.md, "Primitives"): a 28px one's
 	 * grown hit area would reach into its neighbour's, so the edge of Row above
 	 * ran Row below. Fewer fit a phone's width at that size, so the
 	 * alignments go behind More there.
@@ -68,15 +69,24 @@
 	 * reached, so the menu holds the focus): the bar stays while it does,
 	 * and until the focus lands outside both.
 	 */
+	let stopWatching: (() => void) | null = null;
+
 	function keepWhileMenuHasKeys() {
+		stopWatching?.();
 		const landed = (e: FocusEvent) => {
 			const at = e.target as Element | null;
 			if (at?.closest?.('[role="menu"]')) return;
-			document.removeEventListener("focusin", landed, true);
+			stopWatching?.();
 			if (!bar?.contains(at)) onFocusChange?.(false);
 		};
 		document.addEventListener("focusin", landed, true);
+		stopWatching = () => {
+			document.removeEventListener("focusin", landed, true);
+			stopWatching = null;
+		};
 	}
+
+	onDestroy(() => stopWatching?.());
 </script>
 
 <FloatingContent
@@ -103,16 +113,16 @@
 	>
 		{#each shown as a (a.id)}
 			{#if a.groupStart}<span class="sep"></span>{/if}
-			<IconButton icon={a.icon} label={a.label} size={touch ? "touch" : "md"} pressed={a.checked} onclick={() => run(a)} />
+			<IconButton icon={a.icon} label={a.label} size={touch ? "touch" : "control"} pressed={a.checked} onclick={() => run(a)} />
 		{/each}
 		<span class="sep"></span>
-		<IconButton icon="ri:more-2-line" label="More table actions" size={touch ? "touch" : "md"} haspopup="menu" onclick={more} />
+		<IconButton icon="mynaui:dots-vertical" label="More table actions" size={touch ? "touch" : "control"} haspopup="menu" onclick={more} />
 	</div>
 </FloatingContent>
 
 <style>
 	:global(.table-menu-container) {
-		--z-floating: 100;
+		--z-floating: var(--z-overlay);
 		padding: 0;
 		background: transparent;
 		border: none;
@@ -125,8 +135,9 @@
 		gap: 0;
 		padding: 4px;
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 12px;
+		border-radius: var(--card-radius);
 		background: var(--color-surface);
+		box-shadow: var(--shadow-float);
 	}
 
 	.sep {

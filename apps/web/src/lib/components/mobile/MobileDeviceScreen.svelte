@@ -16,20 +16,27 @@
 	 * bench's instruments, not settings; they sit under About now.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
+	import { copyText } from "$lib/utils/clipboard";
+	import Button from "$lib/components/Button.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
-	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
 	import { invoke } from "@tauri-apps/api/core";
 	import { getVersion } from "@tauri-apps/api/app";
 	import { onMount } from "svelte";
 	import MobileStreamPage from "./MobileStreamPage.svelte";
 	import MobileAudioSettings from "./MobileAudioSettings.svelte";
+	import Fold from "$lib/components/settings/Fold.svelte";
+	import { scrollToPendingSetting } from "$lib/settings/scroll";
+	import { BUILD, buildLabel } from "$lib/build";
+	import { isIPad } from "$lib/utils/platform";
 	import { boxApiVersion } from "$lib/boxApi";
+	import { collectSheet, enableSheet, sheetStatus } from "$lib/tauri/devicePermissions";
 	import {
 		audioState,
 		type AudioStatus,
 		type HealthStatus,
 		type OutboxStats,
+		type PhotosStatus,
 		type StreamKey,
 		type StreamStatus,
 	} from "$lib/mobile/deviceTypes";
@@ -81,6 +88,8 @@
 	let calSync = $state<OutboxStats | null>(null);
 	let contacts = $state<StreamStatus | null>(null);
 	let contactsSync = $state<OutboxStats | null>(null);
+	let photos = $state<PhotosStatus | null>(null);
+	let photosSync = $state<OutboxStats | null>(null);
 	let finance = $state<StreamStatus | null>(null);
 	let financeSync = $state<OutboxStats | null>(null);
 	let audio = $state<AudioStatus | null>(null);
@@ -101,6 +110,7 @@
 	let boxApi = $state<number | null>(null);
 	let enablingCal = $state(false);
 	let enablingContacts = $state(false);
+	let enablingPhotos = $state(false);
 	let enablingFinance = $state(false);
 	let error = $state<string | null>(null);
 	/** Which stream's page is open, if any. */
@@ -294,7 +304,7 @@
 			} else if (typeof navigator.share === "function") {
 				await navigator.share({ title: name, text });
 			} else {
-				await navigator.clipboard.writeText(text);
+				await copyText(text);
 				shareNote = "Copied the log. Paste it into your message.";
 			}
 		} catch (e) {
@@ -327,6 +337,8 @@
 				calSyncResp,
 				contactsResp,
 				contactsSyncResp,
+				photosResp,
+				photosSyncResp,
 				financeResp,
 				financeSyncResp,
 				audioResp,
@@ -347,10 +359,12 @@
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "location" }).catch(() => null),
 				invoke<HealthStatus>("plugin:health|status").catch(() => null),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "healthkit" }).catch(() => null),
-				invoke<StreamStatus>("plugin:eventkit|status").catch(() => null),
+				sheetStatus("calendar"),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "eventkit" }).catch(() => null),
-				invoke<StreamStatus>("plugin:contacts|status").catch(() => null),
+				sheetStatus("contacts"),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "contacts" }).catch(() => null),
+				sheetStatus("photos"),
+				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "photos" }).catch(() => null),
 				invoke<StreamStatus>("plugin:finance|status").catch(() => null),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "financekit" }).catch(() => null),
 				invoke<AudioStatus>("plugin:audio|status").catch(() => null),
@@ -368,6 +382,8 @@
 			calSync = calSyncResp;
 			contacts = contactsResp;
 			contactsSync = contactsSyncResp;
+			photos = photosResp;
+			photosSync = photosSyncResp;
 			finance = financeResp;
 			financeSync = financeSyncResp;
 			audio = audioResp;
@@ -449,7 +465,7 @@
 		enablingCal = true;
 		error = null;
 		try {
-			cal = await invoke<StreamStatus>("plugin:eventkit|enable");
+			cal = await enableSheet("calendar");
 			setTimeout(load, 1500);
 		} catch (e) {
 			error = String(e);
@@ -462,12 +478,29 @@
 		enablingContacts = true;
 		error = null;
 		try {
-			contacts = await invoke<StreamStatus>("plugin:contacts|enable");
+			contacts = await enableSheet("contacts");
 			setTimeout(load, 1500);
 		} catch (e) {
 			error = String(e);
 		} finally {
 			enablingContacts = false;
+		}
+	}
+
+	async function enablePhotos() {
+		enablingPhotos = true;
+		error = null;
+		try {
+			photos = await enableSheet("photos");
+			// iOS shows its sheet once, so after a refusal only Settings can change it.
+			if (photos && !photos.authorized) {
+				error = "Virtues can't see your photos. Allow it in the Settings app, under Virtues, then Photos.";
+			}
+			setTimeout(load, 1500);
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			enablingPhotos = false;
 		}
 	}
 
@@ -593,8 +626,9 @@
 		try {
 			// One collector serves both opt-ins; cycle tracking can be on alone.
 			if (health?.authorized || health?.cycle) await invoke("plugin:health|collect").catch(() => {});
-			if (cal?.authorized) await invoke("plugin:eventkit|collect").catch(() => {});
-			if (contacts?.authorized) await invoke("plugin:contacts|collect").catch(() => {});
+			if (cal?.authorized) await collectSheet("calendar");
+			if (contacts?.authorized) await collectSheet("contacts");
+			if (photos?.authorized) await collectSheet("photos");
 			if (finance?.authorized) await invoke("plugin:finance|collect").catch(() => {});
 			await invoke("plugin:reach|drain_now");
 			await load();
@@ -645,7 +679,7 @@
 		{
 			key: "location",
 			title: "Location",
-			icon: "ri:map-pin-line",
+			icon: "mynaui:map-pin",
 			what: "Where you are, through the day",
 			description:
 				"Fixes from the phone's location services, including while the app is in the background. They become the visits and movements in your record, and they keep the app alive for the other streams.",
@@ -653,14 +687,14 @@
 		{
 			key: "health",
 			title: "Health",
-			icon: "ri:heart-pulse-line",
+			icon: "mynaui:heart-waves",
 			what: "Steps, sleep, heart rate",
 			description: "What the Health app already keeps - steps, sleep, heart rate, workouts - copied to your server as it lands.",
 		},
 		{
 			key: "cycle",
 			title: "Cycle",
-			icon: "ri:drop-line",
+			icon: "mynaui:droplet",
 			what: "Periods, symptoms, wrist temperature",
 			description:
 				"Your periods, spotting, ovulation tests, symptoms and your watch's nightly wrist temperature, copied from the Health app to your server. Your assistant can't read any of it.",
@@ -669,31 +703,40 @@
 		{
 			key: "calendar",
 			title: "Calendar",
-			icon: "ri:calendar-line",
+			icon: "mynaui:calendar",
 			what: "Events & invitations",
-			description: "Your calendars' events and invitations. They are plans, not evidence; the record checks them against what actually happened.",
+			description: "Your calendars' events and invitations. Your server compares these plans with what actually happened.",
 		},
 		{
 			key: "contacts",
 			title: "Contacts",
-			icon: "ri:contacts-book-line",
-			what: "Names for the people in your record",
+			icon: "mynaui:book-user",
+			what: "Names for the people in your data",
 			description: "Your address book, so your server knows the people in messages, calls and calendars by name.",
+		},
+		{
+			key: "photos",
+			title: "Photos",
+			icon: "mynaui:image",
+			what: "When and where you take photos, and a copy of your favorites",
+			description:
+				"Your phone sends your server when and where you took each photo or video. For each favorite it also sends a copy. A model provider describes each copy, so you can search your favorites by what's in them.",
+			note: "Your Hidden album is never read. Unfavorite a photo to remove its copy. Delete or hide it, and its copy and place leave your server.",
 		},
 		{
 			key: "finance",
 			title: "Finance",
-			icon: "ri:bank-card-line",
+			icon: "mynaui:credit-card",
 			what: "Accounts & transactions",
 			description: "Accounts and transactions from Apple Wallet and Apple Card, through the phone's Finance framework.",
 		},
 		{
 			key: "audio",
 			title: "Audio",
-			icon: "ri:mic-line",
+			icon: "mynaui:microphone",
 			what: "Ambient sound & transcripts",
 			description:
-				"Records the sound of your day while your phone is with you. Your server has the recordings transcribed.",
+				"Keeps a recording when there is sound, and notes quiet time without the audio. Your server has the recordings transcribed.",
 			// iOS suspends the wake word while any app holds the mic; ours never lets go.
 			note: "“Hey Siri” is off while recording. Hold the side button instead.",
 		},
@@ -711,6 +754,8 @@
 				return !!cal?.authorized;
 			case "contacts":
 				return !!contacts?.authorized;
+			case "photos":
+				return !!photos?.authorized;
 			case "finance":
 				return !!finance?.authorized;
 			case "audio":
@@ -732,6 +777,9 @@
 				return cal?.authorized ? `On${syncWord(calSync)}` : meta.what;
 			case "contacts":
 				return contacts?.authorized ? `On${syncWord(contactsSync)}` : meta.what;
+			case "photos":
+				if (!photos?.authorized) return meta.what;
+				return `On${photos.limited ? " · only the photos you picked" : ""}${syncWord(photosSync)}`;
 			case "finance":
 				return finance?.authorized ? `On${syncWord(financeSync)}` : meta.what;
 			case "audio":
@@ -751,6 +799,8 @@
 				return calSync;
 			case "contacts":
 				return contactsSync;
+			case "photos":
+				return photosSync;
 			case "finance":
 				return financeSync;
 			case "audio":
@@ -781,6 +831,10 @@
 				return contacts?.authorized
 					? null
 					: { label: enablingContacts ? "Enabling…" : "Enable", onclick: enableContacts, disabled: enablingContacts };
+			case "photos":
+				return photos?.authorized
+					? null
+					: { label: enablingPhotos ? "Enabling…" : "Enable", onclick: enablePhotos, disabled: enablingPhotos };
 			case "finance":
 				return finance?.authorized
 					? null
@@ -802,6 +856,8 @@
 	const openMeta = $derived(open ? STREAMS.find((s) => s.key === open)! : null);
 
 	onMount(load);
+	// The landing page's This device links name a part of this page.
+	onMount(() => scrollToPendingSetting());
 	// Notifications are switched on or off in Settings, outside the app, so the
 	// row goes stale the moment the owner leaves to fix it. Re-read on return.
 	onMount(() => {
@@ -814,11 +870,11 @@
 </script>
 
 <div class="device">
-	<div class="group-label">Connection</div>
+	<h2 class="settings-label">Reaching your server</h2>
 	<div class="card">
 		<div class="stream">
 			<div class="s-icon" class:on={conn.tone === "on"}>
-				<Icon icon="ri:links-line" width={18} />
+				<Icon icon="mynaui:link" width={18} />
 			</div>
 			<div class="s-body">
 				<div class="s-title">{conn.label}</div>
@@ -827,18 +883,18 @@
 			<span class="dot" class:on={conn.tone === "on"} class:off={conn.tone === "off"}></span>
 		</div>
 		{#if notif}
-			<div class="stream">
+			<div class="stream" id="setting-notifications">
 				<div class="s-icon" class:on={notif.tone === "on"}>
-					<Icon icon="ri:notification-3-line" width={18} />
+					<Icon icon="mynaui:bell" width={18} />
 				</div>
 				<div class="s-body">
 					<div class="s-title">{notif.label}</div>
 					<div class="s-sub">{notif.sub}</div>
 				</div>
 				{#if notif.action}
-					<button class="s-action" onclick={allowPush} disabled={allowingPush}>
+					<Button variant="secondary" onclick={allowPush} disabled={allowingPush}>
 						{allowingPush ? "Asking…" : notif.action}
-					</button>
+					</Button>
 				{:else}
 					<span class="dot" class:on={notif.tone === "on"} class:off={notif.tone === "off"}></span>
 				{/if}
@@ -846,10 +902,8 @@
 		{/if}
 	</div>
 
-	<!-- "This phone", not "Streams": under a page titled Settings, the group
-	     label is what says these rows are about the device in hand. -->
-	<div class="group-label">This phone</div>
-	<div class="card">
+	<h2 class="settings-label">What it sends</h2>
+	<div class="card" id="setting-what-it-sends">
 		{#each shownStreams as s (s.key)}
 			{@const on = streamOn(s.key)}
 			<button class="stream link" type="button" onclick={() => (open = s.key)}>
@@ -863,16 +917,16 @@
 				{#if on}
 					<span class="dot on" class:hollow={s.key === "audio" && !!audio?.mutedBy}></span>
 				{/if}
-				<Icon icon="ri:arrow-right-s-line" width={18} class="chev" />
+				<Icon icon="mynaui:chevron-right" width={18} class="chev" />
 			</button>
 		{/each}
 	</div>
 
-	<div class="group-label">Sync</div>
+	<h2 class="settings-label">Sending</h2>
 	<div class="card">
 		<div class="stream">
 			<div class="s-icon" class:on={!!sync && sync.queued === 0}>
-				<Icon icon="ri:refresh-line" width={18} />
+				<Icon icon="mynaui:refresh" width={18} />
 			</div>
 			<div class="s-body">
 				<div class="s-title">
@@ -882,62 +936,61 @@
 					{#if sync && sync.failing > 0}{sync.failing} retrying{:else}Uploaded over your private link{/if}
 				</div>
 			</div>
-			<button class="s-action" onclick={syncNow} disabled={syncingNow}>
+			<Button variant="secondary" onclick={syncNow} disabled={syncingNow}>
 				{syncingNow ? "Syncing…" : "Sync now"}
-			</button>
+			</Button>
 		</div>
 		<!-- What the phone has recorded lately, as a door (VIR-348). It sits
 		     under Sync because that is the question it answers: is anything
 		     being kept, and when was the last of it. -->
 		<button class="stream link" type="button" onclick={() => (activityOpen = true)}>
 			<div class="s-icon" class:on={enabled}>
-				<Icon icon="ri:history-line" width={18} />
+				<Icon icon="mynaui:clock-circle" width={18} />
 			</div>
 			<div class="s-body">
 				<div class="s-title">Recent activity</div>
 				<div class="s-sub">{loading ? "Loading…" : activityLine}</div>
 			</div>
-			<Icon icon="ri:arrow-right-s-line" width={18} class="chev" />
+			<Icon icon="mynaui:chevron-right" width={18} class="chev" />
 		</button>
 	</div>
 
-	<!-- The profile lives on the box (name, appearance); this is its only door
-	     on the phone since the drawer's gear went. A route push, so the way
-	     back is the drawer, like every other page on the phone. -->
-	<div class="group-label">You</div>
-	<div class="card">
-		<button
-			class="stream link"
-			type="button"
-			onclick={() => windowShellStore.openTabFromRoute("/virtues/you", { label: "Profile" })}
-		>
-			<div class="s-icon">
-				<Icon icon="ri:user-line" width={18} />
-			</div>
-			<div class="s-body">
-				<div class="s-title">Profile</div>
-				<div class="s-sub">Your name, and how the app looks</div>
-			</div>
-			<Icon icon="ri:arrow-right-s-line" width={18} class="chev" />
-		</button>
+	<h2 class="settings-label">The app</h2>
+	<div class="card" id="setting-the-app">
+		<div class="about">
+			<span>App</span><span class="v">{version || "Not known"}</span>
+		</div>
+		<p class="about-note">New versions come from Apple.</p>
+		<div class="about">
+			<span>Screens</span><span class="v">{buildLabel(BUILD)}</span>
+		</div>
+		<p class="about-note">They update with your server.</p>
 	</div>
 
-	<div class="group-label">About</div>
-	<div class="card">
-		<div class="about">
-			<span>App version</span><span class="v">{version || "—"}</span>
-		</div>
-		<div class="about">
-			<span>Recorded points</span><span class="v">{fixes.length}</span>
-		</div>
-		{#if radio}
-			<div class="about">
-				<span>{radio.parked ? "Radio resting" : "Link active"}</span>
-				<span class="v">{radio.drains} uploads · {fmtBytes(radio.bytes)}</span>
+	<!-- Counters for working out a sync problem, out of the way of everyone else. -->
+	<div class="trouble">
+		<Fold label="For troubleshooting" sub="Recorded points and the radio's counters.">
+			<div class="card">
+				<div class="about">
+					<span>Recorded points</span><span class="v">{fixes.length}</span>
+				</div>
+				{#if radio}
+					<div class="about">
+						<span>{radio.parked ? "Radio resting" : "Link active"}</span>
+						<span class="v">{radio.drains} uploads · {fmtBytes(radio.bytes)}</span>
+					</div>
+				{/if}
 			</div>
-		{/if}
+		</Fold>
+	</div>
+
+	<h2 class="settings-label">Unpair</h2>
+	<p class="unpair-note">
+		This {isIPad ? "iPad" : "iPhone"} stops reaching your server at once, and the app goes back to setup. What it already sent stays.
+	</p>
+	<div class="card">
 		<button class="danger-row" onclick={unpairDevice} disabled={forgetting} type="button">
-			{forgetting ? "Unpairing…" : "Unpair this device"}
+			{forgetting ? "Unpairing…" : `Unpair this ${isIPad ? "iPad" : "iPhone"}`}
 		</button>
 	</div>
 </div>
@@ -965,19 +1018,20 @@
 				<!-- The consent beat this one stream earns. -->
 				<div class="consent">
 					<p>
-						The microphone stays on while your phone is with you. It records the sound of
-						your day, and everyone in the room. Your server has a cloud AI model
-						transcribe the recordings and keeps the transcripts in your record.
+						The microphone stays on while your phone is with you. Virtues keeps a recording
+						when there is sound, and notes quiet time without keeping the audio. Everyone
+						in the room is included. Your server has a cloud AI model transcribe the
+						recordings and keeps the transcripts in your record.
 					</p>
 					<p>
 						Recording hours can silence any part of the week, and a place can be marked
-						"never record here". Other people's voices will still be in the record: in
+						"never record here". Other people's voices will still be in your recordings. In
 						some places, recording a conversation needs everyone's consent. That part is
 						yours to honor.
 					</p>
 					<div class="consent-actions">
-						<button
-							class="s-action"
+						<Button
+							variant="secondary"
 							onclick={() => {
 								audioConsentOpen = false;
 								void toggleAudio();
@@ -985,8 +1039,8 @@
 							disabled={togglingAudio}
 						>
 							Turn the microphone on
-						</button>
-						<button class="s-action quiet" onclick={() => (audioConsentOpen = false)}>Not now</button>
+						</Button>
+						<Button variant="ghost" onclick={() => (audioConsentOpen = false)}>Not now</Button>
 					</div>
 				</div>
 			{/if}
@@ -1009,7 +1063,7 @@
 	     a phone that sat on a desk all afternoon is one line, not forty. -->
 	<MobileStreamPage
 		title="Recent activity"
-		icon="ri:history-line"
+		icon="mynaui:clock-circle"
 		status={activityLine}
 		on={enabled}
 		description="Location fixes this phone has recorded, newest first. This list collapses fixes at the same spot into one run with a count; a filled dot means the app was in the background when it recorded."
@@ -1023,7 +1077,7 @@
 		<div class="card share">
 			<button class="stream link" type="button" onclick={shareLog} disabled={sharing}>
 				<div class="s-icon">
-					<Icon icon="ri:file-text-line" width={18} />
+					<Icon icon="mynaui:file-text" width={18} />
 				</div>
 				<div class="s-body">
 					<div class="s-title">{sharing ? "Preparing…" : "Share the log"}</div>
@@ -1062,18 +1116,42 @@
 	.device {
 		padding-bottom: 8px;
 	}
-	.group-label {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		font-size: 11px;
+	/* Section headings take the Settings page's serif (.settings-label, set
+	   by SettingsPage); this adds the space above each. */
+	.device h2 {
+		margin-top: 32px;
+	}
+
+	.device h2:first-child {
+		margin-top: 8px;
+	}
+
+	.about-note,
+	.unpair-note {
+		margin: 0;
+		padding: 0 14px 12px;
+		font-size: 12px;
+		line-height: 1.45;
 		color: var(--color-foreground-muted);
-		margin: 18px 4px 8px;
+	}
+
+	.about-note {
+		margin-top: -8px;
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.unpair-note {
+		padding: 0 4px 12px;
+		font-size: 13px;
+	}
+
+	.trouble {
+		margin-top: 16px;
 	}
 	.card {
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		overflow: hidden;
 	}
 
@@ -1112,7 +1190,7 @@
 		width: 30px;
 		height: 30px;
 		flex: none;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 		color: var(--color-foreground-muted);
 	}
@@ -1136,23 +1214,6 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.s-action {
-		border: 1px solid var(--color-primary);
-		color: var(--color-primary);
-		background: transparent;
-		border-radius: 8px;
-		padding: 7px 14px;
-		font-size: 13px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.s-action:disabled {
-		opacity: 0.5;
-	}
-	.s-action.quiet {
-		border-color: var(--color-border);
-		color: var(--color-foreground-muted);
-	}
 	.dot {
 		width: 8px;
 		height: 8px;
@@ -1174,7 +1235,7 @@
 		margin-top: 16px;
 		padding: 14px;
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 	}
 	.consent p {
 		margin: 0 0 10px;
@@ -1227,7 +1288,7 @@
 	.l-time {
 		font-size: 13px;
 		color: var(--color-foreground);
-		font-weight: 500;
+		font-weight: 400;
 	}
 	.l-state {
 		font-size: 11px;
@@ -1235,7 +1296,7 @@
 	}
 	.l-count {
 		font-size: 11px;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
 	}
@@ -1266,7 +1327,7 @@
 		background: transparent;
 		color: var(--color-error);
 		font-size: 14px;
-		font-weight: 600;
+		font-weight: 400;
 		text-align: left;
 		cursor: pointer;
 	}

@@ -14,6 +14,7 @@
 -->
 
 <script lang="ts">
+	import { fade } from '$lib/utils/transitions';
 	import UniversalDataGrid, {
 		type Column,
 	} from '$lib/components/datagrid/UniversalDataGrid.svelte';
@@ -23,7 +24,7 @@
 		getEntityRecordFacets,
 		type EntityRecordApi,
 	} from '$lib/wiki/api';
-	import { getOntologyName } from '$lib/wiki/ontology';
+	import { getRecordTypeName } from '$lib/wiki/recordTypes';
 
 	interface Props {
 		entityId: string;
@@ -53,7 +54,7 @@
 			.then((facets) => {
 				const byName = new Map<string, Chip>();
 				for (const f of facets) {
-					const name = getOntologyName(f.source_type);
+					const name = getRecordTypeName(f.source_type);
 					let chip = byName.get(name);
 					if (!chip) {
 						chip = { name, types: [], count: 0, continuous: f.continuous };
@@ -65,6 +66,12 @@
 				}
 				chips = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 				activeNames = new Set(chips.filter((c) => !c.continuous).map((c) => c.name));
+			})
+			.catch(() => {
+				// No chips, so the records show unfiltered, never through the
+				// previous entity's choices.
+				chips = [];
+				activeNames = new Set();
 			})
 			.finally(() => {
 				facetsLoaded = true;
@@ -104,7 +111,7 @@
 			dir: q.sort?.key === 'timestamp' && q.sort.dir === 'asc' ? 'asc' : 'desc',
 		});
 		return {
-			// Grid rows need a unique id; a record id can repeat across ontologies.
+			// Grid rows need a unique id; a record id can repeat across record types.
 			items: page.items.map((r) => ({ ...r, id: `${r.source_type}:${r.id}` })),
 			total: page.total,
 		};
@@ -123,22 +130,22 @@
 		{
 			key: 'timestamp',
 			label: 'When',
-			icon: 'ri:time-line',
+			icon: 'mynaui:clock-circle',
 			width: '7.5rem',
 			getValue: (item) => formatWhen(item.timestamp),
 		},
 		{
 			key: 'source_type',
-			label: 'Ontology',
-			icon: 'ri:database-2-line',
+			label: 'Record type',
+			icon: 'mynaui:database',
 			width: '10rem',
-			getValue: (item) => getOntologyName(item.source_type),
+			getValue: (item) => getRecordTypeName(item.source_type),
 			sortable: false,
 		},
 		{
 			key: 'role',
 			label: 'Role',
-			icon: 'ri:user-shared-line',
+			icon: 'mynaui:users',
 			width: '6.5rem',
 			hideOnMobile: true,
 			getValue: (item) => item.role ?? '—',
@@ -147,13 +154,13 @@
 		{
 			key: 'label',
 			label: 'Description',
-			icon: 'ri:file-text-line',
+			icon: 'mynaui:file-text',
 			sortable: false,
 		},
 		{
 			key: 'preview',
 			label: 'Detail',
-			icon: 'ri:information-line',
+			icon: 'mynaui:info-circle',
 			hideOnMobile: true,
 			sortable: false,
 		},
@@ -162,7 +169,7 @@
 
 <div class="records">
 	{#if chips.length > 0}
-		<div class="chip-row" role="group" aria-label="Filter by ontology">
+		<div class="chip-row" role="group" aria-label="Filter by record type" in:fade>
 			{#each chips as chip (chip.name)}
 				<button
 					class="chip"
@@ -185,8 +192,8 @@
 			server={fetchPage}
 			{serverExtra}
 			pageSize={10}
-			emptyIcon="ri:database-2-line"
-			emptyMessage="Nothing in the record mentions this yet"
+			emptyIcon="mynaui:database"
+			emptyMessage="Nothing in your data mentions this yet"
 			loadingMessage="Reading the record..."
 			searchPlaceholder="Filter records..."
 		/>
@@ -213,12 +220,12 @@
 		font: inherit;
 		font-size: 0.75rem;
 		padding: 0.25rem 0.625rem;
-		border-radius: 999px;
+		border-radius: var(--radius-full);
 		border: 1px solid var(--color-border);
 		background: none;
 		color: var(--color-foreground-subtle);
 		cursor: pointer;
-		transition: all 0.12s ease;
+		transition: all var(--motion-exit) ease;
 	}
 
 	.chip.on {

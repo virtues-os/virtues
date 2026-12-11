@@ -50,7 +50,7 @@
 <div class="checkpoint-card">
 	<button class="checkpoint-header" onclick={toggleExpanded} type="button">
 		<div class="header-left">
-			<Icon icon="ri:bookmark-3-line" width="16" />
+			<Icon icon="mynaui:bookmark" width="16" />
 			<span class="checkpoint-title">Conversation checkpoint</span>
 			<span class="checkpoint-meta">v{version}</span>
 		</div>
@@ -63,7 +63,7 @@
 				{/if}
 			</span>
 			<Icon
-				icon={expanded ? 'ri:arrow-up-s-line' : 'ri:arrow-down-s-line'}
+				icon={expanded ? 'mynaui:chevron-up' : 'mynaui:chevron-down'}
 				width="18"
 			/>
 		</div>
@@ -86,7 +86,7 @@
 <style>
 	.checkpoint-card {
 		border: 1px solid var(--color-border);
-		border-radius: 0.5rem;
+		border-radius: var(--radius-lg);
 		margin: 0.75rem 0;
 		background: var(--color-surface-elevated);
 		overflow: hidden;
@@ -103,11 +103,11 @@
 		cursor: pointer;
 		font-size: 0.8125rem;
 		color: var(--color-foreground);
-		transition: background 0.15s ease;
+		transition: background var(--motion-state) ease;
 	}
 
 	.checkpoint-header:hover {
-		background: var(--color-surface-hover);
+		background: var(--hover-bg);
 	}
 
 	.header-left {
@@ -117,16 +117,16 @@
 	}
 
 	.checkpoint-title {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.checkpoint-meta {
 		font-size: 0.6875rem;
-		font-weight: 600;
+		font-weight: 400;
 		padding: 0.125rem 0.375rem;
 		background: var(--color-primary-subtle);
 		color: var(--color-primary);
-		border-radius: 0.25rem;
+		border-radius: var(--radius-sm);
 		letter-spacing: 0.025em;
 	}
 
@@ -165,7 +165,7 @@
 	.show-more {
 		display: inline;
 		color: var(--color-primary);
-		font-weight: 500;
+		font-weight: 400;
 		margin-left: 0.25rem;
 	}
 

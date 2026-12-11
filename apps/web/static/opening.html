@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Virtues</title>
+<!--
+  The Mac app's first launch (src-tauri/src/opening.rs). It plays in a
+  transparent window over the person's own desktop before the app's window
+  appears: the desktop dims a little, points light up all over the screen,
+  spiral into the mark, and Begin opens the app's window out of it.
+
+  Self-contained on purpose: it runs before the app does, in a window of its
+  own, and needs nothing from the web app but its fonts.
+-->
+<style>
+@font-face { font-family: 'EB Garamond'; src: url('/fonts/EBGaramond-Regular-latin.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'Avenir'; src: url('/fonts/Avenir-Medium.woff2') format('woff2'); font-weight: 500; font-display: block; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { color: #f6f4ee; font-family: 'Avenir', 'Avenir Next', system-ui, sans-serif; cursor: default; user-select: none; -webkit-user-select: none; }
+#dim { position: fixed; inset: 0; background: rgb(8, 10, 16); opacity: 0; transition: opacity 1.4s ease; }
+#pool { position: fixed; inset: 0; opacity: 0; transition: opacity 1.6s ease; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .4s ease; }
+#words { position: fixed; display: flex; flex-direction: column; align-items: center; gap: 22px; text-align: center; text-shadow: 0 1px 20px rgba(8, 10, 16, .55); }
+#words > * { opacity: 0; transform: translateY(10px); transition: opacity 1s ease, transform 1s ease; }
+#words.on > * { opacity: 1; transform: none; }
+#words.on > :nth-child(2) { transition-delay: .5s; }
+#name { font-family: 'EB Garamond', Georgia, serif; font-size: 30px; line-height: 1; }
+h1 { margin: 0; max-width: 620px; font-family: 'EB Garamond', Georgia, serif; font-weight: 400; font-size: 44px; line-height: 1.15; text-wrap: balance; }
+#begin { font: 500 17px 'Avenir', 'Avenir Next', system-ui, sans-serif; color: #141a26; background: #f6f4ee; border: 0; border-radius: 9999px; padding: 13px 38px; min-height: 46px; cursor: pointer; text-shadow: none; box-shadow: 0 0 0 0 rgba(246, 244, 238, 0); }
+#words.ready > #begin:hover { background: #ffffff; transform: translateY(-1px); box-shadow: 0 0 0 6px rgba(246, 244, 238, .16); transition: transform .18s ease-out, box-shadow .18s ease-out, background-color .18s ease-out; }
+#words.ready > #begin:active { transform: none; box-shadow: 0 0 0 3px rgba(246, 244, 238, .2); }
+#begin:focus { outline: none; }
+#note { margin: -8px 0 0; font-size: 14px; color: rgba(246, 244, 238, .78); }
+#words.ready > #note { opacity: 1; transform: none; }
+#words:not(.ready) > #note { opacity: 0; }
+#sheet { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+#sheet-line { margin: 0; padding: 0 32px; text-align: center; color: #1c2740; font-family: 'EB Garamond', Georgia, serif; font-size: 26px; opacity: 0; transition: opacity .4s ease; }
+#words.ready > #begin { opacity: 1; transform: none; transition-delay: 0s; }
+#words:not(.ready) > #begin { opacity: 0; transform: translateY(10px); pointer-events: none; }
+#controls { position: fixed; top: 52px; right: 28px; display: flex; gap: 8px; opacity: 0; transition: opacity .6s ease; }
+#controls.on { opacity: 1; }
+#controls.gone { opacity: 0; pointer-events: none; }
+#controls button { font: 500 13px 'Avenir', 'Avenir Next', system-ui, sans-serif; color: rgba(246, 244, 238, .82); background: rgba(8, 10, 16, .34); border: 0; border-radius: 8px; padding: 7px 12px; min-height: 30px; cursor: pointer; }
+#controls button:hover { color: #f6f4ee; background: rgba(8, 10, 16, .5); }
+#controls button:focus { outline: none; }
+#controls .key { margin-left: 6px; color: rgba(246, 244, 238, .55); }
+#sheet { position: fixed; background: #fafaf9; border-radius: 14px; opacity: 0; box-shadow: 0 30px 90px rgba(0, 0, 0, .5); transition: left .8s cubic-bezier(.2, .8, .2, 1), top .8s cubic-bezier(.2, .8, .2, 1), width .8s cubic-bezier(.2, .8, .2, 1), height .8s cubic-bezier(.2, .8, .2, 1), opacity .3s ease; }
+</style>
+</head>
+<body>
+<div id="dim"></div>
+<div id="pool"></div>
+<canvas id="field" aria-hidden="true"></canvas>
+<div id="words">
+  <span id="name">Virtues</span>
+  <h1>The most intimate data of your life, finally yours.</h1>
+  <button type="button" id="begin">Begin</button>
+  <p id="note" hidden>Virtues moves itself to your Applications folder.</p>
+</div>
+<div id="sheet" aria-hidden="true"><p id="sheet-line"></p></div>
+<div id="controls">
+  <button type="button" id="mute" aria-pressed="false">Mute</button>
+  <button type="button" id="skip">Skip<span class="key">Esc</span></button>
+</div>
+<script>
+(function () {
+  var W = window.innerWidth, H = window.innerHeight;
+  // Where the app's window will open, in this window's points. The shell
+  // passes it; a browser preview falls back to a centered 1200 x 800.
+  var f = window.__VIRTUES_OPENING__ || { x: (W - 1200) / 2, y: (H - 800) / 2, w: 1200, h: 800 };
+  var cx = f.x + f.w / 2;
+  var markY = Math.max(140, f.y + f.h / 2 - 150);
+
+  var dim = document.getElementById('dim');
+  var pool = document.getElementById('pool');
+  var words = document.getElementById('words');
+  var begin = document.getElementById('begin');
+  var sheet = document.getElementById('sheet');
+  var canvas = document.getElementById('field');
+  var sheetLine = document.getElementById('sheet-line');
+  var controls = document.getElementById('controls');
+  var mute = document.getElementById('mute');
+  var skip = document.getElementById('skip');
+  if (f.move) document.getElementById('note').hidden = false;
+
+  pool.style.background = 'radial-gradient(ellipse 520px 380px at ' + cx + 'px ' + (markY + 160) + 'px, rgba(8,10,16,.4) 0%, rgba(8,10,16,.12) 65%, rgba(8,10,16,0) 100%)';
+  words.style.left = (cx - 400) + 'px';
+  words.style.width = '800px';
+  words.style.top = (markY + 110) + 'px';
+
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  var ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  // The three dots of the mark, each a small disc of points.
+  var dots = [[cx, markY - 38], [cx - 44, markY + 38], [cx + 44, markY + 38]];
+  var N = Math.round(Math.min(2400, Math.max(1200, (W * H) / 600)));
+  var ps = [];
+  for (var i = 0; i < N; i++) {
+    var d = dots[i % 3], a = Math.random() * 6.2832, r = 24 * Math.sqrt(Math.random());
+    var tx = d[0] + Math.cos(a) * r, ty = d[1] + Math.sin(a) * r;
+    ps.push({
+      x: still ? tx : Math.random() * W, y: still ? ty : Math.random() * H, vx: 0, vy: 0,
+      on: still ? 0 : 0.9 + Math.random() * 2.2, tw: Math.random() * 6.2832,
+      tx: tx, ty: ty, s: 0.8 + Math.random() * 1.3, gold: Math.random() < 0.08,
+      wait: Math.random() * 1.1, fade: 1
+    });
+  }
+
+  var mode = still ? 'held' : 'stars';
+  var t0 = performance.now(), gatherAt = 0;
+  var mouse = { x: -999, y: -999 };
+  var finished = false;
+  // Set once the move to Applications has begun: the app will quit and its
+  // copy will open, so Escape must not show this copy's window meanwhile.
+  var moving = false;
+
+  window.addEventListener('pointermove', function (e) { mouse.x = e.clientX; mouse.y = e.clientY; });
+  window.addEventListener('pointerleave', function () { mouse.x = -999; mouse.y = -999; });
+
+  function frame() {
+    if (finished) return;
+    requestAnimationFrame(frame);
+    var t = (performance.now() - t0) / 1000;
+    ctx.clearRect(0, 0, W, H);
+    for (var k = 0; k < ps.length; k++) {
+      var q = ps[k];
+      if (t < q.on) continue;
+      var lit = Math.min(1, (t - q.on) / 0.7);
+      var gathering = mode === 'gather' && t > gatherAt + q.wait;
+      if (gathering) {
+        // A spring toward the mark, plus a sideways pull that turns the
+        // approach into a spiral and fades as the point arrives.
+        var dx = q.tx - q.x, dy = q.ty - q.y, dd = Math.sqrt(dx * dx + dy * dy) || 1;
+        var swirl = Math.min(1.6, dd / 160);
+        q.vx += dx * 0.008 + (-dy / dd) * swirl * 0.5;
+        q.vy += dy * 0.008 + (dx / dd) * swirl * 0.5;
+        q.vx *= 0.9; q.vy *= 0.9;
+        q.vx += (Math.random() - 0.5) * 0.1; q.vy += (Math.random() - 0.5) * 0.1;
+      } else if (mode !== 'held') {
+        var ang = Math.sin(q.x * 0.003 + t * 0.25) * 1.6 + Math.cos(q.y * 0.0035 - t * 0.2) * 1.6;
+        q.vx += Math.cos(ang) * 0.012; q.vy += Math.sin(ang) * 0.012;
+        var damp = mode === 'scatter' ? 0.975 : 0.97;
+        q.vx *= damp; q.vy *= damp;
+      }
+      if (mode === 'scatter') q.fade *= 0.982;
+      if (mode !== 'held') {
+        var mx = q.x - mouse.x, my = q.y - mouse.y, m2 = mx * mx + my * my;
+        if (m2 < 14000) {
+          var md = Math.sqrt(m2) || 1, fo = ((14000 - m2) / 14000) * 1.2;
+          q.vx += (mx / md) * fo; q.vy += (my / md) * fo;
+        }
+      }
+      q.x += q.vx; q.y += q.vy;
+      // Before they gather, the points twinkle.
+      var twinkle = mode === 'stars' ? 0.65 + 0.35 * Math.sin(t * 2.2 + q.tw) : 1;
+      var al = (q.gold ? 0.95 : 0.85) * lit * twinkle * q.fade;
+      if (al < 0.02) continue;
+      if (q.gold && mode === 'stars') {
+        ctx.fillStyle = 'rgba(240,204,140,' + (al * 0.18).toFixed(3) + ')';
+        ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, 6.2832); ctx.fill();
+      }
+      ctx.fillStyle = q.gold ? 'rgba(240,204,140,' + al.toFixed(2) + ')' : 'rgba(255,253,248,' + al.toFixed(2) + ')';
+      ctx.fillRect(q.x, q.y, q.s, q.s);
+    }
+  }
+
+  // The soundtrack, "Tears and Fireflies" by Adi Goldstein (licensed), cut to
+  // start 14.8 s in so its first big entry lands as the mark forms.
+  var music = new Audio('/sounds/opening.m4a');
+  music.preload = 'auto';
+  // Quiet enough not to startle someone with their speakers up. Mute turns
+  // it off for the rest of the opening.
+  music.volume = 0.35;
+  function fadeMusic(ms) {
+    var from = music.volume, start = performance.now();
+    (function step() {
+      var k = Math.min(1, (performance.now() - start) / ms);
+      music.volume = from * (1 - k);
+      if (k < 1) requestAnimationFrame(step); else music.pause();
+    })();
+  }
+
+  function done() {
+    if (finished) return;
+    finished = true;
+    controls.classList.add('gone');
+    fadeMusic(2400);
+    // Escape can come before Begin: clear everything drawn over the desktop.
+    words.classList.remove('on');
+    words.classList.remove('ready');
+    pool.style.opacity = '0';
+    dim.style.opacity = '0';
+    var tauri = window.__TAURI__;
+    if (tauri && tauri.core) {
+      // The app's window now shows under the sheet. Clearing the sheet
+      // reveals it; this window stays, unclickable, until the music fades.
+      tauri.core.invoke('finish_opening')
+        .then(function () { sheet.style.opacity = '0'; canvas.style.opacity = '0'; })
+        .catch(function (e) { console.error('[opening] could not open the app window', e); });
+    } else {
+      document.body.style.display = 'none';
+    }
+  }
+
+  // Begin: the mark breaks apart and a sheet of paper grows out of it to
+  // exactly where the app's window opens, then the window takes its place.
+  function open() {
+    if (mode === 'scatter') return;
+    mode = 'scatter';
+    for (var k = 0; k < ps.length; k++) {
+      var q = ps[k], dx = q.x - cx, dy = q.y - markY, dd = Math.sqrt(dx * dx + dy * dy) || 1;
+      q.vx += (dx / dd) * (5 + Math.random() * 7);
+      q.vy += (dy / dd) * (5 + Math.random() * 7);
+    }
+    words.classList.remove('on');
+    words.classList.remove('ready');
+    pool.style.opacity = '0';
+    dim.style.opacity = '0';
+    sheet.style.left = (cx - 18) + 'px';
+    sheet.style.top = (markY - 18) + 'px';
+    sheet.style.width = '36px';
+    sheet.style.height = '36px';
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        sheet.style.opacity = '1';
+        sheet.style.left = f.x + 'px';
+        sheet.style.top = f.y + 'px';
+        sheet.style.width = f.w + 'px';
+        sheet.style.height = f.h + 'px';
+      });
+    });
+    setTimeout(f.move ? moveApp : done, still ? 0 : 850);
+  }
+
+  // Begin also moves an app opened from its disk image or Downloads into
+  // Applications. The shell copies it, quits, and opens the copy, which
+  // shows the app's window. If the move fails, the app opens from here.
+  function moveApp() {
+    if (finished) return;
+    moving = true;
+    controls.classList.add('gone');
+    fadeMusic(2400);
+    sheetLine.textContent = 'Moving Virtues to Applications…';
+    sheetLine.style.opacity = '1';
+    var tauri = window.__TAURI__;
+    if (!tauri || !tauri.core) { done(); return; }
+    tauri.core.invoke('move_to_applications').catch(function (e) {
+      console.error('[opening] the move did not happen', e);
+      moving = false;
+      // The shell rejects with a sentence written for people
+      // (app_location.rs); anything else gets the same advice.
+      sheetLine.textContent = typeof e === 'string' && e
+        ? e
+        : 'Virtues couldn\'t move itself. Drag Virtues to your Applications folder in Finder, then open it there.';
+      setTimeout(function () { sheetLine.style.opacity = '0'; done(); }, 5000);
+    });
+  }
+
+  begin.addEventListener('click', open);
+  skip.addEventListener('click', function () { if (!moving) done(); });
+  mute.addEventListener('click', function () {
+    music.muted = !music.muted;
+    mute.textContent = music.muted ? 'Unmute' : 'Mute';
+    mute.setAttribute('aria-pressed', String(music.muted));
+  });
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !moving) done();
+    // Enter on Mute or Skip presses that button, not Begin.
+    if (e.key === 'Enter' && words.classList.contains('ready') && e.target !== mute && e.target !== skip) open();
+  });
+
+  // The animation starts with the music, so the entry stays on the mark. If
+  // the music cannot play, the animation starts anyway, a moment later.
+  var started = false;
+  function start() {
+    if (started) return;
+    started = true;
+    t0 = performance.now();
+    controls.classList.add('on');
+    requestAnimationFrame(function () { dim.style.opacity = '0.18'; });
+    if (still) {
+      pool.style.opacity = '1';
+      words.classList.add('on');
+      words.classList.add('ready');
+      frame();
+      begin.focus();
+      return;
+    }
+    frame();
+    setTimeout(function () { mode = 'gather'; gatherAt = (performance.now() - t0) / 1000; }, 4000);
+    setTimeout(function () { pool.style.opacity = '1'; words.classList.add('on'); }, 6600);
+    setTimeout(function () { words.classList.add('ready'); begin.focus(); }, 7800);
+  }
+  music.addEventListener('playing', start, { once: true });
+  var playing = music.play();
+  if (playing && playing.catch) {
+    playing.catch(function (e) { console.info('[opening] the music did not play', e); start(); });
+  }
+  setTimeout(start, 1500);
+})();
+</script>
+</body>
+</html>

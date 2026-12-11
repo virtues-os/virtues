@@ -18,7 +18,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
+use super::claim::sha256;
 
 use crate::routes::AppState;
 
@@ -136,11 +136,14 @@ async fn resolve_active_customer(
         ));
     };
 
-    if sub_status.as_deref() != Some("active") {
+    // Any customer with a subscription gets the portal, whatever its status.
+    // A past-due owner is exactly the one who needs to update their card, and
+    // a cancelled one still needs their invoices.
+    if sub_status.is_none() {
         return Err(err(
             StatusCode::PAYMENT_REQUIRED,
-            "subscription_inactive",
-            "subscription is not active",
+            "no_subscription",
+            "no subscription on this account yet",
         ));
     }
 
@@ -155,8 +158,3 @@ fn err(status: StatusCode, code: &str, message: &str) -> axum::response::Respons
         .into_response()
 }
 
-fn sha256(data: &[u8]) -> Vec<u8> {
-    let mut h = Sha256::new();
-    h.update(data);
-    h.finalize().to_vec()
-}

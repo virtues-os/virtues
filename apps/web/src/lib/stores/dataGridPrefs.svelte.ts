@@ -22,11 +22,15 @@ const STORAGE_KEY = 'virtues-datagrid-prefs';
  *
  * It is offered only where a consumer supplies a tile renderer, because the
  * form-per-content rule is domain knowledge the grid does not have.
+ *
+ * `list` is rows you read rather than scan: a title, a line of the thing's
+ * own text and one date, with no column headers. It is offered only where a
+ * consumer supplies a list-row renderer.
  */
-export type ViewMode = 'table' | 'grid' | 'wall';
+export type ViewMode = 'table' | 'grid' | 'wall' | 'list';
 export type Density = 'compact' | 'comfortable';
 
-const VALID_VIEW_MODES: ViewMode[] = ['table', 'grid', 'wall'];
+const VALID_VIEW_MODES: ViewMode[] = ['table', 'grid', 'wall', 'list'];
 const VALID_DENSITIES: Density[] = ['compact', 'comfortable'];
 
 function isValidViewMode(value: unknown): value is ViewMode {
@@ -42,10 +46,12 @@ interface DataGridPrefs {
 	densities: Record<string, Density>;
 	/** Column key to group by, or '' for ungrouped. */
 	groupBy: Record<string, string>;
+	/** The id of the chosen entry in a grid's `sortChoices`. */
+	sortBy: Record<string, string>;
 }
 
 class DataGridPrefsStore {
-	private prefs = $state<DataGridPrefs>({ viewModes: {}, densities: {}, groupBy: {} });
+	private prefs = $state<DataGridPrefs>({ viewModes: {}, densities: {}, groupBy: {}, sortBy: {} });
 
 	constructor() {
 		this.load();
@@ -84,6 +90,13 @@ class DataGridPrefsStore {
 					if (typeof value === 'string') validated[key] = value;
 				}
 				this.prefs.groupBy = validated;
+			}
+			if (parsed.sortBy && typeof parsed.sortBy === 'object') {
+				const validated: Record<string, string> = {};
+				for (const [key, value] of Object.entries(parsed.sortBy)) {
+					if (typeof value === 'string') validated[key] = value;
+				}
+				this.prefs.sortBy = validated;
 			}
 		} catch (e) {
 			console.warn('[DataGridPrefs] Failed to load preferences:', e);
@@ -136,6 +149,16 @@ class DataGridPrefsStore {
 
 	setGroupBy(entityType: string, key: string): void {
 		this.prefs.groupBy[entityType] = key;
+		this.persist();
+	}
+
+	/** The stored sort choice's id, or '' when none is stored. */
+	getSortBy(entityType: string): string {
+		return this.prefs.sortBy[entityType] ?? '';
+	}
+
+	setSortBy(entityType: string, id: string): void {
+		this.prefs.sortBy[entityType] = id;
 		this.persist();
 	}
 }

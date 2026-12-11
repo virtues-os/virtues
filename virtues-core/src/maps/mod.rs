@@ -31,15 +31,9 @@ use axum::{
 use pmtiles::{AsyncPmTilesReader, Compression, MmapBackend, TileCoord};
 use serde::Serialize;
 
+mod mvt;
+pub(crate) mod naming;
 pub mod sync;
-
-/// Where the maps live on an installed box, beside the lake rather than in
-/// it: the archives are a regenerable cache, and `virtues backup` archives
-/// the whole lake.
-const WELL_KNOWN_MAPS_DIR: &str = "/var/lib/virtues/maps";
-
-/// Dev-only, relative to virtues-core, like the lake's (`data/` is gitignored).
-const DEV_MAPS_DIR_FROM_CORE: &str = "../data/maps";
 
 /// The credit on every map: Protomaps, whose basemap build and styles draw
 /// it, and OpenStreetMap, whose data it is. The second is the one the data's
@@ -47,24 +41,12 @@ const DEV_MAPS_DIR_FROM_CORE: &str = "../data/maps";
 pub const ATTRIBUTION: &str = "<a href=\"https://protomaps.com\" target=\"_blank\">Protomaps</a> \
      <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">&copy; OpenStreetMap</a>";
 
-/// The maps directory: `VIRTUES_MAPS_DIR`, else the box path when
-/// `/var/lib/virtues` exists, else the dev path. Same precedence, for the same
-/// reasons, as `storage::lake::lake_root`.
+/// The maps directory: `VIRTUES_MAPS_DIR`, else `maps` under the state root,
+/// beside the lake rather than in it: the archives are a regenerable cache,
+/// and `virtues backup` archives the whole lake. A debug build without a
+/// state root uses `data/maps` in the checkout (`paths::state_path`).
 pub fn maps_root() -> PathBuf {
-    let on_a_box = FsPath::new(WELL_KNOWN_MAPS_DIR)
-        .parent()
-        .is_some_and(|p| p.is_dir());
-    resolve_maps_root(std::env::var("VIRTUES_MAPS_DIR").ok().as_deref(), on_a_box)
-}
-
-fn resolve_maps_root(configured: Option<&str>, on_a_box: bool) -> PathBuf {
-    if let Some(dir) = configured.filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    if on_a_box {
-        return PathBuf::from(WELL_KNOWN_MAPS_DIR);
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_MAPS_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_MAPS_DIR", "maps")
 }
 
 // ─── The archives on disk ───────────────────────────────────────────────────
@@ -249,6 +231,66 @@ fn purge_legacy_caches() {
             }
         }
     });
+}
+
+/// The web-mercator tile at zoom `z` holding a point, as `(x, y)`.
+pub(crate) fn tile_at(lat: f64, lon: f64, z: u8) -> (u32, u32) {
+    let n = f64::from(1u32 << z);
+    let max = (1u32 << z) - 1;
+    let x = ((lon + 180.0) / 360.0 * n).floor().max(0.0) as u32;
+    let merc = lat.to_radians().tan().asinh();
+    let y = ((1.0 - merc / std::f64::consts::PI) / 2.0 * n).floor().max(0.0) as u32;
+    (x.min(max), y.min(max))
+}
+
+/// One vector tile, inflated, for a reader on the box rather than a browser.
+pub(crate) struct DetailedTile {
+    pub z: u8,
+    pub x: u32,
+    pub y: u32,
+    /// The raw Mapbox Vector Tile.
+    pub mvt: Vec<u8>,
+}
+
+/// Tile `z/x/y` from whichever file holds it at that zoom - a home square,
+/// a visited square, else the world overview - or `None` when none does or
+/// it can't be read. For server-side readers of the map's own data: place
+/// names read a city's label at z7 and the points of interest around a place
+/// at z15 (`naming`).
+pub(crate) async fn tile(z: u8, x: u32, y: u32) -> Option<DetailedTile> {
+    let reg = registry().await;
+    for tier in [Tier::Home, Tier::Visited, Tier::World] {
+        if z > tier.max_zoom() {
+            continue;
+        }
+        let Some(archive) = reg.find(tier, z, x, y) else { continue };
+        return read_tile(archive, z, x, y).await;
+    }
+    None
+}
+
+async fn read_tile(archive: &Archive, z: u8, x: u32, y: u32) -> Option<DetailedTile> {
+    let tier = archive.tier;
+    let coord = TileCoord::new(z, x, y).ok()?;
+    let bytes = match archive.reader.get_tile(coord).await {
+        Ok(Some(b)) => b,
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::warn!("maps: reading {tier:?} {z}/{x}/{y}: {e}");
+            return None;
+        }
+    };
+    let mvt = if archive.gzip {
+        let mut out = Vec::new();
+        if let Err(e) = std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut out) {
+            tracing::warn!("maps: inflating {tier:?} {z}/{x}/{y}: {e}");
+            return None;
+        }
+        out
+    } else {
+        bytes.to_vec()
+    };
+    Some(DetailedTile { z, x, y, mvt })
 }
 
 // ─── HTTP ───────────────────────────────────────────────────────────────────
@@ -442,12 +484,5 @@ mod tests {
         assert_eq!(sprite_type("dark.json"), Some("application/json"));
         assert_eq!(sprite_type("../light.json"), None);
         assert_eq!(sprite_type("light.svg"), None);
-    }
-
-    #[test]
-    fn the_maps_directory_follows_the_lake_precedence() {
-        assert_eq!(resolve_maps_root(Some("/srv/maps"), true), PathBuf::from("/srv/maps"));
-        assert_eq!(resolve_maps_root(Some(""), true), PathBuf::from(WELL_KNOWN_MAPS_DIR));
-        assert!(resolve_maps_root(None, false).ends_with("data/maps"));
     }
 }

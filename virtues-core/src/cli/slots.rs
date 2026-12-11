@@ -4,25 +4,24 @@
 //! single symlink; every well-known path routes through that link, so a
 //! release changes binary + web + actions **together, atomically**, and
 //! rollback is one flip back. This replaces the in-place per-component swaps
-//! whose partial failures left boxes half-upgraded (the 2026-07-09 brick).
+//! whose partial failures left boxes half-updated (the 2026-07-09 brick).
 //!
 //! ```text
 //! /usr/local/share/virtues/
 //!   releases/<slot-id>/        one whole release: virtues, llama-server?,
-//!                              virtues-qnnd?, web/, actions/, actions-bin/
+//!                              web/, actions/, actions-bin/
 //!   current  -> releases/<id>  THE flip point (atomic rename)
 //!   prepared -> releases/<id>  downloaded + preflighted, NOT yet activated
 //!   web      -> current/web    stable paths — env vars & unit files never
 //!   actions  -> current/actions change; they resolve through `current`
 //! /usr/local/bin/virtues       -> ../share/virtues/current/virtues
 //! /usr/local/bin/llama-server  -> ../share/virtues/current/llama-server  (if shipped)
-//! /usr/local/bin/virtues-qnnd  -> ../share/virtues/current/virtues-qnnd  (if shipped)
 //! /usr/local/libexec/virtues   -> ../share/virtues/current/actions-bin
 //! ```
 //!
 //! The INSTALLER creates this layout (there is no legacy-layout conversion —
 //! the slot layout shipped before any external box existed); `virtues
-//! upgrade` refuses politely on a box without it. Keep-count is 2: current +
+//! update` refuses politely on a box without it. Keep-count is 2: current +
 //! one previous. Rollback needs exactly one prior release; more is hoarding.
 //!
 //! `prepared` is the third pointer, and it is a POINTER rather than a state
@@ -34,8 +33,8 @@
 //!
 //! It also has to exist for pruning to be correct. `prune` keeps the newest N
 //! by mtime, and a prepared slot is by definition the newest thing on disk —
-//! but so is the slot an upgrade just activated. Without a pointer saying "this
-//! one is spoken for", background preparation on a box that upgrades often
+//! but so is the slot an update just activated. Without a pointer saying "this
+//! one is spoken for", background preparation on a box that updates often
 //! would either evict the prepared release or evict the rollback target,
 //! depending on the order things happened in.
 
@@ -61,6 +60,12 @@ impl SlotLayout {
         Self::new("/usr/local/share/virtues")
     }
 
+    /// Scratch space for unpacking a release, beside the slots and as
+    /// private as they are (`update::mkstage`).
+    pub fn staging_dir(&self) -> PathBuf {
+        self.base.join("staging")
+    }
+
     pub fn releases_dir(&self) -> PathBuf {
         self.base.join("releases")
     }
@@ -79,7 +84,7 @@ impl SlotLayout {
     }
 
     /// Is the slot layout present on this box? (`current` exists and is a
-    /// symlink.) Upgrade refuses without it — the installer owns creation.
+    /// symlink.) Update refuses without it — the installer owns creation.
     pub fn exists(&self) -> bool {
         self.current_link().is_symlink()
     }
@@ -168,7 +173,7 @@ impl SlotLayout {
     /// it is about to run, and `keep` is how much history to hold for rollback.
     /// Counting a prepared slot against the history budget would mean that
     /// staging an update silently discards the release you would roll back to —
-    /// paying for the next upgrade with the safety net of the last one.
+    /// paying for the next update with the safety net of the last one.
     pub fn prune(&self, keep: usize) {
         let current = self.current_slot();
         let prepared = self.prepared_slot();
@@ -216,7 +221,7 @@ mod tests {
         layout.flip(&a).unwrap();
         assert!(layout.exists());
         assert_eq!(layout.current_slot().unwrap(), a.canonicalize().unwrap());
-        // Flip over an existing link (the upgrade case).
+        // Flip over an existing link (the update case).
         layout.flip(&b).unwrap();
         assert_eq!(layout.current_slot().unwrap(), b.canonicalize().unwrap());
     }

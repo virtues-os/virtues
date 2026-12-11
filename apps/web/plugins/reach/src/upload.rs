@@ -33,12 +33,12 @@ pub async fn drain(client: &VirtuesIrohClient, rec: &PairedBox) -> Result<usize>
             break;
         }
         // Resolve the concrete action id for this stream's ingest action.
-        let applet_key = outbox::applet_key_for(&stream)?.unwrap_or_else(|| "ios_ingest".into());
-        let applet_id = rec
-            .applet_ids
-            .get(&applet_key)
-            .or_else(|| rec.applet_ids.get("ios_ingest"))
-            .or_else(|| rec.applet_ids.values().next())
+        let skill_key = outbox::skill_key_for(&stream)?.unwrap_or_else(|| "ios_ingest".into());
+        let skill_id = rec
+            .skill_ids
+            .get(&skill_key)
+            .or_else(|| rec.skill_ids.get("ios_ingest"))
+            .or_else(|| rec.skill_ids.values().next())
             .ok_or_else(|| anyhow!("no ingest action id in pairing — re-pair to fix"))?
             .clone();
 
@@ -51,7 +51,7 @@ pub async fn drain(client: &VirtuesIrohClient, rec: &PairedBox) -> Result<usize>
             if batch.ids.is_empty() {
                 break;
             }
-            match post_batch(client, &applet_id, &stream, &batch.records).await {
+            match post_batch(client, &skill_id, &stream, &batch.records).await {
                 Ok(true) => {
                     outbox::ack(&batch.ids)?;
                     total += batch.ids.len();
@@ -89,19 +89,18 @@ pub async fn drain(client: &VirtuesIrohClient, rec: &PairedBox) -> Result<usize>
 /// POST one batch; returns `true` only on a durable `{status:"success"}`.
 async fn post_batch(
     client: &VirtuesIrohClient,
-    applet_id: &str,
+    skill_id: &str,
     stream: &str,
     records: &[serde_json::Value],
 ) -> Result<bool> {
     let body = json!({ "stream": stream, "records": records }).to_string();
     let raw = format!(
-        "POST /webhook/{applet_id} HTTP/1.1\r\nHost: box\r\nContent-Type: application/json\r\n\
+        "POST /webhook/{skill_id} HTTP/1.1\r\nHost: box\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let resp = client.request(raw.as_bytes()).await?;
-    let text = String::from_utf8_lossy(&resp);
-    let acked = body_acks(&text);
+    let acked = body_acks(&resp);
     if acked {
         crate::stats::bump(|s| s.bytes += body.len() as u64);
     }
@@ -109,8 +108,27 @@ async fn post_batch(
 }
 
 /// The box returns `{"status":"success"}` on a durable ingest. Anything else
-/// (skipped/running/error) is retryable — leave the rows queued.
-fn body_acks(resp: &str) -> bool {
-    let body = resp.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(resp);
-    body.contains("\"status\":\"success\"") || body.contains("\"status\": \"success\"")
+/// (skipped/running/error, or a reply that can't be read) is retryable —
+/// leave the rows queued.
+fn body_acks(resp: &[u8]) -> bool {
+    virtues_reach_client::http::parse_response(resp)
+        .ok()
+        .and_then(|r| serde_json::from_slice::<serde_json::Value>(&r.body).ok())
+        .is_some_and(|v| v.get("status").and_then(|s| s.as_str()) == Some("success"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::body_acks;
+
+  #[test]
+  fn only_a_success_status_acks() {
+    assert!(body_acks(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"status\":\"success\"}"));
+    assert!(body_acks(
+      b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"stat\r\ne\r\nus\":\"success\"}\r\n0\r\n\r\n"
+    ));
+    assert!(!body_acks(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"status\":\"skipped\"}"));
+    assert!(!body_acks(b"HTTP/1.1 500 Internal Server Error\r\n\r\n"));
+    assert!(!body_acks(b"no head"));
+  }
 }

@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod faces;
+mod presence;
 pub mod webhook;
 pub mod yjs;
 
@@ -26,6 +27,20 @@ use crate::Virtues;
 
 /// Run the HTTP ingestion server with integrated scheduler
 pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
+    // Before anything can answer a request: the Host check accepts the box's
+    // own name on this port.
+    crate::middleware::security::set_listen_port(port);
+
+    // On a Mac: keep what this server makes in its 0711 state root private
+    // (`paths::keep_state_root_private`), then report the last run if it
+    // crashed, since launchd has no hook after a daemon exits.
+    crate::paths::keep_state_root_private();
+    crate::cli::report_crash::note_server_start();
+
+    // On a Mac on power, stay awake while the server runs
+    // (`presence::keep_awake_on_power`).
+    presence::keep_awake_on_power();
+
     // Awaited before anything is spawned: the scheduler resolves cron
     // timezones from home_timezone and schedules the templates reconciled here.
     preflight(&client).await;
@@ -50,6 +65,10 @@ pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
     // helper. See `crate::relay`.
     crate::relay::maybe_spawn(client.database.pool().clone(), app.clone());
 
+    // The console: the owner's way in from this machine, on a Unix socket
+    // that knows who is calling. See `crate::console_socket`.
+    crate::console_socket::spawn(app.clone());
+
     // The door serves shared links, as its own process with its own key, and
     // only while something is shared. See `crate::door`.
     crate::door::maybe_spawn(client.database.pool().clone());
@@ -59,21 +78,28 @@ pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
 
     tracing::info!("Server listening on {}", transport.describe());
 
-    // DIY discovery aid: the operator ran `compose up` and knows their host, so
-    // just point them at the web UI + the CLI dashboard. `0.0.0.0` means "all
-    // interfaces" — they reach it at this box's LAN IP.
-    let shown = if host == "0.0.0.0" || host == "::" {
+    // Once the port is ours: announce the server on the network so the apps
+    // find it by name (`presence::advertise`).
+    let advertisement = presence::advertise(port);
+
+    // A pointer for whoever installed the server. An unspecified bind address
+    // (`0.0.0.0`, `::` or `[::]`) means every interface, so they reach it at
+    // this machine's LAN address.
+    let unspecified = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_unspecified());
+    let shown = if unspecified {
         format!("http://<this-box-ip>:{port}")
     } else {
         format!("http://{host}:{port}")
     };
     tracing::info!("Open the Virtues web UI at {shown}  ·  run `virtues status` for setup steps");
 
-    // Plain HTTP on :8000 is the only listener. The box has no TLS surface —
-    // paired daemons reach the box over iroh (which provides encryption
-    // + authentication), and the box's own browser hits localhost (Secure
-    // Context per W3C, no cert required). See [[localhost-daemon-trust]] in
-    // MEMORY.md for the architectural commitment.
+    // Plain HTTP on :8000, beside the console socket spawned above. The box
+    // has no TLS surface: paired devices reach it over iroh, which provides
+    // encryption and authentication, and the owner's own machine reaches it
+    // on the console socket.
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -81,10 +107,15 @@ pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
 
+    if let Some(advertisement) = advertisement {
+        advertisement.withdraw();
+    }
+
     // The Yjs save queue holds the owner's most recent typing for up to
     // ~2.5s; flush it so a restart or self-update doesn't drop it.
     yjs_state.flush_pending_saves().await;
     tracing::info!("Server shutting down gracefully");
+    crate::cli::report_crash::note_clean_exit();
 
     // The scheduler and other background tasks stop when the process exits.
     Ok(())
@@ -99,9 +130,9 @@ async fn preflight(client: &Virtues) {
     // would be worse than no log line at all.
     tracing::info!("Using storage path: {}", crate::storage::lake::lake_root().display());
 
-    // Prove the lake is writable before serving. Every applet that ingests
+    // Prove the lake is writable before serving. Every skill that ingests
     // anything writes here as the `virtues` user, and when the directory was
-    // root-owned the only symptom was each applet failing with EACCES on its
+    // root-owned the only symptom was each skill failing with EACCES on its
     // own schedule — a 500 every five minutes, forever, that no health surface
     // asked about and no human saw. One probe at boot turns days of silent
     // failure into a line in the log at the moment it becomes true.
@@ -123,7 +154,14 @@ async fn preflight(client: &Virtues) {
     // Reap runs left in `running` by a crash/restart mid-execution, so a stale
     // lock doesn't survive a reboot. (The concurrency gate also age-bounds stale
     // runs at request time; this just keeps the runs table honest on boot.)
-    match crate::scheduler::applets::cleanup_stale_runs(pool).await {
+    // First, the rows a data trigger had handed those runs go back, or the
+    // skill's watermark has already passed them and no run reads them again.
+    match crate::scheduler::watch::give_back_interrupted(pool).await {
+        Ok(n) if n > 0 => tracing::info!("Gave back the rows of {} run(s) a restart cut off", n),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Failed to give back the rows of cut-off runs: {}", e),
+    }
+    match crate::scheduler::skills::cleanup_stale_runs(pool).await {
         Ok(n) if n > 0 => tracing::info!("Reaped {} stale 'running' action run(s) on startup", n),
         Ok(_) => {}
         Err(e) => tracing::warn!("Failed to reap stale action runs: {}", e),
@@ -140,15 +178,17 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to seed home_timezone: {}", e);
     }
 
-    // Face-reader grants: idempotent default-deny SELECT surface for applet
-    // faces (data_*/wiki_* tables + applet_* schemas). Best-effort.
-    if let Err(e) = faces::ensure_applet_db_grants(pool).await {
+    // Face-reader grants: idempotent default-deny SELECT surface for skill
+    // views (data_*/wiki_* tables + skill_* schemas). Best-effort.
+    if let Err(e) = faces::ensure_skill_db_grants(pool).await {
         tracing::warn!("face reader grants failed: {e}");
     }
+    // Their logins, where this process may set them (dev, CI). On a box the
+    // root repair `db-logins` does it on upgrade.
+    crate::database::restricted::ensure_logins(pool).await;
 
-    // Eager identity bringup: ensure the loopback console device exists so the
-    // box's own browser is authenticated. (The box's TLS identity is its own
-    // cert, obtained at relay spawn; no keypair to mint here.)
+    // Eager identity bringup: ensure the console device row exists, so the
+    // console socket's callers have a device to be (`crate::console_socket`).
     if let Err(e) = crate::middleware::auth::ensure_console_device(pool).await {
         tracing::warn!("identity bringup: ensure_console_device failed: {e}");
     }
@@ -161,11 +201,29 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to probe search_vectors table: {}", e);
     }
 
+    // Skills saved before skills were skills become skills, before the
+    // catalog reads the state root.
+    // And any skill still written as a manifest.toml becomes a SKILL.md,
+    // which is the only form the catalog loads.
+    let converted = crate::skill_templates::convert_state_root(pool).await;
+    if crate::api::chat_skills::move_saved_skills() + converted > 0 {
+        crate::skill_templates::reload_catalog();
+    }
+
     // Reconcile action templates from per-folder manifests — creates/updates
     // system action rows. Safe to call on every startup (user-managed runtime
     // state preserved).
-    if let Err(e) = crate::applet_templates::reconcile_templates(pool).await {
+    if let Err(e) = crate::skill_templates::reconcile_templates(pool).await {
         tracing::warn!("Failed to reconcile action templates: {}", e);
+    }
+
+    // The pages every server makes for its owner once, such as the founder's
+    // letter. A page that fails is made on a later start. See
+    // `api::default_pages`.
+    match crate::api::default_pages::ensure(pool).await {
+        Ok(made) if !made.is_empty() => tracing::info!(?made, "Made the default pages"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Failed to make the default pages: {}", e),
     }
 }
 
@@ -187,15 +245,15 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
 
     spawn_scheduler(pool.clone(), yjs_state.clone());
 
-    // Auth-table sweeper: deletes expired pair tokens + sudo requests every
-    // 10 minutes, archives `app_auth_event` rows older than 90 days. See
+    // Auth-table sweeper: deletes expired pair tokens every 10 minutes and
+    // `app_auth_event` rows older than 90 days. See
     // `crate::maintenance::sweeper`.
     crate::maintenance::sweeper::spawn(pool.clone());
 
-    // Release preparation: on the stable channel, fetch + preflight the next
-    // release ahead of time so installing it is a restart rather than a
-    // download. Never activates anything — see `api::updates`.
-    crate::api::updates::spawn();
+    // Release preparation and the nightly auto-update pass. On the stable
+    // channel, fetch + preflight the next release ahead of time; at 3 AM in
+    // the owner's home timezone, install it. See `api::updates`.
+    crate::api::updates::spawn(pool.clone());
 
     // Pair-code rotator: keeps a fresh universal standing pair code alive at all
     // times (with an overlap window) so the panel and `virtues pair` always have
@@ -206,47 +264,37 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // covers and drop the ones it no longer does. See `crate::maps::sync`.
     crate::maps::sync::spawn(pool.clone());
 
-    // The day's picture: daily, paint one day of the last week when the
-    // week's pages hold no picture yet. See `crate::api::day_picture`.
+    // Billed connections: daily, check the subscription, and 30 days after
+    // it lapses let go of connections the provider bills for (linked banks).
+    // See `crate::credentials::lapse`.
+    crate::credentials::lapse::spawn(pool.clone());
+
+    // The day's cover: daily, paint the last few finished days whose page has
+    // none yet. See `crate::api::day_picture`.
     crate::api::day_picture::spawn(
         pool.clone(),
         yjs_state.clone(),
         crate::api::drive::DriveConfig::new(client.storage.clone()),
     );
 
-    // Setup access point. An appliance arrives with no network and a display
-    // its owner cannot type on, so the box raises its own wifi and the phone
-    // does the typing. Up while unclaimed, down once a device pairs — NOT down
-    // when the box gets wifi, which would drop the network the phone is still
-    // sitting on mid-provision. No-op on a DIY box. See maintenance::setup_ap.
-    crate::maintenance::setup_ap::spawn(pool.clone());
-
-    // BLE wifi provisioning — the Improv service, and the PRIMARY setup path
-    // (the AP above is the frozen fallback). Advertised while unclaimed, gone
-    // once a device pairs. No-op on a DIY box and on non-Linux dev hosts. See
-    // maintenance::ble_provision for the week of hardware findings that led
-    // here.
-    crate::maintenance::ble_provision::spawn(pool.clone());
-
-    // The button behind the case. Held for three seconds, it forgets every
-    // paired device — and nothing else: not the network, not the account, not
-    // the data, and not the phrase. Anyone who can open the case can make that
-    // nuisance; only someone holding the four words can then claim the box.
-    // No-op off an appliance. See maintenance::reset_button.
-    crate::maintenance::reset_button::spawn(pool.clone());
-
     spawn_review_pair_code(pool.clone());
 
-    // Entity resolver: periodically turns raw lake primitives (location points,
-    // transactions, calendar attendees) into ontology surfaces (visits/places,
-    // merchant orgs, people) via `entity_resolution::resolve_entities`, so the
-    // day page / timeline fill as the lake does. See `maintenance::entity_resolver`.
-    crate::maintenance::entity_resolver::spawn(client.database.clone());
+    // Messages the assistant sends as the owner: each waits out its undo
+    // window or its scheduled time, then goes through the Mac app.
+    crate::outbox::spawn(pool.clone());
 
-    // Hours — the screen's sleep schedule, enforced server-side because sleep
-    // is a precedence state (a held button must wake dark glass). No-op off
-    // an appliance. See api::system_display::sleep_engine.
-    crate::api::system_display::sleep_engine::spawn(pool.clone());
+    // Notes: every few minutes, record when each note your server would
+    // raise was first seen, so reading one writes nothing.
+    crate::api::notes::spawn(pool.clone());
+
+    // Suggestions: every few minutes, withdraw the ones life has settled
+    // (you did it yourself, the project ended, the moment passed).
+    crate::api::suggestions::spawn(pool.clone());
+    crate::api::project_records::spawn(pool.clone());
+
+    // The setup pass, if it started and did not finish: it carries on where
+    // its rows say it stopped. See `api::setup_pass`.
+    crate::api::setup_pass::resume(pool.clone());
 }
 
 fn spawn_scheduler(pool: sqlx::PgPool, yjs_state: yjs::YjsState) {
@@ -350,7 +398,8 @@ fn build_app(state: AppState) -> Router {
         .merge(protected_routes(&state))
         .with_state(state)
         .layer(middleware::from_fn(crate::middleware::security::headers_layer))
-        .layer(DefaultBodyLimit::max(260 * 1024 * 1024)); // 260MB (slightly above 250MB file limit for multipart overhead)
+        .layer(DefaultBodyLimit::max(260 * 1024 * 1024)) // 260MB (slightly above 250MB file limit for multipart overhead)
+        .layer(api_compression());
 
     // API namespaces must NEVER fall through to the SPA fallback below: an
     // unknown /api path answered with a cacheable 200 index.html poisons
@@ -375,6 +424,44 @@ fn build_app(state: AppState) -> Router {
     // Outside even that: the request span has to be open before any other
     // layer logs, or the first lines of a request are the ones without a key.
     app.layer(axum::middleware::from_fn(request_id))
+}
+
+/// Gzip or brotli for API responses, as the client asks. Transcripts, lists
+/// and wiki pages are JSON that compresses several times over, and every byte
+/// of it crosses the relay to a phone. Only the routes get this: the static
+/// build is precompressed on disk (`static_service`).
+///
+/// JSON and text only. `DefaultPredicate` already skips small bodies, images
+/// and `text/event-stream`, so the chat stream is never buffered. A ranged
+/// reply (206, or any `Content-Range`) is also skipped: its byte offsets refer
+/// to the uncompressed file.
+///
+/// Needs tower-http 0.6 or later. An older layer hid the length of every reply
+/// it left uncompressed, so hyper sent them all chunked, and installed apps
+/// that read a body as everything after its headers misread them.
+/// `pairing_wire_tests` checks that pairing replies keep their length.
+fn api_compression() -> tower_http::compression::CompressionLayer<
+    impl tower_http::compression::Predicate + Clone,
+> {
+    use tower_http::compression::predicate::{DefaultPredicate, Predicate};
+    let worth_it = |status: axum::http::StatusCode,
+                    _: axum::http::Version,
+                    headers: &axum::http::HeaderMap,
+                    _: &axum::http::Extensions| {
+        if status == axum::http::StatusCode::PARTIAL_CONTENT
+            || headers.contains_key(axum::http::header::CONTENT_RANGE)
+        {
+            return false;
+        }
+        headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.starts_with("application/json") || ct.starts_with("text/"))
+    };
+    tower_http::compression::CompressionLayer::new()
+        .no_deflate()
+        .no_zstd()
+        .compress_when(DefaultPredicate::new().and(worth_it))
 }
 
 /// The SvelteKit static build, falling back to 200.html for SPA routing, or
@@ -406,20 +493,21 @@ fn static_service() -> Option<
     }
 
     let fallback_file = static_path.join("200.html");
-    // `precompressed_gzip`: the build writes a `.gz` beside every
+    // Precompressed: the build writes `.br` and `.gz` beside every
     // compressible asset (apps/web/scripts/precompress.mjs), and ServeDir
-    // hands that sibling to a client that accepts gzip and the original to
-    // one that does not. The box never compresses at runtime; the Mac,
-    // which fetches the SPA from the box on every cold start, moves ~0.8 MB
-    // instead of ~2.6 MB.
+    // hands a client the brotli sibling when it accepts brotli, else the gzip
+    // one, else the original. The box never compresses its static files at
+    // runtime.
     let serve_dir = if fallback_file.exists() {
         ServeDir::new(&static_path)
+            .precompressed_br()
             .precompressed_gzip()
             .fallback(ServeFile::new(fallback_file))
     } else {
         // Try index.html as fallback if 200.html doesn't exist
         let index_file = static_path.join("index.html");
         ServeDir::new(&static_path)
+            .precompressed_br()
             .precompressed_gzip()
             .fallback(ServeFile::new(index_file))
     };
@@ -465,6 +553,11 @@ fn static_service() -> Option<
 /// of the arms below, so the browser refuses to hand it the response. The
 /// app, the box's own web UI, and local development all still match.
 ///
+/// CORS covers only a cross-origin page. A page whose name a DNS rebinding
+/// points at 127.0.0.1:7117 is same-origin with itself, so the browser reads
+/// the reply without asking this layer. The Host check in
+/// `middleware::security` refuses that request instead.
+///
 /// `server/faces.rs` keeps its own `*` header deliberately: faces are served
 /// into an opaque-origin iframe under a strict CSP and carry no ambient
 /// authority. `api/terminal.rs` does an explicit same-origin check for the
@@ -502,12 +595,18 @@ fn cors_layer() -> tower_http::cors::CorsLayer {
         .expose_headers([axum::http::HeaderName::from_static(
             "x-virtues-box-build",
         )])
+        // The apps reach the box over the relay, where each preflight is a
+        // round trip. Without a max age a browser keeps the answer about five
+        // seconds. WebKit caps this at ten minutes.
+        .max_age(std::time::Duration::from_secs(600))
 }
 
 /// Ctrl+C / SIGTERM. SIGTERM is the one that matters: systemd sends it on
 /// every `systemctl restart virtues` (so every self-update), and its default
 /// action kills the process outright, skipping the Yjs flush after `serve`.
-async fn shutdown_signal() {
+/// Background work that should stop between steps waits on it too
+/// (`api::setup_pass`).
+pub(crate) async fn shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
@@ -576,7 +675,7 @@ fn public_routes() -> Router<AppState> {
             get(crate::api::narrative_draft::rules_handler)
                 .post(crate::api::narrative_draft::save_rules_handler),
         )
-        // Getting started, derived: the four steps, the lock, the first day.
+        // Getting started, derived: Setup's steps and whether AI is connected.
         // Authenticated, unlike /api/setup/state — it reads the profile — by
         // an `AuthUser` in each handler rather than the route_layer.
         .route(
@@ -587,55 +686,6 @@ fn public_routes() -> Router<AppState> {
             "/api/getting-started/skip",
             post(crate::api::getting_started::skip_handler),
         )
-        .route(
-            "/api/getting-started/interview",
-            post(crate::api::getting_started::start_interview_handler),
-        )
-        // What the attached 7" display renders. Registered here because the
-        // kiosk draws before any device is paired, but UNLIKE its neighbours
-        // above it carries the live pair code — so the handler itself refuses
-        // anything that isn't loopback. Proximity is the authority: a stranger
-        // on the wifi who cannot see the screen must not be able to claim the
-        // box. See api/display.rs.
-        .route(
-            "/api/display/state",
-            get(crate::api::display::display_state_handler),
-        )
-        // Lets the panel latch "an upgrade is running" while this server is
-        // still up to say so — after it stops, the kiosk's page is gone with
-        // it. See api/display.rs.
-        .route(
-            "/api/display/updating",
-            get(crate::api::display::display_updating_handler),
-        )
-        // The case button at 1s cadence — the 30s ambient poll cannot see a
-        // 3s hold. See api/display.rs.
-        .route(
-            "/api/display/button",
-            get(crate::api::display::display_button_handler),
-        )
-        // Wifi provisioning over the setup AP. The one unauthenticated WRITE
-        // surface on the box, and unauthenticated by necessity: the phone that
-        // just joined the AP has no credential yet, because obtaining one is
-        // what the rest of onboarding is for. Each handler re-checks both gates
-        // itself — caller is on the AP subnet (or loopback), and the box is
-        // still unclaimed — rather than trusting placement in this router.
-        // See api/provision.rs.
-        .route(
-            "/api/provision/networks",
-            get(crate::api::provision::networks_handler),
-        )
-        .route(
-            "/api/provision/join",
-            post(crate::api::provision::join_handler),
-        )
-        .route(
-            "/api/provision/status",
-            get(crate::api::provision::status_handler),
-        )
-        // No browser provisioning (`/portal`, `/provision`), on purpose: pairing
-        // needs a held iroh key a browser cannot have, and iOS captive sheets
-        // misbehave. BLE (`maintenance::ble_provision`) and `/api/network/*` do it.
         // Auth — pair-only model. Public consume + session probe (returns the
         // AuthUser resolved from the request's proven iroh key, if any).
         // /api/pair/{mint,confirm,deny,status} are auth'd and live under the
@@ -645,17 +695,17 @@ fn public_routes() -> Router<AppState> {
             post(crate::api::pair::consume_handler),
         )
         .route("/auth/session", get(api::chat::auth_session_handler))
-        // Applet faces — the CORS-permissive, token-gated leaves only. The
+        // Skill faces — the CORS-permissive, token-gated leaves only. The
         // mint route is AUTHENTICATED (in protected_routes): the token is the
         // sole gate on the data door, so obtaining one must require owner auth.
         // The query bridge validates the token; the file routes serve inert
         // assets. These carry no data without a token minted by the authed app.
         .route(
-            "/api/face/query",
+            "/api/view/query",
             post(faces::face_query_handler).options(faces::face_query_preflight),
         )
-        .route("/face/:applet_id/", get(faces::face_index_handler))
-        .route("/face/:applet_id/*path", get(faces::face_file_handler))
+        .route("/view/:skill_id/", get(faces::face_index_handler))
+        .route("/view/:skill_id/*path", get(faces::face_file_handler))
         // Webhook ingestion. Authenticated by the proven iroh key — the
         // handler takes a hard `AuthUser`, so an unauthenticated caller is
         // rejected there rather than by the route_layer.
@@ -665,33 +715,44 @@ fn public_routes() -> Router<AppState> {
         // handler runs, which historically surfaced as a bogus "no stream
         // selector" action error. See webhook.rs for the rejection handling.
         .route(
-            "/webhook/:applet_id",
+            "/webhook/:skill_id",
             post(webhook::webhook).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
         )
-        // Device re-fetch for stream → applet_id map. Used by paired devices
+        // Device re-fetch for stream → skill_id map. Used by paired devices
         // whose Keychain entry predates the webhook unification, or after
         // templates.toml adds a new stream. Authenticated like the webhook:
         // a hard `AuthUser` in the handler.
         .route(
-            "/api/devices/applet-ids",
-            get(api::applets::device_applet_ids_handler),
+            "/api/devices/skill-ids",
+            get(api::skills::device_skill_ids_handler),
         )
 }
 
 /// Everything that requires a resolved `AuthUser` (proven iroh key /
-/// loopback console / dev fallback): each area's `routes()`, plus the
-/// devices, pairing, sudo, audit, maps and terminal routes that belong to no
-/// area.
+/// console socket / dev fallback): each area's `routes()`, plus the
+/// devices, pairing, owner proof, audit, maps and terminal routes that belong
+/// to no area.
 fn protected_routes(state: &AppState) -> Router<AppState> {
     Router::new()
-        .merge(api::applets::routes())
+        .merge(api::skills::routes())
+        .merge(api::imports::routes())
+        .merge(api::connections::routes())
         .merge(api::console::routes())
+        .merge(api::deletions::routes())
+        // The box as an MCP server, for the owner's own agents.
+        // agents/plan/mcp-plan.md
+        .merge(api::mcp::routes(state))
         .merge(api::settings::routes())
         .merge(api::wiki::routes())
         .merge(api::chat::routes())
         .merge(api::drive::routes())
+        .merge(api::feedback::routes())
         .merge(api::pages::routes())
+        .merge(api::tasks::routes())
+        .merge(api::suggestions::routes())
+        .merge(api::things::routes())
         .merge(api::library::routes())
+        .merge(api::conversations::routes())
         // The box's own maps: tiles out of local .pmtiles archives, never a
         // tile provider. agents/plan/offline-maps-plan.md
         .route("/api/map/sources", get(crate::maps::sources_handler))
@@ -715,9 +776,9 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         .route("/api/devices/self/reach",   get(crate::api::devices::get_self_reach))
         .route("/api/devices/enroll-peer",  post(crate::api::devices::enroll_peer))
         .route("/api/devices/:id",        axum::routing::delete(crate::api::devices::revoke_handler))
-        // ─── Sudo: gate for high-sensitivity actions ──────────────────
-        .route("/api/sudo/request",       post(crate::api::sudo::request_handler))
-        .route("/api/sudo/status/:id",    get(crate::api::sudo::status_handler))
+        // ─── Owner proof: the app's signature for the routes that take
+        //     one (api/owner_proof.rs) ─────────────────────────────────
+        .route("/api/owner-proof/nonce",  post(crate::api::owner_proof::nonce_handler))
         // ─── Audit log ────────────────────────────────────────────────
         // No UI calls this; it is the one way to read app_auth_event, which
         // agents/record/auth-model.md relies on. Not dead code.
@@ -740,6 +801,8 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         // The owner's browser: the Mac app holds this socket open and the
         // assistant's browser_* tools ride it (`browser.rs`).
         .route("/ws/browser", get(crate::browser::ws_handler))
+        // The live view of the server's own browser (`chromium::view`).
+        .route("/ws/browser/view", get(crate::chromium::view::ws_handler))
         // Debug builds only: run a browse task without a chat (`browse.rs`).
         .merge(crate::browse::debug_routes())
         // Paste/drop a file into the terminal: writes it under the user's home
@@ -750,7 +813,7 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
         // Blanket auth: all routes in this group require a resolved AuthUser
-        // (proven iroh key / loopback console / dev fallback). `route_layer`
+        // (proven iroh key / console socket / dev fallback). `route_layer`
         // covers only the routes present when it is called, so every merge
         // and route above must stay above it.
         .route_layer(middleware::from_extractor_with_state::<AuthUser, _>(state.clone()))
@@ -832,6 +895,64 @@ fn static_cache_control(path: &str) -> Option<&'static str> {
         Some("public, max-age=604800")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod api_compression_tests {
+    use super::*;
+    use axum::{http::header, response::IntoResponse, routing::get, Router};
+    use tower::Service;
+
+    /// A body well over `DefaultPredicate`'s 32-byte floor.
+    fn big() -> String {
+        "the quick brown fox jumps over the lazy dog ".repeat(40)
+    }
+
+    async fn encoding(path: &str) -> Option<String> {
+        let mut app = Router::new()
+            .route("/json", get(|| async { axum::Json(serde_json::json!({ "text": big() })) }))
+            .route(
+                "/sse",
+                get(|| async { ([(header::CONTENT_TYPE, "text/event-stream")], big()).into_response() }),
+            )
+            .route(
+                "/range",
+                get(|| async {
+                    (
+                        axum::http::StatusCode::PARTIAL_CONTENT,
+                        [(header::CONTENT_TYPE, "text/plain"), (header::CONTENT_RANGE, "bytes 0-9/100")],
+                        big(),
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/audio",
+                get(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], big()).into_response() }),
+            )
+            .layer(api_compression());
+        let req = axum::http::Request::builder()
+            .uri(path)
+            .header(header::ACCEPT_ENCODING, "br, gzip")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = app.call(req).await.unwrap();
+        res.headers()
+            .get(header::CONTENT_ENCODING)
+            .map(|v| v.to_str().unwrap().to_string())
+    }
+
+    #[tokio::test]
+    async fn compresses_json() {
+        assert_eq!(encoding("/json").await.as_deref(), Some("br"));
+    }
+
+    #[tokio::test]
+    async fn leaves_the_chat_stream_ranges_and_media_alone() {
+        assert_eq!(encoding("/sse").await, None, "an event stream must not be buffered");
+        assert_eq!(encoding("/range").await, None, "a 206's offsets refer to the raw bytes");
+        assert_eq!(encoding("/audio").await, None);
     }
 }
 
@@ -976,7 +1097,7 @@ mod static_cache_policy_tests {
         let mut app = Router::new().fallback_service(
             tower::ServiceBuilder::new()
                 .layer(axum::middleware::from_fn(static_cache_policy))
-                .service(ServeDir::new(&dir).precompressed_gzip()),
+                .service(ServeDir::new(&dir).precompressed_br().precompressed_gzip()),
         );
 
         let req = |accept: Option<&'static str>| {
@@ -1001,6 +1122,22 @@ mod static_cache_policy_tests {
         assert!(res.headers().get(axum::http::header::CONTENT_ENCODING).is_none());
         let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
         assert_eq!(&body[..], raw);
+
+        // With a brotli sibling too, a client that takes brotli gets it, and
+        // one that takes only gzip still gets gzip.
+        std::fs::write(dir.join("_app/immutable/chunks/a.js.br"), b"brotli bytes").unwrap();
+        let res = app.call(req(Some("gzip, br"))).await.unwrap();
+        assert_eq!(
+            res.headers().get(axum::http::header::CONTENT_ENCODING).map(|v| v.to_str().unwrap()),
+            Some("br")
+        );
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&body[..], b"brotli bytes");
+        let res = app.call(req(Some("gzip"))).await.unwrap();
+        assert_eq!(
+            res.headers().get(axum::http::header::CONTENT_ENCODING).map(|v| v.to_str().unwrap()),
+            Some("gzip")
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1131,17 +1268,22 @@ async fn health(axum::extract::State(state): axum::extract::State<AppState>) -> 
     )
 }
 
-/// The routes a sandboxed (opaque-origin) applet face is allowed to reach:
-/// its own static files and the query bridge. See the CORS predicate.
+/// The routes a sandboxed (opaque-origin) view is allowed to reach: its own
+/// static files and the query bridge. See the CORS predicate.
 fn is_face_path(path: &str) -> bool {
-    path.starts_with("/api/face/") || path.starts_with("/face/")
+    is_view_file_path(path) || path.starts_with("/api/view/")
+}
+
+/// A view's static files. The security layer lets the app frame these.
+pub(crate) fn is_view_file_path(path: &str) -> bool {
+    path.starts_with("/view/")
 }
 
 /// The CORS predicate, named so it can be tested: our own origins anywhere,
 /// an origin the operator serves the UI from (`listed`, [`public_origins`]),
 /// and the opaque origin `null` only on the face routes. `request_host` is
 /// the request's `Host` header — a loopback origin must be that authority.
-fn face_origin_allowed(origin: &str, path: &str, request_host: Option<&str>, listed: &[String]) -> bool {
+pub(crate) fn face_origin_allowed(origin: &str, path: &str, request_host: Option<&str>, listed: &[String]) -> bool {
     origin_is_ours(origin, request_host)
         || origin_is_listed(origin, listed)
         || (origin == "null" && is_face_path(path))
@@ -1229,9 +1371,16 @@ pub(crate) fn refuse_foreign_socket(
 /// because it is the thing standing between a random web page and the owner's
 /// record, and a subtle parsing slip here is invisible in review.
 ///
-/// Allowed: the app's `tauri://` origin, loopback on any port (the desktop
-/// proxy on 7117, the box's own UI, `pnpm dev` on 5173), and the box's `.virtues`
-/// name. A page served from a remote host has none of these origins.
+/// Allowed: the app's own `tauri://`, `virtues://` and
+/// `https://tauri.localhost` origins, and a loopback page served by the
+/// authority it dials (the desktop proxy on 7117, the box's own UI on
+/// `localhost:8000`). A loopback origin passes only when it equals the
+/// request's `Host`. Every other origin is refused here.
+///
+/// A page the box serves under another name is allowed by
+/// [`origin_is_listed`] instead (`VIRTUES_PUBLIC_ORIGINS`). The `make dev`
+/// page on 5173 is one: vite rewrites `Host` to `localhost:8000`, so that
+/// page's origin never equals `Host`.
 pub(crate) fn origin_is_ours(origin: &str, request_host: Option<&str>) -> bool {
     // The app's own origin: `tauri://localhost` on macOS/iOS,
     // `https://tauri.localhost` on Windows — and `virtues://` on the phone,
@@ -1284,7 +1433,7 @@ pub(crate) fn origin_is_ours(origin: &str, request_host: Option<&str>) -> bool {
         // dial, so a loopback origin must equal the request's Host, exactly.
         return request_host == Some(rest);
     }
-    host == "virtues" || host.ends_with(".virtues")
+    false
 }
 
 #[cfg(test)]
@@ -1311,6 +1460,12 @@ mod cors_tests {
             "https://virtues.evil.example",
             "http://evil.example/virtues://",
             "http://evil.example/localhost",
+            // `.virtues` is not a reserved name, so whoever controls the
+            // Mac's DNS (a café network, a captive portal) can serve a page
+            // from one, and no box serves it.
+            "http://box.virtues:8000",
+            "http://x.virtues",
+            "http://virtues:8000",
             // Non-http schemes and the opaque origin.
             "null",
             "file://",
@@ -1336,10 +1491,18 @@ mod cors_tests {
             ("http://127.0.0.1:7117", Some("127.0.0.1:7117")),
             ("http://[::1]:8000", Some("[::1]:8000")),
             ("http://localhost", Some("localhost")),
-            ("http://box.virtues:8000", None),
-            ("http://virtues:8000", None),
         ] {
             assert!(origin_is_ours(o, host), "must allow {o} for host {host:?}");
+        }
+    }
+
+    /// A name other than loopback is not ours even when the page is served by
+    /// the authority it dials. A name the box answers to goes in
+    /// `VIRTUES_PUBLIC_ORIGINS`.
+    #[test]
+    fn a_named_origin_is_refused_even_when_it_matches_host() {
+        for o in ["box.virtues:8000", "virtues:8000", "x.virtues", "evil.example:7117"] {
+            assert!(!origin_is_ours(&format!("http://{o}"), Some(o)), "must refuse {o}");
         }
     }
 
@@ -1459,9 +1622,9 @@ mod cors_tests {
     #[test]
     fn the_sandboxed_face_reaches_its_own_routes() {
         for p in [
-            "/face/applet_dot_cloud/",
-            "/face/applet_dot_cloud/virtues.js",
-            "/api/face/query",
+            "/view/water-log/",
+            "/view/water-log/virtues.js",
+            "/api/view/query",
         ] {
             assert!(face_origin_allowed("null", p, None, &[]), "must allow null on {p}");
         }
@@ -1473,11 +1636,15 @@ mod cors_tests {
     fn null_is_refused_everywhere_else() {
         for p in [
             "/api/status",
-            "/api/applets/applet_dot_cloud/face-token",
+            "/face/water-log/",
+            "/api/face/query",
             "/display",
             "/api/faces/x",
             "/faces/x",
             "/face",
+            "/view",
+            "/views/x",
+            "/api/skills/water-log/view-token",
         ] {
             assert!(!face_origin_allowed("null", p, None, &[]), "must refuse null on {p}");
         }
@@ -1547,5 +1714,307 @@ mod route_syntax_tests {
              registers a literal route and 404s every real id:\n  {}",
             offenders.join("\n  ")
         );
+    }
+}
+
+/// The routes that take the owner proof (`api::owner_proof`), through the
+/// whole app the box serves. A handler that took `AuthUser` in place of
+/// `OwnerProven` would pass every test in that module, so this one sends each
+/// gated request as a paired Mac with no proof and expects the refusal.
+/// The whole app, every layer included, over a test database. Files go to a
+/// fresh temporary directory.
+#[cfg(test)]
+fn test_app(pool: &sqlx::PgPool) -> Router {
+    let dir = std::env::temp_dir().join(format!("virtues-test-app-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let storage = Arc::new(crate::storage::Storage::file(dir.to_string_lossy().into_owned()).unwrap());
+    build_app(AppState {
+        db: Arc::new(crate::database::Database::from_pool(pool.clone())),
+        storage: storage.clone(),
+        drive_config: crate::api::drive::DriveConfig::new(storage),
+        tool_executor: None,
+        yjs_state: yjs::YjsState::new(pool.clone()),
+        chat_cancel_state: crate::api::chat::ChatCancellationState::new(),
+        ghost_permissions: crate::api::chat_permissions::GhostPermissions::new(),
+        live_turns: crate::api::live_turn::LiveTurns::new(),
+        day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
+    })
+}
+
+#[cfg(test)]
+mod pairing_wire_tests;
+
+#[cfg(test)]
+mod owner_proof_route_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Method, Request, StatusCode};
+    use tower::Service;
+
+    const GATED: &[(&str, &str)] = &[
+        ("GET", "/api/passwords/login_test/secret"),
+        ("GET", "/api/keys/TEST_KEY/value"),
+        ("POST", "/api/devices/enroll-peer"),
+        ("POST", "/api/pair/mint"),
+        ("POST", "/api/pair/mint-collector"),
+        ("POST", "/api/settings/byo-key"),
+        ("DELETE", "/api/settings/byo-key"),
+        ("POST", "/api/ai/chatgpt/start"),
+        ("POST", "/api/ai/chatgpt/finish"),
+        ("DELETE", "/api/ai/chatgpt"),
+        ("POST", "/api/ai/chatgpt/confirmation"),
+        ("POST", "/api/billing/auto-topup"),
+        ("POST", "/api/pair/reopen-onboarding"),
+    ];
+
+    fn mac_key() -> virtues_iroh::SecretKey {
+        virtues_iroh::SecretKey::from_bytes(&[41; 32])
+    }
+
+    /// A request as the paired Mac sends it through its loopback splice.
+    fn from_mac(method: &str, path: &str, proof: Option<&str>) -> Request<Body> {
+        let method = Method::from_bytes(method.as_bytes()).unwrap();
+        let has_body = method == Method::POST;
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1:7117");
+        if has_body {
+            req = req.header("content-type", "application/json");
+        }
+        if let Some(proof) = proof {
+            req = req.header(virtues_iroh::owner_proof::HTTP_OWNER_PROOF_HEADER, proof);
+        }
+        let mut req = req.body(if has_body { Body::from("{}") } else { Body::empty() }).unwrap();
+        req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac_key().public()));
+        req
+    }
+
+    async fn code(res: axum::response::Response) -> (StatusCode, Option<String>) {
+        let status = res.status();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let code = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("code").and_then(|c| c.as_str()).map(str::to_string));
+        (status, code)
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_gated_routes_need_the_proof_and_a_reveal_is_logged(pool: sqlx::PgPool) {
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
+             VALUES ('dev_route_mac', $1, 'desktop_app', 'Mac', $2)",
+        )
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .bind(mac_key().public().to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut app = test_app(&pool);
+
+        for (method, path) in GATED {
+            let res = app.call(from_mac(method, path, None)).await.unwrap();
+            let (status, code) = code(res).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+            assert_eq!(code.as_deref(), Some("owner_proof_required"), "{method} {path}");
+        }
+
+        // With a nonce from the box's own route and the Mac's signature, the
+        // same request gets past the check: the path the app signs is the
+        // path the handler sees. The reveal is written to the auth log.
+        if std::env::var("VIRTUES_ENCRYPTION_KEY").is_err() {
+            use base64::Engine;
+            std::env::set_var(
+                "VIRTUES_ENCRYPTION_KEY",
+                base64::engine::general_purpose::STANDARD.encode([0u8; 32]),
+            );
+        }
+        crate::api::keys::set_key(&pool, "TEST_KEY", "test-value").await.unwrap();
+        let res = app.call(from_mac("POST", "/api/owner-proof/nonce", None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let nonce = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["nonce"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let path = "/api/keys/TEST_KEY/value";
+        let sig = mac_key().sign(&virtues_iroh::owner_proof::http_owner_proof_message("GET", path, &nonce));
+        let proof = virtues_iroh::owner_proof::http_owner_proof_header(&nonce, &hex::encode(sig.to_bytes()));
+        let res = app.call(from_mac("GET", path, Some(&proof))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let logged: Vec<(Option<String>, serde_json::Value)> = sqlx::query_as(
+            "SELECT device_id, detail FROM app_auth_event WHERE event_type = 'key_revealed'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(logged, [(Some("dev_route_mac".to_string()), serde_json::json!({ "name": "TEST_KEY" }))]);
+
+        // The same proof again is a replay.
+        let res = app.call(from_mac("GET", path, Some(&proof))).await.unwrap();
+        assert_eq!(code(res).await, (StatusCode::FORBIDDEN, Some("owner_proof_required".to_string())));
+    }
+
+    /// A request from the paired Mac with `headers` and a `body`.
+    fn from_mac_with(
+        method: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: impl Into<Body>,
+    ) -> Request<Body> {
+        let mut req = Request::builder()
+            .method(Method::from_bytes(method.as_bytes()).unwrap())
+            .uri(uri)
+            .header("host", "127.0.0.1:7117");
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        let mut req = req.body(body.into()).unwrap();
+        req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac_key().public()));
+        req
+    }
+
+    /// A fresh proof from the box's own nonce route, signed with the Mac's key.
+    async fn sign(app: &mut Router, method: &str, path: &str) -> String {
+        let res = app.call(from_mac("POST", "/api/owner-proof/nonce", None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let nonce = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["nonce"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let sig = mac_key().sign(&virtues_iroh::owner_proof::http_owner_proof_message(method, path, &nonce));
+        virtues_iroh::owner_proof::http_owner_proof_header(&nonce, &hex::encode(sig.to_bytes()))
+    }
+
+    /// The body text of a response, for the chat route's own refusal shape.
+    async fn text(res: axum::response::Response) -> (StatusCode, String) {
+        let status = res.status();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// The terminal and its paste, the box's admin shell: each refuses the
+    /// Mac without a proof, gets past the check with one, and refuses the same
+    /// proof a second time. A chat turn and an Allow on its card need none.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_admin_routes_need_the_proof(pool: sqlx::PgPool) {
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
+             VALUES ('dev_admin_mac', $1, 'desktop_app', 'Mac', $2)",
+        )
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .bind(mac_key().public().to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut app = test_app(&pool);
+        let refused = (StatusCode::FORBIDDEN, Some("owner_proof_required".to_string()));
+
+        // The terminal socket. Past the proof, the request reaches the
+        // upgrade, which a test request cannot make (426). The proof rides
+        // in the URL; a header works too.
+        let upgrade = [
+            ("connection", "upgrade"),
+            ("upgrade", "websocket"),
+            ("sec-websocket-version", "13"),
+            ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+        ];
+        let ws = |q: &str| format!("/ws/terminal?cols=80&rows=24{q}");
+        let res = app.call(from_mac_with("GET", &ws(""), &upgrade, Body::empty())).await.unwrap();
+        assert_eq!(code(res).await, refused);
+        let proof = sign(&mut app, "GET", "/ws/terminal").await;
+        let uri = ws(&format!("&owner_proof={proof}"));
+        let res = app.call(from_mac_with("GET", &uri, &upgrade, Body::empty())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UPGRADE_REQUIRED);
+        let res = app.call(from_mac_with("GET", &uri, &upgrade, Body::empty())).await.unwrap();
+        assert_eq!(code(res).await, refused, "a replayed terminal proof");
+        // A proof signed for the terminal opens nothing else from the URL.
+        let proof = sign(&mut app, "GET", "/api/keys/TEST_KEY/value").await;
+        let res = app
+            .call(from_mac("GET", &format!("/api/keys/TEST_KEY/value?owner_proof={proof}"), None))
+            .await
+            .unwrap();
+        assert_eq!(code(res).await, refused, "the query parameter is the terminal's alone");
+
+        // The paste. An empty one gets past the proof to the handler's own
+        // 400, which writes nothing under $HOME.
+        let paste = |proof: Option<&str>| {
+            let mut headers = vec![("content-type", "image/png")];
+            if let Some(p) = proof {
+                headers.push((virtues_iroh::owner_proof::HTTP_OWNER_PROOF_HEADER, p));
+            }
+            from_mac_with("POST", "/api/terminal/paste", &headers, Body::empty())
+        };
+        let res = app.call(paste(None)).await.unwrap();
+        assert_eq!(code(res).await, refused);
+        let proof = sign(&mut app, "POST", "/api/terminal/paste").await;
+        let res = app.call(paste(Some(&proof))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let res = app.call(paste(Some(&proof))).await.unwrap();
+        assert_eq!(code(res).await, refused, "a replayed paste proof");
+
+        // A chat turn needs no proof, and neither does an older app's `sudo`
+        // mode, which is ordinary chat now. A box with no AI answers 409.
+        let json = [("content-type", "application/json")];
+        for mode in ["chat", "sudo"] {
+            let body = serde_json::json!({ "chatId": "chat_proof_test", "messages": [], "agentMode": mode });
+            let (status, body) = text(app.call(from_mac_with("POST", "/api/chat", &json, body.to_string())).await.unwrap()).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{mode}: {body}");
+            assert!(body.contains("AI is not connected"), "{mode}: {body}");
+        }
+
+        // An Allow on a chat's card needs no proof.
+        let body = serde_json::json!({ "entity_id": "page_example", "entity_type": "command" });
+        let res = app
+            .call(from_mac_with("POST", "/api/chats/chat_proof_test/permissions", &json, body.to_string()))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // Start over revokes every device, the Mac included, so its replay
+        // is checked in `a_start_over_proof_works_once`.
+        let path = "/api/pair/reopen-onboarding";
+        let res = app.call(from_mac("POST", path, None)).await.unwrap();
+        assert_eq!(code(res).await, refused);
+        let proof = sign(&mut app, "POST", path).await;
+        let res = app.call(from_mac("POST", path, Some(&proof))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let revoked: Option<chrono::DateTime<chrono::Utc>> =
+            sqlx::query_scalar("SELECT revoked_at FROM app_device WHERE id = 'dev_admin_mac'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(revoked.is_some(), "start over revokes the device that asked");
+    }
+
+    /// A Start over proof works once. A replay after a real Start over would
+    /// be refused for the revoked device alone, so this spends the nonce on
+    /// a refused request first and then sends the same proof to Start over.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_start_over_proof_works_once(pool: sqlx::PgPool) {
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
+             VALUES ('dev_reopen_mac', $1, 'desktop_app', 'Mac', $2)",
+        )
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .bind(mac_key().public().to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut app = test_app(&pool);
+        let path = "/api/pair/reopen-onboarding";
+        let proof = sign(&mut app, "POST", path).await;
+        // Spent on a different route, where it is refused.
+        let res = app.call(from_mac("POST", "/api/pair/mint", Some(&proof))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = app.call(from_mac("POST", path, Some(&proof))).await.unwrap();
+        assert_eq!(code(res).await, (StatusCode::FORBIDDEN, Some("owner_proof_required".to_string())));
+        let still: Option<chrono::DateTime<chrono::Utc>> =
+            sqlx::query_scalar("SELECT revoked_at FROM app_device WHERE id = 'dev_reopen_mac'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(still.is_none(), "a refused start over revokes nothing");
     }
 }

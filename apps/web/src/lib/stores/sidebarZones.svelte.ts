@@ -9,7 +9,14 @@
  * Keyed by zone id ('desk', 'grp_library') so a future zone costs one string.
  * A key for a zone that no longer exists just goes unread — 'grp_workbench'
  * lingers in some users' localStorage and costs nothing.
+ *
+ * A zone is open until you fold it, except the ones in `CLOSED_AT_FIRST`,
+ * which are folded until you open them. Either way the choice you make is
+ * the one kept.
  */
+
+/** Zones that start folded: Recent, so the sidebar opens on your projects. */
+const CLOSED_AT_FIRST = new Set(['chats.recent']);
 
 const STORAGE_KEY = 'virtues-sidebar-zones-collapsed';
 
@@ -35,10 +42,10 @@ function persist() {
 
 export const sidebarZones = {
 	isCollapsed(id: string): boolean {
-		return collapsed[id] === true;
+		return collapsed[id] ?? CLOSED_AT_FIRST.has(id);
 	},
 	toggle(id: string): void {
-		collapsed = { ...collapsed, [id]: !collapsed[id] };
+		collapsed = { ...collapsed, [id]: !this.isCollapsed(id) };
 		persist();
 	},
 };

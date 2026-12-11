@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DAY_REWRITE_ASK_MS, editKey, getDayRewrite } from "./api";
+import { ApiError } from "$lib/api/client";
+import { DAY_REWRITE_ASK_MS, createNote, editKey, getDayRewrite, getPersonById, listPeople } from "./api";
 
 describe("editKey", () => {
 	it("tells apart two entries that share a version_number", () => {
@@ -80,5 +81,38 @@ describe("getDayRewrite", () => {
 		const ask = getDayRewrite("2026-10-06");
 		deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
 		await expect(ask).rejects.toMatchObject({ name: "TimeoutError" });
+	});
+});
+
+describe("how a failed call reads", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	function answer(status: number, body: unknown = {}) {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })),
+		);
+	}
+
+	it("reads a 404 as nothing there", async () => {
+		answer(404);
+		await expect(getPersonById("person_gone")).resolves.toBeNull();
+		await expect(listPeople()).resolves.toEqual([]);
+	});
+
+	it("throws a server error instead of passing it off as empty", async () => {
+		answer(500, { error: "database unavailable" });
+		await expect(getPersonById("person_1")).rejects.toMatchObject({ name: "ApiError", status: 500 });
+		await expect(listPeople()).rejects.toBeInstanceOf(ApiError);
+	});
+
+	it("gives a failed write its own sentence and keeps the status", async () => {
+		answer(503, { error: "busy" });
+		await expect(createNote("day", "day_1", "A note")).rejects.toMatchObject({
+			status: 503,
+			message: "Could not save that note",
+		});
 	});
 });

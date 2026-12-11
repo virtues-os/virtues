@@ -1,9 +1,13 @@
 <script lang="ts">
     import type { Tab } from "$lib/tabs/types";
-    import Icon from "$lib/components/Icon.svelte";
+    import Button from "$lib/components/Button.svelte";
+    import { usePageStatus } from "$lib/stores/paneActions.svelte";
     import { onMount, onDestroy } from "svelte";
     import { browser } from "$app/environment";
     import { getWsUrl } from "$lib/config/backend";
+    import { ApiError, ownerProof, requestProven } from "$lib/api/client";
+    import { toast } from "svelte-sonner";
+    import { dropZone, hasFiles } from "$lib/actions/dropZone";
 
     let { tab, active }: { tab: Tab; active: boolean } = $props();
 
@@ -14,20 +18,26 @@
     let webSocket: WebSocket | null = null;
     let connectionStatus = $state<
         "disconnected" | "connecting" | "reconnecting" | "connected"
-    >("disconnected");
+    >("connecting");
+    // One attempt at a time. Try now during an attempt would otherwise open a
+    // second socket, and two tmux clients would write into one screen.
+    let attempting = $state(false);
 
     // Paste/drop upload state. Reported in the header, never written into the
     // terminal: a TUI owns that screen, and a status line printed under it would
     // be painted over — or worse, shift its layout.
     let uploading = $state(false);
     let uploadError = $state<string | null>(null);
+    let dropActive = $state(false);
 
     // Reconnect state. The shell lives in tmux on the box, so a dropped socket
     // is a detach, not a death: reconnecting reattaches to the same session with
     // whatever was running still running. Worth retrying hard.
     let reconnectAttempts = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let hasAttached = false;
+    let hasAttached = $state(false);
+    // Set when retrying cannot help (an app too old to sign the connection).
+    let fatal = $state<string | null>(null);
     let disposed = false;
 
     const RECONNECT_BASE_MS = 500;
@@ -142,39 +152,16 @@
 
             fitAddon.fit();
 
-            // Welcome message — serif "Virtues" wordmark (matches the CLI banner)
-            terminal.writeln("");
-            terminal.writeln(
-                "\x1b[90m              ,,                                            \x1b[0m",
-            );
-            terminal.writeln(
-                "\x1b[90m`7MMF'   `7MF'db             mm                             \x1b[0m",
-            );
-            terminal.writeln(
-                "\x1b[90m  `MA     ,V                 MM                             \x1b[0m",
-            );
-            terminal.writeln(
-                "\x1b[90m   VM:   ,V `7MM  `7Mb,od8 mmMMmm `7MM  `7MM  .gP\"Ya  ,pP\"Ybd\x1b[0m",
-            );
-            terminal.writeln(
-                "\x1b[90m    MM.  M'   MM    MM' \"'   MM     MM    MM ,M'   Yb 8I   `\"\x1b[0m",
-            );
-            terminal.writeln(
-                "\x1b[90m    `MM A'    MM    MM       MM     MM    MM 8M\"\"\"\"\"\" `YMMMa.\x1b[0m",
-            );
-            terminal.writeln(
-                "\x1b[90m     :MM;     MM    MM       MM     MM    MM YM.    , L.   I8\x1b[0m",
-            );
-            terminal.writeln(
-                "\x1b[90m      VF    .JMML..JMML.     `Mbmo  `Mbod\"YML.`Mbmmd' M9mmmP'\x1b[0m",
-            );
-            terminal.writeln("");
-            terminal.writeln("\x1b[1mTerminal\x1b[0m");
+            // What a closed tab does (api/terminal.rs keeps one tmux session),
+            // and the two things the mouse can't show. tmux paints over these
+            // when it attaches, so they also sit in the status mark's tip.
+            terminal.writeln(`\x1b[90m${SESSION_NOTE}\x1b[0m`);
+            terminal.writeln(`\x1b[90m${MOUSE_NOTE}\x1b[0m`);
             terminal.writeln("");
 
             // Connect to WebSocket. Only now that fit() has run do we know the
             // real size to open the PTY at.
-            connectWebSocket();
+            void connectWebSocket();
 
             // Handle terminal input. onData is already the encoded byte stream —
             // control chars, escape sequences, bracketed paste and mouse reports
@@ -210,19 +197,21 @@
             });
             resizeObserver.observe(terminalContainer);
 
-            // Paste and drop of files. xterm's own paste handler only ever reads
+            // Paste of files. xterm's own paste handler only ever reads
             // `text/plain`, so image items fall through untouched and we can take
-            // them in the capture phase before it runs.
+            // them in the capture phase before it runs. Drops are taken by
+            // `use:dropZone` on the container.
             terminal.textarea?.addEventListener("paste", handlePaste, true);
-            terminalContainer.addEventListener("dragover", handleDragOver);
-            terminalContainer.addEventListener("drop", handleDrop);
 
-            // Watch for theme changes (data-theme attribute on html element)
+            // Re-read the colors when the theme or the accent changes: both
+            // are attributes on <html>, and the blue and cyan ANSI colors
+            // draw in the accent.
             themeObserver = new MutationObserver((mutations) => {
                 for (const mutation of mutations) {
                     if (
                         mutation.type === "attributes" &&
-                        mutation.attributeName === "data-theme"
+                        (mutation.attributeName === "data-theme" ||
+                            mutation.attributeName === "data-accent")
                     ) {
                         // Update terminal theme
                         if (terminal) {
@@ -242,8 +231,6 @@
             if (resizeObserver) resizeObserver.disconnect();
             if (themeObserver) themeObserver.disconnect();
             terminal?.textarea?.removeEventListener("paste", handlePaste, true);
-            terminalContainer?.removeEventListener("dragover", handleDragOver);
-            terminalContainer?.removeEventListener("drop", handleDrop);
         };
     });
 
@@ -256,14 +243,52 @@
         terminal?.dispose();
     });
 
-    function connectWebSocket() {
-        if (disposed || !terminal) return;
+    async function connectWebSocket() {
+        if (disposed || !terminal || attempting) return;
+        attempting = true;
         connectionStatus = reconnectAttempts > 0 ? "reconnecting" : "connecting";
+
+        // The shell runs with sudo on the box, so the box asks for the app's
+        // owner proof on every connect. A WebSocket cannot carry a header, so
+        // it goes in the URL.
+        let proof: string | null;
+        try {
+            proof = await ownerProof("GET", "/ws/terminal");
+        } catch (err) {
+            // An app too old to sign: retrying cannot help.
+            if (err instanceof ApiError && err.status === 403) {
+                connectionStatus = "disconnected";
+                fatal = err.message;
+                attempting = false;
+                return;
+            }
+            console.error("[terminal] owner proof failed", err);
+            attempting = false;
+            scheduleReconnect();
+            return;
+        }
+        if (disposed || !terminal) {
+            attempting = false;
+            return;
+        }
 
         // Open the PTY at the size we're actually showing. A TUI reads the
         // winsize once at startup, so a PTY born at 80x24 and resized a beat
         // later paints its first frame into the wrong box.
-        const url = `${WS_URL}?cols=${terminal.cols}&rows=${terminal.rows}`;
+        const params = new URLSearchParams({
+            cols: String(terminal.cols),
+            rows: String(terminal.rows),
+        });
+        if (proof) params.set("owner_proof", proof);
+        const url = `${WS_URL}?${params}`;
+
+        // A socket left from before goes quietly, so its close can't start
+        // another reconnect.
+        if (webSocket) {
+            webSocket.onclose = null;
+            webSocket.onmessage = null;
+            webSocket.close();
+        }
 
         try {
             webSocket = new WebSocket(url);
@@ -273,6 +298,7 @@
             webSocket.binaryType = "arraybuffer";
 
             webSocket.onopen = () => {
+                attempting = false;
                 connectionStatus = "connected";
                 reconnectAttempts = 0;
                 // On a reattach the box's tmux repaints the full screen for us,
@@ -297,9 +323,13 @@
             // onerror always precedes onclose, so schedule the retry from
             // onclose alone and there's exactly one per drop.
             webSocket.onerror = () => {};
-            webSocket.onclose = () => scheduleReconnect();
+            webSocket.onclose = () => {
+                attempting = false;
+                scheduleReconnect();
+            };
         } catch (err) {
             console.error("[terminal] WebSocket failed to open", err);
+            attempting = false;
             scheduleReconnect();
         }
     }
@@ -321,17 +351,10 @@
     }
 
     async function uploadFile(file: File): Promise<string | null> {
-        const resp = await fetch("/api/terminal/paste", {
-            method: "POST",
-            headers: {
-                "Content-Type": file.type || "application/octet-stream",
-            },
+        const { path } = await requestProven<{ path?: string }>("POST", "/terminal/paste", {
+            headers: { "Content-Type": file.type || "application/octet-stream" },
             body: file,
         });
-        if (!resp.ok) {
-            throw new Error(`${resp.status} ${await resp.text()}`);
-        }
-        const { path } = await resp.json();
         return path ?? null;
     }
 
@@ -339,7 +362,13 @@
     /// ordinary input, so they land wherever the cursor is — including inside a
     /// running TUI's prompt.
     async function sendFiles(files: File[]) {
-        if (!files.length || webSocket?.readyState !== WebSocket.OPEN) return;
+        if (!files.length) return;
+        if (webSocket?.readyState !== WebSocket.OPEN) {
+            toast.error(
+                "The terminal isn't connected, so the files weren't sent. Try again when it reconnects.",
+            );
+            return;
+        }
         uploading = true;
         try {
             for (const file of files) {
@@ -375,17 +404,8 @@
         void sendFiles(files);
     }
 
-    function handleDragOver(event: DragEvent) {
-        if (!event.dataTransfer?.types.includes("Files")) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "copy";
-    }
-
     function handleDrop(event: DragEvent) {
-        const files = Array.from(event.dataTransfer?.files ?? []);
-        if (!files.length) return;
-        event.preventDefault();
-        void sendFiles(files);
+        void sendFiles(Array.from(event.dataTransfer?.files ?? []));
     }
 
     function scheduleReconnect() {
@@ -398,70 +418,79 @@
         );
         reconnectAttempts += 1;
 
-        // Say it once, on the first drop. The session is still alive on the box;
-        // this is a lost connection, not a lost shell — and repeating the notice
-        // on every backoff tick would scroll the screen we're about to restore.
-        if (reconnectAttempts === 1) {
-            terminal?.writeln(
-                "\r\n\x1b[90m[disconnected — reconnecting…]\x1b[0m",
-            );
-        }
-
         reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
-            connectWebSocket();
+            void connectWebSocket();
         }, delay);
     }
+
+    /** Skip the rest of the backoff and connect now. */
+    function tryNow() {
+        if (attempting) return;
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        void connectWebSocket();
+    }
+
+    const SESSION_NOTE = "Closing this tab leaves the shell running. Every Terminal tab shows this same session.";
+    const MOUSE_NOTE = "Drop or paste a file to type its path. Hold Shift and drag to select text.";
+
+    // Where the connection stands, in the page bar beside the crumbs. On a
+    // phone the bar has no room, so the page draws it above the shell.
+    const statusLabel = $derived(
+        uploadError
+            ? "Upload failed"
+            : uploading
+              ? "Uploading…"
+              : connectionStatus === "connected"
+                ? "Connected to your server"
+                : connectionStatus === "connecting"
+                  ? "Connecting…"
+                  : connectionStatus === "reconnecting"
+                    ? "Reconnecting…"
+                    : "Not connected",
+    );
+    const statusError = $derived(!!uploadError || connectionStatus === "disconnected");
+    const status = usePageStatus(() => ({
+        label: statusLabel,
+        tip: uploadError ?? `${SESSION_NOTE} ${MOUSE_NOTE}`,
+        tone: statusError ? "error" : "muted",
+    }));
+
+    // Said only while the shell can't be reached. The shell lives in tmux on
+    // your server, so a drop loses the connection, not the work.
+    const band = $derived(
+        fatal ??
+            (connectionStatus === "reconnecting"
+                ? hasAttached
+                    ? "Your server stopped answering. Whatever was running keeps running there."
+                    : "Your server didn't answer. Terminal keeps trying."
+                : null),
+    );
 </script>
 
 <div class="terminal-wrapper">
-    <!-- Header -->
-    <div class="terminal-header">
-        <div class="header-left">
-            <Icon icon="ri:terminal-box-line"/>
-            <span class="terminal-title">Terminal</span>
-            <!-- The wheel now scrolls tmux's history, which means the mouse
-                 belongs to the terminal and click-drag no longer selects text.
-                 Shift is the standard escape hatch, and nobody discovers it. -->
-            <span class="hint">⇧ drag to select</span>
+    {#if !status.inToolbar}
+        <p class="status-line" class:error={statusError}>{statusLabel}</p>
+    {/if}
+    {#if band}
+        <div class="band" role="status">
+            <p>{band}</p>
+            {#if !fatal}<Button variant="secondary" loading={attempting} onclick={tryNow}>Try now</Button>{/if}
         </div>
-        <div class="header-right">
-            {#if uploadError}
-                <span class="connection-badge error" title={uploadError}>
-                    <Icon icon="ri:error-warning-line"/>
-                    Upload failed
-                </span>
-            {:else if uploading}
-                <span class="connection-badge">
-                    <Icon icon="ri:loader-4-line" class="animate-spin"/>
-                    Uploading
-                </span>
-            {/if}
-            <span
-                class="connection-badge"
-                class:connected={connectionStatus === "connected"}
-                class:error={connectionStatus === "disconnected"}
-            >
-                {#if connectionStatus === "connected"}
-                    <Icon icon="ri:wifi-line"/>
-                    Connected
-                {:else if connectionStatus === "connecting"}
-                    <Icon icon="ri:loader-4-line" class="animate-spin"/>
-                    Connecting
-                {:else if connectionStatus === "reconnecting"}
-                    <Icon icon="ri:loader-4-line" class="animate-spin"/>
-                    Reconnecting
-                {:else}
-                    <Icon icon="ri:wifi-off-line"/>
-                    Disconnected
-                {/if}
-            </span>
-        </div>
-    </div>
+    {/if}
 
     <!-- Terminal Container. The inner surface carries no padding of its own —
          see .terminal-surface below for why that matters. -->
-    <div class="terminal-container">
+    <div
+        class="terminal-container"
+        class:drop-active={dropActive}
+        use:dropZone={{
+            accepts: hasFiles,
+            onActive: (active) => (dropActive = active),
+            onDrop: handleDrop,
+        }}
+    >
         <div class="terminal-surface" bind:this={terminalContainer}></div>
     </div>
 </div>
@@ -475,66 +504,70 @@
         background: var(--color-background);
     }
 
-    .terminal-header {
+    .status-line {
+        flex: none;
+        margin: 0;
+        padding: 8px 16px;
+        font-size: 13px;
+        color: var(--color-foreground-muted);
+    }
+
+    .status-line.error {
+        color: var(--color-error);
+    }
+
+    .band {
+        flex: none;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        height: 53px;
-        padding: 0 16px;
-        background: var(--color-surface);
+        gap: 16px;
+        padding: 8px 16px;
         border-bottom: 1px solid var(--color-border);
-        flex-shrink: 0;
     }
 
-    .header-left {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        color: var(--color-foreground-muted);
+    .band p {
+        margin: 0;
         font-size: 14px;
-    }
-
-    .terminal-title {
-        font-weight: 500;
-    }
-
-    .hint {
-        font-size: 11px;
-        color: var(--color-foreground-subtle);
-    }
-
-    .header-right {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-    }
-
-    .connection-badge {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        font-size: 12px;
-        padding: 4px 10px;
-        border-radius: 6px;
-        background: var(--color-surface-elevated);
-        color: var(--color-foreground-muted);
-    }
-
-    .connection-badge.connected {
-        color: var(--color-success);
-    }
-
-    .connection-badge.error {
-        color: var(--color-foreground-subtle);
+        line-height: 1.45;
+        color: var(--color-warning);
     }
 
     .terminal-container {
+        position: relative;
         flex: 1;
         min-height: 0;
         display: flex;
         padding: 12px;
         overflow: hidden;
         background: var(--color-background);
+    }
+
+    /* The drop tint, laid over the terminal while files are over it. xterm
+       paints its own background, so a tint behind it would not show. It lets
+       the pointer through, so the drag stays on the terminal underneath, and
+       sits above xterm's own layers, the highest of which is its scrollbar
+       at 11. */
+    .terminal-container::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 12;
+        background: var(--drop-tint);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--motion-hover-out) var(--ease-premium);
+    }
+
+    .terminal-container.drop-active::after {
+        opacity: 1;
+        transition-duration: var(--motion-hover-in);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .terminal-container::after {
+            transition: none;
+        }
     }
 
     /* The element xterm is opened into, and therefore the one FitAddon measures
@@ -566,17 +599,4 @@
        forced the classic 8px gutter inside the terminal. app.css dresses it
        instead, via the universal selector — which is what reaches an element
        this component never writes. */
-
-    @keyframes spin {
-        from {
-            transform: rotate(0deg);
-        }
-        to {
-            transform: rotate(360deg);
-        }
-    }
-
-    .animate-spin {
-        animation: spin 1s linear infinite;
-    }
 </style>

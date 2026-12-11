@@ -71,7 +71,6 @@ pub const AUTH_SESSION_PREFIX: &str = "authsession";
 pub const AUTH_TOKEN_PREFIX: &str = "authtoken";
 pub const DEVICE_PREFIX: &str = "dev";
 pub const PAIR_TOKEN_PREFIX: &str = "pairtok";
-pub const SUDO_REQUEST_PREFIX: &str = "sudo";
 
 // Drive Layer
 pub const DRIVE_FILE_PREFIX: &str = "file";
@@ -95,15 +94,23 @@ pub const WIKI_ARTICLE_PREFIX: &str = "article";
 // which is all any caller does.
 pub const CHAPTER_PREFIX: &str = "chapter";
 
+// Things (wiki_objects): what goes on in a life and the person named.
+// `api/subjects.rs` finds a subject from an id by this prefix; the subject's
+// kind word is `object`.
+pub const THING_PREFIX: &str = "thing";
+
 // Sidebar pins (user's globally-pinned URLs)
 pub const PIN_PREFIX: &str = "pin";
 
-// Project Layer (Organization system)
+// Tasks (the shared to-do list, app_tasks)
+pub const TASK_PREFIX: &str = "task";
+
+// Projects
 //
-// Projects were "notebooks" until migration 0029 renamed them. The VALUE stays
-// "nb": every existing project id, ref URL, pin and member row carries it, and
-// rewriting ids across foreign keys and stored JSON on live boxes is not worth
-// a cosmetic letter. New projects mint `nb_…` too, so there is one id shape.
+// The VALUE is "nb" from when projects were notebooks: every existing project id,
+// pin and member row carries it, and rewriting ids across foreign keys and
+// stored JSON on live boxes is not worth a cosmetic letter. New projects mint
+// `nb_…` too, so there is one id shape.
 pub const PROJECT_PREFIX: &str = "nb";
 
 // Document annotations (highlights + margin notes on drive files)

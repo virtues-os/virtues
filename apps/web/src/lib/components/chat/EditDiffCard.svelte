@@ -4,7 +4,7 @@
 	 *
 	 * Displays edit_page tool results with an expandable diff view (read-only).
 	 */
-	import { slide } from "svelte/transition";
+	import { slide } from "$lib/utils/transitions";
 	import Icon from "$lib/components/Icon.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
 
@@ -65,17 +65,17 @@
 	const statusConfig = $derived(
 		{
 			applied: {
-				icon: "ri:check-line",
+				icon: "mynaui:check",
 				label: "Edit applied",
 				color: "success",
 			},
 			failed: {
-				icon: "ri:error-warning-line",
+				icon: "mynaui:danger-circle",
 				label: "Edit failed",
 				color: "error",
 			},
 		}[status] ?? {
-			icon: "ri:question-line",
+			icon: "mynaui:question-circle",
 			label: "Unknown",
 			color: "muted",
 		},
@@ -103,14 +103,14 @@
 		<div class="header-right">
 			{#if onViewPage}
 				<IconButton
-					icon="ri:external-link-line"
+					icon="mynaui:external-link"
 					label="Open page"
-					size="sm"
+					size="nested"
 					onclick={handleViewPage}
 				/>
 			{/if}
 			<Icon
-				icon={expanded ? "ri:arrow-up-s-line" : "ri:arrow-down-s-line"}
+				icon={expanded ? "mynaui:chevron-up" : "mynaui:chevron-down"}
 				width="18"
 			/>
 		</div>
@@ -137,7 +137,7 @@
 	.edit-diff-card {
 		margin: 0.5rem 0;
 		border: 1px solid var(--color-border);
-		border-radius: 0.5rem;
+		border-radius: var(--radius-lg);
 		background: var(--color-surface);
 		overflow: hidden;
 		font-size: 0.8125rem;
@@ -153,12 +153,12 @@
 		background: var(--color-surface);
 		border: none;
 		cursor: pointer;
-		color: var(--color-text);
-		transition: background 0.15s ease;
+		color: var(--color-foreground);
+		transition: background var(--motion-state) ease;
 	}
 
 	.card-header:hover {
-		background: var(--color-surface-hover);
+		background: var(--hover-bg);
 	}
 
 	.header-left {
@@ -168,7 +168,7 @@
 	}
 
 	.status-label {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.header-right {
@@ -200,15 +200,15 @@
 	}
 
 	.diff-line.deletion {
-		background: rgba(var(--color-error-rgb, 239, 68, 68), 0.08);
+		background: color-mix(in srgb, var(--color-error) 8%, transparent);
 		border-left-color: var(--color-error);
-		color: var(--color-text);
+		color: var(--color-foreground);
 	}
 
 	.diff-line.addition {
-		background: rgba(var(--color-success-rgb, 34, 197, 94), 0.08);
+		background: color-mix(in srgb, var(--color-success) 8%, transparent);
 		border-left-color: var(--color-success);
-		color: var(--color-text);
+		color: var(--color-foreground);
 	}
 
 	.diff-line.context {
@@ -218,7 +218,7 @@
 	.diff-marker {
 		flex-shrink: 0;
 		width: 1.25rem;
-		font-weight: 600;
+		font-weight: 400;
 		user-select: none;
 		color: inherit;
 	}

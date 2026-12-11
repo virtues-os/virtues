@@ -29,7 +29,9 @@ pub struct TemporalEvent {
     pub user_label: Option<String>,
     pub user_location: Option<String>,
     pub user_notes: Option<String>,
-    pub source_ontologies: Option<serde_json::Value>,
+    // The wire name stays `source_ontologies`: released apps and stored chats read it.
+    #[serde(rename = "source_ontologies", alias = "source_record_types")]
+    pub source_record_types: Option<serde_json::Value>,
     pub is_unknown: Option<bool>,
     pub is_transit: Option<bool>,
     pub is_user_added: Option<bool>,
@@ -78,7 +80,9 @@ pub struct CreateTemporalEventRequest {
     pub user_label: Option<String>,
     pub user_location: Option<String>,
     pub user_notes: Option<String>,
-    pub source_ontologies: Option<serde_json::Value>,
+    // The wire name stays `source_ontologies`: released apps and stored chats read it.
+    #[serde(rename = "source_ontologies", alias = "source_record_types")]
+    pub source_record_types: Option<serde_json::Value>,
     pub is_unknown: Option<bool>,
     pub is_transit: Option<bool>,
     pub is_user_added: Option<bool>,
@@ -90,14 +94,6 @@ pub struct CreateTemporalEventRequest {
     /// `topic_entity_novelty` — which, until topics were emitted at all, scored
     /// an empty array on every cron-generated event.
     pub topics: Option<serde_json::Value>,
-}
-
-/// Request to update a temporal event
-#[derive(Debug, Deserialize)]
-pub struct UpdateTemporalEventRequest {
-    pub user_label: Option<String>,
-    pub user_location: Option<String>,
-    pub user_notes: Option<String>,
 }
 
 // ============================================================================
@@ -114,7 +110,7 @@ pub async fn get_day_events(pool: &PgPool, day_id: String) -> Result<Vec<Tempora
         SELECT
             id, day_id, started_at, ended_at,
             auto_label, auto_location, user_label, user_location, user_notes,
-            source_ontologies, is_unknown, is_transit, is_user_added, is_user_edited,
+            source_record_types, is_unknown, is_transit, is_user_added, is_user_edited,
             novelty_z, local_novelty_z, avg_hr, autonomic_z, hr_z,
             topics, event_summary, agent_action,
             is_sleep, user_hidden,
@@ -171,6 +167,7 @@ pub async fn get_day_events(pool: &PgPool, day_id: String) -> Result<Vec<Tempora
             WHERE occurred_at IS NOT NULL
               AND occurred_at >= $1
               AND occurred_at < $2
+              AND role IS DISTINCT FROM 'about'
               AND entity_id IS DISTINCT FROM $3
             GROUP BY entity_id
             "#,
@@ -281,7 +278,7 @@ pub async fn get_day_events(pool: &PgPool, day_id: String) -> Result<Vec<Tempora
                 user_label: row.try_get::<Option<String>, _>("user_label").ok().flatten(),
                 user_location: row.try_get::<Option<String>, _>("user_location").ok().flatten(),
                 user_notes: row.try_get::<Option<String>, _>("user_notes").ok().flatten(),
-                source_ontologies: row.try_get::<Option<serde_json::Value>, _>("source_ontologies").ok().flatten(),
+                source_record_types: row.try_get::<Option<serde_json::Value>, _>("source_record_types").ok().flatten(),
                 is_unknown: row.try_get::<Option<bool>, _>("is_unknown").ok().flatten(),
                 is_transit: row.try_get::<Option<bool>, _>("is_transit").ok().flatten(),
                 is_user_added: row.try_get::<Option<bool>, _>("is_user_added").ok().flatten(),
@@ -339,14 +336,14 @@ pub async fn create_temporal_event<'e>(
     let day_id_str = req.day_id.to_string();
     let start_time_str = req.start_time.to_rfc3339();
     let end_time_str = req.end_time.to_rfc3339();
-    // `source_ontologies` is NOT NULL with a `'[]'` default, and the segmentation
+    // `source_record_types` is NOT NULL with a `'[]'` default, and the segmentation
     // path deliberately passes None — it is stamped afterwards by `annotate`. But
     // naming the column in the INSERT and binding None sends SQL NULL, which
     // OVERRIDES the default and violates the constraint, so EVERY event insert on
     // that path failed and no day could be segmented. Default None to an empty
     // array, which is what the column would have used had we omitted it.
-    let source_ontologies_str = Some(
-        req.source_ontologies
+    let source_record_types_str = Some(
+        req.source_record_types
             .as_ref()
             .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_string()))
             .unwrap_or_else(|| "[]".to_string()),
@@ -372,7 +369,7 @@ pub async fn create_temporal_event<'e>(
         INSERT INTO wiki_events (
             id, day_id, started_at, ended_at,
             auto_label, auto_location, user_label, user_location, user_notes,
-            source_ontologies, kind, is_user_added, event_summary,
+            source_record_types, kind, is_user_added, event_summary,
             topics
         ) VALUES ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14::jsonb)
         ON CONFLICT (id) DO NOTHING
@@ -389,7 +386,7 @@ pub async fn create_temporal_event<'e>(
     .bind(&req.user_label)
     .bind(&req.user_location)
     .bind(&req.user_notes)
-    .bind(&source_ontologies_str)
+    .bind(&source_record_types_str)
     .bind(kind)
     .bind(req.is_user_added)
     .bind(&req.event_summary)
@@ -424,7 +421,7 @@ pub async fn create_temporal_event<'e>(
         user_label: req.user_label,
         user_location: req.user_location,
         user_notes: req.user_notes,
-        source_ontologies: req.source_ontologies,
+        source_record_types: req.source_record_types,
         is_unknown: req.is_unknown,
         is_transit: req.is_transit,
         is_user_added: req.is_user_added,
@@ -451,99 +448,12 @@ pub async fn create_temporal_event<'e>(
     })
 }
 
-/// Update a temporal event (user edits)
-pub async fn update_temporal_event(
-    pool: &PgPool,
-    id: String,
-    req: UpdateTemporalEventRequest,
-) -> Result<TemporalEvent> {
-    let id_str = id.clone();
-
-    let row = sqlx::query!(
-        r#"
-        UPDATE wiki_events
-        SET
-            user_label = COALESCE($2, user_label),
-            user_location = COALESCE($3, user_location),
-            user_notes = COALESCE($4, user_notes),
-            is_user_edited = true,
-            updated_at = now()
-        WHERE id = $1
-        RETURNING
-            id, day_id, started_at, ended_at,
-            auto_label, auto_location, user_label, user_location, user_notes,
-            source_ontologies, is_unknown, is_transit, is_user_added, is_user_edited,
-            created_at, updated_at
-        "#,
-        id_str,
-        req.user_label,
-        req.user_location,
-        req.user_notes
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| Error::Database(format!("Failed to update temporal event: {}", e)))?
-    .ok_or_else(|| Error::NotFound(format!("Temporal event not found: {}", id)))?;
-
-    Ok(TemporalEvent {
-        id: row.id,
-        day_id: row.day_id,
-        start_time: row.started_at,
-        end_time: row.ended_at,
-        auto_label: row.auto_label,
-        auto_location: row.auto_location,
-        user_label: row.user_label,
-        user_location: row.user_location,
-        user_notes: row.user_notes,
-        source_ontologies: serde_json::from_value(row.source_ontologies).ok(),
-        is_unknown: Some(row.is_unknown),
-        is_transit: Some(row.is_transit),
-        is_user_added: Some(row.is_user_added),
-        is_user_edited: Some(row.is_user_edited),
-        novelty_z: None,
-        local_novelty_z: None,
-        avg_hr: None,
-        autonomic_z: None,
-        hr_z: None,
-        topics: None,
-        event_summary: None,
-        agent_action: None,
-        is_sleep: Some(false),
-        user_hidden: Some(false),
-        entities: None,
-        topic_novelty: None,
-        entity_novelty: None,
-        // A write path returns what it just stored; names are a read-time
-        // enrichment and the caller re-reads the day to get them.
-        entity_names: None,
-        entity_timestamps: None,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-    })
-}
-
-/// Delete a temporal event
-pub async fn delete_temporal_event(pool: &PgPool, id: String) -> Result<()> {
-    let id_str = id.clone();
-
-    let result = sqlx::query!("DELETE FROM wiki_events WHERE id = $1", id_str)
-        .execute(pool)
-        .await
-        .map_err(|e| Error::Database(format!("Failed to delete temporal event: {}", e)))?;
-
-    if result.rows_affected() == 0 {
-        return Err(Error::NotFound(format!("Temporal event not found: {}", id)));
-    }
-
-    Ok(())
-}
-
 /// Delete all auto-generated events for a day (for regeneration).
 ///
 /// "Auto-generated" means UNTOUCHED BY THE USER, and that is three flags, not
 /// one. `is_user_added` alone was the guard, and it is only set by
 /// `create_temporal_event` — relabelling an event the machine cut sets
-/// `is_user_edited` (see `update_temporal_event`) and leaves `is_user_added`
+/// `is_user_edited` and leaves `is_user_added`
 /// false, so every re-cut silently deleted the user's own label. That fires
 /// whenever late audio or a backfilled message changes the day's
 /// `sources_fingerprint`, which is exactly when a day gets re-cut in practice.
@@ -582,6 +492,29 @@ pub async fn delete_auto_events_for_day<'e>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app reads and writes an event's sources as `source_ontologies`.
+    #[test]
+    fn an_event_keeps_its_wire_name_for_sources() {
+        let event: TemporalEvent = serde_json::from_value(serde_json::json!({
+            "id": "e1",
+            "day_id": "d1",
+            "start_time": "2026-01-01T09:00:00Z",
+            "end_time": "2026-01-01T10:00:00Z",
+            "auto_label": null,
+            "auto_location": null,
+            "user_label": null,
+            "user_location": null,
+            "user_notes": null,
+            "source_ontologies": ["calendar_event"],
+            "created_at": "2026-01-01T09:00:00Z",
+            "updated_at": "2026-01-01T09:00:00Z"
+        }))
+        .unwrap();
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["source_ontologies"][0], "calendar_event");
+        assert!(json.get("source_record_types").is_none());
+    }
 
     /// A day annotated before the owner was left out of `entities` still
     /// lists them; the day page drew them as a companion in their own event.

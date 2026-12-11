@@ -11,7 +11,7 @@
 //! and `segment_day_events` SEGMENTS the day: it deletes every auto event
 //! (`DELETE FROM wiki_events WHERE is_user_added = false`) and re-inserts fresh
 //! rows carrying 14 columns — `id, day_id, start_time, end_time, auto_label,
-//! auto_location, user_label, user_location, user_notes, source_ontologies,
+//! auto_location, user_label, user_location, user_notes, source_record_types,
 //! is_unknown, is_transit, is_user_added, event_summary`.
 //!
 //! Not one of them is a score.
@@ -52,9 +52,9 @@ fn segmentation_runs_before_scoring() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("applets/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     // Only the call sites, not the comment block that explains all this.
     let pos = |needle: &str| {
@@ -98,9 +98,9 @@ fn gaps_run_after_sleep_before_scoring() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("applets/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     let pos = |needle: &str| {
         src.lines()
@@ -165,7 +165,7 @@ async fn full_pipeline_persists_every_score() {
          SET embedding = NULL, novelty_z = NULL, local_novelty_z = NULL,
              avg_hr = NULL, hr_z = NULL, autonomic_z = NULL,
              topic_novelty = NULL, entity_novelty = NULL,
-             entities = '[]'::jsonb, source_ontologies = '[]'::jsonb
+             entities = '[]'::jsonb, source_record_types = '[]'::jsonb
          FROM wiki_days d WHERE d.id = e.day_id AND d.date = $1",
     )
     .bind(date)
@@ -191,11 +191,11 @@ async fn full_pipeline_persists_every_score() {
         .await
         .expect("topic/entity novelty");
 
-    let (events, embedded, novelty, ontologies): (i64, i64, i64, i64) = sqlx::query_as(
+    let (events, embedded, novelty, record_types): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT count(*),
                 count(e.embedding),
                 count(e.novelty_z),
-                count(*) FILTER (WHERE e.source_ontologies::text <> '[]')
+                count(*) FILTER (WHERE e.source_record_types::text <> '[]')
          FROM wiki_events e
          JOIN wiki_days d ON d.id = e.day_id
          WHERE d.date = $1 AND e.event_summary IS NOT NULL AND e.event_summary <> ''
@@ -227,11 +227,11 @@ async fn full_pipeline_persists_every_score() {
         "no event on {date} has novelty_z — the baseline is not accumulating"
     );
 
-    // `source_ontologies` was a dead column from migration 0006 until
+    // `source_record_types` was a dead column from migration 0006 until
     // `dayline::annotate` started writing it. A day with events has data.
     assert!(
-        ontologies > 0,
-        "no event on {date} recorded which ontologies its window contained"
+        record_types > 0,
+        "no event on {date} recorded which record types its window contained"
     );
 
     // Nothing was deleted. Dust stays searchable; user events are sacred.
@@ -461,9 +461,9 @@ fn attempt_is_recorded_before_the_chain_runs() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("applets/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     let pos = |needle: &str| {
         src.lines()
@@ -478,7 +478,7 @@ fn attempt_is_recorded_before_the_chain_runs() {
     );
     assert!(
         !src.contains("wiki_events e"),
-        "the queue must not live in the applet and must not key on the event \
+        "the queue must not live in the skill and must not key on the event \
          count — a day whose cut failed has zero events and would be invisible; \
          use day_summary::next_catchup_day"
     );
@@ -491,9 +491,9 @@ fn narration_comes_after_the_day_is_cut() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("applets/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     let pos = |needle: &str| {
         src.lines()

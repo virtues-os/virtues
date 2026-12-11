@@ -2,7 +2,7 @@
 //!
 //! A box on the recommended setup (`VIRTUES_INFERENCE=bundled`) runs the
 //! embedding model its release names (`inference_report::EMBED_GGUF`). When an
-//! upgrade brings a different one, [`start_recommended_change`] downloads it,
+//! update brings a different one, [`start_recommended_change`] downloads it,
 //! starts it beside the current model as `virtues-embed-next` on :18183, and
 //! points `VIRTUES_EMBED_NEXT_*` at it. The indexer then builds the index for it
 //! in the background and swaps it in (`search::next_index`); search keeps using
@@ -16,11 +16,17 @@
 //! nothing here touches it, not even when that server stops answering: it may
 //! be rebooting, and a quiet switch would rebuild the index for a model the
 //! owner didn't choose. Going back is the owner's call, and one command:
-//! [`use_recommended`]. Nor is a Dragon touched; its NPU models are compiled
-//! for the board.
+//! [`use_recommended`].
 //!
-//! Runs as root, from `virtues upgrade`, the nightly `virtues auto-update`, and
+//! Runs as root, from `virtues update`, the nightly `virtues auto-update`, and
 //! `virtues configure-inference --recommended`.
+//!
+//! The units here are systemd units, written and edited as text. A Mac's
+//! sidecar is a LaunchDaemon plist, so on a Mac nothing here changes a model:
+//! [`start_recommended_change`] and [`settle_finished_change`] do nothing and
+//! [`use_recommended`] says it is not built.
+//! TODO(2026-11-23): write the next sidecar as a plist on a Mac
+//! (`agents/plan/macos-server-plan.md`, slice 3).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,6 +37,7 @@ use sha2::{Digest, Sha256};
 
 use super::ui;
 use crate::box_env;
+use crate::service;
 use crate::inference_report::{EMBED_DOC_PROMPT, EMBED_GGUF, EMBED_GGUF_SHA256, EMBED_QUERY_PROMPT};
 
 const UNITS: &str = "/etc/systemd/system";
@@ -51,14 +58,12 @@ fn on_recommended_setup() -> bool {
 }
 
 fn models_dir() -> PathBuf {
-    box_env::get("VIRTUES_MODELS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/var/lib/virtues/models"))
+    crate::paths::models_dir()
 }
 
 fn models_base() -> String {
     box_env::get("VIRTUES_MODELS_BASE").unwrap_or_else(|| {
-        format!("https://github.com/{}/releases/download/models-1", super::upgrade::RELEASE_REPO)
+        format!("https://github.com/{}/releases/download/models-1", super::update::RELEASE_REPO)
     })
 }
 
@@ -117,14 +122,76 @@ fn retarget_unit(unit_text: &str, model: &Path, port: u16) -> String {
         + "\n"
 }
 
-fn systemctl(args: &[&str]) -> bool {
-    Command::new("systemctl").args(args).status().map(|s| s.success()).unwrap_or(false)
+/// The resource lines every llama-server sidecar unit carries, inserted after
+/// `RestartSec=`. The installer's `EMBED_UNIT_TEMPLATE` carries the same lines
+/// (a test below compares them), and the `sidecar-limits` system repair adds
+/// them to the units existing boxes already have.
+///
+/// The sidecar shares a small box with Postgres, the server and chat. A
+/// backfill runs llama-server on every core it can get, so the CPU and I/O
+/// share is a low weight rather than a quota: the backfill still uses idle
+/// cores, and the server's work runs first when both want a core. The memory
+/// ceiling is for a runaway. The embedding sidecar's cgroup measures about
+/// 1.9 GB under a backfill; past MemoryHigh the kernel reclaims, and past
+/// MemoryMax it kills the sidecar, which `Restart=on-failure` brings back,
+/// instead of the whole box swapping until the watchdog resets it. These are
+/// fixed sizes, not a share of RAM, because the model's footprint doesn't grow
+/// with the box. 8 GB is the smallest box we support.
+pub(crate) const SIDECAR_LIMITS: &str = "\
+# Low CPU and I/O priority so a backfill yields to chat and the server, and a
+# memory ceiling so a runaway sidecar is killed and restarted before the box
+# runs out of memory.
+CPUWeight=20
+IOWeight=20
+Nice=10
+MemoryHigh=2560M
+MemoryMax=3G
+MemorySwapMax=0
+";
+
+/// The keys [`SIDECAR_LIMITS`] sets.
+const LIMIT_KEYS: [&str; 6] = ["CPUWeight", "IOWeight", "Nice", "MemoryHigh", "MemoryMax", "MemorySwapMax"];
+
+/// `unit_text` with [`SIDECAR_LIMITS`] in it, right after `RestartSec=`, and
+/// any earlier value of those keys or copy of their comment removed. Equal to
+/// `unit_text` when the unit already carries them. `None` for a unit with no
+/// `RestartSec=` line, which is not one Virtues wrote.
+pub(crate) fn with_sidecar_limits(unit_text: &str) -> Option<String> {
+    let comment: Vec<&str> = SIDECAR_LIMITS.lines().filter(|l| l.starts_with('#')).collect();
+    let is_limit = |line: &str| {
+        let t = line.trim();
+        comment.contains(&t)
+            || t.split_once('=').is_some_and(|(k, _)| LIMIT_KEYS.contains(&k.trim()))
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    for line in unit_text.lines() {
+        if is_limit(line) {
+            // The blank line that set the old block apart goes with it.
+            if kept.last().is_some_and(|l| l.trim().is_empty()) {
+                kept.pop();
+            }
+            continue;
+        }
+        kept.push(line);
+    }
+    let at = kept.iter().position(|l| l.trim_start().starts_with("RestartSec="))?;
+    let mut out: Vec<&str> = kept[..=at].to_vec();
+    out.push("");
+    out.extend(SIDECAR_LIMITS.lines());
+    out.extend(&kept[at + 1..]);
+    Some(out.join("\n") + "\n")
+}
+
+/// Whether this machine's sidecars are systemd units, the only kind this
+/// module writes. See the module doc.
+fn units_are_systemd() -> bool {
+    crate::service::manager() == crate::service::Manager::Systemd
 }
 
 fn remove_unit(unit: &str) {
-    systemctl(&["disable", "--now", unit]);
+    service::disable_now(unit);
     let _ = std::fs::remove_file(unit_path(unit));
-    systemctl(&["daemon-reload"]);
+    service::reload_definitions();
 }
 
 /// Remove an older install's reranker sidecar, its model and its setting.
@@ -157,9 +224,10 @@ fn llama_server() -> PathBuf {
 /// serving the model it started with, and the index would be built for that.
 async fn stage_next(target: &Path) -> Result<(), String> {
     fetch_model(target).await.map_err(|e| format!("download {EMBED_GGUF}: {e}"))?;
-    let body = match std::fs::read_to_string(unit_path(EMBED)) {
-        Ok(embed_unit) => retarget_unit(&embed_unit, target, 18183),
-        Err(_) => {
+    let existing = std::fs::read_to_string(unit_path(EMBED)).ok();
+    let body = match existing {
+        Some(embed_unit) => retarget_unit(&embed_unit, target, 18183),
+        None => {
             let bin = llama_server();
             if !bin.exists() {
                 return Err(format!(
@@ -167,16 +235,17 @@ async fn stage_next(target: &Path) -> Result<(), String> {
                     bin.display()
                 ));
             }
-            embed_unit(&bin, target, 18183)
+            embed_unit(&bin, target, 18183, crate::install_manifest::service_user())
         }
     };
     std::fs::write(unit_path(NEXT), body).map_err(|e| format!("write {NEXT}.service: {e}"))?;
-    systemctl(&["daemon-reload"]);
-    systemctl(&["enable", NEXT]);
-    systemctl(&["restart", NEXT]);
+    service::reload_definitions();
+    service::enable(NEXT);
+    service::restart(NEXT);
     if !wait_serving(NEXT_URL, target).await {
         return Err(format!(
-            "{NEXT} didn't start serving {EMBED_GGUF}; journalctl -u {NEXT} -n 50"
+            "{NEXT} didn't start serving {EMBED_GGUF}; {}",
+            service::log_command(NEXT, Some(50))
         ));
     }
     let set = [
@@ -193,19 +262,20 @@ async fn stage_next(target: &Path) -> Result<(), String> {
 /// After a release is running: on the recommended setup, retire the reranker,
 /// and if this release recommends a different embedding model, start the move
 /// to it. Search keeps working throughout; the indexer finishes the move.
-/// Never fails an upgrade; a step that can't run says so and tries again on
+/// Never fails an update; a step that can't run says so and tries again on
 /// the next one.
 pub(crate) async fn start_recommended_change() {
-    if !on_recommended_setup() || crate::inference_report::is_dragon_profile() {
+    if !on_recommended_setup() || !units_are_systemd() {
         return;
     }
     retire_reranker();
 
-    let Ok(embed_unit) = std::fs::read_to_string(unit_path(EMBED)) else {
-        return;
-    };
+    // A box with no embedding sidecar at all (a Dragon whose NPU search went
+    // with its release, `system_repairs::retired_npu`) starts one here:
+    // `stage_next` writes a fresh unit when there is none to copy.
     let target = models_dir().join(EMBED_GGUF);
-    if unit_model(&embed_unit).as_deref() == Some(target.as_path()) {
+    let embed_unit = std::fs::read_to_string(unit_path(EMBED)).ok();
+    if embed_unit.as_deref().and_then(unit_model).as_deref() == Some(target.as_path()) {
         return;
     }
     let under_way = std::fs::read_to_string(unit_path(NEXT))
@@ -226,7 +296,7 @@ pub(crate) async fn start_recommended_change() {
 
 /// A next sidecar nothing will use: its change was called off (the owner
 /// moved search to their own server) or never armed. Remove it whatever the
-/// setup, or every upgrade that restarts sidecars brings it back.
+/// setup, or every update that restarts sidecars brings it back.
 fn remove_abandoned_next() {
     if !unit_path(NEXT).exists() {
         return;
@@ -243,6 +313,9 @@ fn remove_abandoned_next() {
 /// if a model change has finished (the indexer promoted the next endpoint),
 /// move the new model onto the usual unit and port and remove the old one.
 pub(crate) async fn settle_finished_change(restart_server: bool) {
+    if !units_are_systemd() {
+        return;
+    }
     remove_abandoned_next();
     if !on_recommended_setup() || !unit_path(NEXT).exists() {
         return;
@@ -256,6 +329,9 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
     else {
         return;
     };
+    // An update that replaces the sidecars stops this one before it settles.
+    // Starting a running unit is a no-op.
+    let _ = service::start(NEXT);
     // The index was built for what :18183 actually serves, which is what moves.
     // If that isn't the model its unit names, moving the unit would put a model
     // the index wasn't built for behind search.
@@ -269,7 +345,7 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
     let old_model = embed_unit.as_deref().and_then(unit_model);
 
     ui::step("moving the new search model onto its usual port…");
-    let body = match &embed_unit {
+    let body = match embed_unit.as_deref() {
         Some(text) => retarget_unit(text, &new_model, 18181),
         None => embed_unit_for(&new_model),
     };
@@ -277,9 +353,9 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
         ui::warn(&format!("couldn't rewrite {EMBED}.service: {e}"));
         return;
     }
-    systemctl(&["daemon-reload"]);
-    systemctl(&["enable", EMBED]);
-    systemctl(&["restart", EMBED]);
+    service::reload_definitions();
+    service::enable(EMBED);
+    service::restart(EMBED);
     if !wait_serving(EMBED_URL, &new_model).await {
         ui::warn(&format!("{EMBED} didn't come up with the new model; search stays on {NEXT}"));
         return;
@@ -291,7 +367,7 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
     // Restart before stopping next: the running server may hold an embedder
     // pointed at :18183 for a few minutes.
     if restart_server {
-        systemctl(&["restart", "virtues"]);
+        service::restart("virtues");
     }
     remove_unit(NEXT);
     if let Some(old) = old_model.filter(|o| *o != new_model) {
@@ -323,14 +399,15 @@ async fn wait_serving(base_url: &str, model: &Path) -> bool {
 }
 
 fn embed_unit_for(model: &Path) -> String {
-    embed_unit(&llama_server(), model, 18181)
+    embed_unit(&llama_server(), model, 18181, crate::install_manifest::service_user())
 }
 
 /// The embedding sidecar's unit, for a box that never had one (installed on
 /// its own server). Must match the installer's `EMBED_UNIT_TEMPLATE`
-/// (tools/virtues-installer/src/install.rs), which documents the flags; a box
-/// that has the unit keeps its own and only the model and port change.
-fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
+/// (tools/virtues-installer/src/install.rs), which documents the flags. A box
+/// that has the unit keeps its own, and only the model and port change.
+/// `user` is the account the server runs as, which runs the sidecar too.
+fn embed_unit(llama_server: &Path, model: &Path, port: u16, user: &str) -> String {
     format!(
         "[Unit]\n\
          Description=Virtues embedding sidecar (llama-server, {stem})\n\
@@ -341,11 +418,13 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
          \n\
          [Service]\n\
          Type=simple\n\
-         User=virtues\n\
-         Group=virtues\n\
+         User={user}\n\
+         Group={user}\n\
          ExecStart={bin} --embedding --pooling mean -m {model} --host 127.0.0.1 --port {port} -c 2048 -b 2048 -ub 2048 -np 1 --cache-ram 0 -ngl 0\n\
          Restart=on-failure\n\
          RestartSec=5\n\
+         \n\
+         {limits}\
          \n\
          NoNewPrivileges=true\n\
          ProtectSystem=strict\n\
@@ -363,6 +442,7 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
         stem = model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         bin = llama_server.display(),
         model = model.display(),
+        limits = SIDECAR_LIMITS,
     )
 }
 
@@ -375,21 +455,24 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
 /// replacing it in place would put a model the index wasn't built for behind
 /// search for the length of the rebuild. The next update moves it to :18181.
 pub async fn use_recommended() -> Result<(), crate::Error> {
-    if !super::upgrade::running_as_root() {
+    if !units_are_systemd() {
+        return Err(crate::Error::Other(
+            "Going back to the recommended search model isn't built for a Mac yet. Search \
+             keeps using the server it uses now."
+                .into(),
+        ));
+    }
+    if !super::update::running_as_root() {
         return Err(crate::Error::Other(
             "going back to the recommended setup starts a system service; run it with sudo: \
              sudo virtues configure-inference --recommended"
                 .into(),
         ));
     }
-    if crate::inference_report::is_dragon_profile() {
-        return Err(crate::Error::Other(
-            "this server's search runs on its NPU, which the installer sets up. To go back to \
-             it, re-run the installer."
-                .into(),
-        ));
-    }
-    let _lock = super::upgrade::acquire_lock()?;
+    let _lock = super::update::acquire_lock()?;
+    // A change whose index is already live finishes here first, as the next
+    // update would. With automatic updates off, this command is how it does.
+    settle_finished_change(true).await;
     let target = models_dir().join(EMBED_GGUF);
     let current = box_env::get("VIRTUES_EMBED_URL").unwrap_or_else(|| EMBED_URL.to_string());
     let embed_model = std::fs::read_to_string(unit_path(EMBED)).ok().and_then(|t| unit_model(&t));
@@ -405,14 +488,15 @@ pub async fn use_recommended() -> Result<(), crate::Error> {
     println!();
     ui::ok(&format!("{EMBED_GGUF} is running on this machine's CPU"));
     println!("     Search keeps using {current} while your index is rebuilt for it,");
-    println!("     then switches. Settings → Search shows how far along it is. After the");
-    println!("     switch, you can stop your own server; updates keep this model current.");
+    println!("     then switches. Settings → Search shows how far along it is.");
+    println!("     After the switch, you can stop your own server; updates keep this");
+    println!("     model current.");
     Ok(())
 }
 
 /// Download the recommended model, verified against the checksum this binary
 /// pins. A copy already on disk is kept if it verifies. Callers hold the
-/// upgrade lock; the part file is still this process's own, and is checked
+/// update lock; the part file is still this process's own, and is checked
 /// again on disk before it takes the model's name.
 async fn fetch_model(dest: &Path) -> Result<(), String> {
     if sha256_file(dest).is_ok_and(|h| h == EMBED_GGUF_SHA256) {
@@ -432,15 +516,15 @@ async fn fetch_model(dest: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&part);
         return result;
     }
-    let _ = Command::new("chown").args(["virtues:virtues"]).arg(dest).status();
+    let _ = Command::new("chown").arg(crate::install_manifest::service_owner()).arg(dest).status();
     Ok(())
 }
 
 async fn download_to(part: &Path, dir: &Path) -> Result<(), String> {
     let url = format!("{}/{EMBED_GGUF}", models_base());
-    let mut resp = super::upgrade::send_get(&url).await.map_err(|e| e.to_string())?;
+    let mut resp = super::update::send_get(&url).await.map_err(|e| e.to_string())?;
     if let Some(len) = resp.content_length() {
-        super::upgrade::ensure_space(dir, len, "download the new search model")
+        super::update::ensure_space(dir, len, "download the new search model")
             .map_err(|e| e.to_string())?;
     }
     let mut file = std::fs::OpenOptions::new()
@@ -493,10 +577,54 @@ mod tests {
         assert!(next.contains("--port=18183"), "{next}");
     }
 
+    /// The unit a box installed before the limits existed.
+    const UNLIMITED: &str = "[Unit]\nDescription=Virtues embedding sidecar (llama-server, embeddinggemma-2)\n\n[Service]\nType=simple\nUser=virtues\nExecStart=/usr/local/bin/llama-server --embedding -m /m.gguf --port 18181\nRestart=on-failure\nRestartSec=5\n\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n";
+
+    #[test]
+    fn an_existing_unit_gains_the_limits_once() {
+        let limited = with_sidecar_limits(UNLIMITED).unwrap();
+        assert!(limited.contains(&format!("RestartSec=5\n\n{SIDECAR_LIMITS}\nNoNewPrivileges=true\n")), "{limited}");
+        assert_eq!(with_sidecar_limits(&limited).as_deref(), Some(limited.as_str()));
+        // Everything else in the unit is kept as it was.
+        let rest: Vec<&str> = limited.lines().filter(|l| !SIDECAR_LIMITS.contains(*l) || l.is_empty()).collect();
+        assert_eq!(rest.join("\n") + "\n", UNLIMITED.replace("RestartSec=5\n", "RestartSec=5\n\n"));
+    }
+
+    /// A unit with an older value, or a hand-set one, ends up with these
+    /// values and one copy of each line.
+    #[test]
+    fn an_older_value_is_replaced_without_a_second_copy() {
+        let old = UNLIMITED.replace("RestartSec=5\n", "RestartSec=5\nMemoryMax=2G\nNice=5\n");
+        let limited = with_sidecar_limits(&old).unwrap();
+        assert_eq!(limited, with_sidecar_limits(UNLIMITED).unwrap());
+        assert_eq!(limited.matches("MemoryMax=").count(), 1);
+    }
+
+    #[test]
+    fn a_unit_virtues_did_not_write_is_left_alone() {
+        assert_eq!(with_sidecar_limits("[Service]\nExecStart=/bin/true\n"), None);
+    }
+
+    /// The units this module writes, the copies it makes, and the installer's
+    /// template all carry the same limits.
+    #[test]
+    fn every_sidecar_unit_carries_the_limits() {
+        let model = Path::new("/var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf");
+        let fresh = embed_unit(Path::new("/usr/local/bin/llama-server"), model, 18181, "virtues");
+        assert_eq!(with_sidecar_limits(&fresh).as_deref(), Some(fresh.as_str()));
+        let next = retarget_unit(&fresh, model, 18183);
+        assert_eq!(with_sidecar_limits(&next).as_deref(), Some(next.as_str()));
+        const INSTALLER: &str = include_str!("../../../tools/virtues-installer/src/install.rs");
+        assert!(
+            INSTALLER.contains(&format!("RestartSec=5\n\n{SIDECAR_LIMITS}\nNoNewPrivileges=true\n")),
+            "the installer's EMBED_UNIT_TEMPLATE must carry SIDECAR_LIMITS as written here"
+        );
+    }
+
     #[test]
     fn a_fresh_unit_serves_the_model_on_the_port_asked_for() {
         let model = Path::new("/var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf");
-        let unit = embed_unit(Path::new("/usr/local/bin/llama-server"), model, 18183);
+        let unit = embed_unit(Path::new("/usr/local/bin/llama-server"), model, 18183, "virtues");
         assert_eq!(unit_model(&unit).as_deref(), Some(model));
         assert!(unit.contains("ExecStart=/usr/local/bin/llama-server --embedding --pooling mean -m "));
         assert!(unit.contains("--port 18183 "));

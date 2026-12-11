@@ -18,6 +18,7 @@
 //! none of whom you had ever written to. An address with automated signals
 //! (`is_automated_address`) never becomes a person at all.
 
+use virtues_helpers::handles::is_automated_address;
 use std::collections::HashSet;
 
 use uuid::Uuid;
@@ -29,8 +30,17 @@ use crate::ids;
 
 /// Resolve people from all sources in time window
 ///
+/// `messages_seen` is what the message passes read the last time they ran
+/// (see [`MessageWorkFingerprint`]). The caller keeps it between runs: the
+/// entity-resolution skill stores it in its state, and a one-off run passes
+/// `None`, which costs one full reconciliation.
+///
 /// Returns the total number of people resolved.
-pub async fn resolve_people(db: &Database, window: TimeWindow) -> Result<usize> {
+pub async fn resolve_people(
+    db: &Database,
+    window: TimeWindow,
+    messages_seen: &mut Option<MessageWorkFingerprint>,
+) -> Result<usize> {
     tracing::info!(
         start = %window.start,
         end = %window.end,
@@ -55,7 +65,7 @@ pub async fn resolve_people(db: &Database, window: TimeWindow) -> Result<usize> 
 
     // 4 & 5. The two message passes. Deliberately NOT window-bounded — see
     //    `resolve_message_senders` — which is also why they need the gate below.
-    if message_work_is_possible(db).await? {
+    if message_work_is_possible(db, messages_seen).await? {
         // 4. Message senders.
         total_resolved += resolve_message_senders(db).await?;
 
@@ -152,35 +162,6 @@ async fn owner_addresses(db: &Database) -> Result<HashSet<String>> {
     Ok(rows.into_iter().collect())
 }
 
-/// Does this address belong to a machine rather than a person?
-///
-/// Narrow on purpose, and only ever used to *refuse* a new person: a false
-/// positive costs one person you can still add by hand, a false negative a
-/// robot on your People list.
-fn is_automated_address(addr: &str) -> bool {
-    let Some((local, domain)) = addr.rsplit_once('@') else {
-        return true;
-    };
-    let local = local.split('+').next().unwrap_or(local).to_ascii_lowercase();
-    let domain = domain.to_ascii_lowercase();
-    // Rooms, resource calendars and group calendars are attendees, not people.
-    if domain.ends_with("calendar.google.com") {
-        return true;
-    }
-    let squashed: String = local.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    const PREFIXES: [&str; 3] = ["noreply", "donotreply", "mailerdaemon"];
-    if PREFIXES.iter().any(|p| squashed.starts_with(p)) {
-        return true;
-    }
-    const EXACT: [&str; 22] = [
-        "notifications", "notification", "notify", "alerts", "alert", "billing",
-        "info", "news", "newsletter", "newsletters", "updates", "postmaster",
-        "bounce", "bounces", "receipts", "receipt", "marketing", "support",
-        "invoice", "invoices", "calendar", "reply",
-    ];
-    EXACT.contains(&squashed.as_str())
-}
-
 /// Who an address belongs to, if anyone.
 enum Holder {
     /// No person holds it.
@@ -258,43 +239,44 @@ async fn create_person_for_address(db: &Database, addr: &str, display_name: Opti
 /// - message-ref count: if refs are deleted, they must be rebuilt. The same doc
 ///   comment promises that too, and a watermark over our own writes would not
 ///   notice a deletion; a count does.
-#[derive(Debug, Clone, PartialEq)]
-struct MessageWorkFingerprint {
+///
+/// The entity-resolution skill runs as a new process each time, so it keeps
+/// the last fingerprint in its own state (`app_skills.state`) between runs.
+/// State that is lost or unreadable costs one full reconciliation, never a
+/// skipped one.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MessageWorkFingerprint {
     messages: i64,
     people: i64,
     people_touched_at: Option<chrono::DateTime<chrono::Utc>>,
     message_refs: i64,
 }
 
-/// The last fingerprint that came back with nothing to do. Process-local on
-/// purpose: a restart simply costs one full reconciliation, which is the
-/// behavior we had all the time, and it needs no table, no migration and no
-/// state that can disagree with the database.
-static LAST_IDLE_FINGERPRINT: std::sync::Mutex<Option<MessageWorkFingerprint>> =
-    std::sync::Mutex::new(None);
-
 /// Should the message passes run at all?
 ///
 /// They are full reconciliations — "which resolvable message has no ref yet?" —
 /// and that is the right *semantics*: no cursor to rewind, no window for a
 /// twenty-year backfill to fall outside of, self-healing if refs are deleted.
-/// What it is not is the right *frequency*. Every fifteen minutes the sender
+/// What it is not is the right *frequency*. Run on every pass, the sender
 /// query re-derived all ~96k already-resolved messages and anti-joined each one
 /// away to return zero rows, at 1.0s measured on a real box; the recipient pass
 /// does the same over threads. 623 of one week's 743 slow-statement warnings
 /// were these two, and the cost grows with the number of messages already DONE,
 /// which is exactly backwards.
 ///
-/// So: keep the reconciliation, gate the tick. Four counts (~75ms) decide
-/// whether anything the passes read has changed since the last pass that found
-/// nothing. If not, there is provably nothing to do — every way work can appear
-/// moves one of them.
+/// So: keep the reconciliation, gate the run. Four counts (~75ms) decide
+/// whether anything the passes read has changed since they last ran. If not,
+/// there is provably nothing to do — every way work can appear moves one of
+/// them.
 ///
 /// `normalize_pending_handles` runs FIRST and reports what it wrote, because a
 /// newly normalized handle is new work that changes none of the four (it
 /// rewrites `from_handle` in place). When it did anything, the gate is skipped
 /// rather than consulted.
-async fn message_work_is_possible(db: &Database) -> Result<bool> {
+async fn message_work_is_possible(
+    db: &Database,
+    seen: &mut Option<MessageWorkFingerprint>,
+) -> Result<bool> {
     let normalized = normalize_pending_handles(db).await?;
 
     let row = sqlx::query!(
@@ -316,17 +298,15 @@ async fn message_work_is_possible(db: &Database) -> Result<bool> {
         message_refs: row.message_refs,
     };
 
-    let mut last = LAST_IDLE_FINGERPRINT
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !work_is_possible(last.as_ref(), &now, normalized) {
+    if !work_is_possible(seen.as_ref(), &now, normalized) {
         tracing::debug!("message resolution: inputs unchanged, skipping the reconciliation");
         return Ok(false);
     }
     // Recorded BEFORE the passes run. If they write refs, the count moves and the
-    // next tick reconciles once more, finds nothing, and records the settled
-    // fingerprint — one extra pass after real work, never a missed one.
-    *last = Some(now);
+    // next run reconciles once more, finds nothing, and records the settled
+    // fingerprint — one extra pass after real work, never a missed one. A run
+    // that fails is not saved by the skill runner, so the next run tries again.
+    *seen = Some(now);
     Ok(true)
 }
 
@@ -511,7 +491,7 @@ async fn resolve_message_senders(db: &Database) -> Result<usize> {
 /// and inventing one would not help: the useful link is not "me", it is *who I was
 /// talking to*.
 ///
-/// That party is recoverable without any new column. `thread_id` groups a
+/// That party is recoverable without any new column. `conversation_id` groups a
 /// conversation, and the counterparty is simply the one known person among the
 /// thread's *inbound* handles — which the sender side has already resolved. So each
 /// sent message gets a `recipient` ref to that person, mirroring how
@@ -548,22 +528,22 @@ async fn resolve_message_recipients(db: &Database) -> Result<usize> {
             -- thread whose inbound side resolves to two different people (bad contact
             -- data) — guessing the recipient is worse than leaving it unresolved.
             thread_party AS (
-                SELECT m.thread_id,
+                SELECT m.conversation_id,
                        min(o.person_id)      AS person_id,
                        min(o.name) AS name
                 FROM data_communication_message m
                 JOIN handle_owner o ON o.handle = m.from_handle
                 WHERE m.from_handle <> ''
                   AND m.is_group_message = FALSE
-                  AND m.thread_id IS NOT NULL
-                GROUP BY m.thread_id
+                  AND m.conversation_id IS NOT NULL
+                GROUP BY m.conversation_id
                 HAVING count(DISTINCT o.person_id) = 1
             )
             SELECT m.id             AS "msg_id!",
                    tp.person_id     AS "person_id!",
                    tp.name AS "name!"
             FROM data_communication_message m
-            JOIN thread_party tp ON tp.thread_id = m.thread_id
+            JOIN thread_party tp ON tp.conversation_id = m.conversation_id
             LEFT JOIN wiki_refs r
                    ON r.source_table = 'data_communication_message'
                   AND r.source_id = m.id
@@ -1153,6 +1133,20 @@ mod gate_tests {
             "normalization rewrote from_handle in place"
         );
     }
+
+    /// The skill keeps the fingerprint in its JSON state between runs. If the
+    /// round trip changed it, every run would reconcile in full and the gate
+    /// would do nothing.
+    #[test]
+    fn the_fingerprint_survives_the_skill_state() {
+        let seen = MessageWorkFingerprint {
+            people_touched_at: Some(chrono::Utc::now()),
+            ..fp(100, 10, 90)
+        };
+        let stored = serde_json::to_value(&seen).unwrap();
+        let read: MessageWorkFingerprint = serde_json::from_value(stored).unwrap();
+        assert!(!work_is_possible(Some(&read), &seen, 0), "a stored fingerprint still skips");
+    }
 }
 
 #[cfg(test)]
@@ -1201,12 +1195,12 @@ mod tests {
                 "DELETE FROM wiki_refs r
                  USING data_communication_message m
                  WHERE r.source_table='data_communication_message'
-                   AND r.source_id=m.id AND m.thread_id=$1",
+                   AND r.source_id=m.id AND m.conversation_id=$1",
             )
             .bind(thread)
             .execute(db.pool())
             .await;
-            let _ = sqlx::query("DELETE FROM data_communication_message WHERE thread_id=$1")
+            let _ = sqlx::query("DELETE FROM data_communication_message WHERE conversation_id=$1")
                 .bind(thread)
                 .execute(db.pool())
                 .await;
@@ -1229,7 +1223,7 @@ mod tests {
         ) {
             sqlx::query(
                 "INSERT INTO data_communication_message
-                   (id, message_id, thread_id, channel, body, from_identifier,
+                   (id, message_id, conversation_id, channel, body, from_identifier,
                     from_handle, is_group_message, occurred_at, source_stream_id,
                     source_table, source_provider, metadata)
                  VALUES ($1,$1,$2,'imessage','hi',$3,$4,false, now(), $1,
@@ -1272,7 +1266,7 @@ mod tests {
         let recipient_refs: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM wiki_refs r
              JOIN data_communication_message m ON m.id = r.source_id
-             WHERE m.thread_id=$1 AND r.role='recipient' AND r.entity_id=$2
+             WHERE m.conversation_id=$1 AND r.role='recipient' AND r.entity_id=$2
                AND (m.metadata->>'is_from_me')::bool",
         )
         .bind(&thread)
@@ -1340,31 +1334,12 @@ mod two_way_tests {
             .unwrap()
     }
 
-    #[test]
-    fn machines_are_not_people() {
-        for a in [
-            "no-reply@shop.example.com",
-            "noreply+1234@example.com",
-            "do_not_reply@example.com",
-            "notifications@example.com",
-            "info@example.com",
-            "c_123abc@resource.calendar.google.com",
-            "team_abc@group.calendar.google.com",
-            "not-an-address",
-        ] {
-            assert!(is_automated_address(a), "{a}");
-        }
-        for a in ["nick@example.com", "david.okafor@example.com", "supporting.cast@example.com"] {
-            assert!(!is_automated_address(a), "{a}");
-        }
-    }
-
     /// A newsletter, a receipt and a stranger's cold email are not people.
     #[sqlx::test]
     async fn a_one_way_sender_is_not_a_person(pool: PgPool) {
         email(&pool, "e1", "received", "deals@shop.example.com", &["me@example.com"], &[], 0).await;
         email(&pool, "e2", "received", "stranger@example.com", &["me@example.com"], &[], 0).await;
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
         assert!(people(&pool).await.is_empty(), "{:?}", people(&pool).await);
     }
 
@@ -1375,7 +1350,7 @@ mod two_way_tests {
     async fn writing_to_someone_makes_them_a_person(pool: PgPool) {
         email(&pool, "old", "received", "Nick@Example.com", &["me@example.com"], &[], 10).await;
         email(&pool, "reply", "sent", "me@example.com", &["Nick@Example.com"], &["Nick Bell"], 0).await;
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
 
         assert_eq!(
             people(&pool).await,
@@ -1400,7 +1375,7 @@ mod two_way_tests {
         .execute(&pool)
         .await
         .unwrap();
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
         assert_eq!(
             people(&pool).await[0].1,
             serde_json::json!(["+15125550142", "+15125550199", "nick@example.com"])
@@ -1420,7 +1395,7 @@ mod two_way_tests {
         .execute(&pool)
         .await
         .unwrap();
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
         assert_eq!(
             people(&pool).await,
             [("Dana Okafor".to_string(), serde_json::json!(["dana.okafor@example.com"]))]

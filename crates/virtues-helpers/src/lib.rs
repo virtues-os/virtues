@@ -6,7 +6,8 @@
 //! ```text
 //! virtues_helpers::crypto       AES-256-GCM, HMAC, OAuth state primitives
 //! virtues_helpers::auth         OAuth state signing, proxy exchange, Vault writes
-//! virtues_helpers::contract     AppletInput / AppletOutput wire format
+//! virtues_helpers::calendar     which instances of a repeating event are stored
+//! virtues_helpers::contract     SkillInput / SkillOutput wire format
 //! virtues_helpers::db           DB pool from env, batch upsert helpers
 //! virtues_helpers::dedup        SQL builders for batch ON CONFLICT inserts
 //! virtues_helpers::ids          deterministic ID generation, prefix constants
@@ -15,7 +16,7 @@
 //!
 //! Hot-path shortcuts (used by every action binary) are re-exported at
 //! the crate root: `read_input`, `output`, `connect_from_env`,
-//! `AppletInput`, `AppletOutput`.
+//! `SkillInput`, `SkillOutput`.
 //!
 //! # Anti-patterns the lints catch
 //!
@@ -27,7 +28,10 @@
 
 pub mod auth;
 pub mod bookmarks;
+pub mod box_env;
+pub mod calendar;
 pub mod contract;
+pub mod conversations;
 pub mod crypto;
 pub mod db;
 pub mod dedup;
@@ -35,10 +39,16 @@ pub mod error;
 pub mod handles;
 pub mod ids;
 pub mod input;
+pub mod install_manifest;
 pub mod ios;
+pub mod mac;
+pub mod observe;
+pub mod paths;
+pub mod service_units;
+pub mod transcript;
 pub mod transport;
 
 // Hot-path re-exports (used by every action subprocess binary).
-pub use contract::{AppletInput, AppletOutput};
+pub use contract::{SkillInput, SkillOutput};
 pub use db::connect_from_env;
 pub use input::{output, output_with_records, read_input};

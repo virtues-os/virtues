@@ -31,11 +31,10 @@ impl Virtues {
         let storage_status = self.storage.health_check().await?;
 
         let active_sources = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM credentials WHERE status = 'active'"
+            "SELECT COUNT(*) FROM credentials WHERE kind = 'source' AND status = 'active'"
         )
         .fetch_one(self.database.pool())
-        .await
-        .unwrap_or(0) as usize;
+        .await? as usize;
 
         Ok(Status {
             is_healthy: db_status.is_healthy && storage_status.is_healthy,
@@ -66,11 +65,6 @@ impl Virtues {
     // Source management operations are now in api.rs
     // Use virtues::list_sources(), virtues::sync_stream(), etc.
 
-    /// Run the HTTP ingestion server
-    pub async fn run_server(&self, host: &str, port: u16) -> Result<()> {
-        use crate::server;
-        server::run(self.clone(), host, port).await
-    }
 }
 
 impl Clone for Virtues {

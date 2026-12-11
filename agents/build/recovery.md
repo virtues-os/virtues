@@ -1,176 +1,127 @@
 # Recovery & Operator Guide
 
-> **Status: Current.** Rewritten 2026-08-28 against the code after an audit
-> found ~19 stale or wrong claims in the previous version — including three
-> commands and one atlas table that do not exist, and a config path no box has.
->
-> **This is the workshop copy.** The user-facing runbook now lives at
-> [`docs/operate/recovery.md`](../../docs/operate/recovery.md) and ships to
-> `virtues.com/docs/operate/recovery`. Anything an owner reads belongs there;
-> **this file is for the people and agents working on the box** — it carries the
-> operator-only material (atlas-side actions, the diagnostic surface, the honest
-> list of what is described-but-not-implemented) and the pointers into source.
->
-> When the two disagree, **the manual is written from source and wins.**
+> This is the builders' copy. The owner-facing runbook is
+> [`docs/operate/recovery.md`](../../docs/operate/recovery.md), and anything an
+> owner reads belongs there. This file carries the operator-only material and
+> the pointers into source. When the two disagree, the manual wins, because it
+> is written from source.
 
-If you are triaging a live box and want one thing to paste:
+To triage a live server, start with one command. Its output is safe to paste:
 
 ```bash
 virtues status --json
 ```
 
----
-
-## Triage cheatsheet
-
-| Symptom | Section |
-|---|---|
-| Phone/laptop can't reach the box | [Reaching the box](#reaching-the-box) |
-| Lost every paired device | [Locked out](#locked-out) |
-| Want to replace the BYO AI key | [Reset the BYO key](#reset-the-byo-key) |
-| `systemctl status virtues` failing | [Service won't start](#service-wont-start) |
-| Postgres won't start | [Postgres won't start](#postgres-wont-start) |
-| Search empty or wrong while the box is healthy | [Search is broken](#search-is-broken) |
-| `curl -sSL https://virtues.com/sh \| sudo sh` failed partway | [Install failed mid-run](#install-failed-mid-run) |
-| Bad release just landed | [Upgrades and rollback](#upgrades-and-rollback) |
-| Moving to new hardware | [Migrating to new hardware](#migrating-to-new-hardware) |
-| Chat returns 402 | [402 on chat](#402-on-chat) |
-| OAuth source-connect fails away from home | [Source-connect and networks](#source-connect-and-networks) |
-| Want to disable the crash beacon | [Diagnostics](#diagnostics) |
-
----
-
 ## Where things live
 
-Read this before any recipe below. **The single most damaging error in the
-previous version of this doc was pointing at `/etc/virtues/env`** — a path the
-installer has never written — so instructions to add a line there silently did
-nothing on every real box.
+The manual's [recovery page](../../docs/operate/recovery.md) lists the main
+paths under `/var/lib/virtues`. Three it leaves out:
 
 | What | Path |
 |---|---|
-| Everything the box owns | `/var/lib/virtues` |
-| **Config + secrets (`VIRTUES_ENCRYPTION_KEY`, `VIRTUES_DIAG`, …)** | **`/var/lib/virtues/virtues.env`** |
-| Data lake (recordings, drive files) | `/var/lib/virtues/lake` |
-| Models | `/var/lib/virtues/models` |
-| Backups | `/var/lib/virtues/backups` |
-| Backup recipient (**public** half only) | `/var/lib/virtues/backup-recipient` |
-| Release channel | `/var/lib/virtues/channel` |
+| Backup and restore staging (plaintext while one runs) | `/var/lib/virtues/staging` |
+| Backup recipient (public half only) | `/var/lib/virtues/backup-recipient` |
 | Release slots | `/var/lib/virtues/releases/<slot>/` |
-| The binary | `/usr/local/bin/virtues` → symlink into the live slot |
 
-The installer writes `<data_dir>/virtues.env` and points the unit's
-`EnvironmentFile=` there (`tools/virtues-installer/src/install.rs:1816`,
-`:3293`).
+**The env file is `<data_dir>/virtues.env`. `/etc/virtues/env` does not exist
+on any server**, so a line added there does nothing. The installer writes the
+file (`env_file_path` in `tools/virtues-installer/src/config.rs`) and points
+the unit's `EnvironmentFile=` at it.
 
-`cli/backup.rs` probes **both** paths — `ENV_CANDIDATES = ["/etc/virtues/env",
-"/var/lib/virtues/virtues.env"]` — preferring the FHS one so a box that ever
-migrates wins. That fallback is why backups work; it is not a claim that
-`/etc/virtues/env` exists. **Two doc comments in the tree still say
-`/etc/virtues/env` as if it were the only path** (`middleware/auth.rs:41`,
-`api/pair.rs:1310`). They are describing an intent, not a box.
-
-`VIRTUES_ENV_FILE` overrides both candidates, for installs that moved
-`DATA_DIR`.
-
----
+`box_env::path` (`virtues-core/src/box_env.rs`) is the one resolver for that
+file. It reads the data dir from the install manifest, so an install that
+moved `DATA_DIR` is found without a setting. Backup, restore, the CLI's env
+load and the skill runtime all go through it. `VIRTUES_ENV_FILE` and
+`VIRTUES_DATA_DIR` override it for tests only. `box_env::installed_path`
+ignores both, because it answers whether this machine is an install.
 
 ## Reaching the box
 
-The box serves plain HTTP on **port 8000**. There is no TLS on the box — see
-[networking-relay-tee.md](../archive/networking-relay-tee.md) for why.
+The server serves plain HTTP on port 8000 with no TLS
+([networking-relay-tee.md](../archive/networking-relay-tee.md) has the reason).
+The transport is iroh. WireGuard is gone; `paired_wg` in
+`api/box_status.rs` keeps its name only for API stability.
 
-Transport is **iroh**, not WireGuard. WireGuard was removed; `deploy.rs` keeps
-the field name `paired_wg` only for API stability, and any doc sentence about a
-"WireGuard handshake" or a "WireGuard remote-access layer" is describing a
-transport this codebase no longer has.
-
-What actually reaches the box:
-
-- **On the box itself:** `http://localhost:8000`.
-- **The iPhone and desktop apps**, by dialing the box's iroh EndpointId —
-  direct on the LAN, hole-punched across the internet, or through the blind
-  relay. No inbound port is opened at home.
-- **The desktop helper binds `127.0.0.1:7117`** and splices whatever connects
-  to it over that iroh stream (`crates/virtues-reach-client/src/proxy.rs`,
-  `server/mod.rs:1183`). That is the loopback origin the paired web UI is
-  served from on a laptop — **not** `localhost:8000`.
-- **A plain browser cannot pair and is not a client.** It holds no iroh key, so
-  a browser pointed at `http://<box-ip>:8000` from another machine is refused
-  like any stranger.
+- **On the server itself:** the console socket `/run/virtues/console.sock`,
+  for root, the service user and the `virtues-console` group
+  (`virtues-core/src/console_socket.rs`). A TCP request to `localhost:8000`
+  is treated like any unpaired device.
+- **The iPhone and desktop apps** dial the server's iroh EndpointId: direct
+  on the LAN, hole-punched across the internet, or through the relay. No
+  inbound port is opened at home.
+- **The desktop app binds `127.0.0.1:7117`** and splices connections to it
+  over the iroh stream (`crates/virtues-reach-client/src/proxy.rs`). That is
+  the origin the paired web UI is served from on a laptop.
+- **A plain browser cannot pair.** It has no iroh key, so a browser pointed at
+  `http://<server-ip>:8000` from another machine is refused.
 
 Full model: [`docs/operate/reach.md`](../../docs/operate/reach.md).
 
----
-
 ## Locked out
 
-Pair-only auth means there is no email-magic-link recovery. The recovery path is
-**a terminal on the box** — SSH, console, or attached keyboard.
+There is no email recovery. The recovery path is a terminal on the server
+(SSH, console, or an attached keyboard):
 
 ```bash
-virtues pair
+virtues pair          # prints a typed code and waits; --no-wait for scripts
+virtues device ls     # who can reach this server
+virtues device rm ID  # the next dial is refused at the handshake
+virtues device add    # prints a pair code
 ```
 
-`pair` is the verb (`login` and `link` survive as aliases). It **prints a typed
-code and waits** — not a URL, not a QR, because a browser cannot pair and the
-desktop app has no camera. `--no-wait` prints and exits, for scripts.
+`login` and `link` are aliases of `pair`. The code is typed because a browser
+cannot pair and the desktop app has no camera.
 
-The allowlist as a CLI:
-
-```bash
-virtues device ls     # who can reach this box
-virtues device rm ID  # de-allowlist — next dial refused at the handshake
-virtues device add    # print a pair code (pair, scoped to the allowlist framing)
-```
-
-**If the Devices page refused to revoke your last device**, that is the
-anti-lockout guard; nothing was deleted. Pair a second device from the box
-first, then revoke.
-
-**On appliance hardware there is a physical fallback**: the button behind the
-case. A long press forgets every paired device — and nothing else. It is
-deliberately *not* a factory reset: it shares exactly one action with the app's
-`/api/pair/reopen-onboarding`, and the claim phrase freezes at first claim and
-never returns to the screen, which is what stops a screwdriver from being a
-takeover. See `virtues-core/src/maintenance/reset_button.rs`.
-
----
+When the Devices page refuses to revoke the last device, the anti-lockout
+guard is working and nothing was deleted. Pair a second device first, then
+revoke.
 
 ## Reset the BYO key
 
-From the UI: `Settings → AI Provider Key` → Remove → paste the new one. Both
-steps fire the sudo gate; approve at the box with `sudo -u virtues virtues
-sudo`.
+The key is the active `credentials` row with `kind = 'source'` and
+`key = '__byo_ai_key__'` (`BYO_SOURCE_ID` in
+`virtues-core/src/api/settings_byo.rs`). Every AI call reads the active row,
+so a change applies on the next call. With no active row, AI calls go to the
+Virtues subscription.
 
-From the CLI, when the UI is unreachable — this is the statement
-`api/settings_byo.rs:266` actually runs:
+In the app: `Settings → Billing → Bring your own AI → Manage`. Remove clears
+the key (`delete_handler`). Saving a new one revokes the old row and inserts
+a new one (`save_handler`). Both carry the app's owner proof.
 
-```bash
-sudo -u virtues psql -d virtues -c \
-  "UPDATE credentials SET status='revoked', status_reason='replaced_by_user', \
-          updated_at=now() \
-    WHERE source_id='__byo_ai_key__' AND status='active';"
-```
-
-(The previous version of this doc set `secret_lookup_hash=NULL` — a column
-`credentials` has never had, so the whole statement errored out.)
-
-Chat falls back to the Virtues wallet on the next call.
-
-### The sudo gate
-
-Two actions require proof of physical access, listed in `GATED_ACTIONS`
-(`virtues-core/src/api/sudo.rs`): `change_byo_key` and `import_applet_package`.
-Requests carry a 5-minute TTL and are single-use.
+When no paired device can reach the UI, run Remove from a shell on the
+server. The console socket needs no owner proof:
 
 ```bash
-sudo -u virtues virtues sudo          # list open requests, prompt for each
-sudo -u virtues virtues sudo --id REQ # target one
-sudo -u virtues virtues sudo --deny
+# A working remove answers {"ok":true}.
+sudo curl -s --unix-socket /run/virtues/console.sock -X DELETE http://localhost/api/settings/byo-key
 ```
 
----
+This runs the same handler, so it writes the same `byo_key_cleared` audit
+row. If the server is not running, nothing is calling the provider; start it
+first.
+
+**Do not revoke the row by hand with `psql`.** An `UPDATE` that only sets
+`status` leaves the old key sealed in the revoked row, and nothing removes it
+later.
+
+### Routes that need the owner proof
+
+These need an `X-Virtues-Owner-Proof` header: revealing a password
+(`GET /api/passwords/:id/secret`) or a key (`GET /api/keys/:name/value`),
+enrolling a device (`POST /api/devices/enroll-peer`), minting a pair code
+(`POST /api/pair/mint`, `POST /api/pair/mint-collector`), and changing or
+clearing the AI key.
+
+The app fetches a one-time nonce from `POST /api/owner-proof/nonce`, valid
+for a minute, and signs it with the device's iroh key
+(`virtues_reach_client::owner::sign_http_owner_proof`). The server checks the
+signature against the key that device paired with
+(`virtues-core/src/api/owner_proof.rs`). A request without a proof gets a 403
+that says to use or update the Virtues app. The console socket is exempt, and
+an agent device is always refused. Nonces live in memory, so a restart drops
+them and the app's next try fetches a new one. The design and the gap it
+accepts are in [plan/secrets-plan.md](../plan/secrets-plan.md), under "Who
+can read what".
 
 ## Service won't start
 
@@ -179,33 +130,23 @@ sudo systemctl status virtues
 sudo journalctl -u virtues -n 100 --no-pager
 ```
 
-Everything logs to the journal; there is no Virtues log file.
+Everything logs to the journal; there is no Virtues log file on Linux.
 
-- **"waiting for postgres to accept connections…"** — normal on first boot;
-  Postgres takes 10–30s to finish WAL recovery. Past ~2 minutes, see below.
-- **"VIRTUES_ENCRYPTION_KEY not set"** — `/var/lib/virtues/virtues.env` is
-  missing or the key line is empty. Restoring from a backup brings the key with
-  it. If there is nothing to restore, the box is uninitialized: re-run the
-  installer.
-- **"Failed to bind 0.0.0.0:8000"** — `sudo ss -lntp '( sport = :8000 )'`.
-- **OOM kill** — `dmesg | grep -i oom`, then `free -h`. The embedding
-  sidecar wants about 1 GB resident, two during a model change.
-
-### The other units
+- **"waiting for postgres to accept connections…"** is normal on first boot
+  for 10 to 30 seconds. Past about 2 minutes, see the next section.
+- **"VIRTUES_ENCRYPTION_KEY not set"**: `virtues.env` is missing or the key
+  line is empty. A restore brings the key with it. With nothing to restore,
+  run the installer again.
+- **"Failed to bind 0.0.0.0:8000"**: `sudo ss -lntp '( sport = :8000 )'`.
+- **OOM kill**: `dmesg | grep -i oom`, then `free -h`. The embedding sidecar
+  wants about 1 GB resident, and two during a model change.
 
 | Unit | What it is |
 |---|---|
 | `virtues` | the server, port 8000 |
 | `virtues-embed` | embedding sidecar, `127.0.0.1:18181` |
 | `virtues-embed-next` | only during a search model change, `127.0.0.1:18183` |
-| `virtues-rerank` | older installs only; `virtues upgrade` retires it |
-| `virtues-qnnd` | on NPU hardware, replaces the sidecars and serves `:18181` and `:18182` |
-| `virtues-display` | the on-box screen, where there is one |
-
-**The kiosk caches the SPA**, so after an upgrade the panel can draw the old
-interface: `sudo systemctl restart virtues-display`.
-
----
+| `virtues-rerank` | older installs only; `virtues update` retires it |
 
 ## Postgres won't start
 
@@ -214,137 +155,166 @@ sudo systemctl status postgresql
 sudo journalctl -u postgresql -n 50 --no-pager
 ```
 
-- **Disk full.** `df -h /var/lib/postgresql`. Below ~10 MB free it won't accept
-  writes or start cleanly.
+- **Disk full.** `df -h /var/lib/postgresql`. With almost no free space it
+  will not accept writes or start cleanly.
 - **Permission damage.** `/var/lib/postgresql/18/main/PG_VERSION` should be
-  `postgres:postgres`; after a bad restore,
+  `postgres:postgres`. After a bad restore,
   `sudo chown -R postgres:postgres /var/lib/postgresql`.
-- **WAL corruption** (usually hardware). `invalid checkpoint record` or `record
-  with incorrect prev-link` in the journal. Restore from backup if you have
-  one; do not reach for `pg_resetwal` without knowing what it costs.
+- **WAL corruption** (usually hardware): `invalid checkpoint record` or
+  `record with incorrect prev-link` in the journal. Restore from backup.
+  `pg_resetwal` loses data; do not run it without knowing the cost.
 - **Version mismatch.** Postgres refuses a data directory from another major
-  version. Use `virtues backup` / `virtues restore`, never a raw data-dir copy.
-
----
+  version. Move data with `virtues backup` and `virtues restore`, never a raw
+  data-dir copy.
 
 ## Search is broken
 
-Search failing while the box is otherwise healthy is usually a sidecar or an
-index built by a different model than the one now answering.
+The usual causes are a sidecar that is down, or an index built by a different
+model than the one now answering.
 
 ```bash
-virtues doctor                # accelerator, CUDA linkage, which models are present — no DB needed
+virtues doctor                # accelerator, CUDA linkage, which models are present
 systemctl status virtues-embed
 journalctl -u virtues-embed -n 50
-virtues configure-inference   # re-probe the endpoint after a model change; --reembed to skip the prompt
-virtues reindex               # rebuild vector + BM25 from source; source data untouched
+virtues configure-inference   # re-probe after a model change; --reembed skips the prompt
+virtues reindex               # rebuild vector and BM25 from source; source data untouched
 ```
 
-`virtues doctor` reads no database, which is exactly why it still answers when
-other things are broken.
-
----
+`virtues doctor` reads no database, so it answers when other parts are
+broken.
 
 ## Install failed mid-run
 
-The installer is idempotent; re-running picks up where it stopped.
+The installer is idempotent. Running it again continues where it stopped:
 
 ```bash
 curl -sSL https://virtues.com/sh | sudo sh
 ```
 
-Common recoverable causes: an unreachable package mirror, a `sudo` timeout (run
-`sudo -v` first), or `postgresql-18` missing from the distro's default repos —
-the installer adds the PGDG repo for Ubuntu 24.04/25.04, but older distros need
-upgrading first.
+Common causes are an unreachable package mirror, a `sudo` timeout (run
+`sudo -v` first), or a distro too old for the PGDG `postgresql-18` packages
+the installer adds.
 
-**There is no install beacon.** The previous version of this doc said a failed
-step name is posted to atlas at the end of the run. Atlas has the receiver
-(`services/virtues-atlas/src/routes/diag.rs` routes `/diag/install`), but
-**nothing on the box ever posts to it** — the installer contains no beacon code
-and no `VIRTUES_DIAG` handling at all. A failed install is therefore invisible
-to us unless someone says so. Its "pre-set `VIRTUES_DIAG=off` before installing"
-workaround was guarding against a request that is never made.
+**There is no install beacon.** Atlas has a receiver
+(`/diag/install` in `services/virtues-atlas/src/routes/diag.rs`), and nothing
+in the installer posts to it or reads `VIRTUES_DIAG`. A failed install is
+invisible to us unless someone reports it.
 
-Also note that installer bugs hide in both directions — dev and CI each mask a
-different class of them (see [installer env divergence](deployment.md#installer-env-divergence)); green
-CI is not evidence the installer works.
-
----
+Passing CI does not show that the installer works: dev and CI each mask a
+different class of installer bug (see
+[installer env divergence](deployment.md#installer-env-divergence)).
 
 ## Backups
 
-```bash
-virtues backup --init-key   # ONCE, from a terminal you are watching
-virtues backup
-```
+The commands and the owner's steps are in
+[`docs/operate/backup-and-restore.md`](../../docs/operate/backup-and-restore.md).
+The rules a builder must keep:
 
-**`--init-key` is required and nothing else mints the key.** Not a first
-backup, and never a scheduled run — a key minted where nobody is reading
-produces archives nobody can ever open. A first `virtues backup` on a box with
-no recipient **fails**; the previous version of this doc said the first backup
-mints one, which would have left owners believing they had been shown a secret
-they never saw.
+- **Only `--init-key` and `--rotate-key` mint a key.** A first backup and a
+  scheduled run never do, because a key minted where nobody is reading
+  produces archives nobody can open. `virtues backup` with no recipient fails.
+- **New keys are post-quantum** (`age::pq`, ML-KEM-768 with X25519,
+  `AGE-SECRET-KEY-PQ-1…`). X25519 keys from earlier releases are still read
+  and written to (`backup::Recipient`); `--rotate-key` moves a server off one
+  and keeps the old public half as `backup-recipient.retired-<time>`. Restore
+  takes a key file with several keys, one per line (`restore::Keys`), because
+  a drive restore after a rotation reads archives under both.
+- **The server keeps only the public half** of the age keypair
+  (`backup-recipient`), so it cannot decrypt its own backups. The secret half
+  is shown once and cannot be recovered from the server.
+- **The archive is as sensitive as the server.** It is `tar → gzip → age` at
+  `/var/lib/virtues/backups/virtues-<utc-iso>.tar.gz.age`, and carries the
+  Postgres dump, the lake, the skill state, the env file with the encryption
+  key, and a `manifest.json` with a sha256 of every member. It opens with the
+  standard [age](https://age-encryption.org) CLI anywhere: version 1.3 or
+  newer for a post-quantum key.
+- **The key is shown on the alternate screen** (`show_recovery_key` in
+  `cli/backup.rs`), which leaves on Enter, on Ctrl-C or after ten minutes.
+  The app's Terminal is one tmux session that every paired device attaches
+  to, and tmux keeps the alternate screen out of its history. Piped output
+  gets the plain banner. The key is the last line on the screen so a short
+  pane scrolls it last.
+- **The screen tells the reader to hold Shift while dragging to select.** The
+  app's Terminal turns on tmux's mouse mode (`api/terminal.rs`), so a plain
+  drag copies the key into a tmux paste buffer on the server, where it stays
+  until tmux stops.
 
-The archive is `tar → gzip → age`, written to
-`/var/lib/virtues/backups/virtues-<utc-iso>.tar.gz.age`. It carries the Postgres
-dump, the lake, the applet state, the env file (i.e. the encryption key), and a
-`manifest.json` with a sha256 of every member. **Because the env file is inside,
-the tarball is as sensitive as the box itself.**
-
-The box keeps only the **public** half of the age keypair at
-`/var/lib/virtues/backup-recipient` — so a box cannot decrypt its own backups,
-deliberately. The secret half is shown once by `--init-key` and cannot be
-recovered from the box. Archives are standard [age](https://age-encryption.org)
-files and open with the `age` CLI anywhere.
-
-Other verbs worth knowing before you need them:
-
-```bash
-virtues backup --verify ARCHIVE --key-file KEY   # decrypt, re-hash, compare to manifest
-virtues backup --volume ID|all                   # full + increment to a registered drive
-virtues volumes                                  # register and inspect destinations
-virtues backup --allow-missing-key               # dev boxes only; the result cannot decrypt itself
-```
-
-A backup nobody has ever opened is a hope. `--verify` is the cheap way to stop
-it being one.
+`virtues backup --allow-missing-key` is for dev only; its result cannot be
+decrypted. A backup nobody has opened has not been shown to restore, and
+`virtues backup --verify ARCHIVE --key-file KEY` is the cheap check.
 
 ## Restoring
 
-```bash
-sudo systemctl stop virtues
-sudo virtues restore --key-file /path/to/recovery-key /path/to/virtues-….tar.gz.age
-sudo systemctl start virtues
-```
+Stop the service, run `sudo virtues restore --key-file KEY ARCHIVE`, start
+the service. `--from-volume PATH` restores a backup drive's newest full archive and then
+every increment in order. It takes the mount point, because the volume
+registry lives in the database being restored.
 
-`--from-volume PATH` restores from a backup drive instead: its newest full
-archive, then every increment in order. It takes a **path** (the mount point),
-not a registered volume id — the registry lives in the database being restored,
-so on replacement hardware there is nothing to look up.
+**Checks before anything is touched** (`cli/restore.rs`):
 
-Three checks run before anything is touched: the service is stopped (`--force`
-overrides), the archive's schema version is not newer than this binary
-(never bypassable — upgrade first), and every sha256 matches the manifest
-(never bypassable).
+- The service is stopped (`--force` overrides).
+- The archive's schema version is not newer than this binary. This cannot be
+  bypassed; update first.
+- Every sha256 matches the manifest. This cannot be bypassed.
+- The database answers.
+- The disk has room to unpack the archives and load the database. The check
+  counts the current lake as used, since it stays on disk until every archive
+  is unpacked and checked.
 
-It then drops and recreates the database, replaces the lake and applet state,
-and writes the env file **to whichever candidate path already exists on this
-box**, falling back to `ENV_CANDIDATES[0]` (`cli/restore.rs:29`).
+**What restore replaces:** the lake, the skill state, the env file (written
+to `box_env::path`) and the database, which is dropped and reloaded. The env
+file is skipped in one case: the archive's has no `VIRTUES_ENCRYPTION_KEY`
+and the server's has one (`apply`).
 
-Owner-facing version: [`docs/operate/backup-and-restore.md`](../../docs/operate/backup-and-restore.md).
+**After the load** restore runs the system repairs
+(`cli/system_repairs.rs`). The `db-logins` repair sets the passwords of
+`virtues_view_reader` and `virtues_skill_writer`, which are HMACs of the key
+(`database/restricted.rs`). Roles belong to the cluster, so `pg_restore`
+never touches them; without the repair every chat SQL call, skill face and
+sandboxed skill write fails until the next update. Then `check_restored_key`
+tries the key against the restored `credentials` and fails the command if it
+opens none. The repairs run before that check, so the logins follow whatever
+key the env file has. The fix it prints: put back the right `virtues.env`,
+run `sudo virtues migrate` (which runs the repairs again), then start the
+service.
 
----
+**The stage and the targets are treated as hostile paths**, because the
+service user owns their parent folders and could swap a folder or plant a
+link while root works:
+
+- The stage under `<data_dir>/staging` is root's and 0700 for the whole
+  restore. Restore opens it when it makes it, checks the opened folder is
+  root's, private and empty, and from then on reaches it through that
+  descriptor (`/proc/self/fd/N`, `Stage::within`), never by name.
+- `pg_restore` runs as the service user and reads the dump on stdin from a
+  file root opened, so it needs no path into the stage.
+- Restore unpacks only an archive's regular files, and every move and read
+  refuses a link (`O_NOFOLLOW`, `symlink_metadata`).
+- The env file is written beside its target and renamed over it, so a link at
+  `virtues.env` is replaced and never written through.
+- The lake and skill folders are removed, made again as root's and 0700,
+  opened, filled through the descriptor, then set to 0755 for the hand-back
+  (`Target`). The hand-back's `chown -R` goes by name, so a folder swapped at
+  the last moment stays root's until `sudo virtues migrate` hands it over.
+
+**An interrupted restore leaves the stage behind**, with the plaintext dump
+and the backup's env file in it. The next restore sweeps it as root. A backup
+runs as the service user and cannot remove it, so it warns and names the
+folder. The `state-ownership` repair, which every update and
+`sudo virtues migrate` runs, hands everything under the data dir to the
+service user, and a backup after that removes the stage. `virtues reset`
+leaves the staging folder alone because it can contain root's files
+(`box_files.rs`).
 
 ## Migrating to new hardware
 
 ```bash
-# old box
+# old server
 virtues backup --volume all      # or: virtues backup --output /tmp/migration.tar.gz.age
 ```
 
 ```bash
-# new box, fresh distro
+# new server, fresh distro
 curl -sSL https://virtues.com/sh | sudo sh
 sudo systemctl stop virtues
 sudo virtues restore --key-file /path/to/recovery-key /tmp/migration.tar.gz.age
@@ -352,147 +322,123 @@ sudo systemctl start virtues
 virtues pair
 ```
 
-Then revoke the old box's devices from the new box (`virtues device rm`).
+The restore brings back the old server's key and resets the database logins
+to match (see [Restoring](#restoring)), so `sudo virtues migrate` is needed
+only when the key check fails.
 
-Note that a restore brings the old box's **identity** with it — the database
-holds the iroh secret. If you are imaging hardware rather than migrating one
-box, that is `virtues deprovision` followed by `virtues image-check`, not this;
-see [appliance-image.md](appliance-image.md).
+A restore also brings the old server's identity, because the database stores
+the iroh secret. Paired devices keep working against the new machine. Then
+revoke the devices you no longer use from the new server
+(`virtues device rm`).
 
----
+## Updates and rollback
 
-## Upgrades and rollback
+An update stages a whole release into `releases/<slot>/`, preflights it (the
+staged binary must pass `migrate --check` and a version smoke test), then
+activates by flipping the `current` symlink, so the binary, web and actions
+move together. A failure before the flip leaves the server untouched. A
+failure after it flips back.
 
-Upgrades stage a whole release into `releases/<slot>/`, preflight it (the
-**staged** binary must pass `migrate --check` plus a version smoke test), then
-activate by flipping the `current` symlink — binary, web, and actions move
-together. Failures before the flip leave the box untouched; failures after it
-flip straight back.
+`virtues update --pre` takes the newest prerelease once and does not persist;
+`virtues channel prerelease` does. `virtues prepare` stages and preflights,
+and `virtues activate` installs what it staged. `virtues update --only
+web,actions` refreshes the payload in the current release with no binary
+swap, migration or restart.
 
-```bash
-virtues upgrade --check      # report only
-virtues upgrade              # follow the box's channel
-virtues upgrade --pre        # one-off: newest prerelease
-virtues channel prerelease   # persist it — --pre forgets itself
-virtues prepare              # stage + preflight, don't install
-virtues activate             # install what prepare staged
-sudo virtues rollback        # flip back to the previous slot and restart
-```
+**Rollback is `sudo virtues rollback`.** There is no
+`/usr/local/bin/virtues.bak`, and moving binaries by hand can delete the live
+one.
 
-**Rollback is `sudo virtues rollback`.** There is no `/usr/local/bin/virtues.bak`
-— that file exists nowhere in this codebase, and the three-command `mv` recipe
-the previous version of this doc gave would have deleted the live binary.
-
-Schema is not rolled back; migrations only go forward and the previous release
-tolerates a newer schema. If the previous release genuinely cannot read the
-migrated schema, restore from backup instead.
-
-`virtues upgrade --only web,actions` refreshes the payload inside the current
-release with no binary swap, no migration, and no restart — the fast path for UI
-iteration.
+**Schema is never rolled back.** Migrations only go forward and the previous
+release tolerates a newer schema. If it cannot read the migrated schema,
+restore from backup.
 
 Full model: [update-paradigm.md](../record/update-paradigm.md),
 [`docs/operate/upgrading.md`](../../docs/operate/upgrading.md).
 
----
-
 ## 402 on chat
 
-Codes the box branches on (`virtues_api/renew.rs`, `virtues_api/client.rs`):
+The codes come from virtues-api (`services/virtues-api/src/bearer_auth.rs`,
+`routes/ai.rs`) and Atlas (`services/virtues-atlas/src/routes/credits.rs`).
+The server words them in `payment_required_message`
+(`virtues-core/src/virtues_api/client.rs`).
 
-- **`wallet_empty` / `insufficient_budget`** — the wallet hit zero and
-  auto-top-up didn't fire or failed. `Settings → Billing`: re-enable auto-top-up
-  (it disables itself after 3 failures in 24h) or top up via the Stripe portal.
-- **`topup_disabled`** — auto-top-up is off, by you or by that breaker. Fix the
-  card in the portal first, then re-enable.
-- **`card_declined` / `authentication_required`** — Stripe needs the card
-  updated, or the payment needs 3-D Secure completed in the portal.
-- **`monthly_cap_reached`** — the locked monthly cap. Wait, or raise it in
-  Settings.
-- **`subscription_inactive`** — Stripe says cancelled or past-due. Stripe portal
-  from `Settings → Billing`.
-- **`bearer_expired`** — renewed automatically on the next call. Repeatedly, run
-  `virtues subscribe` (hidden) to relink.
+| Code | Meaning | Fix |
+|---|---|---|
+| `wallet_empty` | The balance is spent, or the account has no wallet because it never subscribed. The server tells the two apart from its last-known entitlement. | Top up in `Settings → Billing`, or subscribe. |
+| `wallet_expired` | The wallet is past its expiry: the subscription lapsed. | Stripe portal from `Settings → Billing`. |
+| `topup_disabled`, `auto_topup_disabled` | Auto top-up is off, by the owner or by a breaker. | Fix the card in the portal, then turn it back on. |
+| `card_declined`, `authentication_required` | The card needs updating, or the payment needs 3-D Secure. | Stripe portal. |
+| `monthly_cap_reached` | The owner's monthly cap on top-ups. | Wait, or raise it in Settings. |
+| `subscription_inactive` | Stripe says cancelled or past due. | Stripe portal. |
+| `background_paused` | The wallet is empty and the call was background work, which never charges the card. | Top up. |
 
-A BYO provider key bypasses the wallet entirely: chat routes box → provider
-directly and Virtues leaves the AI path.
+On a `wallet_empty` 402 the server tries one auto top-up through Atlas and
+retries the call. Two breakers in `client.rs` turn auto top-up off: failed
+charges in 24 hours reaching `AUTO_TOPUP_FAILURE_THRESHOLD`, and successful
+ones in a rolling 24 hours passing `AUTO_TOPUP_MAX_PER_WINDOW`, which stops a
+runaway loop from charging the card repeatedly.
 
-> **`voucher_too_soon` is gone.** The previous version of this doc carried a
-> whole atlas-operator section for it. The 25-day anti-stacking gate was
-> removed: `last_voucher_issued_at` was dropped by
-> `services/virtues-atlas/migrations/0009_rename_billing_token.sql:17`, and the
-> error code appears nowhere in the codebase. The unstick SQL it published would
-> now fail on a column that does not exist.
+A 401 `unknown_key` means virtues-api does not know the server's key. Link
+the server again with the hidden `virtues subscribe`.
 
----
+A BYO provider key bypasses the wallet: chat goes from the server to the
+provider directly.
 
 ## Source-connect and networks
 
-The OAuth return hop goes back to the box, so **where the browser is matters —
-but less than it used to.**
+The OAuth return hop goes back to the server, so the browser's location
+matters. `services/virtues-api/src/routes/oauth.rs` classifies the
+`return_url`:
 
-`services/virtues-api/src/routes/oauth.rs` classifies the `return_url`:
+- **Loopback** (`localhost`, `127.0.0.1`) gets a direct 302. That covers a
+  browser on the server and the desktop app's `127.0.0.1:7117` origin, so
+  connecting a source through the desktop app works away from home.
+- **A private IP or a `.local` name** gets an interstitial with "Continue on
+  my home network". Away from home the click fails with a clear message.
 
-- **Loopback** (`localhost`, `127.0.0.1`) gets the seamless 302, deliberately.
-  That covers a browser on the box *and* the desktop helper's
-  `127.0.0.1:7117` origin — so connecting a source through the desktop app works
-  off-LAN.
-- **A private IP or a `.local` name** gets the "Almost done — continue on my
-  home network" interstitial. The click still fails when you are away; the point
-  is that it fails legibly instead of hanging on a TCP timeout.
-
-So: a browser aimed straight at the box's LAN address needs you to be home. The
+A browser aimed at the server's LAN address needs the person to be home. The
 apps do not.
-
----
 
 ## Diagnostics
 
-There is exactly **one** beacon on the box, and it is the crash beacon.
+The server sends one beacon, the crash beacon (`cli/report_crash.rs`).
 
-**Crash beacon** — `POST <atlas>/diag/crash`, from systemd's `ExecStopPost=`
-hook, only when `SERVICE_RESULT` is `signal`/`core-dump`/`watchdog`/`abort`/
-`oom-kill` or a non-zero `exit-code`. A clean `systemctl stop` sends nothing.
-Payload: `{box_id, version, service_result, exit_code, exit_status,
-journal_tail, ts}` (`cli/report_crash.rs`).
+- **When:** `POST <atlas>/diag/crash` from systemd's `ExecStopPost=` hook,
+  only when `SERVICE_RESULT` is `signal`, `core-dump`, `watchdog`, `abort`,
+  `oom-kill` or a non-zero `exit-code`. A clean `systemctl stop` sends
+  nothing.
+- **Payload:** `{box_id, version, service_result, exit_code, exit_status,
+  journal_tail_filtered, ts}`.
+- **The journal tail is filtered** (`tail_journal`, `keep_line`). It keeps
+  the last 50 lines that are either not one of our JSON log records (panics,
+  backtraces, loader and OOM messages) or our own ERROR records, except
+  those from a skill subprocess. INFO, WARN and DEBUG records are dropped,
+  because they describe what the person did. When the filter keeps nothing,
+  nothing is sent; never fall back to the unfiltered tail. There is no byte
+  cap.
+- **`box_id` does not read `/etc/machine-id`.** `cli/diag.rs` returns
+  `VIRTUES_BOX_ID` when set, and nothing sets it, so every server sends
+  `h:<sha256(hostname)[..16]>`.
 
-Two corrections to what the previous version of this doc claimed:
-
-- **The journal tail is not bounded to 16 KB.** It is `journalctl -u
-  virtues.service -n 50` with no byte cap — 50 lines can be arbitrarily large.
-  If that matters for your box, turn the beacon off; there is no partial knob.
-- **`box_id` never reads `/etc/machine-id`.** `cli/diag.rs:74` returns
-  `VIRTUES_BOX_ID` if set — and **nothing sets it**; no installer, no unit, no
-  firstboot script — so in practice every box falls through to
-  `h:<sha256(hostname)[..16]>`. Stable and anonymous, but derived from the
-  hostname, not the machine id.
-
-**To disable it**, add to `/var/lib/virtues/virtues.env` (the path systemd's
-`EnvironmentFile=` actually loads — `diag::enabled()` reads the process env, so
-a line anywhere else has no effect):
+To disable it, add this line to `/var/lib/virtues/virtues.env` and run
+`sudo systemctl restart virtues`. `diag::enabled()` reads the process env, so
+a line in any other file has no effect:
 
 ```
 VIRTUES_DIAG=off
 ```
 
-then `sudo systemctl restart virtues`. `false`, `0`, `no`, and `disabled` all
-work, case-insensitively. Default is on.
-
-`virtues status --json` reports the current state as `diag_enabled`.
-
----
+`false`, `0`, `no` and `disabled` also work, in any case. The default is on.
+`virtues status --json` reports the state as `diag_enabled`.
 
 ## When this doesn't cover it
 
-```bash
-virtues status --json
-```
-
-Emits `{schema_version, virtues_version, diag_enabled, box_id, auth, sudo,
-pair, billing, actions, network, recent_events}` — device count, pending and
-consumed sudo requests, pair-token counts, auto-top-up and BYO state, applet
-health, and the last 10 auth events. Deliberately excluded: secrets of any kind,
-user content, and paired-device IPs — so it is safe to paste.
+`virtues status --json` (`cli/commands/status_json.rs`) emits
+`{schema_version, virtues_version, diag_enabled, box_id, auth, pair, billing,
+actions, network, recent_events}`: device and pair-token counts, auto top-up
+and BYO state, skill health, and recent auth events. It must never include a
+secret, user content or a paired device's IP, so that it stays safe to paste.
 
 If the daemon won't start far enough to run it:
 
@@ -500,5 +446,3 @@ If the daemon won't start far enough to run it:
 sudo journalctl -u virtues -n 100 --no-pager
 virtues doctor
 ```
-
-`doctor` needs no database and answers when almost nothing else does.

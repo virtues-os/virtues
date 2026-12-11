@@ -240,9 +240,9 @@ export async function flush(): Promise<void> {
 			// update themselves and servers update when someone types a command,
 			// so this is the NORMAL state after a client release, not an error.
 			// Without this branch a phone would post into a 404 every ten
-			// seconds, forever, for every user who had not upgraded yet.
+			// seconds, forever, for every user who had not updated yet.
 			//
-			// Give up for the session. A reload after the box is upgraded picks
+			// Give up for the session. A reload after the box is updated picks
 			// it back up; nothing here is important enough to persist across one.
 			standDown = true;
 			queue = [];

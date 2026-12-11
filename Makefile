@@ -5,9 +5,9 @@
 # Cloud services (virtues-atlas / virtues-api) are built and deployed on the cloud server (make deploy-*).
 
 .DEFAULT_GOAL := help
-.PHONY: help init hooks commit migration dev dev-info dev-core dev-api dev-web dev-embed _embed-ensure _embed-run \
+.PHONY: help init hooks commit migration dev dev-info dev-core dev-api _dev-api-run dev-web dev-embed _embed-ensure _embed-run \
         dev-link dev-reset dev-wipe-mac dev-clean dev-pull dev-real db db-stop deploy-atlas deploy-virtues-api deploy-rollback mac-app mac-dev web-test \
-        iroh-ffi-mac ios-release release-staging flash
+        iroh-ffi-mac ios-release release-staging
 
 
 # Mac dev is FULLY LOCAL by default and never touches prod: `make dev` runs a
@@ -55,12 +55,20 @@ RUST_LOG ?= warn
 # it's missing we print a hint and fall back to a plain one-shot run.
 WATCH ?= 0
 CARGO_WATCH := $(shell command -v cargo-watch 2>/dev/null)
-DEV_CORE_RUN := cargo run -p virtues
+# Core runs as the binary the one `cargo build -p virtues -p virtues-skills
+# -p virtues-door` produced, not through `cargo run -p virtues`. virtues-skills
+# depends on the virtues lib, so building them together unifies features across
+# all three; `cargo run -p virtues` alone resolves a different set and compiled
+# sqlx-macros, sqlx, pgvector, virtues-helpers and virtues a second time (~20s
+# on every start, and on every WATCH restart). Deferred (`=`), so only the dev
+# targets pay for the `cargo metadata` call.
+DEV_CORE_BIN = $(shell cargo metadata --no-deps --format-version 1 | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug/virtues
+DEV_CORE_RUN = "$(DEV_CORE_BIN)"
 ifeq ($(WATCH),1)
 ifneq ($(CARGO_WATCH),)
-# Rebuild the applet binaries on every restart too, or an .rs edit under
-# applets/ restarts core against stale (or missing) siblings.
-DEV_CORE_RUN := cargo watch -x 'build -p virtues -p virtues-applets' -x 'run -p virtues'
+# Rebuild the skill programs on every restart too, or an .rs edit under
+# skills/ restarts core against stale (or missing) siblings.
+DEV_CORE_RUN = cargo watch -x 'build -p virtues -p virtues-skills -p virtues-door' -s '"$(DEV_CORE_BIN)"'
 endif
 endif
 
@@ -72,9 +80,10 @@ endif
 # (or build that one session with `make dev-core SQLX_OFFLINE=` against a migrated DB).
 SQLX_OFFLINE ?= true
 
-# Dev convenience: pre-satisfy the required /setup wizard so `make dev` lands
-# straight in the app shell (the loopback-console auth already logs the dev
-# browser in). Clear it to walk the real wizard: `make dev VIRTUES_DEV_SKIP_SETUP=`.
+# Dev convenience: pre-satisfy the /setup wizard and every Setup step so
+# `make dev` lands straight in the app shell with no Setup tile on the rail
+# (the loopback-console auth already logs the dev browser in). Clear it to
+# walk the real wizard: `make dev VIRTUES_DEV_SKIP_SETUP=`.
 VIRTUES_DEV_SKIP_SETUP ?= 1
 
 # Local inference sidecars (`make dev-embed`). Models cache once under .data/
@@ -113,7 +122,7 @@ help: ## Show this help
 # ignoring the index and committing only the named paths. The flock serializes
 # the add, so a concurrent `git add` can't land in between.
 #
-#   make commit MSG="fix(applets): the thing" FILES="a/one.rs b/two.rs"
+#   make commit MSG="fix(skills): the thing" FILES="a/one.rs b/two.rs"
 #
 # Only paths that still exist are staged: `git rm` clears a path from the index
 # AND the worktree, so no pathspec can match it and `git add` would abort the
@@ -192,11 +201,17 @@ init: ## Create .env with a freshly-generated encryption key (idempotent)
 # (Ctrl-C stops both). Use `make dev-info` if you'd rather run them in separate
 # tabs for split logs. `make dev-link` prints a login URL when you need one.
 
+# Whatever already answers on :5432 counts as running (Postgres.app, a manual
+# pg_ctl). Asking `brew services` instead missed those, then started a brew
+# server that died on the taken port, every run. The idempotent statements
+# below raise NOTICEs ("already exists, skipping") on every run after the
+# first; PGOPTIONS keeps psql to warnings and errors.
+db: export PGOPTIONS := -c client_min_messages=warning
 db: ## Ensure brew postgres@$(PG_MAJOR) is installed + running, db exists with pgvector
 	@command -v brew >/dev/null || { echo "error: brew not installed — https://brew.sh"; exit 1; }
 	@brew list postgresql@$(PG_MAJOR) >/dev/null 2>&1 || { echo "→ installing postgresql@$(PG_MAJOR)"; brew install postgresql@$(PG_MAJOR); }
 	@brew list pgvector     >/dev/null 2>&1 || { echo "→ installing pgvector";     brew install pgvector;     }
-	@brew services list | grep -q "postgresql@$(PG_MAJOR).*started" || { echo "→ starting postgresql@$(PG_MAJOR)"; brew services start postgresql@$(PG_MAJOR) >/dev/null; sleep 2; }
+	@$(PG_BIN)/pg_isready -q -h localhost -p 5432 || { echo "→ starting postgresql@$(PG_MAJOR)"; brew services start postgresql@$(PG_MAJOR) >/dev/null; sleep 2; }
 	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='virtues'" | grep -q 1 || { echo "→ creating db 'virtues'"; $(PG_BIN)/createdb virtues; }
 	@$(PG_BIN)/psql -d virtues -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null
 	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='virtues_api'" | grep -q 1 || { echo "→ creating db 'virtues_api' (local virtues-api entitlements)"; $(PG_BIN)/createdb virtues_api; }
@@ -228,11 +243,11 @@ db: ## Ensure brew postgres@$(PG_MAJOR) is installed + running, db exists with p
 # what faces.rs does on every boot. Superuser used to make that implicit; in
 # PG16+ a CREATEROLE role may only grant membership in roles it has ADMIN on,
 # and these are created by the cluster owner, so the option has to be handed
-# over explicitly. Without it the grant fails, no applet table is readable, and
-# the failure looks like a permissions bug in the applet rather than in setup.
-	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_face_reader'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_face_reader NOLOGIN" >/dev/null
-	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_applet_writer'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_applet_writer NOLOGIN" >/dev/null
-	@$(PG_BIN)/psql -d postgres -c "GRANT virtues_face_reader, virtues_applet_writer TO virtues WITH ADMIN OPTION" >/dev/null
+# over explicitly. Without it the grant fails, no skill table is readable, and
+# the failure looks like a permissions bug in the skill rather than in setup.
+	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_view_reader'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_view_reader NOLOGIN" >/dev/null
+	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_skill_writer'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_skill_writer NOLOGIN" >/dev/null
+	@$(PG_BIN)/psql -d postgres -c "GRANT virtues_view_reader, virtues_skill_writer TO virtues WITH ADMIN OPTION" >/dev/null
 	@echo "✓ postgres ready on :5432, dbs 'virtues' (pgvector) + 'virtues_api', role 'virtues'"
 
 db-stop: ## Stop the brew postgres service (preserves data)
@@ -246,9 +261,9 @@ dev: db ## Run the full LOCAL dev stack: postgres + api (:9002) + core (:8000) +
 	@if [ "$(WITH_EMBED)" = "1" ]; then $(MAKE) _embed-ensure; fi
 	@echo "→ starting$(if $(DEV_LOCAL_API), virtues-api (:9002) +,) virtues-core (:8000) + web (:$(DEV_WEB_PORT))$(if $(filter 1,$(WITH_EMBED)), + embed :18181,). Ctrl-C stops all."
 	@echo "  api: $(VIRTUES_API_URL)  atlas: $(VIRTUES_ATLAS_URL)$(if $(DEV_LOCAL_API),  (fully local — AI works, no checkout), (PROD — real billing, real rows))"
-	@echo "  lands straight in the app (setup skipped).$(if $(filter 1,$(WITH_EMBED)),, search off — 'make dev WITH_EMBED=1' or 'make dev-embed' to enable.)"
+	@echo "  $(if $(VIRTUES_DEV_SKIP_SETUP),lands straight in the app (setup skipped).,walks the real Setup steps (VIRTUES_DEV_SKIP_SETUP is empty).)$(if $(filter 1,$(WITH_EMBED)),, search off — 'make dev WITH_EMBED=1' or 'make dev-embed' to enable.)"
 	@trap 'kill 0' EXIT INT TERM; \
-	$(if $(DEV_LOCAL_API),$(MAKE) dev-api & ,) \
+	$(if $(DEV_LOCAL_API),$(MAKE) _dev-api-run & ,) \
 	$(MAKE) dev-core & \
 	$(MAKE) dev-web & \
 	if [ "$(WITH_EMBED)" = "1" ]; then $(MAKE) _embed-run & fi; \
@@ -267,19 +282,27 @@ dev-core: ## Run virtues-core on the host (HTTP :8000, auto-migrates + prod-seed
 	@if [ "$(WATCH)" = "1" ] && [ -z "$(CARGO_WATCH)" ]; then \
 	  echo "→ WATCH=1 but cargo-watch not found — running once. Install: cargo install cargo-watch"; \
 	fi
-# Applet binaries (package `virtues-applets`) are spawned as siblings of the
+# Skill programs (package `virtues-skills`) are spawned as siblings of the
 # running virtues binary in the shared target dir (resolve_program in
-# virtues-core/src/applet_runner/mod.rs). Nothing else in the dev loop builds
-# them, so on a fresh checkout every applet run fails instantly with "failed
+# virtues-core/src/skill_runner/mod.rs). Nothing else in the dev loop builds
+# them, so on a fresh checkout every skill run fails instantly with "failed
 # to spawn action command: No such file or directory". Building both packages
 # in ONE cargo invocation shares the dependency graph, so this is one parallel
 # build rather than two serial ones, and the `cargo run` below starts with
 # nothing left to compile. Warm-tree cost: a freshness check, ~1s.
-	SQLX_OFFLINE="$(SQLX_OFFLINE)" cargo build -p virtues -p virtues-applets -p virtues-door
+	SQLX_OFFLINE="$(SQLX_OFFLINE)" cargo build -p virtues -p virtues-skills -p virtues-door
 # The dev server's page dials the box's sockets through its proxy, which
 # passes the page's Origin as sent (apps/web/vite.config.ts). The box lists
 # that origin for the page socket alone; its terminal refuses it.
-	RUST_LOG="$(RUST_LOG),noq_udp=error" \
+# The two skill folders are named outright because on a Mac that also runs
+# an installed server, core would otherwise find that server's folders
+# (/usr/local/share/virtues/skills, /usr/local/var/virtues/skills): the dev
+# server would load the last release's skills instead of this checkout's,
+# and could not write per-box skill state at all. Skill programs inherit both
+# (skill_runner's env allowlist).
+	@RUST_LOG="$(RUST_LOG),noq_udp=error" \
+	VIRTUES_SKILLS_DIR="$(CURDIR)/skills" \
+	VIRTUES_SKILL_STATE_DIR="$(CURDIR)/data/skills" \
 	SQLX_OFFLINE="$(SQLX_OFFLINE)" \
 	VIRTUES_DEV_SKIP_SETUP="$(VIRTUES_DEV_SKIP_SETUP)" \
 	VIRTUES_PUBLIC_ORIGINS="http://localhost:$(DEV_WEB_PORT),http://127.0.0.1:$(DEV_WEB_PORT)" \
@@ -294,10 +317,13 @@ dev-core: ## Run virtues-core on the host (HTTP :8000, auto-migrates + prod-seed
 	STATIC_DIR="$(CURDIR)/apps/web/build" \
 	$(DEV_CORE_RUN)
 
-dev-api: db ## Run virtues-api locally on :9002 (standalone, dev-seeded wallet)
-	@echo "→ local virtues-api on :9002. Point dev-core at it with:"
-	@echo "    make dev-core VIRTUES_API_URL=http://localhost:9002"
-	@echo "  Real upstream spend applies (fake wallet, $$20/day + $$5/call caps)."
+dev-api: db _dev-api-run ## Run virtues-api locally on :9002 (standalone, dev-seeded wallet)
+
+# `make dev` has already run `db`; going through `dev-api` ran it a second
+# time, concurrently with core's build.
+_dev-api-run:
+	@echo "→ local virtues-api on :9002. Real upstream spend applies (fake wallet, \$$20/day + \$$5/call caps)."
+	@RUST_LOG="$(RUST_LOG)" \
 	SQLX_OFFLINE="$(SQLX_OFFLINE)" \
 	ENVIRONMENT=dev \
 	VIRTUES_API_DATABASE_URL=$(VIRTUES_API_DATABASE_URL) \
@@ -313,9 +339,10 @@ dev-web: ## Run the SvelteKit dev server on :$(DEV_WEB_PORT)
 # rather than racing the cargo/vite output.
 #
 # llama-server is llama.cpp's own release build at the SAME tag CI compiles for
-# boxes (LLAMA_CPP_TAG in .github/workflows/release-linux.yml), unpacked under
-# .data/. Homebrew's build trails it: EmbeddingGemma 2 needs b11507 or later.
-LLAMA_CPP_TAG := b11507
+# boxes (LLAMA_CPP_TAG in tools/build-release.sh, read from there so the two
+# can't drift), unpacked under .data/. Homebrew's build trails it:
+# EmbeddingGemma 2 needs b11507 or later.
+LLAMA_CPP_TAG := $(shell sed -n 's/^LLAMA_CPP_TAG=//p' tools/build-release.sh)
 LLAMA_DIR     := $(CURDIR)/.data/llama/llama-$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_DIR)/llama-server
 _embed-ensure:
@@ -394,20 +421,20 @@ dev-reset: ## Drop + recreate the dev dbs (DESTRUCTIVE, dev only)
 # integrity, so the pull stays ~constant regardless of total history. Media never
 # rides along (it's on-disk on the box); fetch it lazily over the box loopback.
 #
-# EVERY APPLET IS DISABLED IN THE COPY, as the last step of the restore. The
+# EVERY SKILL IS DISABLED IN THE COPY, as the last step of the restore. The
 # scheduler has no off switch, so whatever the box had armed starts firing here
 # every 15 minutes against data it cannot act on:
 #
 #   · credentialed syncs (gmail, calendar, plaid) decrypt their OAuth tokens
 #     with the BOX's key, which never leaves the box — so they can't work on a
 #     laptop, not now and not after any amount of fixing;
-#   · the embedding/extraction applets want the llama sidecar on :18181,
+#   · the embedding/extraction skills want the llama sidecar on :18181,
 #     which `dev-real` doesn't start;
 #   · and the ones that DO run would write into a snapshot nobody keeps.
 #
 # The result was a wall of ERROR lines every quarter hour, which trains you to
 # ignore the log — the expensive kind of noise. Re-enable individually in the
-# copy if you're actually working on an applet; it's a throwaway, and the next
+# copy if you're actually working on a skill; it's a throwaway, and the next
 # pull disarms them again.
 dev-pull: db ## Snapshot the live box's Postgres into a throwaway local db (~min, network-bound). Run occasionally.
 	@dump="$${TMPDIR:-/tmp}/virtues-box.$$$$.dump"; \
@@ -419,9 +446,9 @@ dev-pull: db ## Snapshot the live box's Postgres into a throwaway local db (~min
 	$(PG_BIN)/createdb -O virtues $(DEV_BOXCOPY_DB); \
 	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null; \
 	$(PG_BIN)/pg_restore --no-owner --role=virtues -d $(DEV_BOXCOPY_DB) "$$dump" || true; \
-	echo "→ disarming applets in the copy…"; \
-	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "UPDATE app_applets SET enabled = false WHERE enabled" >/dev/null 2>&1 || true; \
-	echo "✓ '$(DEV_BOXCOPY_DB)' refreshed ($$($(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "SELECT pg_size_pretty(pg_database_size('$(DEV_BOXCOPY_DB)'))")), applets disabled. Raw dump deleted. Run 'make dev-real'."
+	echo "→ disarming skills in the copy…"; \
+	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "UPDATE app_skills SET enabled = false WHERE enabled" >/dev/null 2>&1 || true; \
+	echo "✓ '$(DEV_BOXCOPY_DB)' refreshed ($$($(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "SELECT pg_size_pretty(pg_database_size('$(DEV_BOXCOPY_DB)'))")), skills disabled. Raw dump deleted. Run 'make dev-real'."
 
 dev-real: db ## Run dev-core + dev-web against your real-box snapshot (virtues_boxcopy). Auto-pulls on first use. Ctrl-C stops all.
 	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$(DEV_BOXCOPY_DB)'" | grep -q 1 || { \
@@ -460,7 +487,7 @@ iroh-ffi-mac: ## Build VirtuesIrohMac.xcframework for the Mac collector
 
 # ── Server prerelease ───────────────────────────────────────────────────────
 # Tags origin/staging (never HEAD) as the next vX.Y.Z-staging.N and pushes the
-# tag, which starts release-linux.yml. tools/release-staging.sh holds the rules:
+# tag, which starts release-server.yml. tools/release-staging.sh holds the rules:
 # the prefix is the NEXT stable, N counts up across prefixes, and ci.yml must
 # have passed on the commit.
 release-staging: ## Tag origin/staging as the next vX.Y.Z-staging.N and push it (DRY_RUN=1 to preview, NEXT=X.Y.Z for a new series)
@@ -556,23 +583,3 @@ deploy-rollback: ## Put SVC (virtues-api | virtues-atlas) back on the image befo
 	@test -n "$(SVC)" || { echo "error: make deploy-rollback SVC=virtues-api|virtues-atlas"; exit 2; }
 	@tools/deploy-service.sh "$(SVC)" --rollback
 
-# ── Appliance masters ────────────────────────────────────────────────────────
-# The golden-image lifecycle is two machines, three commands, in this order:
-#
-#   on the board:  sudo VIRTUES_VERSION=vX.Y.Z sh tools/build-dragon.sh
-#                    (installs, verifies, strips identity, powers off)
-#   on this Mac:   sudo sh tools/cut-image.sh /dev/diskN vX.Y.Z
-#                    (dd → drop the data partition → shrink → compress → record)
-#   per unit:      make flash
-#                    (newest master → the NVMe in the USB adapter, ~20s)
-#
-# `make flash` is the step that repeats once per shipped unit, which is why it
-# gets a target: it verifies the checksum before writing, auto-detects the ONE
-# external disk (or takes DEV=), and refuses media too small for the image.
-
-# Env vars, NOT positional args: with positionals, `make flash MASTER=x` and
-# an empty $(DEV) collapse so the image path arrives as the DEVICE argument —
-# and dd would overwrite the master artifact itself. The script reads DEV= and
-# MASTER= from the environment.
-flash: ## Flash the newest master onto the NVMe in the USB adapter (DEV=/dev/diskN MASTER=path to override)
-	@sudo DEV="$(DEV)" MASTER="$(MASTER)" sh tools/flash-master.sh

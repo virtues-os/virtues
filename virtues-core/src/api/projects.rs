@@ -1,30 +1,56 @@
-//! Projects API — the "room" a chat lives in.
+//! Projects: a folder the person makes for something in their life, such as a
+//! remodel, a race, a class or an interest.
 //!
-//! A Project is a manual collection the user returns to: an undertaking, a pet,
-//! a hobby, a goal, or a topic. It gathers entities, chats, and pages as
-//! URL-native members (`app_project_items`) and carries an icon, a color and
-//! a brief (`instructions`).
+//! A project needs only a name. The person makes it; the server never makes
+//! one on its own. It has no state and no status. A project the person is
+//! done with is archived (`archived_at`): it leaves the working lists,
+//! nothing more is filed into it, and it can be unarchived.
 //!
-//! No note or memo: `app_projects.current_status(_at)` stay in the table,
-//! unread, so notes written while projects had one are kept rather than
-//! dropped by a migration.
+//! A project's `goal` is what it aims for, in the person's words, and is
+//! optional, as is its end date. `is_tracking` is Virtues Tracking. It needs
+//! a goal and is off until a request turns it on ([`tracking`]). Nothing
+//! reads it yet: progress and insights are not built. One step is a
+//! task.
 //!
-//! A chat lives in at most one Project (`app_chats.project_id`). Entering a Project
-//! weights its members in retrieval; conversely the chat is folded into the
-//! Project's corpus. Membership is manual in v1 — there is no smart/query view.
-//! A project cannot be a member of a project — you cannot folder a folder.
+//! Your server files the records that are clearly about a project into it,
+//! for every project that is not archived (`api::project_records`).
+//! `instructions` is the note of what belongs in the project, which that
+//! filing reads and a chat in the project is given.
 //!
-//! Lineage: this absorbs the old workspace-shell and the folder role that the
-//! retired "Things" feature used to play (pins + memo). Things are gone
-//! entirely as of migration 0060 — projects and hobbies became notebooks (now
-//! projects) and stories. Notebooks were renamed to projects in migration 0029
-//! because "project" is the clearer word for users; ids keep their `nb_`
-//! prefix (see `ids::PROJECT_PREFIX`) and `/notebook/{id}` stays an accepted
-//! legacy spelling of the ref URL (see `refs::split_ref`).
+//! A project's links are the subjects among its members: people, places,
+//! organizations and objects. One of them is its main link, the subject it is
+//! mainly about: the one the person chose (`main_subject_url`), or else the
+//! first subject linked. A project with no links is mainly about the person,
+//! and reads back no main link.
+//!
+//! A project gathers chats, pages, files and subjects as URL-native members
+//! (`app_project_items`) and carries an icon, a color and a brief
+//! (`instructions`), the sentence that says what belongs in it.
+//!
+//! A project can aim for a day, a week, a month or a season: `target_on` is the
+//! first day of that span and `target_span` says which ([`target_start`]).
+//! It is a date the owner set, shown as written and never as late.
+//!
+//! `answers_from` is how far a chat in the project reaches: 0 is only the
+//! project's items, 1 is everything with no boost, 0.5 (the default) is
+//! everything with the project's items ranked first.
+//!
+//! A chat lives in at most one project (`app_chats.project_id`). Entering a project
+//! weights its members in retrieval; the chat is folded into the project's
+//! corpus. Membership is manual for now. A project cannot be a member of a
+//! project.
+//!
+//! `project_id` here is one of these projects. A message or email conversation
+//! is `conversation_id` on `data_communication_message` and
+//! `data_communication_email`.
+//!
+//! Ids keep the `nb_` prefix (`ids::PROJECT_PREFIX`) from when projects were
+//! notebooks; a project's ref URL is `/project/{id}` (`refs::split_ref`).
 
 use crate::error::{Error, Result};
 use crate::ids::{generate_id, PROJECT_PREFIX};
 use crate::types::Timestamp;
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::PgPool;
 
@@ -52,16 +78,51 @@ pub struct Project {
     pub name: String,
     pub icon: Option<String>,
     pub accent_color: Option<String>,
+    /// A cover picture's url, as a page has. None is no cover.
+    #[serde(default)]
+    pub cover_url: Option<String>,
     /// The brief: standing directions the assistant follows in every chat in
     /// this project. Written by the owner, never by the model.
     pub instructions: Option<String>,
+    /// What the project aims for: the first day of a day, week, month or
+    /// season ([`target_start`]). None is no target.
+    #[serde(default)]
+    pub target_on: Option<NaiveDate>,
+    /// One of [`TARGET_SPANS`], set whenever `target_on` is.
+    #[serde(default)]
+    pub target_span: Option<String>,
+    /// The main link: the subject the project is mainly about, as its ref
+    /// url. It is the one the person chose, or else the first subject linked.
+    /// None is a project with no links, which is mainly about the person.
+    #[serde(default)]
+    pub main_subject_url: Option<String>,
     pub sort_order: i32,
-    /// Finished, kept, out of the working view. Distinct from `deleted_at`
-    /// (the trash): an archived project is one the owner closed, a trashed one
+    /// When the person archived the project. Distinct from `deleted_at` (the
+    /// trash): an archived project is one they are done with, a trashed one
     /// is one they removed. Archived projects leave the Home panel, the
     /// projects list and the "Add to project" submenu; their chats and pages
-    /// stay filed in them, and the project reopens from the Archived fold.
+    /// stay filed in them, and the project is unarchived from the projects
+    /// page.
     pub archived_at: Option<Timestamp>,
+    /// How far a chat in this project reaches, 0 to 1 (see the module doc).
+    #[serde(default)]
+    pub answers_from: f32,
+    /// What the project aims for, in the person's words. None is a project
+    /// that keeps things together.
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// Virtues Tracking. It is on only for a project with a goal, and
+    /// nothing reads it yet.
+    #[serde(default)]
+    pub is_tracking: bool,
+    /// The look back your server was asked for when the project was made:
+    /// `year`. None is a project made before look backs.
+    #[serde(default)]
+    pub look_back: Option<String>,
+    /// When the look back finished. None with `look_back` set is a look back
+    /// that is running or waiting for search.
+    #[serde(default)]
+    pub looked_back_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -81,6 +142,21 @@ pub struct ProjectSummary {
     pub item_count: i64,
     pub chat_count: i64,
     pub archived_at: Option<Timestamp>,
+    /// The main link, as [`Project::main_subject_url`] reads it.
+    #[serde(default)]
+    pub main_subject_url: Option<String>,
+    /// Every subject linked, in the order added. A subject's page lists the
+    /// projects that link it.
+    #[serde(default)]
+    pub link_urls: Vec<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub is_tracking: bool,
+    /// Tracking is on and your server filed something into the project
+    /// after you last opened its page: the sidebar's dot.
+    #[serde(default)]
+    pub has_unseen: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -94,6 +170,11 @@ pub struct ProjectItem {
     /// retrieval so a draft is never cited back at you) | `pin` (nav-only).
     pub role: String,
     pub added_at: Timestamp,
+    /// `user` (you filed it), `magnet`, or `model` (the Lite slot filed a
+    /// record that is clearly about the project).
+    pub added_by: String,
+    /// Why the model filed it, one line, shown beside it. None for yours.
+    pub reason: Option<String>,
     /// What the member is called and what it is, resolved in one batch by
     /// `get_project` (the same resolver the chat prompt uses). The page used
     /// to ask for each member's name itself, one request per member.
@@ -107,6 +188,16 @@ pub struct ProjectItem {
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    /// Records only: when it happened (`started_at` or `occurred_at`), so the
+    /// project's line puts it on its own day, not the day it was added.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<Timestamp>,
+    /// Where the item opens when that is not its `url`: a recorded
+    /// conversation has no page of its own and opens on its day's page.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +210,12 @@ pub struct ProjectDetail {
     /// chats across the whole box, so a project's older chats were counted on
     /// its card and missing from its page.
     pub chats: Vec<ProjectChat>,
+    /// Its open tasks: the ones whose home it is.
+    #[serde(default, skip_deserializing)]
+    pub tasks: Vec<crate::api::tasks::Task>,
+    /// Open tasks homed elsewhere that are also about this project.
+    #[serde(default, skip_deserializing)]
+    pub tasks_also_about: Vec<crate::api::tasks::Task>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -128,10 +225,13 @@ pub struct ProjectChat {
     pub icon: Option<String>,
     pub message_count: i64,
     pub last_message_at: Timestamp,
+    /// When the chat began: its place on the project's Timeline.
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectListResponse {
+    #[serde(rename = "threads")]
     pub projects: Vec<ProjectSummary>,
 }
 
@@ -140,20 +240,112 @@ pub struct CreateProjectRequest {
     pub name: String,
     pub icon: Option<String>,
     pub accent_color: Option<String>,
+    /// A subject to link it to from the start, as its ref url: the page it
+    /// was made from, or the subject its name matched.
+    #[serde(default)]
+    pub main_subject_url: Option<String>,
+    /// What it aims for. Blank is no goal.
+    #[serde(default)]
+    pub goal: Option<String>,
+}
+
+/// What a request to turn tracking on for a project with no goal is told.
+const TRACKING_NEEDS_A_GOAL: &str = "Virtues Tracking needs a goal. Add one, then turn it on.";
+
+/// Whether Virtues Tracking is on after a change, from what it was, whether
+/// the project has a goal after the change, and what the request asked for
+/// (`None` is left alone).
+///
+/// - It is off until a request turns it on. A goal does not turn it on: the
+///   apps hide tracking until its setup is built
+///   (agents/plan/project-shaping-plan.md).
+/// - Tracking needs a goal: asking for it without one is refused, and taking
+///   the goal away turns it off.
+pub fn tracking(before: bool, has_goal: bool, want: Option<bool>) -> Result<bool> {
+    if want == Some(true) && !has_goal {
+        return Err(Error::InvalidInput(TRACKING_NEEDS_A_GOAL.into()));
+    }
+    Ok(has_goal && want.unwrap_or(before))
+}
+
+/// The four values of `app_projects.target_span`.
+pub const TARGET_SPANS: [&str; 4] = ["day", "week", "month", "season"];
+
+/// The first day of the span that holds `day`: the day itself, its week's
+/// Monday, the first of its month, or the first of its season. Seasons start
+/// on the first of March, June, September and December, so January and
+/// February belong to the season that began the December before. Which name
+/// a season has depends on the hemisphere, so the app names it and the server
+/// stores only where it starts.
+pub fn target_start(day: NaiveDate, span: &str) -> NaiveDate {
+    let first_of = |year: i32, month: u32| NaiveDate::from_ymd_opt(year, month, 1).unwrap_or(day);
+    match span {
+        "week" => day - chrono::Duration::days(i64::from(day.weekday().num_days_from_monday())),
+        "month" => first_of(day.year(), day.month()),
+        "season" => match day.month() {
+            1 | 2 => first_of(day.year() - 1, 12),
+            m => first_of(day.year(), m - m % 3),
+        },
+        _ => day,
+    }
+}
+
+/// A target in the words a model reads: "April 18, 2027", "the week of April
+/// 12, 2027", "April 2027", "March to May 2027". A season is given by its
+/// months, since its name depends on the hemisphere. `on` is the span's first
+/// day, as stored.
+pub fn target_words(on: NaiveDate, span: &str) -> String {
+    match span {
+        "week" => format!("the week of {}", on.format("%B %-d, %Y")),
+        "month" => on.format("%B %Y").to_string(),
+        "season" => {
+            let last = on.checked_add_months(chrono::Months::new(2)).unwrap_or(on);
+            if last.year() == on.year() {
+                format!("{} to {}", on.format("%B"), last.format("%B %Y"))
+            } else {
+                format!("{} to {}", on.format("%B %Y"), last.format("%B %Y"))
+            }
+        }
+        _ => on.format("%B %-d, %Y").to_string(),
+    }
 }
 
 /// Update a Project. `Option<Option<T>>` fields are tri-state: absent = leave,
 /// `Some(None)` = clear, `Some(Some(v))` = set.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateProjectRequest {
     pub name: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub icon: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub accent_color: Option<Option<String>>,
+    /// The cover picture. `null` removes it.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub cover_url: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub instructions: Option<Option<String>>,
+    /// A day inside the span the project aims for; it is stored as the span's
+    /// first day. `null` removes the target. Sent without `target_span` it
+    /// keeps the span the project has, or is a day.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub target_on: Option<Option<NaiveDate>>,
+    /// One of [`TARGET_SPANS`]. Sent alone it widens or narrows the target
+    /// the project already has, and does nothing to a project without one.
+    pub target_span: Option<String>,
+    /// The main link the person chooses (`/person/<id>`, `/place/`, `/org/`,
+    /// `/object/`). It is linked to the project if it was not. `null` drops
+    /// the choice, and the first subject linked is the main link again.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub main_subject_url: Option<Option<String>>,
     pub sort_order: Option<i32>,
+    pub answers_from: Option<f32>,
+    /// What it aims for. `null` or blank removes the goal, which also turns
+    /// tracking off.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub goal: Option<Option<String>>,
+    /// Virtues Tracking. True is refused for a project without a goal. See
+    /// [`tracking`].
+    pub is_tracking: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +356,12 @@ pub struct AddProjectItemRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReorderProjectItemsRequest {
     pub urls: Vec<String>,
+}
+
+/// The owner's order of projects, most significant first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReorderProjectsRequest {
+    pub ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,8 +400,19 @@ pub struct ProjectGraph {
 // Project CRUD
 // ============================================================================
 
+/// A project row as [`Project`] reads it, from `app_projects` unaliased. The
+/// main link is worked out here, so every reader gets the same one: the
+/// person's choice, or else the first subject linked.
+const PROJECT_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructions, \
+     target_on, target_span, \
+     COALESCE(main_subject_url, (SELECT i.url FROM app_project_items i \
+         WHERE i.project_id = app_projects.id AND i.url ~ '^/(person|place|org|object)/' \
+         ORDER BY i.added_at, i.id LIMIT 1)) AS main_subject_url, \
+     sort_order, archived_at, answers_from, goal, is_tracking, \
+     look_back, looked_back_at, created_at, updated_at";
+
 /// List Projects, most-recently-active first, with member and chat counts.
-/// Live ones only unless `include_archived` — the projects page asks for both
+/// Open ones only unless `include_archived` — the projects page asks for both
 /// and folds the archived ones; every other reader (Home panel, ⌘K, the
 /// "Add to project" submenu) wants the working set.
 ///
@@ -223,18 +432,35 @@ pub async fn list_projects(
         r#"
         SELECT
             s.id, s.name, s.icon, s.accent_color,
-            s.instructions, s.sort_order, s.archived_at,
+            s.instructions, s.sort_order, s.archived_at, s.goal, s.is_tracking,
+            COALESCE(s.main_subject_url, (SELECT i.url FROM app_project_items i
+                WHERE i.project_id = s.id AND i.url ~ '^/(person|place|org|object)/'
+                ORDER BY i.added_at, i.id LIMIT 1)) AS main_subject_url,
+            COALESCE((SELECT array_agg(i.url ORDER BY i.added_at, i.id) FROM app_project_items i
+                WHERE i.project_id = s.id AND i.url ~ '^/(person|place|org|object)/'), '{}') AS link_urls,
             COALESCE((SELECT COUNT(*) FROM app_project_items
                       WHERE project_id = s.id
               AND url NOT LIKE '/chat/%'
-              AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0) AS item_count,
+              AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0)
+              + (SELECT COUNT(*) FROM wiki_refs r
+                  WHERE r.entity_type = 'project' AND r.entity_id = s.id AND r.role = 'about') AS item_count,
             COALESCE((SELECT COUNT(*) FROM app_chats
                       WHERE project_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
+            (s.is_tracking AND EXISTS (
+                SELECT 1 FROM wiki_refs r
+                 WHERE r.entity_type = 'project' AND r.entity_id = s.id AND r.role = 'about'
+                   AND r.made_by IS DISTINCT FROM 'you'
+                   AND r.created_at > COALESCE(
+                       (SELECT ps.seen_at FROM app_project_seen ps WHERE ps.project_id = s.id),
+                       s.created_at)
+            )) AS has_unseen,
             s.created_at, s.updated_at
         FROM app_projects s
         WHERE s.deleted_at IS NULL AND ($1 OR s.archived_at IS NULL)
           AND ($2::text IS NULL OR EXISTS (
               SELECT 1 FROM app_project_items i WHERE i.project_id = s.id AND i.url = $2
+          ) OR EXISTS (
+              SELECT 1 FROM wiki_project_records r WHERE r.project_id = s.id AND r.url = $2
           ))
         ORDER BY s.sort_order ASC, s.updated_at DESC
         "#,
@@ -250,13 +476,9 @@ pub async fn list_projects(
 
 /// Get a single Project with its ordered members.
 pub async fn get_project(pool: &PgPool, id: &str) -> Result<ProjectDetail> {
-    let project = sqlx::query_as::<_, Project>(
-        r#"
-        SELECT id, name, icon, accent_color, instructions, sort_order, archived_at, created_at, updated_at
-        FROM app_projects
-        WHERE id = $1 AND deleted_at IS NULL
-        "#,
-    )
+    let project = sqlx::query_as::<_, Project>(&format!(
+        "SELECT {PROJECT_COLUMNS} FROM app_projects WHERE id = $1 AND deleted_at IS NULL"
+    ))
     .bind(id)
     .fetch_optional(pool)
     .await
@@ -265,7 +487,7 @@ pub async fn get_project(pool: &PgPool, id: &str) -> Result<ProjectDetail> {
 
     let mut items = sqlx::query_as::<_, ProjectItem>(
         r#"
-        SELECT url, sort_order, role, added_at
+        SELECT url, sort_order, role, added_at, added_by, reason
         FROM app_project_items
         WHERE project_id = $1
               AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)
@@ -278,15 +500,9 @@ pub async fn get_project(pool: &PgPool, id: &str) -> Result<ProjectDetail> {
     .await
     .map_err(|e| Error::Database(format!("Failed to get project items: {}", e)))?;
 
-    let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
-    let mut resolved = crate::api::refs::resolve_refs(pool, &urls).await;
-    for item in &mut items {
-        if let Some(r) = resolved.remove(&item.url) {
-            item.title = Some(r.title);
-            item.kind = Some(r.kind);
-            item.status = r.status;
-        }
-    }
+    // What the person placed, then the records linked to the project.
+    items.extend(crate::api::project_records::records_of(pool, id).await?);
+    name_items(pool, &mut items).await?;
 
     let chats = sqlx::query_as::<_, ProjectChat>(
         r#"
@@ -294,7 +510,8 @@ pub async fn get_project(pool: &PgPool, id: &str) -> Result<ProjectDetail> {
                COALESCE(
                    (SELECT MAX(m.created_at) FROM app_chat_messages m WHERE m.chat_id = c.id),
                    c.created_at
-               ) AS last_message_at
+               ) AS last_message_at,
+               c.created_at
         FROM app_chats c
         WHERE project_id = $1 AND deleted_at IS NULL
         ORDER BY last_message_at DESC
@@ -305,7 +522,10 @@ pub async fn get_project(pool: &PgPool, id: &str) -> Result<ProjectDetail> {
     .await
     .map_err(|e| Error::Database(format!("Failed to get project chats: {}", e)))?;
 
-    Ok(ProjectDetail { project, items, chats })
+    let (tasks, tasks_also_about) =
+        crate::api::tasks::open_tasks_about(pool, crate::api::tasks::Subject::Project, id).await?;
+
+    Ok(ProjectDetail { project, items, chats, tasks, tasks_also_about })
 }
 
 /// Create a new Project.
@@ -315,35 +535,49 @@ pub async fn create_project(pool: &PgPool, req: CreateProjectRequest) -> Result<
         return Err(Error::InvalidInput("Project name cannot be empty".into()));
     }
 
+    let link = req.main_subject_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+    if let Some(url) = link {
+        if !subject_exists(pool, url).await? {
+            return Err(Error::NotFound(format!("No person, place, organization or object at {url}")));
+        }
+    }
+
     let timestamp = chrono::Utc::now().to_rfc3339();
     let id = generate_id(PROJECT_PREFIX, &[name, &timestamp]);
+    let goal = req.goal.as_deref().map(str::trim).filter(|g| !g.is_empty());
+    let is_tracking = tracking(false, goal.is_some(), None)?;
 
-    let project = sqlx::query_as::<_, Project>(
-        r#"
-        INSERT INTO app_projects (id, name, icon, accent_color)
-        VALUES ($1, $2, $3, $4)
-        RETURNING id, name, icon, accent_color, instructions, sort_order, archived_at, created_at, updated_at
-        "#,
-    )
+    let project = sqlx::query_as::<_, Project>(&format!(
+        // A new project is asked to look back once over the last year
+        // (`api::project_records::look_back`). It is asked here, in the same
+        // statement, so the answer to the request already says so.
+        "INSERT INTO app_projects (id, name, icon, accent_color, goal, is_tracking, look_back, look_back_asked_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now()) \
+         RETURNING {PROJECT_COLUMNS}"
+    ))
     .bind(&id)
     .bind(name)
     .bind(&req.icon)
     .bind(&req.accent_color)
+    .bind(goal)
+    .bind(is_tracking)
+    .bind(crate::api::project_records::LOOK_BACK)
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to create project: {}", e)))?;
 
-    Ok(project)
+    // The one subject linked is the main link by the rule, so nothing is
+    // stored as the person's choice.
+    let Some(url) = link else { return Ok(project) };
+    add_project_item(pool, &project.id, AddProjectItemRequest { url: url.to_string() }).await?;
+    Ok(get_project(pool, &project.id).await?.project)
 }
 
 /// Update a Project. Only provided fields change.
 pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) -> Result<Project> {
-    let existing = sqlx::query_as::<_, Project>(
-        r#"
-        SELECT id, name, icon, accent_color, instructions, sort_order, archived_at, created_at, updated_at
-        FROM app_projects WHERE id = $1
-        "#,
-    )
+    let existing = sqlx::query_as::<_, Project>(&format!(
+        "SELECT {PROJECT_COLUMNS} FROM app_projects WHERE id = $1"
+    ))
     .bind(id)
     .fetch_optional(pool)
     .await
@@ -363,30 +597,88 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
         Some(val) => val,
         None => existing.accent_color,
     };
+    let cover_url = match req.cover_url {
+        Some(val) => val.filter(|u| !u.trim().is_empty()),
+        None => existing.cover_url,
+    };
     let sort_order = req.sort_order.unwrap_or(existing.sort_order);
     let instructions = match req.instructions {
         Some(val) => val,
         None => existing.instructions,
     };
+    let goal = match req.goal {
+        Some(val) => val.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()),
+        None => existing.goal.clone(),
+    };
+    let is_tracking = tracking(existing.is_tracking, goal.is_some(), req.is_tracking)?;
+    let answers_from = req.answers_from.unwrap_or(existing.answers_from);
+    if !(0.0..=1.0).contains(&answers_from) {
+        return Err(Error::InvalidInput("answers_from runs from 0 to 1".into()));
+    }
+    if let Some(span) = req.target_span.as_deref().filter(|s| !TARGET_SPANS.contains(s)) {
+        return Err(Error::InvalidInput(format!(
+            "A target is one of {}, not {span}",
+            TARGET_SPANS.join(", ")
+        )));
+    }
+    // `Some` is a choice to store (or `Some(None)` to drop the choice); `None`
+    // leaves the stored choice alone. `existing.main_subject_url` is the main
+    // link as worked out, so it is never written back.
+    let main_choice = match req.main_subject_url {
+        Some(Some(url)) => {
+            let url = url.trim().to_string();
+            if !subject_exists(pool, &url).await? {
+                return Err(Error::InvalidInput(
+                    "A project's main link is a person, place, organization or object you have".into(),
+                ));
+            }
+            let linked: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_items WHERE project_id = $1 AND url = $2)")
+                    .bind(id)
+                    .bind(&url)
+                    .fetch_one(pool)
+                    .await
+                    .map_err(|e| Error::Database(format!("Failed to read the project's links: {e}")))?;
+            if !linked {
+                add_project_item(pool, id, AddProjectItemRequest { url: url.clone() }).await?;
+            }
+            Some(Some(url))
+        }
+        other => other,
+    };
+    let target_day = match req.target_on {
+        Some(day) => day,
+        None => existing.target_on,
+    };
+    let target = target_day.map(|day| {
+        let span = req.target_span.or(existing.target_span).unwrap_or_else(|| "day".to_string());
+        (target_start(day, &span), span)
+    });
 
-    let project = sqlx::query_as::<_, Project>(
-        r#"
-        UPDATE app_projects
-        SET name = $2,
-            icon = $3,
-            accent_color = $4,
-            sort_order = $5,
-            instructions = $6
-        WHERE id = $1
-        RETURNING id, name, icon, accent_color, instructions, sort_order, archived_at, created_at, updated_at
-        "#,
-    )
+    let project = sqlx::query_as::<_, Project>(&format!(
+        "UPDATE app_projects \
+         SET name = $2, icon = $3, accent_color = $4, sort_order = $5, \
+             instructions = $6, \
+             answers_from = $8, is_tracking = $9, cover_url = $10, \
+             target_on = $11, target_span = $12, goal = $14, \
+             main_subject_url = CASE WHEN $7 THEN $13 ELSE main_subject_url END \
+         WHERE id = $1 \
+         RETURNING {PROJECT_COLUMNS}"
+    ))
     .bind(id)
     .bind(&name)
     .bind(&icon)
     .bind(&accent_color)
     .bind(sort_order)
     .bind(&instructions)
+    .bind(main_choice.is_some())
+    .bind(answers_from)
+    .bind(is_tracking)
+    .bind(&cover_url)
+    .bind(target.as_ref().map(|(day, _)| *day))
+    .bind(target.as_ref().map(|(_, span)| span.as_str()))
+    .bind(main_choice.flatten())
+    .bind(&goal)
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update project: {}", e)))?;
@@ -394,34 +686,48 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
     Ok(project)
 }
 
-/// Close a project: it leaves the working surfaces and keeps everything.
-/// Idempotent — archiving an archived project is not an error.
+/// Archive a project: it leaves the working surfaces, nothing more is filed
+/// into it, and everything in it is kept. Archiving an archived project
+/// keeps the day it was first archived.
 pub async fn archive_project(pool: &PgPool, id: &str) -> Result<()> {
-    set_archived(pool, id, true).await
-}
-
-/// Reopen an archived project.
-pub async fn unarchive_project(pool: &PgPool, id: &str) -> Result<()> {
-    set_archived(pool, id, false).await
-}
-
-async fn set_archived(pool: &PgPool, id: &str, archived: bool) -> Result<()> {
-    let sql = if archived {
+    let hit: Option<String> = sqlx::query_scalar(
         "UPDATE app_projects SET archived_at = COALESCE(archived_at, now()) \
-         WHERE id = $1 AND deleted_at IS NULL RETURNING id"
-    } else {
-        "UPDATE app_projects SET archived_at = NULL \
-         WHERE id = $1 AND deleted_at IS NULL RETURNING id"
-    };
-    let hit: Option<String> = sqlx::query_scalar(sql)
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| Error::Database(format!("Failed to set archived on project {id}: {e}")))?;
-    if hit.is_none() {
-        return Err(Error::NotFound(format!("Project not found: {id}")));
-    }
+         WHERE id = $1 AND deleted_at IS NULL RETURNING id",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to archive project {id}: {e}")))?;
+    hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Project not found: {id}")))
+}
+
+/// You opened the project's page: what your server filed into it so far is
+/// seen, and its sidebar dot clears.
+pub async fn mark_project_seen(pool: &PgPool, id: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO app_project_seen (project_id, seen_at) \
+         SELECT id, now() FROM app_projects WHERE id = $1 AND deleted_at IS NULL \
+         ON CONFLICT (project_id) DO UPDATE SET seen_at = now()",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to mark project {id} seen: {e}")))?;
     Ok(())
+}
+
+/// Unarchive a project: it is back in the working lists, with tracking as
+/// it was.
+pub async fn unarchive_project(pool: &PgPool, id: &str) -> Result<()> {
+    let hit: Option<String> = sqlx::query_scalar(
+        "UPDATE app_projects SET archived_at = NULL \
+         WHERE id = $1 AND deleted_at IS NULL RETURNING id",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to unarchive project {id}: {e}")))?;
+    hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Project not found: {id}")))
 }
 
 /// Delete a Project — into the trash. Members and the chats' `project_id`
@@ -446,6 +752,10 @@ pub async fn touch_project(pool: &PgPool, id: &str) -> Result<()> {
 // Membership
 // ============================================================================
 
+/// Add something to a project. A record (a conversation, a run of browsing,
+/// or any `/record/` page) becomes a link to the project, marked as added by
+/// the person (`project_records::add_by_person`). Anything else is a member
+/// row: a page, a file, a web link, a chat or a subject. Idempotent.
 /// Add a member URL to a Project. Idempotent on (project_id, url).
 pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectItemRequest) -> Result<ProjectItem> {
     let url = req.url.trim();
@@ -453,12 +763,9 @@ pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectIt
         return Err(Error::InvalidInput("Member url cannot be empty".into()));
     }
 
-    // A project cannot be a member of a project — you cannot folder a folder.
-    // Before the rename a nested notebook was a nav-only 'pin' edge and a
-    // self-reference was a cycle in scope resolution; migration 0029 deleted
-    // the rows that existed, and this is what keeps them from coming back.
-    // `/notebook/` is the legacy spelling of the same route (`refs::split_ref`).
-    if url.starts_with("/project/") || url.starts_with("/notebook/") {
+    // A project cannot be a member of a project. A nested one would be a cycle
+    // in scope resolution, and this keeps those rows from being written.
+    if url.starts_with("/project/") {
         return Err(Error::InvalidInput(
             "You can't put a project inside another project.".into(),
         ));
@@ -474,9 +781,21 @@ pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectIt
     let Some(archived_at) = found else {
         return Err(Error::NotFound(format!("Project not found: {}", project_id)));
     };
-    // A closed project does not take new members; reopen it first.
+    // An archived project does not take new members; unarchive it first.
     if archived_at.is_some() {
-        return Err(Error::InvalidInput("this project is archived".into()));
+        return Err(Error::InvalidInput("This project is archived. Unarchive it to add to it.".into()));
+    }
+
+    if crate::api::project_records::is_record_url(url) {
+        let Some(source) = crate::api::project_records::source_of(pool, url).await? else {
+            return Err(Error::NotFound(format!("No record at {url}")));
+        };
+        let mut item = crate::api::project_records::add_by_person(pool, project_id, &source).await?;
+        name_items(pool, std::slice::from_mut(&mut item)).await?;
+        if let Err(e) = touch_project(pool, project_id).await {
+            tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+        }
+        return Ok(item);
     }
 
     // A chat is filed by its own `project_id`, not by a member row: the
@@ -506,7 +825,7 @@ pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectIt
                 WHEN app_project_items.role = 'pin' THEN 'library'
                 ELSE app_project_items.role
             END
-        RETURNING url, sort_order, role, added_at
+        RETURNING url, sort_order, role, added_at, added_by, reason
         "#,
     )
     .bind(project_id)
@@ -515,8 +834,53 @@ pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectIt
     .await
     .map_err(|e| Error::Database(format!("Failed to add project item: {}", e)))?;
 
-    touch_project(pool, project_id).await.ok();
+    // A link is saved as a bookmark too, so it is fetched and indexed and a
+    // chat in the project can search it (`search::query::resolve_project_scope`).
+    // The link is filed either way; a bookmark that fails is logged.
+    if url.starts_with("https://") || url.starts_with("http://") {
+        let req = crate::api::bookmarks::SaveBookmarkRequest { url: url.to_string(), note: None, tags: None };
+        if let Err(e) = crate::api::bookmarks::save_bookmark(pool, req).await {
+            tracing::warn!(project = %project_id, error = %e, "a link filed in a project could not be saved as a bookmark");
+        }
+    }
+
+    // The item is filed; a project whose last-changed time did not move is
+    // logged rather than turned into a failed add.
+    if let Err(e) = touch_project(pool, project_id).await {
+        tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+    }
+    // The app puts this answer straight into the project it is showing, so it
+    // carries the item's name and kind as the project's own read does.
+    let mut named = [item];
+    name_items(pool, &mut named).await?;
+    let [item] = named;
     Ok(item)
+}
+
+/// Fill in what each item is called, what kind of thing it is, a file's
+/// extraction status and a record's time, in one batch
+/// (`refs::resolve_refs`). Every answer that carries items goes through
+/// this, so an item is never shown by its kind alone.
+async fn name_items(pool: &PgPool, items: &mut [ProjectItem]) -> Result<()> {
+    let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
+    let mut resolved = crate::api::refs::resolve_refs(pool, &urls).await;
+    let record_keys: Vec<(String, String)> =
+        urls.iter().filter_map(|u| crate::api::record_refs::record_table(u)).collect();
+    let record_times = crate::api::record_refs::record_facts(pool, &record_keys).await?;
+    for item in items.iter_mut() {
+        if let Some(at) = crate::api::record_refs::record_table(&item.url)
+            .and_then(|key| record_times.get(&key))
+            .and_then(|facts| facts.at)
+        {
+            item.occurred_at = Some(Timestamp::from(at));
+        }
+        if let Some(r) = resolved.remove(&item.url) {
+            item.title = Some(r.title);
+            item.kind = Some(r.kind);
+            item.status = r.status;
+        }
+    }
+    Ok(())
 }
 
 /// Setup and the interview are rooms of their own, and the interview is the
@@ -549,21 +913,49 @@ pub async fn remove_project_item(pool: &PgPool, project_id: &str, url: &str) -> 
             .map_err(|e| Error::Database(format!("Failed to detach chat from project: {}", e)))?;
     }
 
-    let result = sqlx::query(r#"DELETE FROM app_project_items WHERE project_id = $1 AND url = $2"#)
-        .bind(project_id)
-        .bind(url)
-        .execute(pool)
-        .await
-        .map_err(|e| Error::Database(format!("Failed to remove project item: {}", e)))?;
+    // A record leaves as a link. One your server filed is remembered as
+    // removed, so it does not file it here again.
+    if crate::api::project_records::is_record_url(url) {
+        let source = crate::api::project_records::source_of(pool, url).await?;
+        let removed = match &source {
+            Some(source) => crate::api::project_records::remove(pool, project_id, source).await?,
+            None => false,
+        };
+        if !removed {
+            return Err(Error::NotFound(format!("Member not found in project: {} / {}", project_id, url)));
+        }
+        if let Err(e) = touch_project(pool, project_id).await {
+            tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+        }
+        return Ok(());
+    }
 
-    if result.rows_affected() == 0 {
+    let mut tx = pool.begin().await?;
+    let removed: Option<String> =
+        sqlx::query_scalar(r#"DELETE FROM app_project_items WHERE project_id = $1 AND url = $2 RETURNING url"#)
+            .bind(project_id)
+            .bind(url)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| Error::Database(format!("Failed to remove project item: {}", e)))?;
+    if removed.is_none() {
         return Err(Error::NotFound(format!(
             "Member not found in project: {} / {}",
             project_id, url
         )));
     }
+    // A subject no longer linked cannot stay the chosen main link.
+    sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE id = $1 AND main_subject_url = $2")
+        .bind(project_id)
+        .bind(url)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to clear the main link: {e}")))?;
+    tx.commit().await?;
 
-    touch_project(pool, project_id).await.ok();
+    if let Err(e) = touch_project(pool, project_id).await {
+        tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+    }
     Ok(())
 }
 
@@ -575,8 +967,31 @@ pub async fn remove_items_by_url(pool: &PgPool, url: &str) -> Result<i64> {
         .execute(pool)
         .await
         .map_err(|e| Error::Database(format!("Failed to remove items by URL: {}", e)))?;
+    sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE main_subject_url = $1")
+        .bind(url)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to clear the main link: {e}")))?;
 
     Ok(result.rows_affected() as i64)
+}
+
+/// Put projects in the order given: each one's `sort_order` becomes its place
+/// in `ids`. The owner sets this order by hand, and it says which projects
+/// matter most to them. A project left out keeps its place, an id that names
+/// no project is ignored, and `updated_at` does not move, since changing the
+/// order is not activity in the project.
+pub async fn reorder_projects(pool: &PgPool, ids: &[String]) -> Result<()> {
+    sqlx::query(
+        "UPDATE app_projects t SET sort_order = (o.ord - 1)::int \
+         FROM unnest($1::text[]) WITH ORDINALITY AS o(id, ord) \
+         WHERE t.id = o.id AND t.deleted_at IS NULL",
+    )
+    .bind(ids)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to reorder projects: {}", e)))?;
+    Ok(())
 }
 
 /// Reorder a Project's members. Unknown URLs are ignored.
@@ -616,6 +1031,118 @@ pub async fn reorder_project_items(
 }
 
 // ============================================================================
+// Previews: the first words of each thing in a project
+// ============================================================================
+
+/// The first words of one thing in a project, for its sheet in the icons view
+/// and for the preview beside the list.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ItemPreview {
+    /// A link's own title, when the bookmark has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// A chat's first question.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    /// The opening text: a page's first lines, a file's first extracted
+    /// text, a link's description, a chat's first reply.
+    pub text: String,
+}
+
+/// How much opening text a preview carries.
+const PREVIEW_CHARS: i32 = 900;
+
+/// Markdown marks off the front of each line, so a preview reads as text.
+fn plain(text: &str) -> String {
+    text.lines()
+        .map(|l| l.trim_start_matches(|c: char| c == '#' || c == '>' || c == '-' || c == '*' || c.is_whitespace()))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("**", "")
+        .replace('`', "")
+}
+
+/// The previews of a project's pages, files, links and chats, keyed by the
+/// item's url. A thing with no text (a record, a person, a file not yet read)
+/// has no entry.
+pub async fn project_previews(pool: &PgPool, project_id: &str) -> Result<std::collections::HashMap<String, ItemPreview>> {
+    let detail = get_project(pool, project_id).await?;
+    let urls: Vec<String> = detail.items.iter().map(|i| i.url.clone()).collect();
+    let ids = |prefix: &str| -> Vec<String> {
+        urls.iter().filter_map(|u| u.strip_prefix(prefix)).map(|s| s.split(['?', '#']).next().unwrap_or(s).to_string()).collect()
+    };
+    let mut out = std::collections::HashMap::new();
+    let db = |what: &'static str| move |e: sqlx::Error| Error::Database(format!("Failed to read {what} previews: {e}"));
+
+    let pages: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, left(content, $2) FROM app_pages WHERE id = ANY($1) AND deleted_at IS NULL",
+    )
+    .bind(ids("/page/"))
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("page"))?;
+    for (id, text) in pages {
+        let text = plain(&text);
+        if !text.is_empty() {
+            out.insert(format!("/page/{id}"), ItemPreview { text, ..Default::default() });
+        }
+    }
+
+    let files: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (file_id) file_id, left(text, $2) FROM extracted_document_chunks
+         WHERE file_id = ANY($1) ORDER BY file_id, chunk_index",
+    )
+    .bind(ids("/drive/"))
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("file"))?;
+    for (id, text) in files {
+        out.insert(format!("/drive/{id}"), ItemPreview { text: text.trim().to_string(), ..Default::default() });
+    }
+
+    let links: Vec<String> = urls.iter().filter(|u| u.starts_with("http://") || u.starts_with("https://")).cloned().collect();
+    let saved: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT url, title, left(description, $2) FROM data_content_bookmark WHERE url = ANY($1)",
+    )
+    .bind(&links)
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("link"))?;
+    for (url, title, description) in saved {
+        let title = title.filter(|t| !t.trim().is_empty());
+        // absent-ok: a saved link with no description still previews by its title.
+        let text = description.unwrap_or_default().trim().to_string();
+        if title.is_some() || !text.is_empty() {
+            out.insert(url, ItemPreview { title, text, ..Default::default() });
+        }
+    }
+
+    let chats: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (chat_id, role) chat_id, role, left(content, $2) FROM app_chat_messages
+         WHERE chat_id = ANY($1) AND role IN ('user', 'assistant') AND content <> ''
+         ORDER BY chat_id, role, sequence_num",
+    )
+    .bind(ids("/chat/"))
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("chat"))?;
+    for (id, role, content) in chats {
+        let entry = out.entry(format!("/chat/{id}")).or_insert_with(ItemPreview::default);
+        if role == "user" {
+            entry.question = Some(content.trim().to_string());
+        } else {
+            entry.text = plain(&content);
+        }
+    }
+    Ok(out)
+}
+
+// ============================================================================
 // Chat ↔ Project binding (one active Project per chat)
 // ============================================================================
 
@@ -633,7 +1160,8 @@ pub async fn set_chat_project(pool: &PgPool, chat_id: &str, project_id: Option<&
         .await
         .map_err(|e| Error::Database(format!("Failed to start transaction: {}", e)))?;
 
-    sqlx::query(r#"UPDATE app_chats SET project_id = $2 WHERE id = $1"#)
+    // Filing the chat, or taking it out, answers any open suggestion.
+    sqlx::query(r#"UPDATE app_chats SET project_id = $2, suggested_project_id = NULL WHERE id = $1"#)
         .bind(chat_id)
         .bind(project_id)
         .execute(&mut *tx)
@@ -696,7 +1224,7 @@ pub async fn set_project_item_role(
         r#"
         UPDATE app_project_items SET role = $3
         WHERE project_id = $1 AND url = $2
-        RETURNING url, sort_order, role, added_at
+        RETURNING url, sort_order, role, added_at, added_by, reason
         "#,
     )
     .bind(project_id)
@@ -707,20 +1235,83 @@ pub async fn set_project_item_role(
     .map_err(|e| Error::Database(format!("Failed to set project item role: {}", e)))?
     .ok_or_else(|| Error::NotFound(format!("Project member not found: {}", req.url)))?;
 
-    touch_project(pool, project_id).await.ok();
+    if let Err(e) = touch_project(pool, project_id).await {
+        tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+    }
     Ok(item)
 }
 
 /// Entity ref-URL prefixes that can appear as a project member or inside a
-/// page's markdown. Kept in sync with the frontend's ref routes. (`/thing/`
-/// is gone: migration 0071 dropped wiki_things and swept every stored
-/// `/thing/` url — the stragglers here were what kept its ghost walking.)
-const ENTITY_PREFIXES: [&str; 3] = ["/person/", "/place/", "/org/"];
+/// page's markdown. Kept in sync with the frontend's ref routes.
+const ENTITY_PREFIXES: [&str; 4] = ["/person/", "/place/", "/org/", "/object/"];
+
+/// A subject whose name a new project's name matched.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct SubjectMatch {
+    /// The subject's ref url, e.g. `/place/place_ab12`.
+    pub url: String,
+    /// `person`, `place`, `organization` or `object`.
+    pub kind: String,
+    pub name: String,
+}
+
+/// The subjects the person already has under this name: a person by name
+/// or alias, a place or organization by name or alias, an object by
+/// title. The match is the whole name, ignoring case, and no model is asked,
+/// so a name that matches nothing gets no hint. The new-project dialog offers
+/// to link the project to what this returns.
+pub async fn match_subject_name(pool: &PgPool, name: &str) -> Result<Vec<SubjectMatch>> {
+    let name = name.trim();
+    if name.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    let alias = |table: &str| crate::api::aliases::match_sql(&format!("{table}.id"), "$1");
+    sqlx::query_as::<_, SubjectMatch>(&format!(
+        "SELECT '/person/' || id AS url, 'person' AS kind, name FROM wiki_people \
+          WHERE lower(name) = lower($1) OR {people} \
+         UNION ALL \
+         SELECT '/place/' || id, 'place', name FROM wiki_places WHERE lower(name) = lower($1) OR {places} \
+         UNION ALL \
+         SELECT '/org/' || id, 'organization', name FROM wiki_orgs WHERE lower(name) = lower($1) OR {orgs} \
+         UNION ALL \
+         SELECT '/object/' || id, 'object', title FROM wiki_objects WHERE lower(title) = lower($1) \
+         LIMIT 3",
+        people = alias("wiki_people"),
+        places = alias("wiki_places"),
+        orgs = alias("wiki_orgs"),
+    ))
+    .bind(name)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to match the name against your subjects: {e}")))
+}
+
+/// Whether a subject's ref url names a row that exists.
+async fn subject_exists(pool: &PgPool, url: &str) -> Result<bool> {
+    let table = match url.split('/').nth(1) {
+        Some("person") => "wiki_people",
+        Some("place") => "wiki_places",
+        Some("org") => "wiki_orgs",
+        Some("object") => "wiki_objects",
+        _ => return Ok(false),
+    };
+    // A ref is `/kind/id` and nothing more: a longer path or a viewer's query
+    // is not a subject, and the column's check would refuse it.
+    let mut parts = url.split('/').skip(2);
+    let (Some(id), None) = (parts.next().filter(|id| !id.is_empty() && !id.contains(['?', '#'])), parts.next()) else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"))
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to look up {url}: {e}")))
+}
 
 /// Pull entity ref URLs out of markdown. Refs are stored inline as
 /// `[@Label](/person/pe_x)` — there is no link table — so this scans for the
 /// closing `](` of a link and reads the URL, mirroring `get_page_backlinks`.
-fn extract_entity_urls(content: &str) -> std::collections::HashSet<String> {
+pub(crate) fn extract_entity_urls(content: &str) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     for prefix in ENTITY_PREFIXES {
         let needle = format!("]({}", prefix);
@@ -820,6 +1411,7 @@ pub async fn project_graph(pool: &PgPool, project_id: &str) -> Result<ProjectGra
             SELECT id, name AS name FROM wiki_people WHERE id = ANY($1)
             UNION ALL SELECT id, name FROM wiki_places WHERE id = ANY($1)
             UNION ALL SELECT id, name AS name FROM wiki_orgs WHERE id = ANY($1)
+            UNION ALL SELECT id, title AS name FROM wiki_objects WHERE id = ANY($1)
             "#,
         )
         .bind(&entity_ids)
@@ -914,7 +1506,65 @@ mod tests {
     }
 
     fn named(name: &str) -> CreateProjectRequest {
-        CreateProjectRequest { name: name.into(), icon: None, accent_color: None }
+        CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None }
+    }
+
+    async fn unseen(pool: &PgPool, id: &str) -> bool {
+        let list = list_projects(pool, false, None).await.expect("list");
+        list.projects.into_iter().find(|p| p.id == id).expect("listed").has_unseen
+    }
+
+    /// Your server filed the message conversation `session` a minute ago.
+    async fn filed_by_server(pool: &PgPool, project: &str, session: &str) {
+        sqlx::query(
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, made_by, created_at) \
+             VALUES ('r_' || $2, 'project', $1, 'data_message_session', $2, 'about', 'model', now() - interval '1 minute')",
+        )
+        .bind(project)
+        .bind(session)
+        .execute(pool)
+        .await
+        .expect("file");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_tracked_project_shows_unseen_until_its_page_is_opened(pool: PgPool) {
+        let tracked = create_project(&pool, named("Half marathon")).await.expect("create");
+        // Made an hour ago, so what is filed a minute ago comes after it.
+        sqlx::query(
+            "UPDATE app_projects SET goal = 'Run 21 km', is_tracking = true, \
+             created_at = now() - interval '1 hour' WHERE id = $1",
+        )
+        .bind(&tracked.id)
+            .execute(&pool)
+            .await
+            .expect("track");
+        let plain = create_project(&pool, named("Garden plan")).await.expect("create plain");
+        sqlx::query("UPDATE app_projects SET created_at = now() - interval '1 hour' WHERE id = $1")
+            .bind(&plain.id)
+            .execute(&pool)
+            .await
+            .expect("age plain");
+        assert!(!unseen(&pool, &tracked.id).await);
+
+        filed_by_server(&pool, &tracked.id, "msess_run").await;
+        filed_by_server(&pool, &plain.id, "msess_soil").await;
+        assert!(unseen(&pool, &tracked.id).await, "your server filed into a tracked project");
+        assert!(!unseen(&pool, &plain.id).await, "a project without tracking never shows one");
+
+        mark_project_seen(&pool, &tracked.id).await.expect("seen");
+        assert!(!unseen(&pool, &tracked.id).await);
+
+        // What you add yourself is not news: a page, or a record.
+        for url in ["/page/page_plan", "/record/calendar_event/ev_race"] {
+            add_project_item(&pool, &tracked.id, AddProjectItemRequest { url: url.into() }).await.expect("add yours");
+        }
+        assert!(!unseen(&pool, &tracked.id).await);
+        let listed = list_projects(&pool, false, None).await.expect("list");
+        let row = listed.projects.iter().find(|p| p.id == tracked.id).expect("listed");
+        assert_eq!(row.item_count, 3, "the count is what you placed and the records linked");
+        let holding = list_projects(&pool, false, Some("/record/calendar_event/ev_race")).await.expect("by member");
+        assert_eq!(holding.projects.len(), 1, "a record names the projects it is in");
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -974,6 +1624,21 @@ mod tests {
         }
     }
 
+    /// The app shows an added item from the add's own answer, so that answer
+    /// names it. Without the name the list showed "Person" until a reload.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_added_item_comes_back_named(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_1', 'Nick')")
+            .execute(&pool)
+            .await
+            .expect("seed a person");
+        let a = create_project(&pool, named("A")).await.expect("create A");
+        let added = add_project_item(&pool, &a.id, AddProjectItemRequest { url: "/person/person_1".into() })
+            .await
+            .expect("add a person");
+        assert_eq!((added.title.as_deref(), added.kind.as_deref()), (Some("Nick"), Some("person")));
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn the_detail_names_its_members(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
@@ -982,8 +1647,17 @@ mod tests {
             .expect("add link");
         let detail = get_project(&pool, &a.id).await.expect("detail");
         let item = &detail.items[0];
-        assert_eq!(item.title.as_deref(), Some("example.com"));
+        assert_eq!(item.title.as_deref(), Some("example.com/quotes"), "host and path until the page's title is known");
         assert_eq!(item.kind.as_deref(), Some("web"));
+
+        // Filing the link saved it as a bookmark; once its page has been
+        // fetched, the link is called by the page's title.
+        sqlx::query("UPDATE data_content_bookmark SET title = 'Quotes worth keeping' WHERE url = 'https://www.example.com/quotes'")
+            .execute(&pool)
+            .await
+            .expect("title the bookmark");
+        let detail = get_project(&pool, &a.id).await.expect("detail");
+        assert_eq!(detail.items[0].title.as_deref(), Some("Quotes worth keeping"));
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1052,5 +1726,305 @@ mod tests {
         let nick = &graph.nodes[0];
         assert_eq!((nick.url.as_str(), nick.name.as_str()), ("/person/person_1", "Nick"));
         assert_eq!(nick.item_urls, [format!("/page/{}", page.id)]);
+    }
+
+    /// The owner's order is the order projects list in. A project left out of
+    /// a reorder keeps its place, and an unknown id changes nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn projects_list_in_the_order_the_owner_gives(pool: PgPool) {
+        let hall = create_project(&pool, named("Repaint the hallway")).await.unwrap();
+        let bike = create_project(&pool, named("Fix the bike")).await.unwrap();
+        let garden = create_project(&pool, named("Plan the garden")).await.unwrap();
+        let order = |list: ProjectListResponse| list.projects.into_iter().map(|t| t.id).collect::<Vec<_>>();
+
+        let ids = vec![garden.id.clone(), "project_missing".to_string(), hall.id.clone(), bike.id.clone()];
+        reorder_projects(&pool, &ids).await.unwrap();
+        assert_eq!(order(list_projects(&pool, false, None).await.unwrap()), [garden.id.clone(), hall.id.clone(), bike.id.clone()]);
+
+        // Two of the three change places. The one left out keeps its number.
+        reorder_projects(&pool, &[bike.id.clone(), hall.id.clone()]).await.unwrap();
+        let after = list_projects(&pool, false, None).await.unwrap();
+        let hall_at = after.projects.iter().find(|t| t.id == hall.id).unwrap().sort_order;
+        let bike_at = after.projects.iter().find(|t| t.id == bike.id).unwrap().sort_order;
+        assert!(bike_at < hall_at, "the two named projects take the order given");
+        assert_eq!(after.projects.iter().find(|t| t.id == garden.id).unwrap().sort_order, 0);
+    }
+
+    /// A new project has a name and nothing else: no goal, tracking off,
+    /// nothing archived. A request that still sends a state or a status
+    /// changes nothing, since a project has neither.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_new_project_is_a_folder_with_tracking_off(pool: PgPool) {
+        let p = create_project(&pool, named("Model trains")).await.unwrap();
+        assert!(p.goal.is_none() && p.archived_at.is_none());
+        assert!(!p.is_tracking, "tracking starts off");
+        assert!((p.answers_from - 0.5).abs() < f32::EPSILON);
+
+        let old: UpdateProjectRequest =
+            serde_json::from_str(r#"{"state": "finished", "current_status": "Waiting on parts."}"#).unwrap();
+        let kept = update_project(&pool, &p.id, old).await.unwrap();
+        assert!(kept.archived_at.is_none() && !kept.is_tracking);
+
+        let far = UpdateProjectRequest { answers_from: Some(1.5), ..Default::default() };
+        assert!(update_project(&pool, &p.id, far).await.is_err());
+    }
+
+    /// The rule for tracking, on its own.
+    #[test]
+    fn tracking_is_off_until_asked_for() {
+        // A goal leaves it as it was, whether the goal is new or reworded.
+        assert!(!tracking(false, true, None).unwrap());
+        assert!(tracking(true, true, None).unwrap());
+        // It needs a goal, and taking the goal away turns it off.
+        assert!(tracking(false, false, Some(true)).is_err());
+        assert!(!tracking(true, false, None).unwrap());
+        // On and off by request, with a goal.
+        assert!(tracking(false, true, Some(true)).unwrap());
+        assert!(!tracking(true, true, Some(false)).unwrap());
+    }
+
+    /// A goal does not turn tracking on, at creation or later. A request
+    /// turns it on and off, and it needs no end date. Taking the goal away
+    /// turns it off.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_goal_leaves_tracking_off_until_asked_for(pool: PgPool) {
+        let made = CreateProjectRequest { goal: Some("  Hold a ten minute conversation  ".into()), ..named("Spanish lessons") };
+        let p = create_project(&pool, made).await.unwrap();
+        assert_eq!(p.goal.as_deref(), Some("Hold a ten minute conversation"));
+        assert!(p.target_on.is_none() && !p.is_tracking, "a goal does not turn it on");
+        assert_eq!(p.look_back.as_deref(), Some("year"), "a new project is asked to look back");
+
+        let later = create_project(&pool, named("Repaint the hallway")).await.unwrap();
+        let goal = UpdateProjectRequest { goal: Some(Some("Both coats on before the guests come".into())), ..Default::default() };
+        assert!(!update_project(&pool, &later.id, goal).await.unwrap().is_tracking, "a goal given later does not turn it on");
+
+        let on = UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &later.id, on).await.unwrap().is_tracking, "a request turns it on, with no end date");
+        let off = UpdateProjectRequest { is_tracking: Some(false), ..Default::default() };
+        assert!(!update_project(&pool, &later.id, off).await.unwrap().is_tracking);
+        let reworded = UpdateProjectRequest { goal: Some(Some("Two coats on before the guests come".into())), ..Default::default() };
+        assert!(!update_project(&pool, &later.id, reworded).await.unwrap().is_tracking, "rewording the goal leaves it off");
+
+        let on = UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &later.id, on).await.unwrap().is_tracking);
+        let no_goal = UpdateProjectRequest { goal: Some(None), ..Default::default() };
+        let t = update_project(&pool, &later.id, no_goal).await.unwrap();
+        assert!(t.goal.is_none() && !t.is_tracking, "no goal, no tracking");
+    }
+
+    /// Tracking needs a goal, and the table refuses it without one too. A
+    /// request from an older app that still sends the Smart folder switch is
+    /// read without it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn tracking_needs_a_goal(pool: PgPool) {
+        let p = create_project(&pool, named("Model trains")).await.unwrap();
+        let track = || UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &p.id, track()).await.is_err(), "tracking needs a goal");
+        let raw = sqlx::query("UPDATE app_projects SET is_tracking = true WHERE id = $1").bind(&p.id).execute(&pool).await;
+        let refused = raw.expect_err("the table refuses tracking without a goal").to_string();
+        assert!(refused.contains("app_projects_tracking_check"), "{refused}");
+
+        let old: UpdateProjectRequest =
+            serde_json::from_str(r#"{"goal": "Run the loop for an hour", "is_adding_automatic": false}"#).unwrap();
+        let t = update_project(&pool, &p.id, old).await.unwrap();
+        assert!(t.goal.is_some() && !t.is_tracking, "the old switch is not read, and tracking stays off");
+    }
+
+    /// A project is archived and unarchived. Archived, it leaves the working
+    /// list and takes nothing new; archiving again keeps the first day, and
+    /// tracking is as it was when it is unarchived.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_project_is_archived_and_unarchived(pool: PgPool) {
+        let made = CreateProjectRequest { goal: Some("Both coats on".into()), ..named("Repaint the hallway") };
+        let p = create_project(&pool, made).await.unwrap();
+        assert!(p.archived_at.is_none());
+
+        archive_project(&pool, &p.id).await.unwrap();
+        let archived = get_project(&pool, &p.id).await.unwrap().project;
+        let on = archived.archived_at.expect("an archived project says when");
+        assert!(list_projects(&pool, false, None).await.unwrap().projects.is_empty());
+        assert_eq!(list_projects(&pool, true, None).await.unwrap().projects.len(), 1);
+        let add = AddProjectItemRequest { url: "/page/page_hall".into() };
+        assert!(add_project_item(&pool, &p.id, add).await.is_err(), "an archived project takes nothing new");
+
+        archive_project(&pool, &p.id).await.unwrap();
+        assert_eq!(get_project(&pool, &p.id).await.unwrap().project.archived_at, Some(on), "archiving again keeps the day");
+
+        unarchive_project(&pool, &p.id).await.unwrap();
+        let open = get_project(&pool, &p.id).await.unwrap().project;
+        assert!(open.archived_at.is_none() && !open.is_tracking);
+        assert!(archive_project(&pool, "nb_missing").await.is_err());
+        assert!(unarchive_project(&pool, "nb_missing").await.is_err());
+    }
+
+    /// A cover is set and removed through an edit, and a page in the project
+    /// previews with its first words, its markdown marks left off.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_cover_and_a_preview(pool: PgPool) {
+        let t = create_project(&pool, named("Read about tides")).await.unwrap();
+        let set = UpdateProjectRequest { cover_url: Some(Some("/api/drive/files/file_tide/download".into())), ..Default::default() };
+        assert!(update_project(&pool, &t.id, set).await.unwrap().cover_url.is_some());
+        let rename = UpdateProjectRequest { name: Some("Tides".into()), ..Default::default() };
+        assert!(update_project(&pool, &t.id, rename).await.unwrap().cover_url.is_some(), "an edit that leaves it out keeps it");
+        let clear = UpdateProjectRequest { cover_url: Some(None), ..Default::default() };
+        assert!(update_project(&pool, &t.id, clear).await.unwrap().cover_url.is_none());
+
+        sqlx::query("INSERT INTO app_pages (id, title, content) VALUES ('page_tide', 'Tide notes', '# Spring tides\n\nThey come at **new** and full moon.')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        add_project_item(&pool, &t.id, AddProjectItemRequest { url: "/page/page_tide".into() }).await.unwrap();
+        let previews = project_previews(&pool, &t.id).await.unwrap();
+        assert_eq!(previews["/page/page_tide"].text, "Spring tides\nThey come at new and full moon.");
+    }
+
+    #[test]
+    fn a_target_is_stored_as_the_first_day_of_its_span() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // 2027-04-18 is a Sunday, so its week began on Monday the 12th.
+        let on = day(2027, 4, 18);
+        assert_eq!(target_start(on, "day"), on);
+        assert_eq!(target_start(on, "week"), day(2027, 4, 12));
+        assert_eq!(target_start(on, "month"), day(2027, 4, 1));
+        assert_eq!(target_start(on, "season"), day(2027, 3, 1));
+        assert_eq!(target_start(day(2027, 12, 31), "season"), day(2027, 12, 1));
+        assert_eq!(target_start(day(2027, 1, 9), "season"), day(2026, 12, 1), "January belongs to the season December began");
+        assert_eq!(target_start(day(2027, 3, 1), "week"), day(2027, 3, 1), "a Monday is its own week's start");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_main_subject_is_set_kept_and_taken_away(pool: PgPool) {
+        let t = create_project(&pool, named("Garden")).await.expect("create");
+        sqlx::query("INSERT INTO wiki_places (id, name) VALUES ('place_1', 'The allotment')").execute(&pool).await.unwrap();
+        assert!(t.main_subject_url.is_none());
+        let set = UpdateProjectRequest { main_subject_url: Some(Some("/place/place_1".into())), ..Default::default() };
+        assert_eq!(update_project(&pool, &t.id, set).await.unwrap().main_subject_url.as_deref(), Some("/place/place_1"));
+        let rename = UpdateProjectRequest { name: Some("Garden plan".into()), ..Default::default() };
+        assert_eq!(update_project(&pool, &t.id, rename).await.unwrap().main_subject_url.as_deref(), Some("/place/place_1"));
+        let wrong = UpdateProjectRequest { main_subject_url: Some(Some("/page/page_1".into())), ..Default::default() };
+        assert!(update_project(&pool, &t.id, wrong).await.is_err());
+        let clear = UpdateProjectRequest { main_subject_url: Some(None), ..Default::default() };
+        let fell_back = update_project(&pool, &t.id, clear).await.unwrap();
+        assert_eq!(fell_back.main_subject_url.as_deref(), Some("/place/place_1"), "still its only link, so still the main one");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_thing_filed_in_a_project_is_on_its_graph(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_objects (id, title) VALUES ('thing_1', 'The old greenhouse')")
+            .execute(&pool)
+            .await
+            .expect("seed a thing");
+        let t = create_project(&pool, named("Garden")).await.expect("create");
+        add_project_item(&pool, &t.id, AddProjectItemRequest { url: "/object/thing_1".into() }).await.expect("add");
+        let graph = project_graph(&pool, &t.id).await.expect("graph");
+        assert_eq!(graph.nodes.iter().map(|n| (n.entity_type.as_str(), n.name.as_str())).collect::<Vec<_>>(), [("object", "The old greenhouse")]);
+    }
+
+    #[test]
+    fn a_target_is_put_in_words_for_a_model() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(target_words(day(2027, 4, 18), "day"), "April 18, 2027");
+        assert_eq!(target_words(day(2027, 4, 12), "week"), "the week of April 12, 2027");
+        assert_eq!(target_words(day(2027, 4, 1), "month"), "April 2027");
+        assert_eq!(target_words(day(2027, 3, 1), "season"), "March to May 2027");
+        assert_eq!(target_words(day(2026, 12, 1), "season"), "December 2026 to February 2027");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_target_is_set_widened_kept_and_removed(pool: PgPool) {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let t = create_project(&pool, named("Race")).await.expect("create");
+        assert!(t.target_on.is_none() && t.target_span.is_none());
+
+        let set = UpdateProjectRequest { target_on: Some(Some(day(2027, 4, 18))), ..Default::default() };
+        let got = update_project(&pool, &t.id, set).await.unwrap();
+        assert_eq!((got.target_on, got.target_span.as_deref()), (Some(day(2027, 4, 18)), Some("day")), "a date alone is a day");
+
+        let widen = UpdateProjectRequest { target_span: Some("month".into()), ..Default::default() };
+        let got = update_project(&pool, &t.id, widen).await.unwrap();
+        assert_eq!((got.target_on, got.target_span.as_deref()), (Some(day(2027, 4, 1)), Some("month")));
+
+        let rename = UpdateProjectRequest { name: Some("Spring race".into()), ..Default::default() };
+        let got = update_project(&pool, &t.id, rename).await.unwrap();
+        assert_eq!(got.target_on, Some(day(2027, 4, 1)), "an edit that leaves it out keeps it");
+
+        let wrong = UpdateProjectRequest { target_span: Some("year".into()), ..Default::default() };
+        assert!(update_project(&pool, &t.id, wrong).await.is_err());
+
+        let clear = UpdateProjectRequest { target_on: Some(None), ..Default::default() };
+        let got = update_project(&pool, &t.id, clear).await.unwrap();
+        assert!(got.target_on.is_none() && got.target_span.is_none());
+
+        let span_only = UpdateProjectRequest { target_span: Some("week".into()), ..Default::default() };
+        let got = update_project(&pool, &t.id, span_only).await.unwrap();
+        assert!(got.target_span.is_none(), "a span with no date sets nothing");
+    }
+
+    /// A link filed in a project is saved as a bookmark, so it gets indexed
+    /// and the project's chats can search it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_filed_link_is_saved_as_a_bookmark(pool: PgPool) {
+        let t = create_project(&pool, named("Read about tides")).await.unwrap();
+        let url = "https://example.com/tides";
+        add_project_item(&pool, &t.id, AddProjectItemRequest { url: url.into() }).await.unwrap();
+        let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM data_content_bookmark WHERE url = $1")
+            .bind(url)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(saved, 1);
+    }
+
+    /// A new project's name is matched against the names the wiki already
+    /// has, whole and ignoring case, and against nothing else.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_project_name_matches_a_subject_by_its_whole_name(pool: PgPool) {
+        let house = crate::api::things::create_thing(&pool, "The house").await.unwrap();
+        sqlx::query("INSERT INTO wiki_places (id, name) VALUES ('place_lake', 'Lake cabin')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO wiki_aliases (id, entity_type, entity_id, alias, made_by) VALUES ('alias_cabin', 'place', 'place_lake', 'The cabin', 'you')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let hit = match_subject_name(&pool, " the HOUSE ").await.unwrap();
+        assert_eq!(hit.len(), 1);
+        assert_eq!((hit[0].url.as_str(), hit[0].kind.as_str()), (format!("/object/{}", house.id).as_str(), "object"));
+        assert_eq!(match_subject_name(&pool, "the cabin").await.unwrap()[0].url, "/place/place_lake");
+        assert!(match_subject_name(&pool, "House").await.unwrap().is_empty(), "part of a name is not a match");
+        assert!(match_subject_name(&pool, "Model trains").await.unwrap().is_empty());
+    }
+
+    /// The main link follows the rule: none with no links, the one subject
+    /// linked, the first of several until the person chooses, and the first
+    /// again when the chosen one is removed.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_main_link_follows_the_links(pool: PgPool) {
+        let house = crate::api::things::create_thing(&pool, "The house").await.unwrap();
+        let house_url = format!("/object/{}", house.id);
+        let linked = CreateProjectRequest { main_subject_url: Some(house_url.clone()), ..named("Repaint the hallway") };
+        let p = create_project(&pool, linked).await.unwrap();
+        assert_eq!(p.main_subject_url.as_deref(), Some(house_url.as_str()), "the one link is the main link");
+        let listed = list_projects(&pool, false, None).await.unwrap().projects.remove(0);
+        assert_eq!(listed.main_subject_url.as_deref(), Some(house_url.as_str()));
+        assert_eq!(listed.link_urls, [house_url.clone()]);
+
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_maya', 'Maya')").execute(&pool).await.unwrap();
+        let add = |url: &str| AddProjectItemRequest { url: url.to_string() };
+        add_project_item(&pool, &p.id, add("/person/person_maya")).await.unwrap();
+        // An edit that says nothing about the main link leaves it where it is.
+        let renamed = UpdateProjectRequest { name: Some("Repaint the hall".into()), ..Default::default() };
+        let t = update_project(&pool, &p.id, renamed).await.unwrap();
+        assert_eq!(t.main_subject_url.as_deref(), Some(house_url.as_str()), "the first added stays the main link");
+
+        let choose = UpdateProjectRequest { main_subject_url: Some(Some("/person/person_maya".into())), ..Default::default() };
+        assert_eq!(update_project(&pool, &p.id, choose).await.unwrap().main_subject_url.as_deref(), Some("/person/person_maya"));
+        remove_project_item(&pool, &p.id, "/person/person_maya").await.unwrap();
+        let back = get_project(&pool, &p.id).await.unwrap().project;
+        assert_eq!(back.main_subject_url.as_deref(), Some(house_url.as_str()), "removing the chosen one falls back");
+
+        remove_project_item(&pool, &p.id, &house_url).await.unwrap();
+        assert!(get_project(&pool, &p.id).await.unwrap().project.main_subject_url.is_none(), "no links, so it is about you");
+
+        let orphan = CreateProjectRequest { main_subject_url: Some("/object/thing_missing".into()), ..named("Fix the gate") };
+        assert!(create_project(&pool, orphan).await.is_err());
     }
 }

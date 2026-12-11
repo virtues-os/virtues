@@ -153,8 +153,7 @@
 		<span>Versions</span>
 		<Button
 			variant="secondary"
-			size="sm"
-			icon="ri:add-line"
+			icon="mynaui:plus"
 			loading={saving}
 			onclick={handleSave}
 		>
@@ -184,7 +183,7 @@
 	<div class="versions-list">
 		{#if loading}
 			<div class="empty">
-				<Icon icon="ri:loader-4-line" width="14" class="spin"/>
+				<Icon icon="mynaui:spinner" width="14" class="spin"/>
 			</div>
 		{:else if versions.length === 0}
 			<div class="empty">
@@ -207,13 +206,12 @@
 							<span class="badge-auto">Auto</span>
 						{/if}
 						{#if previewLoading === version.id}
-							<Icon icon="ri:loader-4-line" width="12" class="spin" />
+							<Icon icon="mynaui:spinner" width="12" class="spin" />
 						{/if}
 					</button>
 					{#if tree}
 						<Button
 							variant="ghost"
-							size="sm"
 							loading={restoringId === version.id}
 							disabled={restoringId !== null}
 							onclick={() => handleRestore(version)}
@@ -256,7 +254,7 @@
 		justify-content: space-between;
 		padding: 10px 12px;
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		border-bottom: 1px solid var(--color-border);
 	}
@@ -339,7 +337,7 @@
 	}
 
 	.version-num {
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 
@@ -350,19 +348,19 @@
 	.badge-ai {
 		padding: 1px 4px;
 		font-size: 9px;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-primary);
 		background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-		border-radius: 3px;
+		border-radius: var(--radius-sm);
 	}
 
 	.badge-auto {
 		padding: 1px 4px;
 		font-size: 9px;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 		background: color-mix(in srgb, var(--color-foreground-muted) 12%, transparent);
-		border-radius: 3px;
+		border-radius: var(--radius-sm);
 	}
 
 	.preview {
@@ -379,14 +377,5 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		color: var(--color-foreground);
-	}
-
-	:global(.spin) {
-		animation: spin 1s linear infinite;
-	}
-
-	@keyframes spin {
-		from { transform: rotate(0deg); }
-		to { transform: rotate(360deg); }
 	}
 </style>

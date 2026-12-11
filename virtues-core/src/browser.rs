@@ -6,22 +6,36 @@
 //! runs; a `browser_*` tool call here becomes one request on that socket, and
 //! the app performs it in the window and answers.
 //!
-//! Why the browser is not on the box: a streamed view of a box browser was
-//! measured and rejected (2 fps, blurry over a relay). Why WebKit can be driven
-//! at all with no DevTools protocol: Playwright's accessibility snapshot runs
-//! unchanged in an isolated content world, and real AppKit events sent straight
-//! to the webview arrive trusted, even with the window in the background. Both
-//! are in agents/record/browser-spike.md and agents/record/webkit-agent-spike.md.
+//! Why WebKit can be driven at all with no DevTools protocol: Playwright's
+//! accessibility snapshot runs unchanged in an isolated content world, and real
+//! AppKit events sent straight to the webview arrive trusted, even with the
+//! window in the background. Both are in agents/record/browser-spike.md and
+//! agents/record/webkit-agent-spike.md.
+//!
+//! The app names the ops it handles beyond the browser in the socket URL
+//! (`/ws/browser?ops=imessage_send`). An app that names none is one released
+//! before those ops existed, and the box must not send it any (`supports`).
 //!
 //! One host at a time. A second app connecting replaces the first, which is the
 //! right answer for "the Mac I just opened" and harmless otherwise.
+//!
+//! The server has a browser of its own as well (`crate::chromium`), which
+//! works while the Mac is closed. A `browser_*` call goes to it whenever the
+//! owner can watch it and take a step in it through its live view
+//! (`chromium::view`). The Mac's pane takes the call only on a server with no
+//! live view, while an app is connected.
+//!
+//! TODO(2026-12-09): remove the Mac pane's driving code (`browser_host.rs`
+//! in the app, and `Route::Mac` here) once every server that runs the browser
+//! has the live view, and keep this socket for the Mac-only ops.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::Query;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
@@ -31,7 +45,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::tools::{ToolAttachment, ToolResult};
 
 /// The tools this module answers, as the model sees them. Offered only while a
-/// browser is connected (`ChatMode::tools`).
+/// browser is available (`ChatMode::tools`).
 pub const TOOLS: &[&str] = &[
     "browser_open",
     "browser_snapshot",
@@ -43,8 +57,8 @@ pub const TOOLS: &[&str] = &[
     "browser_handoff",
 ];
 
-pub(crate) const NOT_OPEN: &str = "No browser is connected. The browser lives in the Virtues app on a Mac, \
-                        and the app has to be open for the assistant to use it.";
+pub(crate) const NOT_OPEN: &str = "No browser is available. This server cannot run one, and the Virtues app \
+                        on a Mac, which has one, is not open.";
 
 /// How long `browser_handoff` waits for the owner to press Done.
 pub const HANDOFF_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -52,6 +66,8 @@ pub const HANDOFF_WAIT: Duration = Duration::from_secs(15 * 60);
 struct Host {
     id: u64,
     tx: mpsc::UnboundedSender<String>,
+    /// The ops beyond the browser that this app said it handles.
+    ops: HashSet<String>,
     pending: HashMap<u64, oneshot::Sender<Result<Value, String>>>,
 }
 
@@ -65,6 +81,87 @@ fn host() -> &'static Mutex<Option<Host>> {
 /// Whether an app with a browser is connected right now.
 pub fn connected() -> bool {
     host().lock().map(|h| h.is_some()).unwrap_or(false)
+}
+
+/// Whether the assistant has a browser right now: the Mac app's, or the
+/// server's own.
+pub fn available() -> bool {
+    connected() || crate::chromium::can_run()
+}
+
+/// Which browser a call goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// The pane in the connected Mac app.
+    Mac,
+    /// The browser on this server (`crate::chromium`).
+    Server,
+}
+
+/// Where a call would go now: the server's browser when the owner can watch
+/// it, else the Mac's pane while an app is connected, else the server's
+/// browser unwatched.
+fn route_now() -> Option<Route> {
+    if crate::chromium::view::can_view() {
+        Some(Route::Server)
+    } else if connected() {
+        Some(Route::Mac)
+    } else if crate::chromium::can_run() {
+        Some(Route::Server)
+    } else {
+        None
+    }
+}
+
+fn pinned() -> &'static Mutex<Option<Route>> {
+    static PINNED: Mutex<Option<Route>> = Mutex::new(None);
+    &PINNED
+}
+
+/// Held for one browse task, so every step of it goes to the browser it
+/// started in. Without it the Mac app opening or closing mid-task sends the
+/// next step to the other browser, on another page.
+pub struct Pin(());
+
+impl Drop for Pin {
+    fn drop(&mut self) {
+        if let Ok(mut p) = pinned().lock() {
+            *p = None;
+        }
+    }
+}
+
+/// Fix the route for the task the caller is running. One task drives the
+/// browser at a time (`browse::run`), so one pin is held at a time.
+pub fn pin() -> Pin {
+    pin_to(route_now())
+}
+
+/// [`pin`] to a browser the caller chose: a skill's run browses on the
+/// server, where its websites list is enforced, whether or not the Mac app
+/// is open.
+pub fn pin_to(route: Option<Route>) -> Pin {
+    if let Ok(mut p) = pinned().lock() {
+        *p = route;
+    }
+    Pin(())
+}
+
+const MAC_GONE: &str = "The Virtues app on the Mac closed during this task, and the browser this task was \
+     using went with it. Stop here and tell the owner what is left to do.";
+
+/// Whether the connected app handles `op`. False with no app connected, and
+/// for every op an older app, which names none, would refuse as unknown.
+pub fn supports(op: &str) -> bool {
+    host().lock().map(|h| h.as_ref().is_some_and(|h| h.ops.contains(op))).unwrap_or(false)
+}
+
+/// The `ops` query value, `imessage_send,other`, as a set. Absent means none.
+fn parse_ops(query: &HashMap<String, String>) -> HashSet<String> {
+    query
+        .get("ops")
+        .map(|v| v.split(',').map(str::trim).filter(|o| !o.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
 /// Send one operation to the connected browser and wait for its answer.
@@ -107,7 +204,17 @@ pub async fn run_tool(name: &str, args: Value) -> ToolResult {
         "handoff" => HANDOFF_WAIT,
         _ => Duration::from_secs(25),
     };
-    let mut answer = match call(op, args, wait).await {
+    let route = pinned().lock().ok().and_then(|p| *p).or_else(route_now);
+    let answered = match route {
+        Some(Route::Mac) if connected() => call(op, args, wait).await,
+        Some(Route::Mac) => Err(MAC_GONE.into()),
+        Some(Route::Server) => match tokio::time::timeout(wait, crate::chromium::run_op(op, &args)).await {
+            Ok(answer) => answer,
+            Err(_) => Err(format!("The browser did not answer within {} seconds.", wait.as_secs())),
+        },
+        None => Err(NOT_OPEN.into()),
+    };
+    let mut answer = match answered {
         Ok(v) => v,
         Err(e) => return ToolResult::error(e),
     };
@@ -146,24 +253,29 @@ pub async fn run_tool(name: &str, args: Value) -> ToolResult {
 }
 
 /// `GET /ws/browser` — the app's side of the wire.
-pub async fn ws_handler(ws: WebSocketUpgrade, headers: HeaderMap) -> Response {
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     // A page from another origin must not register itself as the owner's
     // browser. The app's shell connects with no Origin at all.
     if let Some(refused) = crate::server::refuse_foreign_socket(&headers, "browser", &[]) {
         return refused;
     }
-    ws.on_upgrade(serve).into_response()
+    let ops = parse_ops(&query);
+    ws.on_upgrade(move |socket| serve(socket, ops)).into_response()
 }
 
-async fn serve(mut socket: WebSocket) {
+async fn serve(mut socket: WebSocket, ops: HashSet<String>) {
     let me = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, mut outbox) = mpsc::unbounded_channel::<String>();
     if let Ok(mut slot) = host().lock() {
         // Dropping the old host drops its pending senders, so any call waiting
         // on it ends with "disconnected" rather than its timeout.
-        *slot = Some(Host { id: me, tx, pending: HashMap::new() });
+        *slot = Some(Host { id: me, tx, ops: ops.clone(), pending: HashMap::new() });
     }
-    tracing::info!("browser connected");
+    tracing::info!(?ops, "browser connected");
 
     loop {
         tokio::select! {
@@ -203,4 +315,25 @@ fn answer(text: &str) {
         Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("the browser failed").to_string())
     };
     let _ = waiter.send(result);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn an_app_that_names_no_ops_supports_none() {
+        assert!(parse_ops(&query(&[])).is_empty());
+        assert!(parse_ops(&query(&[("ops", "")])).is_empty());
+    }
+
+    #[test]
+    fn the_ops_an_app_names_are_the_ops_it_supports() {
+        let ops = parse_ops(&query(&[("ops", "imessage_send, later_op")]));
+        assert_eq!(ops, HashSet::from(["imessage_send".to_string(), "later_op".to_string()]));
+    }
 }

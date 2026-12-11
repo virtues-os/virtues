@@ -8,6 +8,7 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import { Popover } from "$lib/floating";
 	import { getLocalDateSlug } from "$lib/utils/dateUtils";
 
@@ -67,9 +68,9 @@
 	{#snippet children()}
 		<div class="calendar" role="dialog" aria-label="Go to a day">
 			<div class="head">
-				<IconButton icon="ri:arrow-left-s-line" label="Previous month" size="sm" onclick={() => shift(-1)} />
+				<IconButton icon="mynaui:chevron-left" label="Previous month" size="nested" onclick={() => shift(-1)} />
 				<span class="month">{monthLabel}</span>
-				<IconButton icon="ri:arrow-right-s-line" label="Next month" size="sm" onclick={() => shift(1)} />
+				<IconButton icon="mynaui:chevron-right" label="Next month" size="nested" onclick={() => shift(1)} />
 			</div>
 			<div class="dow">
 				{#each ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as d (d)}<span>{d}</span>{/each}
@@ -93,7 +94,7 @@
 				{/each}
 			</div>
 			{#if currentDateSlug !== todaySlug}
-				<button type="button" class="to-today" onclick={() => pick(new Date())}>Today</button>
+				<div class="to-today"><TextAction onclick={() => pick(new Date())}>Today</TextAction></div>
 			{/if}
 		</div>
 	{/snippet}
@@ -103,12 +104,7 @@
 	.trigger {
 		all: unset;
 		cursor: pointer;
-		border-radius: 6px;
-	}
-
-	.trigger:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: 4px;
+		border-radius: var(--radius-md);
 	}
 
 	.calendar {
@@ -116,7 +112,7 @@
 		padding: 0.625rem;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		font-family: var(--font-sans);
 	}
 
@@ -150,7 +146,7 @@
 		aspect-ratio: 1;
 		border: none;
 		background: none;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		padding: 0;
 		font-size: 0.75rem;
 		color: var(--color-foreground-muted);
@@ -172,15 +168,9 @@
 	}
 
 	.to-today {
-		display: block;
-		width: 100%;
 		margin-top: 0.5rem;
-		padding: 0.375rem 0;
-		border: none;
+		padding-top: 0.375rem;
 		border-top: 1px solid var(--color-border-subtle);
-		background: none;
-		font-size: 0.75rem;
-		color: var(--color-primary);
-		cursor: pointer;
+		text-align: center;
 	}
 </style>

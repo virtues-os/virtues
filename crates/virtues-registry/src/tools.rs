@@ -60,36 +60,29 @@ pub struct ToolConfig {
 /// These are the core tools that ship with Virtues:
 /// - web_search: Search the web (Parallel)
 /// - sql_query: Read-only SQL queries against user data
-/// - code_interpreter: Execute Python code for calculations and analysis
+/// - shell: bash and Python in a sandbox, for calculations and analysis
 /// - create_page: Create a new page with content
 /// - get_page_content: Read current page content
 /// - edit_page: Edit a block page by block ops, a markdown page by find/replace
-/// - update_memory: Persist notes across conversations
 pub fn default_tools() -> Vec<ToolConfig> {
     vec![
         think_tool(),
         write_it_up_tool(),
         revise_article_tool(),
-        skip_step_tool(),
-        record_introductions_tool(),
-        update_memory_tool(),
         web_search_tool(),
         semantic_search_tool(),
-        sql_query_tool(),
+        sql_query_tool(true),
         sql_write_tool(),
+        delete_data_tool(),
         shell_tool(),
-        code_interpreter_tool(),
         dispatch_subagents_tool(),
         create_page_tool(),
         get_page_content_tool(),
         edit_page_tool(),
-        setup_applet_tool(),
-        update_applet_memory_tool(),
-        list_applets_tool(),
-        get_applet_tool(),
-        edit_applet_tool(),
-        delete_applet_tool(),
-        run_applet_tool(),
+        skill_tool(&SKILL_ALL_ACTIONS),
+        use_skill_tool(&[]),
+        offer_skill_tool(&[]),
+        update_skill_memory_tool(),
         get_project_item_tool(),
         generate_image_tool(),
         show_tool(),
@@ -97,7 +90,349 @@ pub fn default_tools() -> Vec<ToolConfig> {
     ]
     .into_iter()
     .chain(browser_tools())
+    .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
+    .chain([add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
+    .chain(google_tools())
     .collect()
+}
+
+/// Add tasks to the owner's to-do list (virtues-core
+/// `tools/tasks.rs`). Not gated: a task is cheap to undo, and its history says
+/// the assistant made it.
+fn create_task_tool() -> ToolConfig {
+    ToolConfig {
+        id: "create_task".to_string(),
+        name: "Add a task".to_string(),
+        description: "Add tasks to your list".to_string(),
+        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a project, person, place, org or object ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it. priority only if they said one."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["tasks"],
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["title"],
+                        "properties": {
+                            "title": { "type": "string" },
+                            "notes": { "type": "string" },
+                            "due": { "type": "string", "description": "Only if said: 2026-10-23 (due) or 2026-10-23T17:00 (planned), owner's time" },
+                            "remind": { "type": "string", "description": "If asked to be reminded: 2026-10-23T17:00, 2026-10-23 (9 am) or \"in an hour\"" },
+                            "home": { "type": "string" },
+                            "also_about": { "type": "array", "items": { "type": "string" } },
+                            "recur_every": { "type": "integer" },
+                            "recur_unit": { "type": "string", "enum": ["day", "week", "month", "year"] },
+                            "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+                            "source": { "type": "string", "description": "The record it was asked for in, /record/<record_type>/<id>, when a run started on that record" }
+                        }
+                    }
+                },
+                "origin": { "type": "string", "enum": ["asked", "own"] }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:checkbox-circle-line".to_string(),
+        display_order: 46,
+        is_system: false,
+    }
+}
+
+/// Change one task: its fields, its status, or a note in its history.
+fn update_task_tool() -> ToolConfig {
+    ToolConfig {
+        id: "update_task".to_string(),
+        name: "Update a task".to_string(),
+        description: "Edit, finish or dismiss a task".to_string(),
+        llm_description: r#"Change one task by id: fields, status, or a note in its history. "none" clears due, home, recur_unit, priority."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "notes": { "type": "string" },
+                "due": { "type": "string" },
+                "remind": { "type": "string", "description": "Adds a reminder, as in create_task" },
+                "home": { "type": "string" },
+                "also_about": { "type": "array", "items": { "type": "string" } },
+                "recur_every": { "type": "integer" },
+                "recur_unit": { "type": "string" },
+                "priority": { "type": "string", "enum": ["low", "medium", "high", "none"] },
+                "status": { "type": "string", "enum": ["open", "active", "done", "dismissed"] },
+                "note": { "type": "string" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:checkbox-circle-line".to_string(),
+        display_order: 47,
+        is_system: false,
+    }
+}
+
+/// Keep something the owner asked to have noted: in the notes of the day it
+/// was said on, or on the Notes page of a project they named (virtues-core
+/// `tools/notes.rs`). System-only: a skill that listens for spoken requests
+/// is given it.
+fn add_note_tool() -> ToolConfig {
+    ToolConfig {
+        id: "add_note".to_string(),
+        name: "Add a note".to_string(),
+        description: "Keep a note in the day's notes".to_string(),
+        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a project they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. project: a project ref, only when they named one."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["body"],
+            "properties": {
+                "body": { "type": "string" },
+                "source": { "type": "string", "description": "The record it was said in, /record/<record_type>/<id>, from the rows you were given" },
+                "thread": { "type": "string", "description": "/project/<id>, when they named a project" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:sticky-note-line".to_string(),
+        display_order: 51,
+        is_system: true,
+    }
+}
+
+/// Have a question the owner asked out loud answered in that day's chat
+/// (virtues-core `tools/answers.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn answer_in_chat_tool() -> ToolConfig {
+    ToolConfig {
+        id: "answer_in_chat".to_string(),
+        name: "Answer in a chat".to_string(),
+        description: "Answer a spoken question in the day's chat".to_string(),
+        llm_description: r#"Have a question the owner asked you by name answered in that day's chat, where they will read it. Do not answer it yourself. question: what they asked, in their words. source: the record they asked it in."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["question"],
+            "properties": {
+                "question": { "type": "string" },
+                "source": { "type": "string", "description": "The record it was asked in, /record/<record_type>/<id>, from the rows you were given" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:question-answer-line".to_string(),
+        display_order: 52,
+        is_system: true,
+    }
+}
+
+/// Offer a task the owner may have asked for, as a suggestion with no project
+/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn suggest_task_tool() -> ToolConfig {
+    ToolConfig {
+        id: "suggest_task".to_string(),
+        name: "Suggest a task".to_string(),
+        description: "Offer a task you may have asked for".to_string(),
+        llm_description: r#"Offer a task when the owner may have asked for it and you are not sure: the words are unclear, or someone else may have said them. They see it in their Inbox and one tap adds it. When the request is plainly theirs, add the task with create_task instead. title: the task in their words. due: only if a day was said. source: the record it was said in."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["title", "source"],
+            "properties": {
+                "title": { "type": "string" },
+                "due": { "type": "string", "description": "Only if said: 2026-10-23, owner's time" },
+                "source": { "type": "string", "description": "The record it was said in, /record/<record_type>/<id>, from the rows you were given" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:lightbulb-line".to_string(),
+        display_order: 53,
+        is_system: true,
+    }
+}
+
+/// Pass a request the owner said out loud to one of their own skills
+/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn tell_skill_tool() -> ToolConfig {
+    ToolConfig {
+        id: "tell_skill".to_string(),
+        name: "Tell a skill".to_string(),
+        description: "Pass a spoken request to one of your skills".to_string(),
+        llm_description: r#"Pass something the owner asked you for by name to one of their own skills, such as "log two glasses of water" to their water log. Call it with no skill to see the skills that can take a request. Call it with skill and request to start that skill with their words. Only when one plainly fits."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "skill": { "type": "string", "description": "One of the listed skills. Leave out to list them" },
+                "request": { "type": "string", "description": "What they asked for, in their words, without your name" },
+                "source": { "type": "string", "description": "The record it was heard in, /record/<record_type>/<id>" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:mic-line".to_string(),
+        display_order: 54,
+        is_system: true,
+    }
+}
+
+/// A service the owner connected over MCP, such as Linear (virtues-core
+/// `tools/connection.rs`). The chat hands it a whole task, and a worker with
+/// only that service's tools does it, so the chat's tool list stays the same
+/// whatever is connected. A tool that declares itself destructive is not
+/// offered to the worker until the owner agrees and the chat calls again
+/// with `confirmed`.
+fn connection_tool() -> ToolConfig {
+    ToolConfig {
+        id: "connection".to_string(),
+        name: "Use a connected service".to_string(),
+        description: "Do a task in a service you connected, such as Linear".to_string(),
+        llm_description: "Hand a task to a service the owner connected over MCP, such as Linear. A worker with only that service's tools does it and sees only `task`, so write it in full: what to find or change, every value it needs, and how far to go. Tools the service labels as deleting or overwriting are held back and listed in `held_back`; when the worker needs one it says what it would change. Ask the owner, and if they agree, call again with `confirmed: true`. Returns `answer`, with identifiers and links.".to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["name", "task"],
+            "properties": {
+                "name": { "type": "string", "description": "The service, such as linear" },
+                "task": { "type": "string" },
+                "confirmed": { "type": "boolean", "description": "The owner agreed to the change the worker described" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:plug-line".to_string(),
+        display_order: 47,
+        is_system: false,
+    }
+}
+
+/// Send an iMessage as the owner, through Messages on their Mac (virtues-core
+/// `tools/send_imessage.rs`, then `outbox.rs`). Offered only while the Mac app
+/// is connected. It does not ask first (the owner's call, 2026-10-20); the
+/// chat's card can cancel it for five seconds, or until a scheduled time.
+fn send_imessage_tool() -> ToolConfig {
+    ToolConfig {
+        id: "send_imessage".to_string(),
+        name: "Send a message".to_string(),
+        description: "Send an iMessage from your Mac".to_string(),
+        llm_description: "Send a text message as the owner, through Messages on their Mac, into the conversation they already have with that person. Use it when the owner asks you to message, text or tell someone something. It goes about five seconds after the call (the owner can cancel it in the chat until then), or at `at` when the owner names a time (\"text Nick at 9am\"). Send only what the owner asked for, to the person they named. Each message is its own call: a send earlier in the chat sent that message only, so a new request is a new call even when it repeats an earlier one, and the chat shows the owner a card for every call. Write `text` as the owner would write it, in the first person, with no greeting or sign-off they did not ask for. `to` is a person's name as the owner says it, a person id from their records, a phone number or email, or a group chat: its name as set in Messages, or, for a group with no name, its project_id from data_communication_message (find it by who is in it). `attachments` sends files after the text: drive files by their ref (/drive/<id>), or photos from the owner's messages as /api/messages/<id>/attachments/<n> (n is the position in that row's metadata.attachments). If a name could be more than one person, the tool sends nothing and lists them: ask the owner which one. The chat shows the owner the sent message, so do not repeat it in your reply.".to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["to"],
+            "properties": {
+                "to": { "type": "string", "description": "A name, a person id, a phone number or email, a group chat's name, or a conversation_id" },
+                "text": { "type": "string", "description": "The message, exactly as it will be sent. Leave it out to send only files" },
+                "attachments": { "type": "array", "items": { "type": "string" }, "description": "Files to send after the text: /drive/<id>, or /api/messages/<id>/attachments/<n>. Up to 25 MB together" },
+                "at": { "type": "string", "description": "Only when the owner names a time: when to send, as a local date and time in the owner's timezone (2026-10-21T09:00). Up to 30 days ahead" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:chat-1-line".to_string(),
+        display_order: 48,
+        is_system: false,
+    }
+}
+
+/// Change the owner's Gmail and Google Calendar through their Google sign-in
+/// (virtues-core `tools/google.rs`). Every change can be undone, there is no
+/// send tool, and deleting an event asks the owner first.
+fn google_tools() -> Vec<ToolConfig> {
+    let tool = |id: &str, name: &str, description: &str, llm: &str, parameters: serde_json::Value, icon: &str, order: i32| ToolConfig {
+        id: id.to_string(),
+        name: name.to_string(),
+        description: description.to_string(),
+        llm_description: llm.to_string(),
+        parameters,
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: icon.to_string(),
+        display_order: order,
+        is_system: false,
+    };
+    let emails = serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "Ids from data_communication_email (id or message_id). The whole conversation each one is in changes" });
+    let account = serde_json::json!({ "type": "string", "description": "Only when the owner has more than one Google account: the address to use" });
+    vec![
+        tool(
+            "email_archive",
+            "Archive email",
+            "Archive mail in Gmail",
+            "Take conversations out of the owner's Gmail inbox, or put them back with `undo: true`. Archived mail stays in Gmail, so this can always be undone. Use it when the owner asks, or for mail they told you they do not need. Find the emails with sql_query on data_communication_email (the inbox ones have \"INBOX\" in `labels`). `reason` is kept with the email: say in a few words why it no longer needs the owner.",
+            serde_json::json!({
+                "type": "object",
+                "required": ["emails", "reason"],
+                "properties": {
+                    "emails": emails,
+                    "reason": { "type": "string", "description": "Why, in a few words, such as \"shipping notice, already delivered\"" },
+                    "undo": { "type": "boolean", "description": "Put the conversations back in the inbox" },
+                    "account": account
+                }
+            }),
+            "ri:inbox-archive-line",
+            49,
+        ),
+        tool(
+            "email_label",
+            "Label email",
+            "Add or remove Gmail labels",
+            "Add labels to, or remove them from, conversations in the owner's Gmail. Labels are the owner's own (\"Receipts\", \"Travel\") or Gmail's STARRED, IMPORTANT and UNREAD; a label that does not exist is created when added. Removing a label undoes adding it. Not for the inbox (use email_archive), trash or spam.",
+            serde_json::json!({
+                "type": "object",
+                "required": ["emails"],
+                "properties": {
+                    "emails": emails,
+                    "add": { "type": "array", "items": { "type": "string" }, "description": "Label names to add" },
+                    "remove": { "type": "array", "items": { "type": "string" }, "description": "Label names to remove" },
+                    "account": account
+                }
+            }),
+            "ri:price-tag-3-line",
+            50,
+        ),
+        tool(
+            "email_draft",
+            "Draft email",
+            "Write a draft in Gmail",
+            "Save an email as a draft in the owner's Gmail. It is never sent: the owner reads it and sends it from Gmail. For a reply, set `reply_to` to the email it answers; the draft joins that conversation, and `to` and `subject` default to the reply's. Write `body` as plain text in the owner's voice, in the first person. To revise a draft you wrote earlier, pass its `draft_id`; drafts the owner wrote are never replaced.",
+            serde_json::json!({
+                "type": "object",
+                "required": ["body"],
+                "properties": {
+                    "to": { "type": "array", "items": { "type": "string" }, "description": "Addresses, as name <address> or address" },
+                    "cc": { "type": "array", "items": { "type": "string" } },
+                    "subject": { "type": "string" },
+                    "body": { "type": "string", "description": "Plain text" },
+                    "reply_to": { "type": "string", "description": "The email this answers: an id from data_communication_email" },
+                    "draft_id": { "type": "string", "description": "A draft you wrote earlier in this chat, to replace" },
+                    "account": account
+                }
+            }),
+            "ri:draft-line",
+            51,
+        ),
+        tool(
+            "calendar_event",
+            "Change your calendar",
+            "Add, change or delete a Google Calendar event",
+            "Create, change or delete an event in the owner's Google Calendar. No one is invited or emailed. Times are the owner's local time (2026-11-20T15:00); with no `end`, an event lasts an hour, or a day when `all_day`. To change or delete an event, find it with sql_query on data_calendar_event and pass its id in `event`; an event you just created can be named by the `event_id` this tool returned. A delete asks the owner first, so ask only when the owner asked you to delete it.",
+            serde_json::json!({
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "action": { "type": "string", "enum": ["create", "update", "delete"] },
+                    "event": { "type": "string", "description": "For update and delete: an id from data_calendar_event, or an event_id this tool returned" },
+                    "title": { "type": "string" },
+                    "start": { "type": "string", "description": "2026-11-20T15:00, or 2026-11-20 when all_day" },
+                    "end": { "type": "string" },
+                    "all_day": { "type": "boolean" },
+                    "location": { "type": "string" },
+                    "description": { "type": "string" },
+                    "calendar_id": { "type": "string", "description": "Leave out for the owner's main calendar" },
+                    "account": account
+                }
+            }),
+            "ri:calendar-event-line",
+            52,
+        ),
+    ]
 }
 
 /// The owner's browser, a window in the Mac app (virtues-core `browser.rs`).
@@ -127,7 +462,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browse",
             "Use your browser",
             "Do a task in your browser",
-            "Hand a task to the browsing agent, which operates the owner's browser: a window in the Virtues app on their Mac, signed in to the sites they use. Use it for what needs a real browser (their accounts, bookings, forms, web apps); prefer web_search for looking things up. The agent sees only `task`, not this chat or the owner's records, so write the task in full: the site or URL, what to find or do, every value it needs (a confirmation code, a name, a date), and how far to go. It hands the browser to the owner for sign-ins and codes, and stops before buying, sending, cancelling or anything else the task does not name, returning what the owner needs to decide. Returns `answer` (the values asked for, as the page showed them, with their source), `ended` (`done`, or why it stopped: `taken_over`, `declined`, `budget`, `max_steps`, `error`) and the page it ended on. The browser stays on that page, so a follow-up task can continue from it.",
+            "Hand a task to the browsing agent, which operates the owner's browser: a window in the Virtues app on their Mac while it is open, and otherwise a browser on their server. It keeps its logins between tasks. Use it for what needs a real browser (their accounts, bookings, forms, web apps); prefer web_search for looking things up. The agent sees only `task`, not this chat or the owner's records, so write the task in full: the site or URL, what to find or do, every value it needs (a confirmation code, a name, a date), and how far to go. It hands the browser to the owner for sign-ins and codes, and stops before buying, sending, cancelling or anything else the task does not name, returning what the owner needs to decide. Returns `answer` (the values asked for, as the page showed them, with their source), `ended` (`done`, or why it stopped: `taken_over`, `needs_owner` (a step only the owner can do, such as a sign-in, which this browser cannot hand them), `declined`, `budget`, `max_steps`, `error`) and the page it ended on. The browser stays on that page, so a follow-up task can continue from it.",
             serde_json::json!({
                 "type": "object",
                 "required": ["task"],
@@ -141,7 +476,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browser_open",
             "Open in browser",
             "Open a web page in your browser",
-            "Open a URL in the owner's browser, a window in the Virtues app on their Mac that they can see and use. It keeps their logins, so sites they are signed in to open signed in. Use it for pages that need a real browser (logged-in pages, apps, forms); prefer web_search for looking things up. Returns the title and URL; call browser_snapshot next to read the page.",
+            "Open a URL in the owner's browser: a window in the Virtues app on their Mac while it is open, and otherwise a browser on their server. It keeps its logins, so sites it is signed in to open signed in. Use it for pages that need a real browser (logged-in pages, apps, forms); prefer web_search for looking things up. Returns the title and URL; call browser_snapshot next to read the page.",
             serde_json::json!({
                 "type": "object",
                 "required": ["url"],
@@ -179,7 +514,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browser_type",
             "Type in browser",
             "Type into the page",
-            "Type text into the page. With `ref`, click that element first; without it, type where the focus is. `submit` presses Enter afterwards. Never for passwords, card numbers or one-time codes: you don't have them, and the browser refuses those fields. Use browser_handoff and let the owner type them.",
+            "Type text into the page. With `ref`, click that element first; without it, type where the focus is. `submit` presses Enter afterwards. Type a password only when the owner gave it to you. Never for card numbers or one-time codes: the browser refuses those fields. Use browser_handoff and let the owner type them.",
             serde_json::json!({
                 "type": "object",
                 "required": ["text"],
@@ -234,7 +569,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browser_handoff",
             "Hand the browser to you",
             "Ask you to do a step in the browser",
-            "Hand the browser to the owner for a step only they can do: signing in, a password, a two-factor or emailed code, a CAPTCHA, payment details, or a choice that is theirs to make. The browser comes forward with your `reason` and a Done button, and this call waits (up to 15 minutes) until they press it. Say exactly what to do in a few words, e.g. \"Sign in to your bank, then press Done.\" When it returns, take a fresh browser_snapshot: the page has likely changed.",
+            "Hand the browser to the owner for a step only they can do: a sign-in whose password you weren't given, a two-factor or emailed code, a CAPTCHA, payment details, or a choice that is theirs to make. The browser comes forward with your `reason` and a Done button, and this call waits (up to 15 minutes) until they press it. Say exactly what to do in a few words, e.g. \"Sign in to your bank, then press Done.\" When it returns, take a fresh browser_snapshot: the page has likely changed.",
             serde_json::json!({
                 "type": "object",
                 "required": ["reason"],
@@ -276,23 +611,38 @@ fn show_tool() -> ToolConfig {
         id: "show".to_string(),
         name: "Show".to_string(),
         description: "Show a chart, numbers, a table, a map or a timeline in a reply".to_string(),
-        llm_description: r#"Put something in front of the owner inside your reply: a chart, a few numbers, a table, a map, a timeline, or buttons to reply with. It appears where you call it, so words written before the call are the start of your reply, not a status line. Data is never typed in: give `sql`, one read-only SELECT over the tables sql_query reads. The server runs it, draws the rows, and returns them to you; say what they show without listing them again, and quote no figure that is not in them. Use it when seeing beats reading (a trend, a comparison, places, a day's shape), once or twice a reply at most. A single number belongs in a sentence."#.to_string(),
+        llm_description: r#"Put something in front of the owner inside your reply: a chart, a few numbers, a table, a map, a timeline, or a next step. Before your first chart in a chat, load the charts skill (use_skill): which chart fits, and the columns each reads. A next step needs no skill. Give `chart` and `sql`, one read-only SELECT; data is never typed in. It draws the rows where you call it and returns them to you; say what they show, and quote no figure that is not in them. Use it when seeing beats reading or the owner asks to see something, once or twice a reply at most. Make one call per figure: if show refuses it, call once more with the fix the refusal names; never draw a figure again once it has drawn. If show is closed for the turn, say in words what it would have shown; don't draw it another way, such as with shell. One number belongs in a sentence.
+
+A next step is `chart: "choices"`: two or three small buttons under your reply (`options`), each one something you could do next with your tools, such as "Text Nick", "Research more" or "Add the task". Nothing is written above them, so each label says what it does by itself; "Yes" and "Not now" do not. Offer them when the reply leaves the owner something you could do next: write to someone the answer is about, look further or wider, research it on the web, make the task or the page, or ask the next question about the same numbers. Skip them for small talk, a hard moment, or a reply that already asks them something. Don't list the same steps in words. Never use them to count, remind, or say what the owner hasn't done."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
-            "required": ["kind"],
             "properties": {
-                "kind": {
+                "chart": {
                     "type": "string",
-                    "enum": ["chart", "numbers", "table", "map", "timeline", "choices"],
-                    "description": "chart: first column is the x axis, then 1-3 numeric series; under 200 rows. numbers: one row of 1-4 columns, each a figure. table: up to 8 columns; 50 rows show. map: lat, lon, and an optional label column. timeline: start, optional end, and label columns. choices: no sql, just options."
+                    "description": format!(
+                        "A purpose ({}), a chart the owner named, or choices for a next step",
+                        crate::chart_marks::PURPOSES.iter().map(|p| p.id).collect::<Vec<_>>().join(", ")
+                    )
                 },
-                "title": { "type": "string", "description": "A few words naming what is shown" },
-                "sql": { "type": "string", "description": "Alias every column as the owner should read it: AS \"Hours asleep\"" },
-                "mark": { "type": "string", "enum": ["bar", "line"], "description": "chart only; default bar" },
+                "title": { "type": "string", "description": "A few words for what is shown" },
+                "sql": { "type": "string", "description": "Its columns named as the charts skill says" },
+                "finding": { "type": "string", "description": "scatter" },
+                "split_at": { "type": "string", "description": "interrupted" },
+                "split_label": { "type": "string", "description": "interrupted" },
+                "step_kind": { "type": "string", "description": "cumulative" },
+                "unit": { "type": "string", "description": "Any chart: USD for money, or a short word such as steps" },
+                "event_label": { "type": "string", "description": "aligned" },
+                "days": { "type": "integer", "description": "lollipop" },
+                "period": { "type": "string", "description": "density" },
+                "series": {
+                    "type": "object",
+                    "additionalProperties": { "type": "string" },
+                    "description": "in_sentence and spark: rows behind a figure in your sentence, for the owner to open"
+                },
                 "options": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "choices only: 2-4 short replies in the owner's voice; a tap sends one as their message. Ask the question before the call, and end the reply with it"
+                    "description": "choices only: 2-3 labels in the owner's voice, 1-3 words each (at most 24 characters), the main step first; a tap sends the label as their message"
                 }
             }
         }),
@@ -329,7 +679,7 @@ A refused call is not an error. It returns the sentence to act on — most often
             "properties": {
                 "subject_type": {
                     "type": "string",
-                    "description": "The article's subject type, e.g. person, place, organization, year."
+                    "description": "The article's subject type, e.g. person, place, organization, year, project."
                 },
                 "subject_id": {
                     "type": "string",
@@ -397,57 +747,6 @@ A refused call is not an error: it returns the sentence to act on, and the inter
     }
 }
 
-/// Getting started's tools. Mode-only (see ChatMode::tools);
-/// is_system keeps them out of every other room. None writes anything: they
-/// return markers the client renders as cards, and the cards do the work.
-
-fn skip_step_tool() -> ToolConfig {
-    ToolConfig {
-        id: "skip_step".to_string(),
-        name: "Skip a getting-started step".to_string(),
-        description: "Mark one getting-started step skipped, on the person's ask".to_string(),
-        llm_description: "Skip one getting-started step because the person asked to. Only on their ask, never suggested. connect_ai cannot be skipped here. Pass skipped=false to un-skip.".to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "step": { "type": "string", "enum": ["introductions", "connect_world", "interview"] },
-                "skipped": { "type": "boolean", "default": true }
-            },
-            "required": ["step"]
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:skip-forward-line".to_string(),
-        display_order: 0,
-        is_system: true,
-    }
-}
-
-fn record_introductions_tool() -> ToolConfig {
-    ToolConfig {
-        id: "record_introductions".to_string(),
-        name: "Write the introductions down".to_string(),
-        description: "Record what the person said about themselves and show it back".to_string(),
-        llm_description: "Write down what the person said about themselves: their full name, what to call them, what they will call you, the city they live in with the IANA time zone you resolve from it, and their birth date (pass it EXACTLY as they wrote it — October 3 1984, 10/3/84, whatever they typed; it is parsed on the other side, and dropping a date you were unsure how to format is the one failure that matters here). Include only what they gave; leave the rest out rather than guessing, and each field you omit is left as it was. Call this the moment you have anything — it writes immediately and shows what it wrote under your turn, so do not ask them to confirm and do not list the fields back in your own words. If they gave only a first name, or left out the birth date, or gave a year without a day, ask once for what is missing. The result tells you what is still missing after the write; if it names anything, ask for that in one short question rather than moving on. If they correct something afterwards, call this again with only what changed.".to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "full_name": { "type": "string", "description": "First and last, as they gave it." },
-                "preferred_name": { "type": "string", "description": "What they like to be called." },
-                "assistant_name": { "type": "string" },
-                "home_place": { "type": "string", "description": "The city as they said it, for the card's label." },
-                "home_timezone": { "type": "string", "description": "IANA time zone, e.g. Europe/Berlin." },
-                "birth_date": { "type": "string", "description": "Exactly as they wrote it — \"March 1962\", \"the 3rd\", \"1987-04-02\". Do not reformat or complete it." }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:user-smile-line".to_string(),
-        display_order: 0,
-        is_system: true,
-    }
-}
-
 /// Look at a file — actually look, not read a description of it.
 fn read_asset_tool() -> ToolConfig {
     ToolConfig {
@@ -490,38 +789,6 @@ fn think_tool() -> ToolConfig {
         category: ToolCategory::Data,
         icon: "ri:lightbulb-line".to_string(),
         display_order: 0,
-        is_system: false,
-    }
-}
-
-/// Update Memory tool — persist notes across conversations
-fn update_memory_tool() -> ToolConfig {
-    ToolConfig {
-        id: "update_memory".to_string(),
-        name: "Memory".to_string(),
-        description: "Keep, revise, or retire one memory that persists across conversations".to_string(),
-        llm_description: r#"Keep one note in <memory>. The user reads and edits every note: write only what you want them to read. Lanes: facts (their world), manner (how to speak with them), practices (what they hold to, how you help). add: one durable fact, at most 500 chars. revise / retire: your own notes by id; [theirs] notes are the user's. Never store their narrative identity or secrets."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "op": {
-                    "type": "string",
-                    "enum": ["add", "revise", "retire"],
-                    "description": "Default add"
-                },
-                "lane": {
-                    "type": "string",
-                    "enum": ["facts", "manner", "practices"],
-                    "description": "Default facts"
-                },
-                "note_id": { "type": "integer" },
-                "content": { "type": "string" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Data,
-        icon: "ri:brain-line".to_string(),
-        display_order: 1,
         is_system: false,
     }
 }
@@ -609,15 +876,45 @@ Naming a person, place or org, or dates spanning a week or less, puts `from_your
     }
 }
 
-/// SQL Query tool (read-only data access)
-fn sql_query_tool() -> ToolConfig {
+/// SQL Query tool (read-only data access). `saves` offers `save_as`, which
+/// keeps a result as a CSV in a chat's shell workspace; a run with
+/// no chat has no workspace to keep it in, so it is offered the tool without.
+pub fn sql_query_tool(saves: bool) -> ToolConfig {
+    let save_as = if saves {
+        "; with save_as up to 10,000 rows go to a CSV in the shell workspace and you see 20"
+    } else {
+        ""
+    };
+    let mut parameters = serde_json::json!({
+        "type": "object",
+        "required": ["operation"],
+        "properties": {
+            "operation": {
+                "type": "string",
+                "enum": ["query", "list_tables", "get_schema"]
+            },
+            "sql": { "type": "string", "description": "SELECT, for query" },
+            "tables": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "For get_schema"
+            },
+            "limit": { "type": "integer", "description": "Rows if no LIMIT in sql; default 50" },
+            "save_as": { "type": "string", "description": "CSV name, e.g. 'sleep.csv' (saved chats only)" }
+        }
+    });
+    if !saves {
+        if let Some(properties) = parameters["properties"].as_object_mut() {
+            properties.remove("save_as");
+        }
+    }
     ToolConfig {
         id: "sql_query".to_string(),
         name: "Query Data".to_string(),
         description: "Query user's personal data with SQL".to_string(),
         llm_description: r#"Read-only SQL (PostgreSQL) over the user's personal data. For meaning across sources use semantic_search; then read the hit whole here by id.
 
-Operations: 'query' runs a SELECT; always LIMIT (max 200; with save_as up to 10,000 rows go to a CSV in the code_interpreter workspace and you see 20). 'get_schema' gives every column of the named tables with types and joins. 'list_tables' gives row counts.
+Operations: 'query' runs a SELECT; always LIMIT (max 200<<SAVE_AS>>). 'get_schema' gives every column of the named tables with types and joins. 'list_tables' gives row counts.
 
 Write against the column names listed, not names that sound right. Every table also has id, created_at, updated_at; data_* also carry metadata (jsonb) and source_stream_id. For any column not listed, call get_schema.
 
@@ -626,31 +923,16 @@ Rules:
 - In a JOIN, qualify every column (m.occurred_at); bare shared names like occurred_at, date, id fail as ambiguous.
 - A table is an instant (occurred_at) or a span (started_at/ended_at), never both.
 - created_at/updated_at are when WE wrote the row; filter time on occurred_at or started_at/ended_at.
+- HEALTH tables keep samples deleted in Apple Health: filter deleted_at_source IS NULL.
 
 Data row -> person (or wiki_places / wiki_orgs):
 SELECT p.name, COUNT(*) FROM data_communication_message m
 JOIN wiki_refs r ON r.source_table = 'data_communication_message' AND r.source_id = m.id AND r.role = 'sender'
 JOIN wiki_people p ON p.id = r.entity_id
 GROUP BY p.name ORDER BY 2 DESC LIMIT 10"#
+            .replace("<<SAVE_AS>>", save_as)
             .replace("<<TABLE_CATALOG>>", &crate::sql_catalog::prompt_block()),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["operation"],
-            "properties": {
-                "operation": {
-                    "type": "string",
-                    "enum": ["query", "list_tables", "get_schema"]
-                },
-                "sql": { "type": "string", "description": "SELECT, for query" },
-                "tables": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "For get_schema"
-                },
-                "limit": { "type": "integer", "description": "Default 50; 10,000 with save_as" },
-                "save_as": { "type": "string", "description": "CSV name, e.g. 'sleep.csv' (saved chats only)" }
-            }
-        }),
+        parameters,
         tool_type: ToolType::Builtin,
         category: ToolCategory::Data,
         icon: "ri:database-2-line".to_string(),
@@ -659,22 +941,25 @@ GROUP BY p.name ORDER BY 2 DESC LIMIT 10"#
     }
 }
 
-/// Code Interpreter tool - execute Python code in a sandbox
-fn code_interpreter_tool() -> ToolConfig {
+/// Shell tool - bash in the sandbox (`virtues::sandbox`): no network, a
+/// throwaway user, the box's data hidden. Python with the pinned packages is
+/// `python3` on its PATH. A skill's run also sees its folder at /skill, and
+/// reaches the hosts its `net(host)` entries ask for that the owner allowed.
+fn shell_tool() -> ToolConfig {
     ToolConfig {
-        id: "code_interpreter".to_string(),
-        name: "Python".to_string(),
-        description: "Execute Python code for calculations and data analysis".to_string(),
-        llm_description: r#"Run Python 3 in a sandbox for anything past a couple of steps in your head: arithmetic over many numbers, statistics, date math, finance, analysis of query results. Not for a single lookup or a fact you can state.
+        id: "shell".to_string(),
+        name: "Shell".to_string(),
+        description: "Run commands and Python in a sandbox".to_string(),
+        llm_description: r#"Run a bash command in a sandbox, for anything past a couple of steps in your head: arithmetic over many numbers, statistics, date math, finance, analysis of query results. Not for a single lookup or a fact you can state.
 
-print() what you want back; only stdout and stderr return. Packages: numpy, pandas, scipy, matplotlib, numpy-financial, python-dateutil and the standard library; a result saying packages are not installed yet means standard library only for that call.
+Python is python3, with numpy, pandas, scipy, matplotlib, numpy-financial, python-dateutil and the standard library; a result saying packages are not installed yet means standard library only for that call. Write a script with a heredoc (python3 - <<'EOF' … EOF) or python3 -c. Only stdout and stderr return.
 
-The working directory is this chat's workspace and persists between calls; variables do not. A sql_query save_as file is here as a CSV. Save charts to out/ (plt.savefig('out/x.png')): each one shows with your reply, so say what it shows and never link it. No network, 1 GB memory. On a traceback, fix the code and retry."#.to_string(),
+The working directory is this chat's workspace and persists between calls; variables do not. A sql_query save_as file is here as a CSV. Save charts to out/ (plt.savefig('out/x.png')): each one shows with your reply, so say what it shows and never link it. No network, 1 GB memory. On a traceback, fix the command and retry."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
-            "required": ["code"],
+            "required": ["command"],
             "properties": {
-                "code": { "type": "string" },
+                "command": { "type": "string", "description": "Run with bash -c" },
                 "timeout": {
                     "type": "integer",
                     "description": "Seconds",
@@ -686,7 +971,7 @@ The working directory is this chat's workspace and persists between calls; varia
         }),
         tool_type: ToolType::Builtin,
         category: ToolCategory::Data,
-        icon: "ri:code-s-slash-line".to_string(),
+        icon: "ri:terminal-line".to_string(),
         display_order: 4,
         is_system: false,
     }
@@ -711,8 +996,8 @@ When to use:
 
 How to use well:
 - Dispatch the FEWEST workers that cover the independent questions — usually 2-4, never more than 5. Don't split one question into redundant workers.
-- Each worker is READ-ONLY (sql_query, semantic_search, web_search, code_interpreter, think) and cannot dispatch further workers. Give each a self-contained objective — workers do NOT see the conversation, only their objective.
-- Tell each worker to compute real statistics with code_interpreter where relevant, cite the specific records/sources it used, and return a CONCISE findings summary (not a transcript).
+- Each worker is READ-ONLY (sql_query, semantic_search, web_search, shell, think) and cannot dispatch further workers. Give each a self-contained objective — workers do NOT see the conversation, only their objective.
+- Tell each worker to compute real statistics with shell where relevant, cite the specific records/sources it used, and return a CONCISE findings summary (not a transcript).
 - Pick each worker's `model` by difficulty: "fast" for simple lookups, "balanced" (default) for normal research, "strong" for hard quantitative analysis.
 
 After they return, synthesize their findings yourself — weigh agreements, surface disagreements, and never assert causation from correlation.
@@ -720,8 +1005,8 @@ After they return, synthesize their findings yourself — weigh agreements, surf
 Example:
 {
   "missions": [
-    {"title": "Spending trend", "objective": "Query data_financial_transaction for monthly spending by category over the last 6 months. Use code_interpreter to compute the trend and flag the categories that grew most. Cite the rows.", "model": "balanced"},
-    {"title": "Sleep correlation", "objective": "Pull data_health_sleep and monthly spending for the same period. Compute the correlation with code_interpreter. Report n and how weak/strong it is. Cite sources.", "model": "strong"},
+    {"title": "Spending trend", "objective": "Query data_financial_transaction for monthly spending by category over the last 6 months. Use shell to compute the trend and flag the categories that grew most. Cite the rows.", "model": "balanced"},
+    {"title": "Sleep correlation", "objective": "Pull data_health_sleep and monthly spending for the same period. Compute the correlation with shell. Report n and how weak/strong it is. Cite sources.", "model": "strong"},
     {"title": "Counter-evidence", "objective": "Argue against the idea that spending rose due to one cause. Look for confounders (seasonality, one-off purchases, income changes) in the data. Cite what you find.", "model": "balanced"}
   ]
 }"#.to_string(),
@@ -772,13 +1057,17 @@ fn create_page_tool() -> ToolConfig {
         id: "create_page".to_string(),
         name: "Create Page".to_string(),
         description: "Create a new page with content".to_string(),
-        llm_description: r#"Create a page with a title and optional markdown content."#.to_string(),
+        llm_description: r#"Create a page with a title and optional markdown content. The page shows its title as its heading, so start the content with the text, not a heading that repeats the title."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["title"],
             "properties": {
                 "title": { "type": "string" },
-                "content": { "type": "string", "description": "Markdown" }
+                "content": { "type": "string", "description": "Markdown" },
+                "layout": {
+                    "type": "object",
+                    "description": "A report's page: paper (a4, letter), column_count (1, 2), masthead {label, byline, records_through YYYY-MM-DD, subjects [routes], abstract}"
+                }
             }
         }),
         tool_type: ToolType::Builtin,
@@ -863,13 +1152,13 @@ Other pages: `find` (short, unique, as the markdown reads; empty replaces all) a
     }
 }
 
-/// SQL Write tool — DML scoped to applet-owned schemas
+/// SQL Write tool: DML scoped to the schemas skills own
 fn sql_write_tool() -> ToolConfig {
     ToolConfig {
         id: "sql_write".to_string(),
         name: "SQL Write".to_string(),
-        description: "Write to applet-owned tables".to_string(),
-        llm_description: r#"One INSERT, UPDATE or DELETE on an applet's own tables (applet_* schemas; everything else is read-only). Create tables with setup_applet's schema_sql first. Add RETURNING to get rows back (max 500)."#.to_string(),
+        description: "Write to skill-owned tables".to_string(),
+        llm_description: r#"One INSERT, UPDATE or DELETE on a skill's own tables (skill_* schemas; everything else is read-only). Create tables with the skill tool's setup action (tables) first. Add RETURNING to get rows back (max 500)."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["sql"],
@@ -885,93 +1174,153 @@ fn sql_write_tool() -> ToolConfig {
     }
 }
 
-/// Shell tool — a command on the server itself, as its admin account.
-/// Sudo mode only: `ChatMode::tools` lists it for no other mode and
-/// the executor refuses it outside a sudo turn.
-fn shell_tool() -> ToolConfig {
+/// Propose deleting records from the owner's data tables (virtues-core
+/// `tools/delete_data.rs`, then `api/deletions.rs`). The tool deletes
+/// nothing: the chat shows a card, the owner allows it there, and the server
+/// deletes each row and writes its tombstone.
+fn delete_data_tool() -> ToolConfig {
     ToolConfig {
-        id: "shell".to_string(),
-        name: "Shell".to_string(),
-        description: "Run a command on the server, with sudo".to_string(),
-        llm_description: r#"Run a shell command on the server this assistant runs on, as its admin account, which has passwordless sudo. Anything a person could do over ssh is possible: read and change files anywhere, query or change any database, read logs, manage services, install packages. Reads run at once; changes wait for the owner to allow them.
-
-The command runs through bash -c with no terminal and no stdin, so anything that prompts reads nothing: pass -y / --yes / --no-pager, and never open an editor or a pager. Returns exit_code, stdout and stderr; long output keeps its beginning and its end.
-
-- Database: psql "$DATABASE_URL" -c '…', as the app's role.
-- Logs: journalctl -u virtues --no-pager -n 200 (add -p warning, --since "1 hour ago").
-- Long jobs: raise timeout_seconds (default 120, max 600), or run them in the background with output to a file (nohup … >/tmp/job.log 2>&1 &) and check the file later.
-
-This server is running this conversation: restarting the virtues service, rebooting, or killing its process ends the turn mid-reply, so do that last."#.to_string(),
+        id: "delete_data".to_string(),
+        name: "Delete data".to_string(),
+        description: "Propose deleting records you no longer want on your server".to_string(),
+        llm_description: r#"Propose deleting records from the owner's data_* tables, only when they ask to delete, remove or forget something their server collected. The delete-data skill says how to scope it: load it first unless it is already in your instructions. This deletes nothing. The owner gets a card showing what it covers and allows it there; the server then removes the rows and keeps them from being collected again. `summary` finishes the card's question "Delete …?" in plain words ("your messages with David Okafor"). Each target is one table with `where` (a SQL condition, as after WHERE) or `ids`. Your turn ends at the call. `deletion_id` alone returns where an earlier one stands."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
-            "required": ["command"],
             "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The command line, run with bash -c"
+                "summary": { "type": "string" },
+                "targets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["table"],
+                        "properties": {
+                            "table": { "type": "string" },
+                            "where": { "type": "string" },
+                            "ids": { "type": "array", "items": { "type": "string" } }
+                        }
+                    }
                 },
-                "timeout_seconds": {
-                    "type": "integer",
-                    "description": "Kill the command after this many seconds (default 120, max 600)"
-                },
-                "cwd": {
-                    "type": "string",
-                    "description": "Working directory (default: the account's home)"
-                }
+                "deletion_id": { "type": "string" }
             }
         }),
         tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:terminal-box-line".to_string(),
+        category: ToolCategory::Data,
+        icon: "ri:delete-bin-line".to_string(),
         display_order: 8,
         is_system: false,
     }
 }
 
-/// Setup Applet tool — materialize a chat-authored applet as a folder
-fn setup_applet_tool() -> ToolConfig {
-    ToolConfig {
-        id: "setup_applet".to_string(),
-        name: "Setup Applet".to_string(),
-        description: "Create or update an applet".to_string(),
-        // The authoring contract is applets/AGENTS.md, returned by
-        // `{"guide": true}`. It is one source for the in-box assistant and
-        // for agents working in the repo, and it stays out of the definition
-        // every chat step re-sends.
-        llm_description: r#"Create or update an applet: a scheduled task, reminder, monitor, tracker or dashboard. First call with {"guide": true} and follow the guide it returns. The same name updates that applet. name and description are required except for the guide. On check_failed, fix the findings and retry; nothing was created. check_only runs the check alone."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "guide": { "type": "boolean" },
-                "check_only": { "type": "boolean" },
-                "name": { "type": "string" },
-                "description": { "type": "string" },
-                "agent": { "type": "string", "description": "Run prompt; omit for a face-only dashboard" },
-                "schedule": { "type": "string" },
-                "triggers": {
-                    "type": "array",
-                    "items": { "type": "string", "enum": ["cron", "manual", "tool", "api", "webhook", "message"] }
-                },
-                "condition": { "type": "string" },
-                "until": { "type": "string" },
-                "schema_sql": { "type": "string" },
-                "face_html": { "type": "string" },
-                "delivers": {
-                    "type": "string",
-                    "enum": ["page", "chat", "dashboard"]
-                },
-                "limits": {
-                    "type": "object",
-                    "properties": {
-                        "max_llm_cost":         { "type": "number"  },
-                        "max_llm_cost_per_day": { "type": "number"  },
-                        "max_runs_per_day":     { "type": "integer" },
-                        "max_runs_per_hour":    { "type": "integer" },
-                        "timeout_s":            { "type": "integer" }
-                    }
+/// What each of the skill tool's actions does, in the words the model reads.
+/// The tool's description and schema are built from this table, so a caller
+/// offered only some actions (a skill's own run may only read) is told
+/// about exactly those. Setup's line sends chat to the new-skill skill,
+/// which holds the authoring guide; [`skill_tool_for_mcp`] puts the guide in
+/// the line instead, for agents that cannot load a skill.
+const SKILL_ACTIONS: [(&str, &str); 6] = [
+    ("list", "skills and their last run. Owner `ai` means made in a chat."),
+    ("get", "one skill's full config, its settings with their values, and its last 10 runs, by id. Read it before editing or debugging one."),
+    ("setup", "create or change one. Load the new-skill skill with use_skill first: it says what to ask and what a skill holds. If setup returns findings, fix each and call again."),
+    ("edit", "turn one on or off, set its notes, or set the values of its settings, by id: `patch` takes `enabled`, `memory` and `settings`, an object of values by setting name (null returns one to its default). \"Make my morning brief three items\" is one edit. Change what a skill is with setup."),
+    ("run", "run one by id now; its invoke must include assistant. `payload` is context for the run; `date` (YYYY-MM-DD) is for a date-scoped skill."),
+    ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
+];
+
+/// Every skill action, as chat offers them.
+pub const SKILL_ALL_ACTIONS: [&str; 6] = ["list", "get", "setup", "edit", "run", "delete"];
+
+/// The skill actions that change nothing.
+pub const SKILL_READ_ACTIONS: [&str; 2] = ["list", "get"];
+
+const SKILL_TRIGGERS: [&str; 5] = ["cron", "manual", "tool", "webhook", "message"];
+
+/// The new-skill skill, whose `<setup>` section is the guide to writing a
+/// skill. Chat loads the skill; an agent on `/api/mcp` has no `use_skill`,
+/// so its `skill` tool carries the guide ([`skill_tool_for_mcp`]).
+const NEW_SKILL_MD: &str = include_str!("../../../skills/new-skill/SKILL.md");
+
+/// The text inside new-skill's `<setup>` section.
+pub fn skill_setup_guide() -> &'static str {
+    let start = NEW_SKILL_MD.find("<setup>\n").map(|i| i + "<setup>\n".len());
+    let end = NEW_SKILL_MD.find("\n</setup>");
+    match (start, end) {
+        (Some(start), Some(end)) if start < end => &NEW_SKILL_MD[start..end],
+        _ => "",
+    }
+}
+
+/// The skill tool, offering `actions`. One tool for everything chat does with
+/// skills, so their schema is sent once per step rather than six times.
+pub fn skill_tool(actions: &[&str]) -> ToolConfig {
+    skill_tool_with(actions, None)
+}
+
+/// The skill tool for an agent on `/api/mcp`: every action, with the whole
+/// setup guide in setup's line, since it cannot load the new-skill skill.
+pub fn skill_tool_for_mcp() -> ToolConfig {
+    skill_tool_with(&SKILL_ALL_ACTIONS, Some(format!("create or change one. {}", skill_setup_guide())))
+}
+
+fn skill_tool_with(actions: &[&str], setup_line: Option<String>) -> ToolConfig {
+    let offers = |a: &str| actions.contains(&a);
+    let lines: Vec<String> = SKILL_ACTIONS
+        .iter()
+        .filter(|(a, _)| offers(a))
+        .map(|(a, what)| match (*a, &setup_line) {
+            ("setup", Some(line)) => format!("- {a}: {line}"),
+            _ => format!("- {a}: {what}"),
+        })
+        .collect();
+    let mut properties = serde_json::Map::new();
+    let mut add = |key: &str, schema: serde_json::Value| {
+        properties.insert(key.to_string(), schema);
+    };
+    add("action", serde_json::json!({ "type": "string", "enum": actions }));
+    if ["get", "edit", "run", "delete"].iter().any(|a| offers(a)) {
+        add("id", serde_json::json!({ "type": "string" }));
+    }
+    if offers("list") {
+        add("owner", serde_json::json!({ "type": "string", "enum": ["system", "user", "ai"] }));
+        add("enabled", serde_json::json!({ "type": "boolean" }));
+        add("trigger", serde_json::json!({ "type": "string", "enum": SKILL_TRIGGERS }));
+        add("include_archived", serde_json::json!({ "type": "boolean" }));
+    }
+    if offers("setup") {
+        for key in ["name", "description", "prompt", "trigger", "gate", "tables", "view", "limit", "settings"] {
+            add(key, serde_json::json!({ "type": "string" }));
+        }
+        add("invoke", serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["chat", "assistant"] } }));
+        add("tools", serde_json::json!({ "type": "array", "items": { "type": "string" } }));
+        add("model", serde_json::json!({ "type": "string", "enum": ["standard", "deep", "lite"] }));
+    }
+    if offers("edit") {
+        add(
+            "patch",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "enabled": { "type": "boolean" },
+                    "memory": { "type": ["string", "null"] },
+                    "settings": { "type": "object", "additionalProperties": { "type": ["number", "string", "null"] } }
                 }
-            }
-        }),
+            }),
+        );
+    }
+    if offers("run") {
+        add("payload", serde_json::json!({ "description": "Context for the run" }));
+        add("date", serde_json::json!({ "type": "string" }));
+    }
+    ToolConfig {
+        id: "skill".to_string(),
+        name: "Skills".to_string(),
+        description: "List, read, set up, change, run or delete skills".to_string(),
+        // Setup's guide is in the new-skill skill, loaded only when a skill
+        // is written, so the other turns don't carry it.
+        llm_description: format!(
+            "Skills are the owner's scheduled tasks, reminders, monitors, trackers and dashboards; one with a view is a site. Set `action`:\n{}",
+            lines.join("\n")
+        ),
+        parameters: serde_json::json!({ "type": "object", "required": ["action"], "properties": properties }),
         tool_type: ToolType::Builtin,
         category: ToolCategory::Edit,
         icon: "ri:robot-2-line".to_string(),
@@ -980,149 +1329,174 @@ fn setup_applet_tool() -> ToolConfig {
     }
 }
 
-/// List actions — lightweight catalog for chat-driven discovery
-fn list_applets_tool() -> ToolConfig {
+/// One skill `use_skill` offers.
+pub struct UsableEntry<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    /// The files its prompt may read, relative to its folder.
+    pub files: &'a [String],
+}
+
+/// How many skills `use_skill` lists, and how much of each description.
+/// Chat re-sends the list every step, so a box with many skills must not
+/// grow it without end: 25 at 160 characters is about 4,500 at most.
+const USE_SKILL_MAX_ENTRIES: usize = 25;
+const USE_SKILL_MAX_DESCRIPTION: usize = 160;
+
+/// `- name: description`, cut to the limits above. With `files`, the
+/// skill's files follow; chat leaves them out, since loading returns them.
+fn usable_lines(entries: &[UsableEntry], files: bool) -> Vec<String> {
+    entries
+        .iter()
+        .take(USE_SKILL_MAX_ENTRIES)
+        .map(|e| {
+            let mut d: String = e.description.chars().take(USE_SKILL_MAX_DESCRIPTION).collect();
+            if files && !e.files.is_empty() {
+                d.push_str(&format!(" Files: {}.", e.files.join(", ")));
+            }
+            format!("- {}: {d}", e.name)
+        })
+        .collect()
+}
+
+/// `use_skill` as chat offers it: the skills the assistant may load, by
+/// name and description (the spec's first stage). Loading one returns its
+/// prompt (the second), and `file` one of its files (the third). The list is
+/// sorted by the caller and changes only when the catalog does, so the
+/// definition stays in the cached prefix between turns.
+///
+/// In the registry with no entries, as a system tool, so the web client has
+/// an entry for it; chat builds the real one from the catalog
+/// (`ChatMode::tools`).
+pub fn use_skill_tool(entries: &[UsableEntry]) -> ToolConfig {
+    let names: Vec<&str> = entries.iter().take(USE_SKILL_MAX_ENTRIES).map(|e| e.name).collect();
     ToolConfig {
-        id: "list_applets".to_string(),
-        name: "List Applets".to_string(),
-        description: "List applets".to_string(),
-        llm_description: "List applets and their last run.".to_string(),
+        llm_description: format!(
+            "Load a skill: instructions the owner keeps for one kind of request. When a request matches a skill below, call this with its name before you answer, then follow the instructions it returns, in this turn, with the tools you have. With `file`, it returns one of that skill's files, which its instructions name.\nSkills:\n{}",
+            usable_lines(entries, false).join("\n")
+        ),
         parameters: serde_json::json!({
             "type": "object",
+            "required": ["name"],
             "properties": {
-                "owner": { "type": "string", "enum": ["system", "user", "ai"], "description": "ai = made in a chat" },
-                "enabled": { "type": "boolean" },
-                "trigger": { "type": "string", "enum": ["cron", "manual", "tool", "api", "webhook", "message"] },
-                "include_archived": { "type": "boolean" }
+                "name": { "type": "string", "enum": names },
+                "file": { "type": "string" }
             }
         }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Data,
-        icon: "ri:list-check".to_string(),
-        display_order: 10,
-        is_system: false,
+        ..use_skill_base()
     }
 }
 
-/// Get a single action's full details + recent runs
-fn get_applet_tool() -> ToolConfig {
+/// `use_skill` in a skill's own turn or run whose folder has files: its
+/// prompt is already loaded, so the tool only reads them.
+pub fn skill_files_tool(entry: &UsableEntry) -> ToolConfig {
     ToolConfig {
-        id: "get_applet".to_string(),
-        name: "Get Applet".to_string(),
-        description: "Fetch a single applet".to_string(),
-        llm_description: "An applet's full config and last 10 runs. Read it before editing or debugging one.".to_string(),
+        llm_description: format!(
+            "Read one of this skill's own files when its instructions call for it.\n{}",
+            usable_lines(std::slice::from_ref(entry), true).join("\n")
+        ),
         parameters: serde_json::json!({
             "type": "object",
-            "required": ["id"],
+            "required": ["name", "file"],
             "properties": {
-                "id": { "type": "string" }
+                "name": { "type": "string", "enum": [entry.name] },
+                "file": { "type": "string", "enum": entry.files }
             }
         }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Data,
-        icon: "ri:file-search-line".to_string(),
-        display_order: 11,
-        is_system: false,
+        ..use_skill_base()
     }
 }
 
-/// Edit an existing action — partial update with system-owner guard
-fn edit_applet_tool() -> ToolConfig {
+fn use_skill_base() -> ToolConfig {
     ToolConfig {
-        id: "edit_applet".to_string(),
-        name: "Edit Applet".to_string(),
-        description: "Update an action's configuration".to_string(),
-        llm_description: "Change an applet: only the fields to change go in `patch`; null clears. `config` replaces the whole object. `schedule`: 6-field cron, local time. System applets take only enabled, schedule, config, memory.".to_string(),
+        id: "use_skill".to_string(),
+        name: "Use a skill".to_string(),
+        description: "Load a skill's instructions or read one of its files".to_string(),
+        llm_description: String::new(),
+        parameters: serde_json::json!({ "type": "object", "properties": {} }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Data,
+        icon: "ri:robot-2-line".to_string(),
+        display_order: 8,
+        is_system: true,
+    }
+}
+
+/// One skill `offer_skill` lists: a skill the owner starts with `/name`.
+pub struct OfferEntry<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+}
+
+/// `offer_skill` as chat offers it: the skills chat cannot load into its own
+/// turn, which the owner starts with `/name`, by name and description. A
+/// call puts a button under the reply; the owner's tap starts the skill.
+///
+/// In the registry with no entries, as a system tool, so the web client has
+/// an entry for it; chat builds the real one from the catalog
+/// (`ChatMode::tools`).
+pub fn offer_skill_tool(entries: &[OfferEntry]) -> ToolConfig {
+    let lines: Vec<String> = entries
+        .iter()
+        .take(USE_SKILL_MAX_ENTRIES)
+        .map(|e| format!("- {}: {}", e.name, e.description.chars().take(USE_SKILL_MAX_DESCRIPTION).collect::<String>()))
+        .collect();
+    let names: Vec<&str> = entries.iter().take(USE_SKILL_MAX_ENTRIES).map(|e| e.name).collect();
+    ToolConfig {
+        llm_description: format!(
+            "Offer a skill the owner starts themselves, when a request needs more than one chat turn gives, such as a report that weighs many sources. Give your short answer first, then call this as the last thing in your reply. It shows a button under the reply and runs nothing: a tap starts the skill in this chat with `request` as its message. Offer only when the request matches a skill below.\nSkills:\n{}",
+            lines.join("\n")
+        ),
         parameters: serde_json::json!({
             "type": "object",
-            "required": ["id", "patch"],
+            "required": ["name", "request", "reason"],
             "properties": {
-                "id": { "type": "string" },
-                "patch": {
-                    "type": "object",
-                    "properties": {
-                        "name": { "type": "string" },
-                        "agent": { "type": ["string", "null"] },
-                        "schedule": { "type": ["string", "null"] },
-                        "enabled": { "type": "boolean" },
-                        "config": { "type": "object" },
-                        "condition": { "type": ["string", "null"] },
-                        "triggers": { "type": "array", "items": { "type": "string" } },
-                        "memory": { "type": ["string", "null"] }
-                    }
+                "name": { "type": "string", "enum": names },
+                "request": {
+                    "type": "string",
+                    "description": "What the skill should do, complete on its own and in the owner's words where you can. Include where the result goes if they said, such as a project."
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "One sentence to the owner on why this needs the skill, such as \"This needs more sources than a chat reply can check.\""
                 }
             }
         }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:edit-2-line".to_string(),
-        display_order: 12,
-        is_system: false,
+        ..offer_skill_base()
     }
 }
 
-/// Delete a user-owned action
-fn delete_applet_tool() -> ToolConfig {
+fn offer_skill_base() -> ToolConfig {
     ToolConfig {
-        id: "delete_applet".to_string(),
-        name: "Delete Applet".to_string(),
-        description: "Delete a user-owned action".to_string(),
-        llm_description: "Delete a user-owned applet; system ones refuse, so offer to disable. Confirm unless the ask was explicit.".to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["id"],
-            "properties": {
-                "id": { "type": "string" }
-            }
-        }),
+        id: "offer_skill".to_string(),
+        name: "Offer a skill".to_string(),
+        description: "Offer to start a skill, with a button under the reply".to_string(),
+        llm_description: String::new(),
+        parameters: serde_json::json!({ "type": "object", "properties": {} }),
         tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:delete-bin-line".to_string(),
-        display_order: 13,
-        is_system: false,
-    }
-}
-
-/// Manually run an action
-fn run_applet_tool() -> ToolConfig {
-    ToolConfig {
-        id: "run_applet".to_string(),
-        name: "Run Applet".to_string(),
-        description: "Trigger an action to run now".to_string(),
-        llm_description: "Run an applet now; it needs the `tool` trigger.".to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["id"],
-            "properties": {
-                "id": { "type": "string" },
-                "payload": { "description": "Context for the run" },
-                "date": { "type": "string", "description": "YYYY-MM-DD for date-scoped applets" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:play-circle-line".to_string(),
-        display_order: 14,
-        is_system: false,
+        category: ToolCategory::Data,
+        icon: "ri:robot-2-line".to_string(),
+        display_order: 8,
+        is_system: true,
     }
 }
 
 /// Update action memory — persistent markdown scratchpad for actions
-fn update_applet_memory_tool() -> ToolConfig {
+fn update_skill_memory_tool() -> ToolConfig {
     ToolConfig {
-        id: "update_applet_memory".to_string(),
-        name: "Update Applet Memory".to_string(),
-        description: "Update this action's persistent memory".to_string(),
+        id: "update_skill_memory".to_string(),
+        name: "Update skill memory".to_string(),
+        description: "Update this skill's persistent memory".to_string(),
         llm_description: r#"Save persistent memory that will be available on your next run.
 Use this to remember facts, preferences, or state across runs. The content is markdown.
-This tool is only available when running as an action."#.to_string(),
+This tool is only available when running as a skill."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["content"],
             "properties": {
                 "content": {
                     "type": "string",
-                    "description": "Markdown content to save as this action's memory. Replaces previous memory entirely."
+                    "description": "Markdown content to save as this skill's memory. Replaces previous memory entirely."
                 }
             }
         }),
@@ -1161,15 +1535,14 @@ fn get_project_item_tool() -> ToolConfig {
 pub fn default_enabled_tools() -> serde_json::Value {
     serde_json::json!({
         "think": true,
-        "update_memory": true,
         "web_search": true,
         "semantic_search": true,
         "sql_query": true,
-        "code_interpreter": true,
+        "shell": true,
         "create_page": true,
         "get_page_content": true,
         "edit_page": true,
-        "setup_applet": true,
+        "skill": true,
         "get_project_item": true
     })
 }
@@ -1177,6 +1550,19 @@ pub fn default_enabled_tools() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chat's setup line sends the model to new-skill, and the MCP tool
+    /// carries the guide itself, read from that skill's `<setup>` section.
+    #[test]
+    fn the_setup_guide_lives_in_new_skill() {
+        let guide = skill_setup_guide();
+        assert!(guide.starts_with("A skill is a short file."), "{guide}");
+        assert!(guide.contains("every day at 07:00") && guide.contains("virtues.query(sql)"));
+        let chat = skill_tool(&SKILL_ALL_ACTIONS).llm_description;
+        assert!(chat.contains("Load the new-skill skill") && !chat.contains("every day at 07:00"));
+        let mcp = skill_tool_for_mcp().llm_description;
+        assert!(mcp.contains(guide) && !mcp.contains("Load the new-skill skill"));
+    }
 
     /// The sql_query description is generated: its table block is spliced in
     /// from the catalog when `default_tools()` runs. A placeholder that
@@ -1214,15 +1600,42 @@ mod tests {
         // Verify specific tools exist
         let ids: Vec<&str> = tools.iter().map(|t| t.id.as_str()).collect();
         assert!(ids.contains(&"think"));
-        assert!(ids.contains(&"update_memory"));
         assert!(ids.contains(&"web_search"));
         assert!(ids.contains(&"semantic_search"));
         assert!(ids.contains(&"sql_query"));
-        assert!(ids.contains(&"code_interpreter"));
+        assert!(ids.contains(&"shell"));
         assert!(ids.contains(&"create_page"));
         assert!(ids.contains(&"get_page_content"));
         assert!(ids.contains(&"edit_page"));
-        assert!(ids.contains(&"setup_applet"));
+        assert!(ids.contains(&"skill"));
+    }
+
+    /// A skill's own run may only read, so its skill tool offers and
+    /// describes list and get and nothing else.
+    #[test]
+    fn a_read_only_skill_tool_mentions_only_reads() {
+        let tool = skill_tool(&SKILL_READ_ACTIONS);
+        assert_eq!(tool.parameters["properties"]["action"]["enum"], serde_json::json!(["list", "get"]));
+        for write in ["setup", "edit", "run", "delete"] {
+            assert!(!tool.llm_description.contains(&format!("- {write}:")), "{}", tool.llm_description);
+        }
+        assert!(tool.parameters["properties"].get("patch").is_none());
+        assert!(tool.parameters["properties"].get("schema_sql").is_none());
+    }
+
+    /// A run with no chat has no workspace for a saved CSV, so its sql_query
+    /// neither offers nor mentions save_as. Chat keeps both.
+    #[test]
+    fn sql_query_offers_save_as_only_with_a_chat() {
+        let chat = sql_query_tool(true);
+        assert!(chat.parameters["properties"].get("save_as").is_some());
+        assert!(chat.llm_description.contains("with save_as"));
+
+        let run = sql_query_tool(false);
+        assert!(run.parameters["properties"].get("save_as").is_none());
+        assert!(!run.llm_description.contains("save_as"), "{}", run.llm_description);
+        assert!(run.llm_description.contains("always LIMIT (max 200)."));
+        assert!(!run.llm_description.contains("<<"));
     }
 
     #[test]
@@ -1230,11 +1643,10 @@ mod tests {
         let enabled = default_enabled_tools();
         assert!(enabled.is_object());
         assert_eq!(enabled.get("think"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("update_memory"), Some(&serde_json::json!(true)));
         assert_eq!(enabled.get("web_search"), Some(&serde_json::json!(true)));
         assert_eq!(enabled.get("semantic_search"), Some(&serde_json::json!(true)));
         assert_eq!(enabled.get("sql_query"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("code_interpreter"), Some(&serde_json::json!(true)));
+        assert_eq!(enabled.get("shell"), Some(&serde_json::json!(true)));
         assert_eq!(enabled.get("create_page"), Some(&serde_json::json!(true)));
         assert_eq!(enabled.get("get_page_content"), Some(&serde_json::json!(true)));
         assert_eq!(enabled.get("edit_page"), Some(&serde_json::json!(true)));

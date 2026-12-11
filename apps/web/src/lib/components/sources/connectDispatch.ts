@@ -6,18 +6,34 @@
  */
 import { oauthStart, type SourceCatalogItem } from '$lib/api/client';
 import { getBackendOrigin } from '$lib/config/backend';
-import { openExternal } from '$lib/tauri/bridge';
+import { canSignInSheet, openSignIn, SIGN_IN_CLOSED } from '$lib/tauri/bridge';
 import { isTauri } from '$lib/utils/platform';
+import { isImportSource } from '$lib/imports';
 
 export type ConnectIntent =
 	| { kind: 'pair'; deviceType: 'ios' | 'mac'; displayName: string }
-	| { kind: 'chat_import' }
+	| { kind: 'import'; sourceId: string }
 	| { kind: 'api_key'; source: SourceCatalogItem }
 	// `external` = the OAuth dance was handed off to the *system browser*
 	// (Tauri); the SPA stays mounted and should refresh on return. `false` =
 	// full-page redirect (browser tab), so the caller is navigating away.
 	| { kind: 'oauth'; external: boolean }
 	| { kind: 'error'; message: string };
+
+/** `next`: where a browser connect lands afterwards. `credentialId`:
+ *  reconnecting that credential, which the box repairs in place. */
+/** Sources signed in with an app the person makes at the vendor themselves
+ *  (`own_app` on the server). Spotify also imports, so its catalog entry is
+ *  the import's and the own-app window is opened by name. */
+export const OWN_APP_SOURCES = new Set(['spotify']);
+
+export interface ConnectOptions {
+	next?: string;
+	credentialId?: string;
+	/** The Client ID of an app the person made at the vendor, for a source
+	 *  signed in that way (Spotify's recent plays). */
+	clientId?: string;
+}
 
 /**
  * Start a via_proxy OAuth connect. Returns whether the flow was handed to the
@@ -35,7 +51,7 @@ export type ConnectIntent =
  */
 export async function startOAuth(
 	sourceId: string,
-	opts?: { next?: string },
+	opts?: ConnectOptions,
 ): Promise<{ external: boolean }> {
 	const origin = getBackendOrigin() || window.location.origin;
 	// Tauri hands OAuth to the system browser, so the callback's usual 302 into
@@ -47,14 +63,26 @@ export async function startOAuth(
 	// the hardcoded `/sources`, so a connect started from onboarding lands back
 	// on the onboarding screen it left (2026-08-21 — the redirect used to dump
 	// the person into the app mid-flow). Local paths only; the box validates.
+	//
+	// `sheet=1` when the sign-in opens in the iOS sign-in sheet: the box then
+	// closes the sheet instead of showing the page. A box that predates it
+	// shows the native page, and the owner closes the sheet.
+	const sheet = isTauri && (await canSignInSheet());
 	const returnUrl = isTauri
-		? `${origin}/oauth/callback?shell=native`
+		? `${origin}/oauth/callback?shell=native${sheet ? '&sheet=1' : ''}`
 		: opts?.next
 			? `${origin}/oauth/callback?next=${encodeURIComponent(opts.next)}`
 			: `${origin}/oauth/callback`;
-	const { redirect_url } = await oauthStart(sourceId, { return_url: returnUrl });
+	// A reconnect sends `credential_id`. A released box ignores that name and
+	// adds a new row, as it always has. It acts on `existing_credential_id`
+	// and then fails the callback with a 409, so the app never sends that one.
+	// TODO(2026-10-27): migrate oauthStart's opts type in client.ts to
+	// `credential_id`. Until then `body` is a variable, which TypeScript checks
+	// without the excess-property rule.
+	const body = { return_url: returnUrl, credential_id: opts?.credentialId, client_id: opts?.clientId };
+	const { redirect_url } = await oauthStart(sourceId, body);
 	if (isTauri) {
-		await openExternal(redirect_url);
+		await openSignIn(redirect_url);
 		return { external: true };
 	}
 	window.location.assign(redirect_url);
@@ -62,22 +90,37 @@ export async function startOAuth(
 }
 
 /**
- * After an external (system-browser) OAuth handoff, the box finalizes the
- * credential server-side while the user is still in their browser. Re-fetch
- * when they switch back to the app — one-shot on the next window focus.
+ * After a sign-in handed to the system browser or the sign-in sheet, the box
+ * finalizes the credential while the person is still there. Re-fetch when
+ * they come back: one-shot, on the next window focus (the browser) or when
+ * the sheet closes, whichever comes first.
  */
 export function reloadOnReturn(reload: () => void): void {
 	if (typeof window === 'undefined') return;
 	const handler = () => {
 		window.removeEventListener('focus', handler);
+		window.removeEventListener(SIGN_IN_CLOSED, handler);
 		void reload();
 	};
 	window.addEventListener('focus', handler);
+	window.addEventListener(SIGN_IN_CLOSED, handler);
+}
+
+/**
+ * Whether Setup leaves this source for later. A source signed in by logging
+ * in to its site (`login` in the catalog: Instagram) logs in through the
+ * Browser pane on the Mac, which only the app's tab layout can show, so in
+ * Setup the login would wait out of sight. A browser tab gets the
+ * paste-cookies form instead, which is no step for Setup either. Sources
+ * offers the login.
+ */
+export function connectsLaterInSetup(source: SourceCatalogItem): boolean {
+	return !!source.login;
 }
 
 export async function connectIntent(
 	source: SourceCatalogItem,
-	opts?: { next?: string },
+	opts?: ConnectOptions,
 ): Promise<ConnectIntent> {
 	// One narrative for every device app: get the app, then enter the code. The
 	// Mac briefly had its own flow because pairing the Mac app pairs a *viewer*
@@ -94,9 +137,10 @@ export async function connectIntent(
 	}
 
 	// One-time import sources open the upload card, not the api-key form.
-	// (chat_import is declared as api_key in the catalog, so test id first.)
-	if (source.id === 'chat_import') {
-		return { kind: 'chat_import' };
+	// (They are declared as api_key with no fields in the catalog, so test the
+	// id first.)
+	if (isImportSource(source.id)) {
+		return { kind: 'import', sourceId: source.id };
 	}
 
 	if (source.auth_kind === 'via_proxy') {

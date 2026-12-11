@@ -26,7 +26,7 @@ pub enum Kind {
     Intel,
     /// Arm Mali, Qualcomm Adreno and other GPUs llama.cpp reaches via Vulkan.
     OtherGpu,
-    /// NPUs: Intel, AMD Ryzen AI, Rockchip, Hailo, Qualcomm Hexagon.
+    /// NPUs: Intel, AMD Ryzen AI, Rockchip, Hailo.
     Npu,
 }
 
@@ -126,9 +126,6 @@ fn detect_in(root: &Path) -> Vec<Accelerator> {
     }
     if p("/dev/hailo0").exists() {
         push(Accelerator { label: "Hailo NPU".to_string(), kind: Kind::Npu });
-    }
-    if p("/dev/fastrpc-cdsp").exists() {
-        push(Accelerator { label: "Qualcomm Hexagon NPU".to_string(), kind: Kind::Npu });
     }
 
     found.sort_by_key(|a| match a.kind {

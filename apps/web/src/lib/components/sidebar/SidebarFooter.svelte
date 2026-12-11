@@ -9,56 +9,25 @@
 		shellIdentity,
 		stagedBundle,
 	} from "$lib/tauri/bridge";
+	import { request } from "$lib/api/client";
 	import { onBoxBuildChanged } from "$lib/build";
 	import { reloadApp, uploadsHold } from "$lib/reload";
+	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from "$lib/components/sidebar/AtlasIcon.svelte";
+	import { feedbackDialog } from "$lib/stores/feedback.svelte";
 
 	interface Props {
 		collapsed?: boolean;
 		animationDelay?: number;
+		/** Where the rail's Feedback icon stands, in px from the column's top:
+		 *  just under the rail's last row. 0 until the rail has measured. */
+		railTop?: number;
 	}
 
 	let {
 		collapsed = false,
 		animationDelay = 0,
+		railTop = 0,
 	}: Props = $props();
-
-	// The console line: the rail's only facts, set in mono on a hairline.
-	//
-	// Not a progress bar — a bar dramatizes a number nobody asked for. This is
-	// a colophon: the date, and the time. (Day-of-year was here once and read
-	// as trivia — "DAY 210" tells you nothing you wanted to know.)
-	let stamp = $state("");
-	let clock = $state("");
-
-	// Click the clock to swap 24h ⇄ 12h. Persisted, because a clock that
-	// forgets which face you chose is worse than one that never offered.
-	let hour12 = $state(false);
-
-	const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-	const MONTHS = [
-		"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-		"JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
-	];
-
-	function tick() {
-		const now = new Date();
-		stamp = `${DAYS[now.getDay()]} ${MONTHS[now.getMonth()]} ${now.getDate()}`;
-		const h = now.getHours();
-		const mm = String(now.getMinutes()).padStart(2, "0");
-		clock = hour12
-			? `${((h + 11) % 12) + 1}:${mm} ${h < 12 ? "AM" : "PM"}`
-			: `${String(h).padStart(2, "0")}:${mm}`;
-	}
-
-	function toggleClock() {
-		hour12 = !hour12;
-		try {
-			localStorage.setItem("virtues:clock12", hour12 ? "1" : "0");
-		} catch {
-			// Private mode / storage disabled — the toggle still works this session.
-		}
-		tick();
-	}
 
 	// A staged app update, waiting for a relaunch. The shell stages silently
 	// (the Chrome model) and applies on the next launch — but this app is a
@@ -85,7 +54,7 @@
 	//   `/_app/version.json`, so `updated.current` is the comparison. It is
 	//   bundle to bundle, so a reload converges by construction. Not `/health`:
 	//   that reports the box BINARY's commit, which drifts from the served UI
-	//   on purpose (`virtues upgrade --only web`, a hand-built box).
+	//   on purpose (`virtues update --only web`, a hand-built box).
 	const ownCopy = runsOwnCopy();
 	let bundleStaged = $state(false);
 	const uiStale = $derived(ownCopy ? bundleStaged : updated.current);
@@ -111,18 +80,19 @@
 
 		// No try/catch: `check()` answers `false` on every failure path rather
 		// than throwing — non-2xx, unparseable, offline — so a dropped poll or a
-		// box mid-upgrade cannot flap the chip, and a box with no version.json
+		// box mid-update cannot flap the chip, and a box with no version.json
 		// at all (headless, or a dev box serving from vite) cannot pin it open.
 		// It is also hardwired to `false` in a dev build, which is what the old
 		// hand-rolled `!== "dev"` guard was for.
 		await updated.check();
 		if (!updated.current) return;
 		try {
-			const res = await fetch("/api/web-bundle/version", { cache: "no-store" });
-			// 404 is an ordinary answer here (a dev box serving from vite, a
-			// headless install): the chip simply shows no identity line.
-			distSha = res.ok ? ((await res.json())?.sha ?? null) : null;
+			const v = await request<{ sha?: string }>("/web-bundle/version", { cache: "no-store" });
+			distSha = v?.sha ?? null;
 		} catch {
+			// 404 is an ordinary answer here (a dev box serving from vite, a
+			// headless install), and any other failure is a box mid-update:
+			// the chip simply shows no identity line.
 			distSha = null;
 		}
 	}
@@ -140,14 +110,7 @@
 	}
 
 	onMount(() => {
-		try {
-			hour12 = localStorage.getItem("virtues:clock12") === "1";
-		} catch {
-			// Fall through to the 24h default.
-		}
-		tick();
 		void pollUpdate();
-		const id = setInterval(tick, 30_000);
 		// The shell checks every 6h; ten minutes keeps the chip honest without
 		// chatter on an IPC call that answers from memory.
 		const updateId = setInterval(pollUpdate, 600_000);
@@ -156,15 +119,14 @@
 		// box no longer has is ten minutes too many. See $lib/build.
 		const offBoxMoved = onBoxBuildChanged(() => void pollUpdate());
 		return () => {
-			clearInterval(id);
 			clearInterval(updateId);
 			offBoxMoved();
 		};
 	});
 
-	// The three doors that used to live here — Sources, Developer, Settings —
-	// are rail items now. A door in the footer AND an icon on the rail is the
-	// same destination twice on one screen.
+	// Sources and Developer are reached from Settings, which stands just
+	// below this footer (UnifiedSidebar). A second door to either here would
+	// be the same destination twice on one screen.
 	//
 	// There is no "Sign Out" — auth is the device's proven iroh key, not a
 	// server session; to drop this device use Settings → Devices → Unpair.
@@ -173,7 +135,8 @@
 <div
 	class="footer"
 	class:collapsed
-	style="animation-delay: {animationDelay}ms; --stagger-delay: {animationDelay}ms"
+	class:unplaced={collapsed && railTop === 0}
+	style="animation-delay: {animationDelay}ms; --stagger-delay: {animationDelay}ms; --rail-feedback-top: {railTop}px"
 >
 	<!-- TWO tracks, and each gets its own chip when it has something to say.
 	     This was one chip with the app update winning outright, on the argument
@@ -192,7 +155,7 @@
 			type="button"
 			class="relaunch"
 			onclick={() => void relaunch()}
-			title="Restart into the downloaded update - takes a few seconds"
+			data-tip="Restart into the downloaded update - takes a few seconds"
 		>
 			<span class="relaunch-label">Relaunch to update</span>
 			<span class="relaunch-version">v{stagedVersion}</span>
@@ -203,7 +166,7 @@
 			type="button"
 			class="relaunch"
 			onclick={() => reloadApp()}
-			title={ownCopy
+			data-tip={ownCopy
 				? "This app downloaded a newer interface - reload to switch to it"
 				: "Your server is serving a newer interface - reload to pick it up"}
 		>
@@ -212,7 +175,21 @@
 		</button>
 	{/if}
 
-
+	<!-- Feedback: the sidebar's last row, and the rail's last icon. It opens
+	     the dialog that sends a note to the Virtues team. It carries the
+	     rows' class so the arrow keys reach it and the rail narrows it to
+	     its glyph (UnifiedSidebar). -->
+	<button
+		type="button"
+		class="panel-row feedback-row"
+		onclick={() => feedbackDialog.open()}
+		data-tip={collapsed ? "Send feedback" : undefined}
+		data-tip-side="right"
+	>
+		<AtlasIcon name="feedback" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
+		<span class="panel-row-text">Feedback</span>
+		<span class="door-meta beta">Beta</span>
+	</button>
 </div>
 
 <style>
@@ -223,13 +200,71 @@
 		@apply flex flex-col gap-1 py-3 mt-auto;
 		padding-left: 8px;
 		/* Staggered load animation (initial mount) */
-		animation: sidebar-fade-slide-in 200ms var(--sidebar-transition-easing) backwards;
+		animation: sidebar-fade-slide-in var(--motion-enter) var(--ease-premium) backwards;
 		/* Staggered expand transition - uses --stagger-delay CSS var */
 		opacity: 1;
 		transform: translateX(0);
 		transition:
-			opacity 200ms var(--sidebar-transition-easing) var(--stagger-delay, 0ms),
-			transform 200ms var(--sidebar-transition-easing) var(--stagger-delay, 0ms);
+			opacity var(--motion-enter) var(--ease-premium) var(--stagger-delay, 0ms),
+			transform var(--motion-enter) var(--ease-premium) var(--stagger-delay, 0ms);
+	}
+
+	/* TODO(2026-12-03): migrate the row's base style out of HomePanel's
+	   scoped `.panel-row` into sidebar.css, so this copy of it can go. */
+	.feedback-row {
+		display: flex;
+		align-items: center;
+		gap: var(--sidebar-interactive-gap);
+		height: var(--sidebar-interactive-height);
+		flex-shrink: 0;
+		padding: 0 8px;
+		border: none;
+		border-radius: var(--sidebar-interactive-radius);
+		background: none;
+		text-align: left;
+		font-size: var(--chrome-label-font-size);
+		color: var(--sidebar-ink);
+		user-select: none;
+		-webkit-user-select: none;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	/* Open, the row stands 4px in from the glass on both sides, as the rows
+	   above it do. The footer's own inset is 8px, for the chips. */
+	.footer:not(.collapsed) .feedback-row {
+		width: 100%;
+		margin-left: -4px;
+	}
+
+	.feedback-row:hover {
+		background: var(--hover-bg);
+		color: var(--sidebar-ink-strong);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	.feedback-row:active {
+		background: var(--lq-row-selected);
+		transition-duration: var(--motion-press);
+	}
+
+	.feedback-row:hover :global(.glyph-solid) {
+		opacity: 1;
+	}
+
+	.feedback-row:hover :global(.glyph-outline) {
+		opacity: 0;
+	}
+
+	.feedback-row .panel-row-text {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.beta {
+		color: var(--color-foreground-subtle);
+		font-size: var(--text-caption);
 	}
 
 	/* The update chip: a standing offer, not an alarm. Info tokens (note-this),
@@ -247,18 +282,17 @@
 		border: 1px solid var(--color-info-subtle);
 		border-radius: var(--sidebar-interactive-radius);
 		background: var(--color-info-subtle);
-		cursor: pointer;
 		text-align: left;
 	}
 
 	.relaunch-label {
-		font-size: var(--sidebar-interactive-font-size);
+		font-size: var(--chrome-label-font-size);
 		color: var(--color-info);
 	}
 
 	.relaunch-version {
 		font-family: var(--font-mono);
-		font-size: 9.5px;
+		font-size: 11px;
 		letter-spacing: 0.07em;
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
@@ -268,104 +302,19 @@
 		border-color: var(--color-info);
 	}
 
-	.relaunch:focus-visible {
-		outline: 2px solid var(--color-info);
-		outline-offset: -2px;
-	}
-
-	.door {
-		display: flex;
-		align-items: center;
-		gap: var(--sidebar-interactive-gap);
-		width: 100%;
-		height: var(--sidebar-interactive-height);
-		padding: var(--sidebar-interactive-padding);
-		border: none;
-		border-radius: var(--sidebar-interactive-radius);
-		background: none;
-		cursor: pointer;
-		text-align: left;
-		font-size: var(--sidebar-interactive-font-size);
-		color: var(--sidebar-interactive-color);
-	}
-
-	.door :global(.atlas-icon) {
-		color: var(--color-foreground-muted);
-		opacity: var(--sidebar-icon-opacity);
-	}
-
-	.door:hover :global(.atlas-icon) {
-		opacity: 1;
-	}
-
-	.door.collapsed {
-		justify-content: center;
-		gap: 0;
-	}
-
-	/* The library card + the colophon. Doors read exactly like Library rows —
-	   separation is distance, not a second type register. */
-	.console {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 8px;
-		margin: 6px 0 0;
-		padding: 8px 10px 0 var(--sidebar-padding-left-base);
-		border-top: 1px solid var(--color-border-subtle);
-		font-family: var(--font-mono);
-		font-size: 9.5px;
-		letter-spacing: 0.07em;
-		color: var(--color-foreground-disabled);
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
-		user-select: none;
-	}
-
-	/* A button for the affordance, but it must read as the same piece of text
-	   the span was — so inherit the console's type and drop every default. */
-	.console-clock {
-		appearance: none;
-		background: none;
-		border: 0;
-		padding: 0;
-		margin: 0;
-		font: inherit;
-		letter-spacing: inherit;
-		font-variant-numeric: tabular-nums;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-	}
-
-	.console-clock:hover {
-		color: var(--color-foreground);
-	}
-
-	.console-clock:focus-visible {
-		outline: 1px solid var(--color-border);
-		outline-offset: 2px;
-	}
-
-	.door:hover {
-		background: var(--sidebar-hover-bg);
-	}
-
-	.door.active {
-		background: var(--sidebar-active-bg);
-	}
-
-	.door:focus-visible {
-		outline: 2px solid var(--color-primary);
-		outline-offset: -2px;
-	}
-
+	/* Closed, the footer leaves the column's bottom and stands under the
+	   rail's last row, inside the rail's glass (UnifiedSidebar measures
+	   where). The chips are not drawn in the rail, so it holds one icon. */
 	.footer.collapsed {
-		@apply items-center;
-		padding-left: 4px;
-		padding-right: 4px;
-		opacity: 0;
-		transition:
-			opacity var(--sidebar-transition-duration) var(--sidebar-transition-easing),
-			transform var(--sidebar-transition-duration) var(--sidebar-transition-easing);
+		position: absolute;
+		top: var(--rail-feedback-top);
+		left: 0;
+		margin-top: 0;
+		padding: 0 4px;
+	}
+
+	/* Until the rail has measured its rows there is no place to stand. */
+	.footer.unplaced {
+		visibility: hidden;
 	}
 </style>

@@ -11,7 +11,8 @@
 //!   laptop (paired, anywhere)                        box (at home)
 //!     1. mint a fresh iroh identity FOR the phone
 //!     2. POST /api/devices/enroll-peer ──over relay──► allowlist the pubkey
-//!        (authenticated as the laptop)               ◄── reach info back
+//!        (authenticated as the laptop, with an        ◄── reach info back
+//!         owner proof signed by its key)
 //!     3. display ONE QR: seed + that reach info
 //!   phone
 //!     4. scan it, write the record, dial the box over the relay ✓
@@ -52,9 +53,9 @@ pub struct HandoffPayload {
     /// The phone's iroh seed, minted by the laptop. The secret.
     pub seed: String,
     /// The box's answer to `enroll-peer`, verbatim — `device_id`,
-    /// `box_node_id`, `relay_url`, `box_direct_addrs`, `applet_ids`. Kept as
-    /// the raw JSON string so `finish_consume` parses the box's own words
-    /// rather than a re-encoding of them.
+    /// `box_node_id`, `relay_url`, `box_direct_addrs`, `skill_ids`. Kept as the
+    /// raw JSON string so `finish_consume` parses the box's own words rather
+    /// than a re-encoding of them.
     pub box_json: String,
 }
 
@@ -105,12 +106,32 @@ pub struct EnrollPeerRequest<'a> {
     pub device_info: Option<serde_json::Value>,
 }
 
+/// The path [`enroll_request`] posts to, which an owner proof for it signs.
+pub const ENROLL_PATH: &str = "/api/devices/enroll-peer";
+
+/// Refuse an enroll reply a phone could not pair from, before it goes into a
+/// scan code. The phone runs the same check when it reads the code
+/// ([`crate::pair::finish_consume`]).
+pub fn check_enroll_reply(box_json: &str) -> Result<()> {
+    crate::pair::parse_enroll_reply(box_json).map(|_| ())
+}
+
 /// Build the raw HTTP request that enrolls `node_id` with the box.
+///
+/// `owner_proof` is the header value from
+/// [`crate::owner::sign_http_owner_proof`] for `POST` [`ENROLL_PATH`]; the box
+/// refuses an enrollment without one. `None` is for a server too old to issue
+/// a nonce, which does not ask for it.
 ///
 /// Raw bytes rather than a client call because the only route to the box from
 /// here is the warm iroh client's `request`, which speaks HTTP/1 over a
 /// bi-stream. Split out so it can be unit-tested without a box.
-pub fn enroll_request(node_id: &str, kind: &str, label: Option<&str>) -> Result<Vec<u8>> {
+pub fn enroll_request(
+    node_id: &str,
+    kind: &str,
+    label: Option<&str>,
+    owner_proof: Option<&str>,
+) -> Result<Vec<u8>> {
     let body = serde_json::to_vec(&EnrollPeerRequest {
         peer_node_id: node_id,
         kind,
@@ -119,30 +140,18 @@ pub fn enroll_request(node_id: &str, kind: &str, label: Option<&str>) -> Result<
     })
     .context("encode enroll-peer body")?;
 
-    let mut raw = Vec::with_capacity(body.len() + 160);
-    raw.extend_from_slice(b"POST /api/devices/enroll-peer HTTP/1.1\r\n");
+    let mut raw = Vec::with_capacity(body.len() + 320);
+    raw.extend_from_slice(format!("POST {ENROLL_PATH} HTTP/1.1\r\n").as_bytes());
     raw.extend_from_slice(b"Host: virtues\r\n");
     raw.extend_from_slice(b"Content-Type: application/json\r\n");
+    if let Some(proof) = owner_proof {
+        let header = virtues_iroh::owner_proof::HTTP_OWNER_PROOF_HEADER;
+        raw.extend_from_slice(format!("{header}: {proof}\r\n").as_bytes());
+    }
     raw.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
     raw.extend_from_slice(b"Connection: close\r\n\r\n");
     raw.extend_from_slice(&body);
     Ok(raw)
-}
-
-/// Split a raw HTTP/1 response into (status, body).
-pub fn split_response(resp: &[u8]) -> Result<(u16, String)> {
-    let split = resp
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| anyhow!("malformed response from box (no header terminator)"))?;
-    let head = String::from_utf8_lossy(&resp[..split]);
-    let status = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|c| c.parse::<u16>().ok())
-        .ok_or_else(|| anyhow!("malformed status line from box"))?;
-    Ok((status, String::from_utf8_lossy(&resp[split + 4..]).to_string()))
 }
 
 #[cfg(test)]
@@ -190,25 +199,19 @@ mod tests {
 
     #[test]
     fn enroll_request_is_well_formed_and_carries_the_key() {
-        let raw = enroll_request("abc123", "mobile_app", Some("Adam's iPhone")).unwrap();
+        let raw = enroll_request("abc123", "mobile_app", Some("Nick's iPhone"), Some("ab12.cd34")).unwrap();
         let s = String::from_utf8_lossy(&raw);
         assert!(s.starts_with("POST /api/devices/enroll-peer HTTP/1.1\r\n"));
         assert!(s.contains("abc123"));
         assert!(s.contains("mobile_app"));
+        assert!(s.contains("\r\nx-virtues-owner-proof: ab12.cd34\r\n"));
+        let without = enroll_request("abc123", "mobile_app", None, None).unwrap();
+        assert!(!String::from_utf8_lossy(&without).contains("owner-proof"));
         let len: usize = s
             .lines()
             .find_map(|l| l.strip_prefix("Content-Length: ")?.trim().parse().ok())
             .expect("content-length");
         let body = s.split("\r\n\r\n").nth(1).unwrap();
         assert_eq!(body.len(), len, "Content-Length must match the body");
-    }
-
-    #[test]
-    fn split_response_reads_status_and_body() {
-        let (status, body) =
-            split_response(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
-        assert_eq!(status, 200);
-        assert_eq!(body, "{}");
-        assert!(split_response(b"no terminator here").is_err());
     }
 }

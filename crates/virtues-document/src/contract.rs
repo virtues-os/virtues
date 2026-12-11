@@ -324,6 +324,11 @@ pub struct NodeSpec {
     pub attrs: Ordered<AttrSpec>,
     #[serde(default)]
     pub html: Vec<HtmlRule>,
+    /// Names this node was stored under in an earlier contract version. An
+    /// element stored under one is read as this node, and the server writes
+    /// it back under this name when it opens the page (`put_back_in_contract`).
+    #[serde(default)]
+    pub formerly: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -462,11 +467,32 @@ impl Contract {
         Ok(c)
     }
 
+    /// The node a stored element name stands for: the node of that name, or
+    /// the node that was formerly called it.
+    pub fn current_name<'a>(&'a self, stored: &'a str) -> &'a str {
+        if self.node(stored).is_some() {
+            return stored;
+        }
+        self.nodes
+            .iter()
+            .find(|n| n.spec.formerly.iter().any(|f| f == stored))
+            .map(|n| n.name.as_str())
+            .unwrap_or(stored)
+    }
+
     /// Inconsistencies inside the file that would otherwise surface as a
     /// render rule that never matches or a default the parser refuses.
     fn check(&self) -> anyhow::Result<()> {
         if self.node(&self.fragment).is_none() {
             anyhow::bail!("fragment `{}` is not a node", self.fragment);
+        }
+        let mut former = std::collections::HashSet::new();
+        for n in &self.nodes {
+            for f in &n.spec.formerly {
+                if self.node(f).is_some() || self.mark_index.contains_key(f) || !former.insert(f.as_str()) {
+                    anyhow::bail!("node `{}`: its former name `{f}` is a current name or another node's former one", n.name);
+                }
+            }
         }
         for scheme in &self.url_schemes {
             if url_scheme(&format!("{scheme}:")).as_deref() != Some(scheme.as_str()) {
@@ -787,7 +813,9 @@ fn guide_attrs(rule: &HtmlRule, attrs: &Ordered<AttrSpec>, skip: &[&str]) -> Vec
             continue;
         }
         let choices: Option<Vec<String>> = match (&a.allowed, a.ty) {
-            (Some(values), _) if values.len() <= 4 => Some(
+            // Five keeps a figure's kinds named; the heading's six levels are
+            // its tags, `h1` to `h6`.
+            (Some(values), _) if values.len() <= 5 => Some(
                 values
                     .iter()
                     .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
@@ -1196,7 +1224,10 @@ mod tests {
         assert!(!c.is_inline("figure"));
         assert!(c.node("figure").unwrap().spec.id);
         let figure: Vec<&str> = c.node("figure").unwrap().attrs().keys().collect();
-        assert_eq!(figure, ["kind", "text", "who", "ref", "refs", "src", "caption", "style", "time"]);
+        assert_eq!(
+            figure,
+            ["kind", "text", "who", "ref", "refs", "src", "caption", "style", "time", "chart", "sql", "data"]
+        );
         assert_eq!(c.mark_rank("veil") + 1, c.mark_rank("code"));
         assert_eq!(c.mark_rank("highlight") + 1, c.mark_rank("veil"));
         assert!(c.marks_exclude("veil", "code"));

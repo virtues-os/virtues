@@ -2,10 +2,8 @@
  * transcript — turning what the box stored into what the view renders.
  *
  * Three load paths reach this file (mount, tab switch, and the re-read after
- * a compaction or after the getting-started room speaks), and they must agree
- * about the shape of a turn. They did not: `createdAt` was carried by one of
- * them and dropped by the other two, which put the interview's opening above
- * turns that preceded it (2026-09-14). One converter, used by all three.
+ * a compaction), and they must agree about the shape of a turn, so all three
+ * use one converter.
  *
  * Pure functions, no state. The per-message metadata the render needs
  * (agent/provider, and the partial-reply flags) cannot be derived from parts,
@@ -65,8 +63,11 @@ export function stopReason(meta: MessageMeta | undefined): StopReason | null {
 	return null;
 }
 
-/** The part type of a `show` call: something drawn inside the reply. */
-export const SHOW_PART = "tool-show";
+/**
+ * The part types drawn inside the reply where the model called them: a
+ * `show` figure or next step, and an `offer_skill` card.
+ */
+const IN_REPLY_PARTS = new Set(["tool-show", "tool-offer_skill"]);
 
 /** An assistant turn split into what the thinking block shows and where the reply starts. */
 export interface SplitTurn {
@@ -76,12 +77,6 @@ export interface SplitTurn {
 	reasoning: string;
 	/** Text runs that came before the reply: the model saying what it was about to do. */
 	narration: string[];
-	/**
-	 * The newest narration run, if the call right after it is the newest
-	 * call — the line that introduced what is in flight. Empty when the
-	 * model has since made a call without saying anything.
-	 */
-	intent: string;
 	/** Index of the first part that belongs in the body; text before it is narration. */
 	bodyFromIndex: number;
 	/** Whether the thinking block has anything to show. */
@@ -94,8 +89,8 @@ export interface SplitTurn {
  * A turn is several runs of text with tool calls between them. A run with a
  * tool call AFTER it was the model saying what it was about to do; the run
  * with nothing after it is the reply. Only the reply belongs in the
- * transcript — the rest is working-out and goes to the thinking block,
- * which is where its status label comes from. "Has a tool after it" rather
+ * transcript — the rest is working-out and goes to the thinking block's
+ * fold. "Has a tool after it" rather
  * than "is not the last one" because it has to hold mid-turn too: the line
  * the model just wrote is its answer until a tool starts, and at that moment
  * it becomes narration and moves. A message stored before `parts` carried
@@ -107,16 +102,16 @@ export interface SplitTurn {
  * blank message with the words hidden in a collapsed block. So once the turn
  * is over, the last thing it said stands as the reply. While it is still
  * streaming it does not: there is no reply yet, and the line the model wrote
- * is already showing as the status label.
+ * is working-out until the turn ends.
  *
- * A `show` call is not working-out: it is part of the reply, drawn where it
- * was called, so the words before it are the reply's opening and it never
+ * A `show` or `offer_skill` call is not working-out: it is part of the
+ * reply, drawn where it was called, so the words before it are the reply's opening and it never
  * moves them into the thinking block. Only a failed one is listed there,
  * with the other calls the model recovered from.
  */
 export function splitTurn(parts: any[], isStreaming: boolean): SplitTurn {
 	const isText = (p: any) => p.type === "text" && !!p.text?.trim();
-	const isWork = (p: any) => p.type.startsWith("tool-") && p.type !== SHOW_PART;
+	const isWork = (p: any) => p.type.startsWith("tool-") && !IN_REPLY_PARTS.has(p.type);
 	let lastTool = -1;
 	let lastText = -1;
 	parts.forEach((p, i) => {
@@ -124,7 +119,7 @@ export function splitTurn(parts: any[], isStreaming: boolean): SplitTurn {
 		if (isText(p)) lastText = i;
 	});
 	const bodyFromIndex = isStreaming || lastText > lastTool ? lastTool + 1 : lastText;
-	const toolParts = parts.filter((p) => isWork(p) || (p.type === SHOW_PART && p.state === "output-error"));
+	const toolParts = parts.filter((p) => isWork(p) || (IN_REPLY_PARTS.has(p.type) && p.state === "output-error"));
 	const reasoning = parts
 		.filter((p) => p.type === "reasoning")
 		.map((p) => p.text || "")
@@ -134,14 +129,10 @@ export function splitTurn(parts: any[], isStreaming: boolean): SplitTurn {
 		.map((p, i) => i)
 		.filter((i) => isText(parts[i]) && i < bodyFromIndex);
 	const narration = narrationAt.map((i) => parts[i].text.trim());
-	const lastSaid = narrationAt.at(-1) ?? -1;
-	const callsSince = parts.filter((p, i) => i > lastSaid && isWork(p)).length;
-	const intent = lastSaid >= 0 && callsSince === 1 ? narration[narration.length - 1] : "";
 	return {
 		toolParts,
 		reasoning,
 		narration,
-		intent,
 		bodyFromIndex,
 		hasThinkingContent: !!reasoning || toolParts.length > 0 || narration.length > 0,
 	};
@@ -255,10 +246,7 @@ function perToolType(part: any): any {
 	return { ...part, type: `tool-${part.toolName}` };
 }
 
-/** One stored turn as the view holds it. `createdAt` rides along because
- *  the getting-started room places the interview's opening among the
- *  turns by time — all three load paths must carry it, and only one did
- *  (2026-09-14: the opening landed above turns that preceded it). */
+/** One stored turn as the view holds it. */
 export function toUiMessage(msg: any, metadata: Map<string, MessageMeta>) {
 	return {
 		id: msg.id,
@@ -268,10 +256,6 @@ export function toUiMessage(msg: any, metadata: Map<string, MessageMeta>) {
 		// The span of the turn that wrote it, as the box recorded it.
 		startedAt: msg.startedAt ? new Date(msg.startedAt) : undefined,
 		endedAt: msg.endedAt ? new Date(msg.endedAt) : undefined,
-		// The room marks each line it speaks (`gs:done:connect_ai`, …), and
-		// the render needs it to tell a settled step from the one being
-		// asked. Dropped here until now, so every line looked the same.
-		subject: msg.subject ?? undefined,
 	};
 }
 
@@ -288,39 +272,8 @@ export function deduplicateMessages(messages: any[]): any[] {
 	});
 }
 
-/** A line the room speaks about a step that is already settled. */
-export function isSettledLine(message: { subject?: string }): boolean {
-	const s = message.subject;
-	return !!s && (s.startsWith("gs:done:") || s === "gs:promise" || s === "gs:graduated");
-}
-
-/** What `record_introductions` wrote in this turn, if it was called. */
-export function introductionsRecorded(message: { parts?: any[] }): any | null {
-	const part = message.parts?.find(
-		(p) => p?.type === "tool-record_introductions" && p?.state === "output-available",
-	);
-	return part?.output?.fields ?? null;
-}
-
 /**
- * The one line per step that carries its number: the ask, or — for a step
- * settled before the room ever asked (AI already connected, integrations
- * already there) — the line that settled it. Keyed by message id.
- */
-export function eyebrowsFor(messages: { id: string; subject?: string }[]): Map<string, string> {
-	const out = new Map<string, string>();
-	const claimed = new Set<string>();
-	for (const m of messages) {
-		const match = m.subject?.match(/^gs:(ask|done):(.+)$/);
-		if (!match || claimed.has(match[2])) continue;
-		claimed.add(match[2]);
-		out.set(m.id, match[2]);
-	}
-	return out;
-}
-
-/**
- * The turns the owner took, indexed for the rail (ConversationRail.svelte).
+ * The turns the owner took, indexed for the rail (Rail.svelte).
  *
  * The anchor ids are the `exchange-N` ids the view already puts on user rows,
  * and N counts user messages — so this must count them the same way or the
@@ -331,28 +284,62 @@ export function eyebrowsFor(messages: { id: string; subject?: string }[]): Map<s
  * Mention pills come out of the composer as `[Name](/person/id)`; the rail
  * shows the name, since the URL is noise at this size.
  */
+export type RailTurn = { id: string; anchor: string; label: string; preview: string };
+
 export function railTurns(
 	messages: { id: string; role: string; parts?: any[] }[],
-): { id: string; anchor: string; label: string; preview: string }[] {
-	const out: { id: string; anchor: string; label: string; preview: string }[] = [];
+	text: (m: { id: string; parts?: any[] }) => string = (m) => plainText(m.parts),
+): RailTurn[] {
+	const out: RailTurn[] = [];
 	let n = 0;
 	for (let i = 0; i < messages.length; i++) {
 		const m = messages[i];
 		if (m.role !== "user") continue;
 		const anchor = `exchange-${n}`;
 		n++;
-		const label = plainText(m.parts);
+		const label = text(m);
 		if (!label) continue;
 		let preview = "";
 		for (let j = i + 1; j < messages.length; j++) {
 			if (messages[j].role === "user") break;
 			if (messages[j].role !== "assistant") continue;
-			preview = plainText(messages[j].parts);
+			preview = text(messages[j]);
 			if (preview) break;
 		}
 		out.push({ id: m.id, anchor, label, preview: clip(preview, 200) });
 	}
 	return out;
+}
+
+/**
+ * `railTurns` for a chat whose reply streams: called on every token, it
+ * reads each message's text through a cache keyed by the message and the
+ * length of its text parts, so only the message that grew is read again, and
+ * it hands back the same array while nothing the rail shows has changed. The
+ * rail then redraws only when a turn is added or a preview changes, which
+ * stops once a reply is past the preview's 200 characters.
+ */
+export function railTurnsCache(): (messages: { id: string; role: string; parts?: any[] }[]) => RailTurn[] {
+	const texts = new Map<string, { size: number; text: string }>();
+	let last: RailTurn[] = [];
+	const text = (m: { id: string; parts?: any[] }) => {
+		const parts = m.parts ?? [];
+		let size = parts.length;
+		for (const p of parts) if (p?.type === "text" && typeof p.text === "string") size += p.text.length;
+		const hit = texts.get(m.id);
+		if (hit && hit.size === size) return hit.text;
+		const value = plainText(parts);
+		texts.set(m.id, { size, text: value });
+		return value;
+	};
+	return (messages) => {
+		const next = railTurns(messages, text);
+		const same =
+			next.length === last.length &&
+			next.every((t, i) => t.id === last[i].id && t.anchor === last[i].anchor && t.label === last[i].label && t.preview === last[i].preview);
+		if (!same) last = next;
+		return last;
+	};
 }
 
 function plainText(parts: any[] | undefined): string {

@@ -4,14 +4,13 @@
 //! The wizard runs in a phone/laptop browser after the pair-token claim, so
 //! every handler here takes `AuthUser` (session cookie). The underlying
 //! device-link machinery (`virtues_api::link`) was built for exactly this:
-//! `start` seals the secret `device_code` in `box_secrets`, so each poll can
+//! `start` seals the secret `device_code` as a box secret, so each poll can
 //! be an independent HTTP request — no server-side wizard session.
 //!
 //! Endpoints:
-//!   POST /api/setup/subscribe/start  → start a device link, return the
-//!                                      Stripe-checkout URL bits (create-new)
-//!   POST /api/setup/login/start      → {email}: magic-link to an existing
-//!                                      subscription (reuses the same link)
+//!   POST /api/setup/login/start      → {email}: magic link that links this
+//!                                      box to that address's account (a new
+//!                                      address creates one)
 //!   POST /api/setup/link/poll        → one poll tick; on `ready` the billing
 //!                                      api_key is stored
 //!
@@ -30,39 +29,17 @@ use crate::middleware::auth::AuthUser;
 use crate::server::webhook::AppState;
 use crate::virtues_api::link::{self, LinkStatus, LoginStart};
 
-fn atlas_url() -> String {
-    crate::virtues_api::atlas_url()
-}
-
-/// `POST /api/setup/subscribe/start` — begin the create-new-account branch.
-/// Returns the user-facing checkout bits; the secret device_code stays sealed
-/// box-side. The page then polls `/api/setup/link/poll`.
-pub async fn subscribe_start_handler(
-    _user: AuthUser,
-    State(state): State<AppState>,
-) -> impl IntoResponse {
-    let http = crate::http_client::virtues_api_client();
-    match link::start(state.db.pool(), &http, &atlas_url()).await {
-        Ok(start) => (StatusCode::OK, Json(json!(start))).into_response(),
-        Err(e) => {
-            tracing::warn!(error = %e, "setup subscribe start failed");
-            (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({"error": "atlas_unreachable", "detail": e.to_string()})),
-            )
-                .into_response()
-        }
-    }
-}
-
 #[derive(Deserialize)]
 pub struct LoginStartRequest {
     pub email: String,
 }
 
 /// `POST /api/setup/login/start` — begin the existing-account branch: send a
-/// magic link to `email`. Ensures a device link is in flight first (the email
-/// click flips that same link to `ready`, picked up by the shared poll).
+/// magic link to `email`. Ensures a device link is in flight first (the email's
+/// confirm page approves that same link, and the shared poll collects it).
+///
+/// Answers with the link's `user_code`, which the email names too, so the page
+/// can show the owner what to match.
 pub async fn login_start_handler(
     _user: AuthUser,
     State(state): State<AppState>,
@@ -79,24 +56,26 @@ pub async fn login_start_handler(
 
     let pool = state.db.pool();
     let http = crate::http_client::virtues_api_client();
-    let atlas = atlas_url();
+    let atlas = crate::virtues_api::atlas_url();
 
     // The login call binds to an in-flight device link; mint one if absent.
     // (Idempotent from the wizard's perspective — re-starting just rotates
     // the pending link.)
-    if let Err(e) = link::start(pool, &http, &atlas).await {
-        tracing::warn!(error = %e, "setup login: link start failed");
-        return (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({"error": "atlas_unreachable", "detail": e.to_string()})),
-        )
-            .into_response();
-    }
+    let user_code = match link::start(pool, &http, &atlas).await {
+        Ok(started) => started.user_code,
+        Err(e) => {
+            tracing::warn!(error = %e, "setup login: link start failed");
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "atlas_unreachable", "detail": e.to_string()})),
+            )
+                .into_response();
+        }
+    };
 
     match link::login(pool, &http, &atlas, &email).await {
-        Ok(LoginStart::Sent) => (StatusCode::OK, Json(json!({"status": "sent"}))).into_response(),
-        Ok(LoginStart::NoAccount) => {
-            (StatusCode::OK, Json(json!({"status": "no_account"}))).into_response()
+        Ok(LoginStart::Sent) => {
+            (StatusCode::OK, Json(json!({"status": "sent", "user_code": user_code}))).into_response()
         }
         Ok(LoginStart::RateLimited) => {
             (StatusCode::OK, Json(json!({"status": "rate_limited"}))).into_response()
@@ -105,22 +84,34 @@ pub async fn login_start_handler(
             tracing::warn!(error = %e, "setup login start failed");
             (
                 StatusCode::BAD_GATEWAY,
-                Json(json!({"error": "login_failed", "detail": e.to_string()})),
+                Json(json!({"error": login_error_code(&e), "detail": e.to_string()})),
             )
                 .into_response()
         }
     }
 }
 
+/// The code a failed login start answers with. A request that never got an
+/// answer is `atlas_unreachable`, the same as a failed link start, so the page
+/// tells the owner to check the server's connection. An answer that refused
+/// the login (atlas couldn't send the email) is `login_failed`.
+fn login_error_code(e: &anyhow::Error) -> &'static str {
+    if e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.status().is_none())) {
+        "atlas_unreachable"
+    } else {
+        "login_failed"
+    }
+}
+
 /// `POST /api/setup/link/poll` — one poll tick for whichever branch is in
-/// flight. On `ready` the api_key is stored (atlas funds the wallet); the
+/// flight. On `ready` the api_key is stored; the
 /// page sees `ready` and advances.
 pub async fn link_poll_handler(
     _user: AuthUser,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
     let http = crate::http_client::virtues_api_client();
-    match link::poll(state.db.pool(), &http, &atlas_url()).await {
+    match link::poll(state.db.pool(), &http, &crate::virtues_api::atlas_url()).await {
         Ok(status) => {
             let s = match status {
                 LinkStatus::Pending => "pending",
@@ -138,5 +129,22 @@ pub async fn link_poll_handler(
             )
                 .into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No answer from atlas is a connection to check; an answer that refused
+    /// the login is not.
+    #[tokio::test]
+    async fn a_login_that_got_no_answer_says_atlas_is_unreachable() {
+        let unreachable = reqwest::Client::new().post("http://127.0.0.1:1/init/login").send().await.unwrap_err();
+        let e = anyhow::Error::new(unreachable).context("POST /init/login");
+        assert_eq!(login_error_code(&e), "atlas_unreachable");
+
+        let refused = anyhow::anyhow!("login start failed: 500 — could not send login email");
+        assert_eq!(login_error_code(&refused), "login_failed");
     }
 }

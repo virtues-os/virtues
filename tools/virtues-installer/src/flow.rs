@@ -1,37 +1,80 @@
-//! Top-level install orchestration.
+//! Top-level install orchestration, the same on every platform.
 //!
 //! Pipeline:
 //!
 //!     pre-flight  →  installing  →  configuring  →  verifying  →  handoff
 //!
-//! Each phase prints `∴ <Phase>` and runs its steps. Failures bubble up
-//! with full anyhow context so the user sees what actually went wrong.
-//! Handoff `exec`s into `virtues init` so the same terminal/session
-//! becomes the wizard — no copy-paste tax for the user.
+//! Each phase prints `∴ <Phase>` and runs its steps. What a step does on this
+//! operating system is the [`Platform`] backend's job (`platform/`); the
+//! order of the steps, the inference choice and the handoff live here.
+//! Failures bubble up with full anyhow context so the user sees what actually
+//! went wrong. Every install ends with a pairing code, as `virtues pair`
+//! prints it, and one line saying where to enter it. The rest of setup
+//! (the owner's name, the AI) happens in the app's Setup once it pairs.
+//! `virtues init` stays a command for whoever wants it, and the install no
+//! longer runs it.
 
 use anyhow::Result;
-use cliclack::outro;
-use std::os::unix::process::CommandExt;
-use std::process::Command as StdCommand;
 
-use crate::brand;
 use crate::config::InstallConfig;
-use crate::download;
-use crate::install;
 use crate::mode::{self, InferenceMode};
-use crate::preflight;
-use crate::steps;
-use crate::storage;
+use crate::platform::Platform;
 use crate::ui;
 
 pub struct Config {
     pub version: Option<String>,
     pub dry_run: bool,
-    pub no_init: bool,
+    /// `--appliance` ([`InstallConfig::appliance`]).
     pub appliance: bool,
+    /// Read the release assets from this folder instead of downloading them.
+    pub artifacts: Option<std::path::PathBuf>,
+    /// The desktop app started this install for this login (`--from-app`):
+    /// no prompts, and the pairing code as one line the app reads.
+    pub from_app: Option<String>,
 }
 
-pub async fn run(cli: Config) -> Result<()> {
+/// The one stdout line an install started with `--from-app` ends with:
+/// `VIRTUES_PAIR ` and the JSON object `virtues pair --no-wait --json`
+/// printed, on one line. The app reads the code and addresses from it.
+pub(crate) fn pair_line(json: &str) -> String {
+    format!("VIRTUES_PAIR {json}")
+}
+
+/// Whether a release tag names an early build: the rolling `edge`, or a
+/// version with a prerelease part, as in `v0.2.0-staging.17`.
+pub(crate) fn early_tag(tag: &str) -> bool {
+    tag == "edge" || tag.trim_start_matches('v').contains('-')
+}
+
+/// A server installed from an early build follows early builds, so it gets
+/// the next one. Without this it would follow releases and stay on the build
+/// it was installed from until a release passed it. A server that already
+/// has a channel keeps it: a re-install must not undo the owner's choice.
+/// Failing here leaves a working server on the released channel, so it warns
+/// and the install goes on.
+async fn follow_early_builds(cfg: &InstallConfig) {
+    let early = cfg.pinned_version.as_deref().is_some_and(early_tag);
+    if !early || cfg.data_dir.join("channel").exists() {
+        return;
+    }
+    let argv = crate::platform::pair_argv(cfg, &["channel", "prerelease"]);
+    let set = crate::platform::shell::as_user(cfg.service_user, &cfg.data_dir, &argv)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    match set {
+        Ok(out) if out.status.success() => ui::ok(
+            "This server follows early builds, like the one it was installed from. \
+             `virtues channel stable` changes that.",
+        ),
+        _ => ui::warn(
+            "Couldn't set this server to follow early builds, so it follows releases. \
+             Run `sudo virtues channel prerelease` to change that.",
+        ),
+    }
+}
+
+pub async fn run<P: Platform>(cli: Config) -> Result<()> {
     // ─── Intro ──────────────────────────────────────────────────────────
     // One sentence so the user knows where this ends: the installer sets up
     // the box, then the desktop app completes setup via a short code.
@@ -41,35 +84,19 @@ pub async fn run(cli: Config) -> Result<()> {
 
     // ─── Pre-flight ─────────────────────────────────────────────────────
     ui::section("Pre-flight");
-    let target = steps::detect()?;
-    ui::ok(&format!("Linux {} · {} {}", target.arch, target.distro, target.distro_version));
-    preflight::run().await?;
-
-    let mut cfg = InstallConfig::recommended_defaults();
+    let mut platform = P::detect()?;
+    let mut cfg = InstallConfig::recommended_defaults(&P::LAYOUT);
     cfg.pinned_version = cli.version.clone();
-
-    // Storage quality is decided by the DATA_DIR medium, which cfg has just
-    // resolved (default /var/lib/virtues, honoring the DATA_DIR env override).
-    // Runs inside pre-flight, after preflight::run, because a slow/lying/NFS
-    // disk is exactly the kind of thing the user should learn about before we
-    // start provisioning Postgres onto it. Non-blocking, like the rest of
-    // pre-flight — it warns with numbers, it never aborts.
-    storage::report(&cfg.data_dir).await?;
+    cfg.artifacts_dir = cli.artifacts.clone();
+    cfg.app_login = cli.from_app.clone();
+    cfg.appliance = cli.appliance;
+    platform.preflight(&mut cfg).await?;
 
     if cli.dry_run {
         ui::skip("dry-run — system would be modified by the following steps");
-        ui::skip("  • Inference: Dragon NPU auto-detect, else this machine's CPU (recommended) or your own server");
-        ui::skip("  • System locale → C.UTF-8 (when not already UTF-8)");
-        ui::skip("  • System packages (Postgres 18, Avahi)");
-        ui::skip(&format!(
-            "  • Inference sidecar (CPU only, llama-server): {}",
-            cfg.embed_gguf
-        ));
-        ui::skip("  • mDNS (hostname → virtues, _http._tcp on :8000)");
-        ui::skip("  • System user 'virtues' + data dir + Postgres role/db/pgvector");
-        ui::skip(&format!("  • Virtues binary → {}", cfg.binary_path().display()));
-        ui::skip(&format!("  • Env file at {}", cfg.env_file_path().display()));
-        ui::skip("  • virtues bringup + systemd unit");
+        for line in platform.dry_run_plan(&cfg) {
+            ui::skip(&line);
+        }
         return Ok(());
     }
 
@@ -78,123 +105,103 @@ pub async fn run(cli: Config) -> Result<()> {
     // system: a user whose endpoint is broken should learn that before we
     // start installing packages, not after.
     ui::section("Inference");
-    let inference = InferenceMode::resolve()?;
+    let inference = InferenceMode::resolve(&cfg.env_file_path(), cli.from_app.is_none())?;
     let validation = match &inference {
-        // Dragon + Bundled both provision our own local sidecars — nothing to
-        // validate (we control the endpoint).
-        InferenceMode::Dragon | InferenceMode::Bundled => None,
-        InferenceMode::Manual { embed_url, embed_model } => Some(
-            mode::validate_manual(embed_url, embed_model).await?,
-        ),
+        // Bundled provisions our own local sidecar — nothing to validate (we
+        // control the endpoint).
+        InferenceMode::Bundled => None,
+        InferenceMode::Manual { embed_url, embed_model } => {
+            match mode::validate_manual(embed_url, embed_model).await {
+                Ok(report) => Some(report),
+                // A re-run that keeps the owner's own server: its settings are
+                // already in the env file, and the merge leaves them as they
+                // are. The server being down is often why the installer is
+                // being re-run, so it must not stop the install.
+                Err(e)
+                    if std::env::var("VIRTUES_INFERENCE").is_err()
+                        && mode::own_server(&cfg.env_file_path()).is_some() =>
+                {
+                    ui::warn(&format!(
+                        "Your embedding server isn't answering ({e:#}). The install goes on and keeps it, \
+                         and search by meaning works again once it answers. To use this machine's CPU \
+                         instead, run `virtues configure-inference --recommended` afterwards."
+                    ));
+                    None
+                }
+                Err(e) => return Err(e),
+            }
+        }
     };
-
-    // Decided before anything is written down or moved. Implied on our own
-    // board: a Dragon exists only to be Virtues, so there is nothing to ask.
-    // `--appliance` is for building an image on hardware the detector doesn't
-    // know yet.
-    let appliance = cli.appliance || matches!(inference, InferenceMode::Dragon);
 
     // ─── System packages ────────────────────────────────────────────────
     ui::section("System packages");
-    install::ensure_utf8_locale().await?;
-    install::install_deps(&target).await?;
-    install::configure_mdns().await?;
-
-    // Move the cluster onto the data disk BEFORE it holds anything.
-    //
-    // Ordering is the whole safety argument: right here the cluster is a fresh
-    // `initdb` with no Virtues database in it, so the copy is small and there
-    // is nothing to lose if it goes wrong. Run after `provision_db` and this
-    // would be relocating the owner's record. Everything downstream — the role,
-    // the database, `bringup`'s migrations — then lands on the data disk
-    // naturally, because it is simply where the cluster is by then.
-    if appliance {
-        install::relocate_postgres_to_data_dir(&cfg).await?;
-    }
-
-    install::create_user(&cfg).await?;
-    install::provision_db().await?;
+    platform.install_packages(&mut cfg).await?;
+    platform.enable_updates(&cfg).await?;
+    let firewall = platform.configure_network(&cfg).await?;
+    platform.create_service_user(&cfg).await?;
+    platform.provision_database(&cfg).await?;
 
     // ─── Virtues ────────────────────────────────────────────────────────
     ui::section("Virtues");
-    download::download_binary(&mut cfg, target.arch).await?;
-    // After the tarball, provision local inference. Dragon → the QNN NPU daemon
-    // (context binaries + tokenizers + virtues-qnnd.service). Bundled → the
-    // portable CPU llama-server sidecars. Manual → nothing (the user's endpoints
-    // were validated above).
-    match &inference {
-        InferenceMode::Dragon => install::install_qnn(&cfg).await?,
-        InferenceMode::Bundled => install::install_inference(&cfg).await?,
-        InferenceMode::Manual { .. } => {
-            ui::skip("Manual inference — skipping local sidecar provisioning")
-        }
-    }
-    // libpdfium — document text extraction. Mode-independent (CPU parse):
-    // every path gets it, Dragon and DIY alike.
-    install::install_pdfium(&cfg).await?;
-
-    // The manifest records the appliance decision and the box reads it back —
-    // `setup_ap::is_appliance()` used to re-derive it from whether a unit file
-    // happened to exist, which is a guess about a decision made up in `flow`.
-    install::write_install_manifest(&cfg, &inference, appliance)?;
-    install::write_env_file(&cfg, &inference, validation.as_ref()).await?;
-    install::run_bringup(&cfg).await?;
-    install::install_systemd_unit(&cfg, appliance).await?;
-
-    if appliance {
-        ui::section("Appliance");
-        install::apply_appliance_profile(&cfg).await?;
-    }
-
-    // Start the service so init's pair-token mint sees a running daemon.
-    //
-    // `enable --now` is a NO-OP on a unit that is already active, which is the
-    // normal case for a reinstall/upgrade — so the box kept running the OLD
-    // binary against a schema `run_bringup` had just migrated forward. Observed
-    // on a real upgrade: the previous process stayed alive with its exe showing
-    // `/usr/local/bin/virtues (deleted)`, and every applet query failed with
-    // `column t.supervise does not exist` (dropped by the migration the new
-    // binary shipped) plus `cached plan must not change result type` from the
-    // stale connection pool. The install reported success throughout.
-    //
-    // `enable` (no --now) then `restart` is unconditional: restart starts a
-    // stopped unit and replaces a running one, so both fresh installs and
-    // upgrades end up on the binary that was just installed.
-    let mut enable = tokio::process::Command::new("systemctl");
-    enable.args(["enable", "virtues"]);
-    steps::run_step("Enable virtues service", enable).await?;
-
-    let mut restart = tokio::process::Command::new("systemctl");
-    restart.args(["restart", "virtues"]);
-    steps::run_step("Start virtues service on the new binary", restart).await?;
+    platform.install_release(&mut cfg, &inference).await?;
+    platform.configure_server(&cfg, &inference, validation.as_ref(), &firewall).await?;
+    follow_early_builds(&cfg).await;
+    platform.register_services(&cfg, &inference).await?;
 
     // ─── Verifying ──────────────────────────────────────────────────────
     ui::section("Verifying");
-    let issues = install::health_check(&cfg, &inference).await?;
+    let issues = platform.verify(&cfg, &inference).await?;
     if issues > 0 {
         ui::warn(&format!("{issues} post-install issue(s) — run `virtues doctor` for details"));
     }
 
-    // ─── Handoff ────────────────────────────────────────────────────────
-    if cli.no_init {
-        ui::section("Done");
-        ui::ok("Install complete. Run `virtues init` when you're ready.");
+    // ─── Handoff ───────────────────────────────────────────────────────
+    ui::section("Done");
+    if cli.from_app.is_some() {
+        let json = platform.pair_for_app(&cfg).await?;
+        println!("{}", pair_line(&json));
+        ui::ok("Install complete. The Virtues app pairs with this server next.");
         return Ok(());
     }
-
-    outro(format!("{} Install complete. Continuing to setup…", brand::mark()))?;
+    ui::ok("Install complete.");
+    // The code, the server's addresses and the QR code, as `virtues pair`
+    // prints them, then the one thing to do with them. The server is running
+    // and stays installed whether or not this prints.
+    if let Err(e) = platform.print_pairing(&cfg).await {
+        ui::warn(&format!(
+            "{e:#}. Run `sudo -u {} {} pair` for a pairing code.",
+            cfg.service_user,
+            cfg.binary_path().display()
+        ));
+        return Ok(());
+    }
     println!();
+    println!("  Open the Virtues app and enter this code, or scan the QR code with it.");
+    // A firewall the install left closed is why that would fail, so it is
+    // the last thing on the screen.
+    for advice in ui::kept_advice() {
+        ui::warn(&advice);
+    }
+    Ok(())
+}
 
-    // `exec` replaces this process with `sudo -u virtues virtues init`.
-    // dialoguer/cliclack read /dev/tty internally, so even when our parent
-    // was `curl | sh` (stdin = pipe), the wizard still reads input.
-    // The installer already printed the serif wordmark at the top, so tell
-    // `init` to skip its banner and avoid showing it a second time. sudo resets
-    // the environment (env_reset), so pass the var through an `env` prefix that
-    // runs after the privilege drop rather than via Command::env (stripped).
-    let err = StdCommand::new("sudo")
-        .args(["-u", "virtues", "env", "VIRTUES_NO_BANNER=1", "virtues", "init"])
-        .exec();
-    // If we reach this line, exec failed.
-    Err(anyhow::anyhow!("failed to exec `virtues init`: {err}"))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_with_a_prerelease_part_is_an_early_build() {
+        assert!(early_tag("v0.2.0-staging.17"));
+        assert!(early_tag("0.2.0-rc.1"));
+        assert!(early_tag("edge"));
+        assert!(!early_tag("v0.2.0"));
+        assert!(!early_tag("v1.10.3"));
+    }
+
+    #[test]
+    fn the_app_reads_one_pairing_line() {
+        let json = r#"{"code":"ABCD-1234","addresses":["http://127.0.0.1:8000"],"expires_at":"2026-01-01T00:00:00Z"}"#;
+        assert_eq!(pair_line(json), format!("VIRTUES_PAIR {json}"));
+        assert!(!pair_line(json).contains('\n'));
+    }
 }

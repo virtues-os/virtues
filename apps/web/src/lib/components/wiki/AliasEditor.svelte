@@ -1,16 +1,13 @@
 <script lang="ts">
 	/**
-	 * AliasEditor — the surfaces an entity also answers to.
+	 * AliasEditor — the other words an entity answers to everywhere.
 	 *
-	 * Migration 0037 calls an alias "the record of a human decision", and built
-	 * the column for exactly this: a mention resolves iff its normalized surface
-	 * matches EXACTLY ONE entity by canonical name, nickname, or an alias a
-	 * human put here. Linking "Sarah" once backfills every past mention of that
-	 * surface and resolves every future one without ever asking again.
-	 *
-	 * Then nothing ever wrote it. On a real box, only a handful of the hundreds
-	 * of people have one.
-	 * This is the missing half — the decision had a home and no door.
+	 * Each chip is a row in `wiki_aliases` (`api::aliases`): ones you add here
+	 * are yours, and the list can also hold ones from your contacts card. An
+	 * alias may be as short as two letters ("tm"), and matching ignores case,
+	 * so a chip keeps the case you typed. Aliases that hold only with one
+	 * person are written when you answer who a name meant, and are not shown
+	 * here.
 	 *
 	 * Deliberately plain: a row of chips and one input. An alias is a short
 	 * string a person types when they notice the record calling someone by the
@@ -45,16 +42,14 @@
 		pending = null;
 	});
 
-	/**
-	 * Lowercased, trimmed, deduped — matching what the server stores.
-	 *
-	 * 0037 matches with `aliases ? lower(surface)`, so a mixed-case alias is
-	 * invisible to the resolver: it would look saved and quietly resolve
-	 * nothing. The server normalizes too; doing it here as well means the chip
-	 * you see is the string that will actually match.
-	 */
+	/** Trimmed, with runs of spaces made one, as the server stores it. */
 	function normalize(v: string): string {
-		return v.trim().toLowerCase();
+		return v.trim().replace(/\s+/g, ' ');
+	}
+
+	/** Whether two aliases are the same word, in any case. */
+	function same(a: string, b: string): boolean {
+		return a.toLowerCase() === b.toLowerCase();
 	}
 
 	async function commit(next: string[]) {
@@ -76,7 +71,7 @@
 		const a = normalize(draft);
 		if (!a) return;
 		// Adding a name the entity already answers to is a no-op, not an error.
-		if (local.includes(a) || normalize(canonicalName ?? '') === a) {
+		if (local.some((x) => same(x, a)) || same(normalize(canonicalName ?? ''), a)) {
 			draft = '';
 			return;
 		}
@@ -104,9 +99,9 @@
 		<span class="chip">
 			{alias}
 			<IconButton
-				icon="ri:close-line"
+				icon="mynaui:x"
 				label="Remove alias {alias}"
-				size="xs"
+				size="nested"
 				disabled={saving}
 				onclick={() => remove(alias)}
 			/>
@@ -149,7 +144,7 @@
 		gap: 0.25rem;
 		padding: 0.125rem 0.25rem 0.125rem 0.5rem;
 		border: 1px solid var(--color-border);
-		border-radius: 999px;
+		border-radius: var(--radius-full);
 		font-size: 12px;
 		color: var(--color-foreground);
 		white-space: nowrap;
@@ -172,13 +167,12 @@
 	}
 
 	.alias-input:focus {
-		outline: none;
 		border-bottom: 1px solid var(--color-border);
 	}
 
 	.alias-error {
 		margin-top: 0.25rem;
 		font-size: 12px;
-		color: var(--color-danger, #b00);
+		color: var(--color-error);
 	}
 </style>

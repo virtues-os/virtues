@@ -28,6 +28,13 @@ pub struct WikiDay {
     /// The day's prose, from `wiki_day_prose`. The article page is its only
     /// home — the legacy `autobiography` column was dropped in 0106.
     pub article: Option<String>,
+    /// When the owner removed this day's page. Set until they put the page
+    /// back or ask for it to be written again.
+    #[serde(default)]
+    pub page_removed_at: Option<DateTime<Utc>>,
+    /// The removed page, while it is still in the trash and can be put back.
+    #[serde(default)]
+    pub removed_page_id: Option<String>,
     // Gone with the columns behind them (0025): `last_edited_by` was the
     // one-pen freeze flag, which ownership no longer has; `cover_image` and
     // `snapshot` never had a writer; `data_quality` and `epigraph` were parsed
@@ -77,6 +84,10 @@ pub async fn get_or_create_day(pool: &PgPool, date: NaiveDate) -> Result<WikiDay
         SELECT
             id, date, start_timezone,
             (SELECT dp.prose FROM wiki_day_prose dp WHERE dp.day_id = wiki_days.id) AS article,
+            page_removed_at,
+            (SELECT a.page_id FROM wiki_articles a JOIN app_pages p ON p.id = a.page_id
+              WHERE a.subject_type = 'day' AND a.subject_id = wiki_days.id
+                AND p.deleted_at IS NOT NULL) AS removed_page_id,
             created_at, updated_at
         FROM wiki_days
         WHERE date = $1
@@ -130,6 +141,9 @@ fn wiki_day_from_row_with_counts(row: &sqlx::postgres::PgRow, date: NaiveDate, n
         // Absent from the INSERT..RETURNING path (a just-created day has no
         // prose anyway) — `.ok()` makes that read as None rather than an error.
         article: row.try_get("article").ok().flatten(),
+        // Absent from that path too: a just-created day has no page to remove.
+        page_removed_at: row.try_get("page_removed_at").ok().flatten(),
+        removed_page_id: row.try_get("removed_page_id").ok().flatten(),
         new_entity_count,
         new_topic_count,
         created_at: row.try_get("created_at").unwrap_or_else(|_| Utc::now()),
@@ -150,9 +164,11 @@ async fn get_day_novelty_counts(pool: &PgPool, date_str: &str) -> Result<(i64, i
            FROM wiki_refs r
            WHERE r.occurred_at >= ($1 || 'T00:00:00Z')::timestamptz
              AND r.occurred_at < ($2 || 'T00:00:00Z')::timestamptz
+             AND r.role IS DISTINCT FROM 'about'
              AND NOT EXISTS (
                SELECT 1 FROM wiki_refs r2
                WHERE r2.entity_id = r.entity_id
+                 AND r2.role IS DISTINCT FROM 'about'
                  AND r2.occurred_at < ($1 || 'T00:00:00Z')::timestamptz
              )"#,
     )
@@ -312,7 +328,7 @@ pub async fn on_this_day(pool: &PgPool, date: NaiveDate) -> Result<Vec<OnThisDay
         GROUP BY d.id, d.date, dp.prose, d.narrated_at
         ORDER BY d.date DESC
         "#,
-        lede = crate::api::wiki_editor::lede_sql("dp.prose")
+        lede = crate::api::wiki_maintainer::lede_sql("dp.prose")
     ))
     .bind(chrono::Datelike::month(&date) as i32)
     .bind(chrono::Datelike::day(&date) as i32)

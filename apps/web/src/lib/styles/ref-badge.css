@@ -5,17 +5,17 @@
  * because load-bearing citations recur in prose and must disappear into the
  * text.
  *
- * - Ref.svelte (.ref-link, .ref-link--quiet)  — rendered output: chat answers, previews, the day biography
- * - CodeMirror (.cm-ref-link, codemirror/extensions/ref-links.css)
- *                                             — the chat composer (editable),
- *                                               the same dotted hairline as .ref-link--quiet
+ * - Ref.svelte (.ref-link, .ref-link--quiet)  — rendered output: chat answers, previews, the day biography,
+ *                                               and a mention in a page or the chat composer (MentionNode)
+ * - Ref.svelte (.ref-link--cite)               — a link to a record, anywhere, and a cited query in a
+ *                                               chat answer. A click opens its RecordCard.
  */
 
 :root {
 	--ref-pill-bg: color-mix(in srgb, var(--color-primary) 12%, transparent);
 	--ref-pill-bg-hover: color-mix(in srgb, var(--color-primary) 20%, transparent);
 	--ref-pill-color: var(--color-primary);
-	--ref-pill-radius: 100px;
+	--ref-pill-radius: var(--radius-full);
 	--ref-pill-font-size: 0.8125rem;
 	--ref-pill-transition: background-color 0.15s ease;
 }
@@ -66,7 +66,17 @@
 	font: inherit;
 	text-decoration: none;
 	cursor: pointer;
-	transition: border-color 0.15s ease;
+	transition: border-color var(--motion-state) ease;
+	/* A <button> cannot be display: inline; browsers draw it inline-block.
+	   A title longer than the line then became a centered block as wide as
+	   the column, its underline across the bottom. One line, left-aligned,
+	   cut with an ellipsis instead; the full title is in the tooltip. */
+	max-width: 100%;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	vertical-align: bottom;
 }
 
 .ref-link:hover {
@@ -91,12 +101,53 @@
 .ref-link.ref-link--quiet {
 	color: inherit;
 	border-bottom: 1px dotted color-mix(in srgb, currentColor 45%, transparent);
+	/* An <a> (Ref.svelte): it wraps with the sentence instead of cutting. */
+	max-width: none;
+	white-space: normal;
+	overflow: visible;
+	vertical-align: baseline;
 	transition:
-		color 0.15s ease,
-		border-color 0.15s ease;
+		color var(--motion-state) ease,
+		border-color var(--motion-state) ease;
 }
 
 .ref-link.ref-link--quiet:hover {
 	color: var(--ref-pill-color);
 	border-bottom-color: color-mix(in srgb, var(--color-primary) 60%, transparent);
 }
+
+/*
+ * Citation treatment (any link to a record) — accent name, dotted hairline, no icon
+ * and no `@`. Hover only tints the words; a click opens the card, and the open
+ * citation keeps the tint so the card's pointer has something to point at.
+ * The tint fades in fast and out slow, on the shell's hover timings.
+ */
+.ref-link.ref-link--cite {
+	border-radius: var(--radius-xs);
+	border-bottom: 1px dotted color-mix(in srgb, var(--color-primary) 55%, transparent);
+	transition:
+		background-color var(--motion-hover-out) var(--ease-premium),
+		border-color var(--motion-hover-out) var(--ease-premium);
+}
+
+.ref-link.ref-link--cite:hover {
+	background-color: color-mix(in srgb, var(--color-primary) 8%, transparent);
+	border-bottom-color: color-mix(in srgb, var(--color-primary) 85%, transparent);
+	transition-duration: var(--motion-hover-in);
+}
+
+.ref-link.ref-link--cite.is-open {
+	background-color: color-mix(in srgb, var(--color-primary) 13%, transparent);
+	border-bottom-color: var(--color-primary);
+}
+
+/*
+ * Echo: a row in the pane's context panel is under the pointer, and these are
+ * the places in the text that name it. The cite's open tint, on any link.
+ */
+.ref-echo {
+	border-radius: var(--radius-xs);
+	background-color: color-mix(in srgb, var(--color-primary) 13%, transparent);
+	transition: background-color var(--motion-hover-in) var(--ease-premium);
+}
+

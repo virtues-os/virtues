@@ -12,6 +12,11 @@ import type { ClientInit } from '@sveltejs/kit';
 import { initBackendFromShell } from '$lib/config/backend';
 import { reloadForStaleChunk } from '$lib/tabs/lazy';
 import { reportBootOk } from '$lib/tauri/bridge';
+import { markStartup } from '$lib/perf/startup';
+
+// By the time this module runs, the app's first-paint code has downloaded,
+// parsed and run its top level.
+markStartup('script');
 
 initBackendFromShell();
 
@@ -26,7 +31,7 @@ export const init: ClientInit = () => {
 	void reportBootOk();
 };
 
-// A new build under an open app (a box upgrade in a browser, an app or
+// A new build under an open app (a box update in a browser, an app or
 // web-bundle update on the Mac and phone) removes the old build's chunks, so
 // the next lazy import of something this page never loaded (a terminal, a PDF
 // viewer, a settings section) points at a file that is gone. Vite raises

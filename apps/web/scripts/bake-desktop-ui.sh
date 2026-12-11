@@ -3,7 +3,7 @@
 # build-ios`, the iPhone's.
 #
 # The app shows this copy for everything, at virtues://localhost, and uses its
-# server for data only (agents/plan/local-ui-plan.md). The server keeps it
+# server for data only (agents/record/local-ui.md). The server keeps it
 # current over the air; this is the build the app ships with and falls back to.
 #
 # Out: apps/web/build-desktop/ by default, or the `--out` directory (both
@@ -16,10 +16,9 @@
 #
 # THE VERSION STAMP. A release build stamps its copy with the nearest `v*` tag,
 # as tools/ios-release.sh does for the iPhone. An unstamped copy reads `dev`,
-# and a `dev` copy can never be ordered against the server's build, so it would
-# refuse every over-the-air update. `tauri dev` stays `dev` on purpose: a
-# server's copy must not replace the UI you are working on. An operator-set
-# GIT_DESCRIBE wins.
+# and the app treats a `dev` copy as a local build that takes no over-the-air
+# update. `tauri dev` stays `dev` on purpose: a server's copy must not replace
+# the UI you are working on. An operator-set GIT_DESCRIBE wins.
 set -euo pipefail
 
 out=build-desktop
@@ -48,7 +47,7 @@ pnpm build
 rm -rf "$out"
 cp -R build "$out"
 # Precompressed siblings are for the server's static files, not this copy.
-find "$out" -name '*.gz' -delete
+find "$out" \( -name '*.gz' -o -name '*.br' \) -delete
 # The airlock, for the Mac's VIRTUES_FORCE_CONNECT dev pin only: main.rs opens
 # it as `WebviewUrl::App`, which reads frontendDist rather than `serve_ui`.
 # Every other load gets these from the copies compiled into the shell

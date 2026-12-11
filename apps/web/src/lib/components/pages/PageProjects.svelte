@@ -6,7 +6,9 @@
 	 * from the sidebar.
 	 *
 	 * Click opens the project; right-click is the project's menu (open it,
-	 * file the page elsewhere too, take it out of this one).
+	 * file the page elsewhere too, take it out of this one). In the phone's
+	 * top bar (`bar`) a tap is the menu, as on a chat's chip there, since a
+	 * phone has no right-click.
 	 */
 	import ProjectChip from '$lib/components/ProjectChip.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -14,7 +16,7 @@
 	import { openProject, projectChipMenuItems } from '$lib/utils/projectActions';
 	import type { ProjectSummary } from '$lib/api/client';
 
-	let { url }: { url: string } = $props();
+	let { url, bar = false }: { url: string; bar?: boolean } = $props();
 
 	$effect(() => {
 		void projectStore.loadHolders(url);
@@ -37,8 +39,9 @@
 		{#each projects as project (project.id)}
 			<ProjectChip
 				{project}
-				title={`Open ${project.name}`}
-				onclick={() => openProject(project)}
+				{bar}
+				title={bar ? `${project.name}: project options` : `Open ${project.name}`}
+				onclick={(e) => (bar ? showMenu(e, project) : openProject(project))}
 				oncontextmenu={(e) => showMenu(e, project)}
 			/>
 		{/each}

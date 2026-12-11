@@ -19,7 +19,6 @@ import {
 	Node,
 	PasteRule,
 	getExtensionField,
-	getSchema,
 	markInputRule,
 	markPasteRule,
 	wrappingInputRule,
@@ -35,43 +34,40 @@ import type {
 	Mark as PmMark,
 	MarkType,
 	Node as PmNode,
-	NodeType,
 	ParseRule,
-	Schema,
 	TagParseRule,
 } from '@tiptap/pm/model';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import {
 	AddMarkStep,
 	AddNodeMarkStep,
 	AttrStep,
 	ReplaceAroundStep,
 	ReplaceStep,
+	canJoin,
 	type Step,
 } from '@tiptap/pm/transform';
-import { ySyncPluginKey } from '@tiptap/y-tiptap';
+import { Y_SYNC_KEY } from './ykeys';
 import Blockquote from '@tiptap/extension-blockquote';
 import Bold from '@tiptap/extension-bold';
 import Code, { pasteRegexMatch as codePasteMatch } from '@tiptap/extension-code';
 import CodeBlock from '@tiptap/extension-code-block';
 import Document from '@tiptap/extension-document';
 import HardBreak from '@tiptap/extension-hard-break';
-import Heading, { type Level } from '@tiptap/extension-heading';
 import Highlight from '@tiptap/extension-highlight';
-import HorizontalRule from '@tiptap/extension-horizontal-rule';
-import Image, { inputRegex as imageInputRegex } from '@tiptap/extension-image';
 import Italic from '@tiptap/extension-italic';
 import Link from '@tiptap/extension-link';
-import { BulletList, ListItem, OrderedList, TaskItem, TaskList, orderedListInputRegex } from '@tiptap/extension-list';
+import {
+	BulletList,
+	ListItem,
+	OrderedList,
+	orderedListInputRegex,
+} from '@tiptap/extension-list';
 import Paragraph from '@tiptap/extension-paragraph';
 import Strike from '@tiptap/extension-strike';
-import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import Text from '@tiptap/extension-text';
-import Underline from '@tiptap/extension-underline';
 import contractJson from '$contract';
 import { readsAsCode } from './code-text';
-import { altWidth, kindOfLink, type MediaKind } from './media-kind';
-import { insertBlockAt } from './place';
 
 export type AttrSpec = {
 	/**
@@ -117,6 +113,9 @@ export type NodeSpec = {
 	id?: boolean;
 	attrs?: Record<string, AttrSpec>;
 	html?: HtmlRule[];
+	/** Names it was stored under in an earlier contract version; the server
+	 *  writes such a node back under this name before a client binds. */
+	formerly?: string[];
 };
 
 export type MarkSpec = {
@@ -138,93 +137,6 @@ export type Contract = {
 };
 
 export const contract = contractJson as unknown as Contract;
-
-/** Heading levels as the contract lists them, for the stock keymap and input rules. */
-function headingLevels(): Level[] {
-	const levels = contract.nodes.heading?.attrs?.level?.enum;
-	if (!levels?.length) throw new Error('contract: heading.level has no enum');
-	return levels as Level[];
-}
-
-/** A URL attribute's value as the server takes it, or null when it refuses it. */
-function contractUrl(spec: AttrSpec | undefined, raw: unknown): string | null {
-	if (!spec || typeof raw !== 'string') return null;
-	const value = typed(spec, raw);
-	return typeof value === 'string' ? value : null;
-}
-
-/**
- * What a typed `![name](src)` makes of a `kind`: the block `kindOfLink`
- * reads it as (an image, audio, video or a file), as the server's
- * converter reads it, a `|600` after the name
- * being an image's width (`altWidth`); nothing when it is another kind, or
- * the contract refuses its `src`. The match is the `![name](src)` alone,
- * not the space before it.
- */
-function typedMedia(kind: MediaKind) {
-	return (text: string) => {
-		const m = imageInputRegex.exec(text);
-		const src = m ? contractUrl(contract.nodes[kind]?.attrs?.src, m[3]) : null;
-		if (!m || src === null) return null;
-		const { alt, width } = altWidth(m[2]);
-		if (kindOfLink(src, alt) !== kind) return null;
-		const data = kind === 'image' ? { src, alt: alt || null, width } : { src, name: alt || null };
-		return { index: m.index + m[0].lastIndexOf(m[1]), text: m[1], data };
-	};
-}
-
-/**
- * The block a typed `![name](src)` makes, in place of what was typed: in
- * place of the line when that was all it held, else after its words or
- * between them. The caret goes on in the text after the block, on a new
- * line when nothing follows it there.
- */
-function typedBlock(type: NodeType, kind: MediaKind): InputRule {
-	return new InputRule({
-		find: typedMedia(kind),
-		handler: ({ state, range, match }) => {
-			const { tr } = state;
-			tr.delete(range.from, range.to);
-			const end = insertBlockAt(tr, range.from, type.create(match.data ?? {}));
-			const $end = tr.doc.resolve(end);
-			const paragraph = state.schema.nodes.paragraph;
-			if ($end.nodeAfter?.isTextblock) {
-				tr.setSelection(TextSelection.create(tr.doc, end + 1));
-			} else if ($end.parent.canReplaceWith($end.index(), $end.index(), paragraph)) {
-				tr.insert(end, paragraph.create());
-				tr.setSelection(TextSelection.create(tr.doc, end + 1));
-			}
-			tr.scrollIntoView();
-		},
-	});
-}
-
-/**
- * The stock image, whose `setImage` and `![alt](src)` input rule take any
- * `src`: here a `src` the contract refuses (`data:`, `javascript:`) inserts
- * nothing, and the typed text stays text. The typed form makes the block
- * the address is (`typedMedia`): audio for an `.mp3`, a file for a `.pdf`.
- */
-const ContractImage = Image.extend({
-	addCommands() {
-		return {
-			setImage:
-				(options) =>
-				({ commands }) => {
-					const src = contractUrl(contract.nodes.image?.attrs?.src, options.src);
-					if (src === null) return false;
-					return commands.insertContent({ type: this.name, attrs: { ...options, src } });
-				},
-		};
-	},
-	addInputRules() {
-		const kinds: MediaKind[] = ['image', 'audio', 'video', 'file'];
-		return kinds.flatMap((kind) => {
-			const type = this.editor.schema.nodes[kind];
-			return type ? [typedBlock(type, kind)] : [];
-		});
-	},
-});
 
 /**
  * The stock code block, its Enter keeping the line's indent, as a code
@@ -286,68 +198,31 @@ const CountingOrderedList = OrderedList.extend({
 	},
 });
 
+/** Join the lists either side of `pos` when they are the same kind. */
+export function joinLists(tr: Transaction, pos: number): void {
+	const $pos = tr.doc.resolve(pos);
+	const before = $pos.nodeBefore;
+	const after = $pos.nodeAfter;
+	if (before && after && before.type === after.type && before.type.isInGroup('list') && canJoin(tr.doc, pos)) tr.join(pos);
+}
+
 /**
- * Tiptap's to-do, its box ticked without taking the keyboard. The stock
- * box focuses the editor before it writes the tick, which on a phone raises
- * the keyboard over half the screen for someone only reading the page, and
- * puts the caret back where it last was. Here the tick is written as it
- * is, ahead of the stock handler, and the editor takes the focus back only
- * when a pointer ticked the box while the editor had it; a tick by Space
- * leaves the focus on the box. A page that is read only is the stock
- * handler's: it puts the box back.
- *
- * Keys pressed on the box are the box's, as a widget's controls keep theirs
- * (`nodeviews.svelte.ts`): the editor would read them as typed where the
- * caret is, splitting a paragraph elsewhere on Enter or nesting another
- * item on Tab. ⌘Enter ticks the to-do the caret is in, from the text
- * (`TodoKeys` in commands.ts).
+ * The list starting at `pos` joined to a list of its own kind just before
+ * or just after it. Two lists of one kind side by side look like one list
+ * and export as two (`continuesList` in markdown.ts). The list that was
+ * there keeps its id: the one before, or else the one after.
  */
-const QuietTaskItem = TaskItem.extend({
-	addNodeView() {
-		// The stock view itself, not `this.parent`: the contract extends this
-		// extension again, and Tiptap hands that level this one as its parent,
-		// so `this.parent` there is this wrapper, its listeners added twice.
-		const stock = getExtensionField<NonNullable<NodeConfig['addNodeView']>>(TaskItem, 'addNodeView', {
-			name: this.name,
-			options: this.options,
-			storage: this.storage,
-			editor: this.editor,
-			type: this.type,
-		})();
-		if (!stock) return null;
-		return (props) => {
-			const rendered = stock(props);
-			const dom = rendered.dom as HTMLElement;
-			const box = dom.querySelector('input[type="checkbox"]');
-			const label = box?.parentElement;
-			if (!(box instanceof HTMLInputElement) || !label) return rendered;
-			const { editor } = props;
-			// Whether the editor had the focus when a pointer went down on the
-			// box: set by that pointer, and spent by the tick it makes.
-			let hadFocus = false;
-			label.addEventListener('pointerdown', () => (hadFocus = editor.view.hasFocus()), true);
-			label.addEventListener('keydown', () => (hadFocus = false), true);
-			// On the way down to the box, so the stock handler never runs.
-			label.addEventListener(
-				'change',
-				(event) => {
-					if (event.target !== box || !editor.isEditable) return;
-					event.stopPropagation();
-					const refocus = hadFocus;
-					hadFocus = false;
-					const pos = typeof props.getPos === 'function' ? props.getPos() : undefined;
-					const node = typeof pos === 'number' ? editor.state.doc.nodeAt(pos) : null;
-					if (typeof pos !== 'number' || !node) return;
-					editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: box.checked }));
-					if (refocus) editor.view.focus();
-				},
-				true,
-			);
-			rendered.stopEvent = (event: Event) => label.contains(event.target as globalThis.Node | null);
-			return rendered;
-		};
-	},
-});
+export function joinListsAround(tr: Transaction, pos: number): void {
+	const list = tr.doc.nodeAt(pos);
+	if (!list) return;
+	const end = pos + list.nodeSize;
+	const after = tr.doc.nodeAt(end);
+	if (after?.type === list.type && canJoin(tr.doc, end)) {
+		tr.join(end);
+		tr.setNodeMarkup(pos, undefined, after.attrs);
+	}
+	if (tr.doc.resolve(pos).nodeBefore?.type === list.type && canJoin(tr.doc, pos)) tr.join(pos);
+}
 
 /**
  * The veil: words an article's writer marked as what the device's veil
@@ -361,6 +236,13 @@ const Veil = Mark.create({
 	},
 });
 
+/** A URL attribute's value as the server takes it, or null when it refuses it. */
+export function contractUrl(spec: AttrSpec | undefined, raw: unknown): string | null {
+	if (!spec || typeof raw !== 'string') return null;
+	const value = typed(spec, raw);
+	return typeof value === 'string' ? value : null;
+}
+
 /** Whether a link may point at `url`: the contract's schemes, not the stock list. */
 export function linkAllowed(url: string): boolean {
 	return contractUrl(contract.marks.link?.attrs?.href, url) !== null;
@@ -368,7 +250,10 @@ export function linkAllowed(url: string): boolean {
 
 const stockShouldAutoLink = Link.options.shouldAutoLink;
 
-/** The stock extension each contract node extends. Others are created from the contract alone. */
+/**
+ * The stock extension each node a message can hold extends. A page's own
+ * nodes take theirs from `PageBases`; others are made from the contract alone.
+ */
 function nodeBase(name: string): Node | undefined {
 	switch (name) {
 		case 'doc':
@@ -377,8 +262,6 @@ function nodeBase(name: string): Node | undefined {
 			return Paragraph;
 		case 'text':
 			return Text;
-		case 'heading':
-			return Heading.configure({ levels: headingLevels() });
 		case 'blockquote':
 			return Blockquote;
 		case 'bulletList':
@@ -387,24 +270,8 @@ function nodeBase(name: string): Node | undefined {
 			return CountingOrderedList;
 		case 'listItem':
 			return ListItem;
-		case 'taskList':
-			return TaskList;
-		case 'taskItem':
-			return QuietTaskItem.configure({ nested: true });
 		case 'codeBlock':
 			return IndentingCodeBlock;
-		case 'horizontalRule':
-			return HorizontalRule;
-		case 'image':
-			return ContractImage;
-		case 'table':
-			return Table.configure({ resizable: false });
-		case 'tableRow':
-			return TableRow;
-		case 'tableHeader':
-			return TableHeader;
-		case 'tableCell':
-			return TableCell;
 		case 'hardBreak':
 			return HardBreak;
 		default:
@@ -424,8 +291,15 @@ function nodeBase(name: string): Node | undefined {
  * address) runs on plain text only and never in inline code, as every
  * mark's does (`onPlainText`, `outsideCodeSpans`): pasted HTML carries its
  * own links, and the text of inline code is what the code says.
+ *
+ * Typing just after a link is not part of it: the stock link is inclusive
+ * whenever autolink is on, so every word typed after a link went into it.
+ * Autolink reads a typed address afresh at each space and needs no help.
  */
 const TypedLink = Link.extend({
+	inclusive() {
+		return false;
+	},
 	addPasteRules() {
 		return (this.parent?.() ?? []).map((rule) => notFromAPage(onPlainText(outsideCodeSpans(rule))));
 	},
@@ -436,7 +310,7 @@ const TypedLink = Link.extend({
 			return new Plugin({
 				...plugin.spec,
 				appendTransaction: (transactions, oldState, newState) =>
-					transactions.some((tr) => tr.getMeta(ySyncPluginKey) !== undefined)
+					transactions.some((tr) => tr.getMeta(Y_SYNC_KEY) !== undefined)
 						? null
 						: append.call(plugin, transactions, oldState, newState),
 			});
@@ -521,7 +395,7 @@ function onPlainText(rule: PasteRule): PasteRule {
 	});
 }
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Where each code span (`` `x` ``) is in `text`, as CommonMark pairs backtick runs: `[from, to)`. */
 function codeSpans(text: string): [number, number][] {
@@ -578,6 +452,30 @@ function delimitedRules(type: MarkType, delims: string[]): PasteRule[] {
 	return delims.map((delim) => onPlainText(markPasteRule({ find: delimited(delim), type })));
 }
 
+/**
+ * A mark's typed rule, its delimiters read as CommonMark reads emphasis:
+ * the opening one is followed by no space and the closing one follows
+ * none. Tiptap's own takes `2 * 3 *` as emphasis, so `2 * 3 * 4` would turn
+ * ` 3 ` italic; it stays text, as the converter reads it.
+ */
+function flanking(type: MarkType, delim: string): InputRule {
+	const d = escapeRegExp(delim);
+	const c = escapeRegExp(delim[0]);
+	return markInputRule({ find: new RegExp(`(?:^|\\s)(${d}(?![\\s${c}])([^${c}]*[^\\s${c}])${d})$`), type });
+}
+
+/** Typed and pasted rules for a mark written between each of `delims`. */
+function delimitedMark(delims: string[]): Partial<MarkConfig> {
+	return {
+		addInputRules() {
+			return delims.map((delim) => flanking(this.type, delim));
+		},
+		addPasteRules() {
+			return delimitedRules(this.type, delims);
+		},
+	};
+}
+
 function markBase(name: string): Mark | undefined {
 	switch (name) {
 		case 'link':
@@ -594,35 +492,19 @@ function markBase(name: string): Mark | undefined {
 				markdownLinks: true,
 			});
 		case 'bold':
-			return Bold.extend({
-				addPasteRules() {
-					return delimitedRules(this.type, ['**', '__']);
-				},
-			});
+			return Bold.extend(delimitedMark(['**', '__']));
 		case 'italic':
-			return Italic.extend({
-				addPasteRules() {
-					return delimitedRules(this.type, ['*', '_']);
-				},
-			});
-		case 'underline':
-			return Underline;
+			return Italic.extend(delimitedMark(['*', '_']));
 		// Each with a second key beside Tiptap's own (⌘⇧S, ⌘E).
 		case 'strike':
 			return Strike.extend({
+				...delimitedMark(['~~']),
 				addKeyboardShortcuts() {
 					return { ...this.parent?.(), 'Mod-Shift-x': () => this.editor.commands.toggleStrike() };
 				},
-				addPasteRules() {
-					return delimitedRules(this.type, ['~~']);
-				},
 			});
 		case 'highlight':
-			return Highlight.extend({
-				addPasteRules() {
-					return delimitedRules(this.type, ['==']);
-				},
-			});
+			return Highlight.extend(delimitedMark(['==']));
 		case 'veil':
 			return Veil;
 		case 'code':
@@ -823,9 +705,14 @@ const ContractGuard = Extension.create({
 		return [
 			new Plugin({
 				key: new PluginKey('contractGuard'),
-				filterTransaction: (tr) =>
-					tr.getMeta(ySyncPluginKey) !== undefined ||
-					tr.steps.every((step, i) => stepFits(step, tr.docs[i])),
+				filterTransaction: (tr) => {
+					if (tr.getMeta(Y_SYNC_KEY) !== undefined) return true;
+					const refused = tr.steps.findIndex((step, i) => !stepFits(step, tr.docs[i]));
+					if (refused < 0) return true;
+					// A command wrote what the contract refuses: a bug to find, not a state to hide.
+					console.warn('[contractGuard] an edit outside the contract was dropped', tr.steps[refused].toJSON());
+					return false;
+				},
 			}),
 		];
 	},
@@ -1134,11 +1021,11 @@ export type Extras = {
  * least the priority of the mark after it in the contract; the sort keeps
  * equal priorities in the order given, which is the contract's.
  */
-function markPriorities(): Record<string, number> {
+function markPriorities(page: PageBases): Record<string, number> {
 	const out: Record<string, number> = {};
 	let floor = 0;
 	for (const name of Object.keys(contract.marks).reverse()) {
-		const base = markBase(name);
+		const base = markBase(name) ?? page.mark(name);
 		const own = (base ? getExtensionField<number>(base, 'priority') : undefined) ?? 100;
 		floor = Math.max(own, floor);
 		out[name] = floor;
@@ -1146,25 +1033,52 @@ function markPriorities(): Record<string, number> {
 	return out;
 }
 
-export function contractExtensions(extras: Extras = {}): Extensions {
+/**
+ * Part of the contract: the node and mark names an editor holds, for an
+ * editor that holds less than a page (the chat composer). Each keeps its
+ * page spec; a node's content may name only nodes in the part.
+ */
+export type ContractPart = { nodes: readonly string[]; marks: readonly string[] };
+
+/**
+ * The stock extensions for what only a page holds: headings, rules, images,
+ * to-dos, tables and underline (`PAGE_BASES` in page-bases.ts). They are
+ * passed in rather than imported here, so the chat composer, which loads
+ * with the first paint and holds a message, never loads them.
+ */
+export type PageBases = { node(name: string): Node | undefined; mark(name: string): Mark | undefined };
+
+/**
+ * No page bases: a page's own nodes are made from the contract alone. Their
+ * parse and render rules are the contract's either way, so this schema reads
+ * pasted HTML into the same nodes a page's would; it has none of their
+ * commands, input rules or views.
+ */
+export const CONTRACT_ONLY: PageBases = { node: () => undefined, mark: () => undefined };
+
+/**
+ * An editor's extensions: the whole contract, or `part` of it. A whole page
+ * takes `PAGE_BASES` (`pageExtensions` in page-bases.ts), or `CONTRACT_ONLY`
+ * to parse without an editor; a part takes the bases of what it holds.
+ */
+export function contractExtensions(extras: Extras = {}, part?: ContractPart, page?: PageBases): Extensions {
+	if (!part && !page) throw new Error('contractExtensions: a whole page needs its bases (pageExtensions in page-bases.ts) or CONTRACT_ONLY');
+	const bases = page ?? CONTRACT_ONLY;
 	const extensions: Extensions = [ContractGuard, DropsReadAsPastes];
 	for (const [name, spec] of Object.entries(contract.nodes)) {
+		if (part && !part.nodes.includes(name)) continue;
 		const config = { ...nodeConfig(name, spec), ...(extras.nodes?.[name] ?? {}) };
-		const base = nodeBase(name);
+		const base = nodeBase(name) ?? bases.node(name);
 		extensions.push(base ? base.extend(config) : Node.create(config));
 	}
-	const priority = markPriorities();
+	const priority = markPriorities(bases);
 	for (const [name, spec] of Object.entries(contract.marks)) {
+		if (part && !part.marks.includes(name)) continue;
 		const config = { ...markConfig(name, spec), priority: priority[name], ...(extras.marks?.[name] ?? {}) };
-		const base = markBase(name);
+		const base = markBase(name) ?? bases.mark(name);
 		extensions.push(base ? base.extend(config) : Mark.create(config));
 	}
 	return extensions;
-}
-
-/** The ProseMirror schema alone, for parsing and serializing without an editor. */
-export function contractSchema(): Schema {
-	return getSchema(contractExtensions());
 }
 
 /** Node types that carry a block id. */

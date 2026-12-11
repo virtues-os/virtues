@@ -6,7 +6,7 @@
 //! batch — all invisible until someone queried the tables directly. This turns
 //! that into an at-a-glance signal.
 //!
-//! Driven off the ontology registry (`registered_ontologies()`), so a new
+//! Driven off the record type registry (`registered_record_types()`), so a new
 //! stream shows up here automatically — there is no second list to keep in sync.
 //!
 //! # Status — self-calibrating, no hardcoded per-stream cadence
@@ -38,9 +38,13 @@ pub struct StreamHealth {
     /// Registry name, e.g. `communication_message`.
     pub name: String,
     pub display_name: String,
+    /// The registry's `domain` for this record type (`health`, `location`,
+    /// ...), so a page can total streams by domain without a second list of
+    /// which stream belongs where.
+    pub domain: String,
     /// `never` | `live` | `stalled` | `idle` | `blocked`.
     ///
-    /// `blocked` outranks every freshness verdict: it means the applet that
+    /// `blocked` outranks every freshness verdict: it means the skill that
     /// writes this stream is failing, so the emptiness has a known cause and
     /// must not be drawn as quiet.
     pub status: String,
@@ -64,7 +68,7 @@ pub struct StreamHealth {
     /// streams (a sessionizer). "Connect something" is the wrong advice here,
     /// so the UI must not offer it.
     pub derived: bool,
-    /// Why this stream is `blocked`, verbatim from the failing applet's last
+    /// Why this stream is `blocked`, verbatim from the failing skill's last
     /// run. `None` for every other status.
     pub blocked_reason: Option<String>,
     /// For the stays stream only: how much of the week's tracked time its
@@ -112,12 +116,23 @@ pub struct StreamDays {
 /// weekdays is healthy, a heart rate that only fills on weekdays is a phone left
 /// at home.
 pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse> {
+    stream_days_in(db, days, chrono_tz::UTC).await
+}
+
+/// [`stream_days`] with each day cut in `zone`, for a page that says "today"
+/// to the owner. In UTC a server in the Americas starts its next day in the
+/// owner's evening, and the page's today would empty hours before midnight.
+pub async fn stream_days_in(
+    db: &Database,
+    days: i64,
+    zone: chrono_tz::Tz,
+) -> Result<StreamDaysResponse> {
     let days = days.clamp(7, 365);
-    let streams: Vec<_> = virtues_registry::ontologies::registered_ontologies()
+    let streams: Vec<_> = virtues_registry::record_types::registered_record_types()
         .into_iter()
         .filter(|o| o.table_name.starts_with("data_"))
         .collect();
-    let today = chrono::Utc::now().date_naive();
+    let today = chrono::Utc::now().with_timezone(&zone).date_naive();
     let start = today - chrono::Duration::days(days - 1);
     if streams.is_empty() {
         return Ok(StreamDaysResponse { start, days, streams: vec![] });
@@ -139,10 +154,10 @@ pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse>
             format!(
                 "SELECT '{name}' AS name, \
                         source_provider AS provider, \
-                        (created_at AT TIME ZONE 'UTC')::date AS day, \
+                        (created_at AT TIME ZONE $2)::date AS day, \
                         count(*)::int8 AS n \
                    FROM {table} \
-                  WHERE created_at >= (($1::date)::timestamptz) \
+                  WHERE created_at >= (($1::date)::timestamp AT TIME ZONE $2) \
                   GROUP BY 1, 2, 3",
                 name = o.name,
                 table = o.table_name,
@@ -151,7 +166,11 @@ pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse>
         .collect::<Vec<_>>()
         .join(" UNION ALL ");
 
-    let rows = sqlx::query(&sql).bind(start).fetch_all(db.pool()).await?;
+    let rows = sqlx::query(&sql)
+        .bind(start)
+        .bind(zone.name())
+        .fetch_all(db.pool())
+        .await?;
 
     let width = days as usize;
 
@@ -196,7 +215,7 @@ pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse>
 pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     // Ingest streams only. Chats/pages are user content in the same registry,
     // not sources, so a quiet project must not read as a broken pipe.
-    let streams: Vec<_> = virtues_registry::ontologies::registered_ontologies()
+    let streams: Vec<_> = virtues_registry::record_types::registered_record_types()
         .into_iter()
         .filter(|o| o.table_name.starts_with("data_"))
         .collect();
@@ -231,6 +250,9 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
 
     let rows = sqlx::query(&sql).fetch_all(db.pool()).await?;
 
+    let domains: std::collections::HashMap<&str, &str> =
+        streams.iter().map(|o| (o.name, o.domain)).collect();
+
     let mut out: Vec<StreamHealth> = rows
         .into_iter()
         .map(|r| {
@@ -248,9 +270,10 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
                 "idle"
             };
             let name: String = r.get("name");
-            let writers = crate::applet_templates::sources_writing(&name);
+            let writers = crate::skill_templates::sources_writing(&name);
             StreamHealth {
                 display_name: r.get("display_name"),
+                domain: domains.get(name.as_str()).copied().unwrap_or_default().to_string(),
                 status: status.to_string(),
                 total,
                 count_24h: c24,
@@ -260,7 +283,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
                 provided_by: writers
                     .iter()
                     .map(|id| {
-                        crate::applet_templates::lookup_source(id)
+                        crate::skill_templates::lookup_source(id)
                             .map(|s| s.display_name)
                             .unwrap_or_else(|| id.clone())
                     })
@@ -280,7 +303,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     // device sources (iOS, Mac) pair into app_device and never do — a stream
     // fed by an iPhone would look unconnected if only credentials were checked.
     let live_sources: std::collections::HashSet<String> = sqlx::query_scalar::<_, String>(
-        "SELECT source_id FROM credentials WHERE status = 'active' \
+        "SELECT key FROM credentials WHERE kind = 'source' AND status = 'active' \
          UNION \
          SELECT source_id FROM app_device WHERE source_id IS NOT NULL AND revoked_at IS NULL",
     )
@@ -290,12 +313,12 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     .collect();
 
     for s in &mut out {
-        let ids = crate::applet_templates::sources_writing(&s.name);
+        let ids = crate::skill_templates::sources_writing(&s.name);
         s.connected = ids.iter().any(|id| live_sources.contains(id));
     }
 
     // Streams whose writer is failing. Without this, freshness alone decides
-    // the verdict — and a stream whose applet has errored on every run for
+    // the verdict — and a stream whose skill has errored on every run for
     // three days has exactly the row counts of one with nothing to say, so it
     // was reported as `idle`. That is the surface on /home and /sources, which
     // means this is where "blocked" was being rendered as "quiet".
@@ -303,8 +326,8 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     // Applied after the freshness pass so it overrides it: a known cause always
     // outranks an inference from counts. `live` is left alone — rows arriving
     // now means the pipe works, whatever the last run said.
-    for (ontology, reason) in blocked_streams(db).await? {
-        for s in out.iter_mut().filter(|s| s.name == ontology) {
+    for (record_type, reason) in blocked_streams(db).await? {
+        for s in out.iter_mut().filter(|s| s.name == record_type) {
             if s.status != "live" {
                 s.status = "blocked".to_string();
                 s.blocked_reason = Some(reason.clone());
@@ -330,10 +353,10 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     Ok(out)
 }
 
-/// Ontologies whose writing applet's most recent run failed, mapped to that
+/// Record types whose writing skill's most recent run failed, mapped to that
 /// run's error text.
 ///
-/// Keyed on the LATEST run per applet rather than a failure count: one error
+/// Keyed on the LATEST run per skill rather than a failure count: one error
 /// followed by a success is a transient the user need not see, while a failing
 /// latest run means the stream is not being written right now. The error text
 /// is passed through verbatim — "Permission denied (os error 13)" is exactly
@@ -343,11 +366,11 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
 /// succeeded"; a failed query must never be able to say that.
 async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query(
-        "SELECT a.id AS applet_id, r.error AS error
-           FROM app_applets a
+        "SELECT a.id AS skill_id, r.error AS error
+           FROM app_skills a
            JOIN LATERAL (
-                SELECT status, error FROM app_applet_runs
-                 WHERE applet_id = a.id
+                SELECT status, error FROM app_skill_runs
+                 WHERE skill_id = a.id
                  ORDER BY created_at DESC LIMIT 1
            ) r ON TRUE
           WHERE a.enabled AND a.archived_at IS NULL AND r.status = 'error'",
@@ -357,12 +380,27 @@ async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
 
     let mut out = Vec::new();
     for row in rows {
-        let applet_id: String = row.get("applet_id");
+        let skill_id: String = row.get("skill_id");
         let error: Option<String> = row.get("error");
         let reason = error.unwrap_or_else(|| "last run failed".to_string());
-        for ontology in crate::applet_templates::ontologies_written_by_applet_id(&applet_id) {
-            out.push((ontology, reason.clone()));
+        for record_type in crate::skill_templates::record_types_written_by_skill_id(&skill_id) {
+            out.push((record_type, reason.clone()));
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    /// `stream_health` sends each stream's registry domain, and the Data
+    /// dashboard groups by it. A record type registered without one would
+    /// show as a stop of its own on every line.
+    #[test]
+    fn every_stream_has_a_domain() {
+        for o in virtues_registry::record_types::registered_record_types() {
+            if o.table_name.starts_with("data_") {
+                assert!(!o.domain.is_empty(), "{} has no domain", o.name);
+            }
+        }
+    }
 }

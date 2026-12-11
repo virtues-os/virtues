@@ -9,13 +9,9 @@ struct PauseCommand: ParsableCommand {
 
     func run() throws {
         let pauseFile = "~/.virtues/paused".expandingTildeInPath
-        let pauseDir = "~/.virtues".expandingTildeInPath
 
         // Ensure directory exists
-        try FileManager.default.createDirectory(
-            atPath: pauseDir,
-            withIntermediateDirectories: true
-        )
+        try PrivateFiles.ensureDirectory(Config.configDir)
 
         // Create pause flag file
         FileManager.default.createFile(atPath: pauseFile, contents: nil)

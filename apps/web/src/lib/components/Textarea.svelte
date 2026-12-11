@@ -265,14 +265,14 @@
 						!saveError &&
 						!isSaving}
 				>
-					<Icon icon="ri:alert-line" width="14" height="14"
+					<Icon icon="mynaui:danger-triangle" width="14" height="14"
 					/>
 				</div>
 
 				<!-- Saving spinner -->
 				<div class="icon icon-saving" class:visible={isSaving}>
 					<Icon
-						icon="ri:loader-4-line"
+						icon="mynaui:spinner"
 						width="14"
 						height="14"
 						class="spinner"
@@ -289,7 +289,7 @@
 						!isSaving &&
 						!warning}
 				>
-					<Icon icon="ri:check-line" width="14" height="14"
+					<Icon icon="mynaui:check" width="14" height="14"
 					/>
 				</div>
 
@@ -298,7 +298,7 @@
 					class="icon icon-error"
 					class:visible={saveError && !isFocused}
 				>
-					<Icon icon="ri:close-line" width="14" height="14"
+					<Icon icon="mynaui:x" width="14" height="14"
 					/>
 				</div>
 			</div>
@@ -327,7 +327,7 @@
 	.textarea-label {
 		font-family: var(--font-sans);
 		font-size: 14px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		display: flex;
 		align-items: center;
@@ -355,19 +355,22 @@
 	   =================================== */
 	.textarea-wrapper {
 		position: relative;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 	}
 
+	/* Its first line sits where an Input's text sits (design.md, "Controls"):
+	   a 21px line in 6px of padding fills one 34px control. On a touch screen
+	   the text is 16px, below which iOS zooms the page into the field. */
 	.textarea-field {
 		width: 100%;
-		padding: 10px 14px;
+		padding: 6px 12px;
 		font-family: var(--font-sans);
-		font-size: 15px;
+		font-size: var(--text-label);
 		line-height: 1.5;
 		color: var(--color-foreground);
 		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
+		border: 1px solid var(--color-border-field);
+		border-radius: var(--radius-lg);
 		outline: none;
 		transition: border-color 0.25s ease;
 		position: relative;
@@ -405,7 +408,7 @@
 			.error
 		):not(.warning)
 		.textarea-field {
-		border-color: var(--color-border-strong);
+		border-color: color-mix(in srgb, var(--color-border-field) 70%, var(--color-foreground));
 	}
 
 	/* Focus state */
@@ -417,7 +420,7 @@
 	.textarea-wrapper.delight.saved:not(.focused):not(.error) .textarea-field {
 		border-color: color-mix(
 			in srgb,
-			var(--color-border-strong) 70%,
+			var(--color-border-field) 70%,
 			var(--color-success) 30%
 		);
 	}
@@ -426,7 +429,7 @@
 	.textarea-wrapper.warning:not(.focused):not(.error) .textarea-field {
 		border-color: color-mix(
 			in srgb,
-			var(--color-border-strong) 70%,
+			var(--color-border-field) 70%,
 			var(--color-warning) 30%
 		);
 	}
@@ -435,7 +438,7 @@
 	.textarea-wrapper.error:not(.focused) .textarea-field {
 		border-color: color-mix(
 			in srgb,
-			var(--color-border-strong) 50%,
+			var(--color-border-field) 50%,
 			var(--color-error) 50%
 		);
 		animation: shake 0.4s ease-out;
@@ -473,8 +476,8 @@
 		pointer-events: none;
 		z-index: 2;
 		transition:
-			opacity 0.3s ease,
-			transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+			opacity var(--motion-layout) ease,
+			transform var(--motion-layout) cubic-bezier(0.16, 1, 0.3, 1);
 	}
 
 	.placeholder.hidden {
@@ -503,7 +506,7 @@
 		transform: scale(0.6);
 		transition:
 			opacity 0.25s ease,
-			transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+			transform var(--motion-layout) cubic-bezier(0.34, 1.56, 0.64, 1);
 	}
 
 	.icon.visible {
@@ -560,16 +563,7 @@
 	}
 
 	.spinner {
-		animation: spin 1s linear infinite;
-	}
-
-	@keyframes spin {
-		from {
-			transform: rotate(0deg);
-		}
-		to {
-			transform: rotate(360deg);
-		}
+		animation: virtues-spin 1s linear infinite;
 	}
 
 	/* Saved check */
@@ -596,7 +590,7 @@
 	.focus-ring {
 		position: absolute;
 		inset: 0;
-		border-radius: 8px;
+		border-radius: var(--radius-lg);
 		box-shadow: 0 0 0 2px
 			color-mix(in srgb, var(--color-primary) 25%, transparent);
 		opacity: 0;
@@ -607,5 +601,11 @@
 
 	.textarea-wrapper.focused .focus-ring {
 		opacity: 1;
+	}
+
+	@media (pointer: coarse) {
+		.textarea-field {
+			font-size: 16px;
+		}
 	}
 </style>

@@ -68,7 +68,7 @@ const MSG_SYNC_UPDATE: u8 = 2;
 // (it reads them as HTTP 4xx: the server decided, and retrying cannot help),
 // so a refused client stays off instead of resending what was refused.
 /// The page is written under a newer contract than the client reads, or was
-/// raised past it while the client was bound (HTTP 426, Upgrade Required).
+/// raised past it while the client was bound (HTTP 426, Update Required).
 const CLOSE_CONTRACT: u16 = 4426;
 /// The client sent an update outside the contract (HTTP 422).
 const CLOSE_REFUSED: u16 = 4422;
@@ -1313,7 +1313,7 @@ impl SaveQueue {
                 // evicted the doc ~30 minutes later and the page reverted to
                 // its last successful save. A Postgres blip (pool exhausted
                 // by the nightly narration, a restart during `virtues
-                // upgrade`, an OOM on an SBC) is enough, and the window is
+                // update`, an OOM on an SBC) is enough, and the window is
                 // exactly when someone is typing.
                 let attempts = save.attempts.saturating_add(1);
                 if attempts <= 3 {
@@ -1410,7 +1410,7 @@ fn apply_yjs_update(doc: &mut PageDoc, data: &[u8], writer: u32) -> Option<(Vec<
 /// So the same signal now records WHEN rather than deciding WHO: the editor
 /// skips an article somebody was in recently, and "whose sentence is this" is
 /// answered properly, by diffing the live text against what the editor itself
-/// last wrote (`api::wiki_editor::provenance`).
+/// last wrote (`api::wiki_maintainer::provenance`).
 async fn note_human_edit(pool: &PgPool, page_id: &str) {
     if let Err(e) = sqlx::query(
         "UPDATE wiki_articles SET last_human_edit_at = now() WHERE page_id = $1",
@@ -3209,7 +3209,7 @@ async fn close_with(socket: &mut WebSocket, code: u16, reason: &str) {
 
 /// WebSocket upgrade handler for Yjs sync. The client says which document
 /// contract it reads as `?contract=N` (`apps/web/src/lib/yjs/document.ts`).
-/// A page from another origin is refused before the upgrade: the socket
+/// A page from another origin is refused before the update: the socket
 /// hands whoever opens it the whole page, everyone's carets, and a way to
 /// write.
 pub async fn yjs_websocket_handler(
@@ -3778,7 +3778,7 @@ mod tests {
         assert_eq!(generation, 1);
     }
 
-    // ── append (researcher-plan D4.1) ───────────────────────────────────────
+    // ── append (agents/record/researcher.md D4.1) ───────────────────────────────────────
 
     #[test]
     fn append_separates_blocks_with_a_blank_line() {
@@ -7327,7 +7327,7 @@ mod tests {
         let created = crate::api::wiki_articles::create_article(pool, "person", subject_id, "Nick", draft)
             .await
             .unwrap();
-        crate::api::wiki_editor::record_edition(pool, &created.id, draft)
+        crate::api::wiki_maintainer::record_edition(pool, &created.id, draft)
             .await
             .unwrap();
         (created.id, created.page_id)
@@ -7450,7 +7450,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        crate::api::wiki_editor::record_edition(&pool, &article_id, "You wrote here.\n").await.unwrap();
+        crate::api::wiki_maintainer::record_edition(&pool, &article_id, "You wrote here.\n").await.unwrap();
         let doc = yjs.doc_cache.get_or_create(&page_id, &pool).await.unwrap();
         assert_eq!(doc.read().await.format(), PageFormat::Tree);
         assert_eq!(converted(), 2);
@@ -7525,7 +7525,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(narrated.rows_affected(), 1, "narration found the page unopened");
-        crate::api::wiki_editor::record_edition(&pool, &article_id, "The second draft.\n").await.unwrap();
+        crate::api::wiki_maintainer::record_edition(&pool, &article_id, "The second draft.\n").await.unwrap();
         hold.rollback().await.unwrap();
         open.await.unwrap().unwrap();
 
@@ -7591,7 +7591,7 @@ mod tests {
 
     /// Every article shape the contract's corpus holds
     /// (`crates/virtues-document/tests/corpus/articles.json`: day pages with
-    /// sources, figures, veils and a table, year, entity, story and identity
+    /// sources, figures, veils and a table, year, entity, thing and identity
     /// articles, prose with escapes), first opened: each moves holding its
     /// export, its edition the export, and nobody's edit; a writer sending
     /// the same markdown again changes nothing on it, every block keeping its
@@ -7624,7 +7624,7 @@ mod tests {
             assert_eq!(live, shape.export, "{}", shape.name);
             let edition = edition_of_article(&pool, &article_id).await.unwrap();
             assert_eq!(edition, shape.export, "{}", shape.name);
-            assert_eq!(crate::api::wiki_editor::provenance(&edition, &live), (vec![], vec![]), "{}", shape.name);
+            assert_eq!(crate::api::wiki_maintainer::provenance(&edition, &live), (vec![], vec![]), "{}", shape.name);
 
             let before = state_vector_of(&doc).await;
             let tree = yjs.read_tree(&page_id).await.unwrap();

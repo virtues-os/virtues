@@ -87,18 +87,29 @@ impl ToolExecutionResult {
     /// read the reason.
     ///
     /// A failure's `data` rides along, capped. A tool that fails WITH output
-    /// — `code_interpreter` puts the traceback in stderr and only its last
+    /// — `shell` puts the traceback in stderr and only its last
     /// line in `error` — was handing the model the sentence and
     /// keeping the evidence, so it could not fix the code and the
     /// repeated-failure guard then refused the identical retry. The data is
     /// the part it needs.
     pub fn to_llm_content(&self) -> String {
+        self.render_for_model(&mut |data| data.clone())
+    }
+
+    /// What the model reads, with each `ref` route as a short handle it can
+    /// copy (see `agent::citations`). The client and the stored row get the
+    /// routes, through `to_event`.
+    pub fn to_llm_content_cited(&self, cites: &mut super::citations::Citations) -> String {
+        self.render_for_model(&mut |data| cites.shorten(data))
+    }
+
+    fn render_for_model(&self, shown: &mut dyn FnMut(&serde_json::Value) -> serde_json::Value) -> String {
         match &self.result {
             Ok(result) if !result.success => {
                 let reason = result.error.as_deref().unwrap_or("the tool reported a failure");
                 let mut out = format!("Tool failed ({}, execution): {reason}", self.tool_name);
                 if !result.data.is_null() {
-                    if let Ok(data) = serde_json::to_string(&result.data) {
+                    if let Ok(data) = serde_json::to_string(&shown(&result.data)) {
                         out.push('\n');
                         out.push_str(&clip_for_model(&data, FAILURE_DATA_BYTES));
                     }
@@ -106,7 +117,7 @@ impl ToolExecutionResult {
                 out
             }
             Ok(result) => {
-                let text = serde_json::to_string(&result.data)
+                let text = serde_json::to_string(&shown(&result.data))
                     .unwrap_or_else(|_| "Tool completed: success".to_string());
                 clip_for_model(&text, MAX_TOOL_OUTPUT_BYTES)
             }
@@ -306,18 +317,13 @@ async fn execute_single(
         // Waits on the owner to finish a step (a sign-in, a code), up to
         // `browser::HANDOFF_WAIT`. Sit past it so the tool reports its own.
         crate::browser::HANDOFF_WAIT + Duration::from_secs(10)
-    } else if tool_call.name == "code_interpreter" {
+    } else if tool_call.name == "shell" {
         // Its schema offers the model a timeout of up to 120s and defaults to
         // 60. Under the 30s default the DEFAULT was already unreachable: any
         // code that ran longer died no matter what the model asked for, and
         // the sandbox subprocess was left running. The ceiling matches what
         // the tool advertises, plus room for the sandbox to start.
         Duration::from_secs(150)
-    } else if tool_call.name == "shell" {
-        // Carries its own timeout, up to ten minutes, and kills its process
-        // group on it. Sit just past that so the tool reports its own kill
-        // rather than being cut off here with no result.
-        Duration::from_secs(crate::tools::shell::MAX_TIMEOUT_SECS + 15)
     } else {
         config.tool_timeout
     };
@@ -335,6 +341,18 @@ async fn execute_single(
                 success = result.success,
                 "Tool execution completed"
             );
+            // A headless run keeps no transcript, so this line is the only
+            // place a refused call's reason can be read afterwards. The text is
+            // the tool's own message, cut short; the arguments are not logged.
+            if !result.success {
+                let reason: String = result.error.as_deref().unwrap_or("no reason given").chars().take(300).collect();
+                tracing::warn!(
+                    tool_call_id = %tool_call.id,
+                    tool_name = %tool_call.name,
+                    reason = %reason,
+                    "Tool refused the call"
+                );
+            }
             attach_query_ref(tool_call, context, &mut result);
             Ok(result)
         }
@@ -370,10 +388,10 @@ async fn execute_single(
 /// nothing: it was computed over rows, and no one row is the source. So the
 /// pattern answers — the ones where trust is decided — carried a number with
 /// no way to open what it came from. `/chat/{chat}/tool/{call}` is that way:
-/// the UI's citation context already indexes every tool call by id and the
-/// panel already renders `rows` as a table, so the link opens the rows the
-/// figure was computed from. Set here rather than in the tool because the
-/// tool never learns its own call id.
+/// in an answer the link opens a card with the first rows, and the route is
+/// a tab of its own that reads the call back from the stored chat and shows
+/// its SQL and every row it returned. Set here rather than in the tool
+/// because the tool never learns its own call id.
 fn attach_query_ref(tool_call: &ToolCall, context: &ToolContext, result: &mut ToolResult) {
     // `show` draws rows from a query; its figure cites them the same way.
     if !matches!(tool_call.name.as_str(), "sql_query" | "show") || !result.success {
@@ -384,10 +402,23 @@ fn attach_query_ref(tool_call: &ToolCall, context: &ToolContext, result: &mut To
     if !obj.get("rows").is_some_and(|r| r.is_array()) {
         return;
     }
-    obj.insert(
-        "ref".to_string(),
-        Value::String(format!("/chat/{chat_id}/tool/{}", tool_call.id)),
-    );
+    let call_ref = format!("/chat/{chat_id}/tool/{}", tool_call.id);
+    // A figure's series is cited by the call's ref and the figure's place
+    // among the columns, from 1: `#2` is the second figure's rows.
+    let columns: Vec<String> = obj
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|c| c.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    if let Some(series) = obj.get_mut("series").and_then(Value::as_object_mut) {
+        for (column, s) in series.iter_mut() {
+            let Some(place) = columns.iter().position(|c| c == column) else { continue };
+            if let Some(s) = s.as_object_mut() {
+                s.insert("ref".to_string(), Value::String(format!("{call_ref}#{}", place + 1)));
+            }
+        }
+    }
+    obj.insert("ref".to_string(), Value::String(call_ref));
 }
 
 /// Build the tool result message for the LLM
@@ -510,6 +541,14 @@ mod query_ref_tests {
         attach_query_ref(&call("show"), &ctx(Some("chat_1")), &mut r);
         assert_eq!(r.data["ref"], "/chat/chat_1/tool/call_9");
 
+        // A figure's series is cited by the call's ref and the figure's place.
+        let mut r = ToolResult::success(serde_json::json!({
+            "kind": "numbers", "columns": ["Total", "Average"], "rows": [{"Total": 9, "Average": 3}],
+            "series": {"Average": {"rows": []}}
+        }));
+        attach_query_ref(&call("show"), &ctx(Some("chat_1")), &mut r);
+        assert_eq!(r.data["series"]["Average"]["ref"], "/chat/chat_1/tool/call_9#2");
+
         let mut r = ToolResult::success(serde_json::json!({"rows": [{"n": 3}]}));
         attach_query_ref(&call("semantic_search"), &ctx(Some("chat_1")), &mut r);
         assert!(r.data.get("ref").is_none());
@@ -532,7 +571,7 @@ mod query_ref_tests {
     fn a_failure_is_one_envelope_with_its_data() {
         let r = ToolExecutionResult {
             tool_call_id: "c".into(),
-            tool_name: "code_interpreter".into(),
+            tool_name: "shell".into(),
             result: Ok(ToolResult {
                 success: false,
                 data: serde_json::json!({"stderr": "Traceback…\nNameError: x"}),
@@ -541,7 +580,7 @@ mod query_ref_tests {
             }),
         };
         let text = r.to_llm_content();
-        assert!(text.starts_with("Tool failed (code_interpreter, execution): Code execution failed: NameError: x\n"), "{text}");
+        assert!(text.starts_with("Tool failed (shell, execution): Code execution failed: NameError: x\n"), "{text}");
         assert!(text.contains("Traceback"), "the data rides along: {text}");
         // And to the chat: the event keeps the data beside the reason, which
         // is what lets a reload still show the traceback.

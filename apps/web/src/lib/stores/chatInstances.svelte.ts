@@ -13,7 +13,15 @@ import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import type { CheckpointMessage } from '$lib/types/chat';
 import { placeCheckpoint } from '$lib/components/chat/state/checkpoint';
 import { dropReplayedPartial } from '$lib/components/chat/state/rejoin';
-import type { LocalStats } from '$lib/stores/localModel.svelte';
+import { playSound } from '$lib/utils/sounds';
+import { isIOS, isPhoneBrowser } from '$lib/utils/platform';
+
+/**
+ * A phone, app or browser. There a page can lack focus while you read it
+ * (iOS gives it focus only while a text field has it), so whether you are
+ * looking is told by the page being hidden alone.
+ */
+const onPhone = isIOS || isPhoneBrowser;
 
 // --- Streaming reactivity helpers (see replaceMessage override below) ---------
 //
@@ -113,10 +121,8 @@ export interface TurnInputs {
     agentMode: string;
     chatMode: string;
     timezone: string;
-    persona: string;
     temporary?: true;
-    think?: boolean;
-    projectId?: string;
+    threadId?: string;
     activePage?: ActivePageContext;
     model?: string;
 }
@@ -154,12 +160,9 @@ interface CreateChatConfig {
     getModel: () => string | undefined;
     getProjectId: () => string | null; // Getter for space ID (null for system space)
     getActivePageContext?: () => ActivePageContext | null; // Getter for active page context (bound page)
-    getPersona?: () => string; // Getter for selected persona (per-chat)
-    getAgentMode?: () => string; // Getter for agent mode (agent, chat, research)
+    getAgentMode?: () => string; // The skill `/name` picked for this turn, else 'chat'
     getChatMode?: () => string; // Getter for retrieval scope: 'open' | 'scoped' (project chats)
     getTemporary?: () => boolean; // Getter for temporary/ghost mode (don't persist server-side)
-    /** Local mode only: whether the small model reasons before answering. */
-    getThink?: () => boolean;
 }
 
 class ChatInstanceStore {
@@ -177,15 +180,6 @@ class ChatInstanceStore {
     // The browsing agent's call in flight, keyed by conversationId; cleared
     // with the panel each turn and when the agent finishes.
     private browseSteps = $state(new Map<string, WorkerStep>());
-
-    // What each local reply measured, keyed by conversation then message id.
-    // Transient: shown under replies from this session, never stored.
-    private localStats = $state(new Map<string, Map<string, LocalStats>>());
-
-    /** The measurements for one local reply, once its turn has finished. */
-    getLocalStats(conversationId: string, messageId: string): LocalStats | undefined {
-        return this.localStats.get(conversationId)?.get(messageId);
-    }
 
     /** Current Deep Research subagents for a conversation (empty if none active). */
     getSubagents(conversationId: string): SubagentStatus[] {
@@ -225,7 +219,7 @@ class ChatInstanceStore {
      * @param config - Configuration including conversationId and getModel getter
      */
     getOrCreate(config: CreateChatConfig): Chat {
-        const { conversationId, getModel, getProjectId, getActivePageContext, getPersona, getAgentMode, getChatMode, getTemporary, getThink } = config;
+        const { conversationId, getModel, getProjectId, getActivePageContext, getAgentMode, getChatMode, getTemporary } = config;
         const existing = this.instances.get(conversationId);
 
         if (existing) {
@@ -245,31 +239,33 @@ class ChatInstanceStore {
             // Omitted unless the person picked one — see getModel above.
             const model = getModel();
             return {
-                persona: getPersona?.() || 'default',
                 agentMode,
                 // Retrieval scope for project chats: 'open' (whole graph,
                 // project up-weighted) or 'scoped' (grounded).
                 chatMode: getChatMode?.() || 'open',
                 // Ghost/temporary chat — backend should skip persistence when true.
                 ...(getTemporary?.() && { temporary: true as const }),
-                ...(agentMode === 'local' && { think: getThink?.() ?? false }),
                 // User's timezone for temporal awareness (IANA format, e.g., "America/Los_Angeles")
                 timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                 // The Space (room) this chat lives in — drives the agent's
                 // active-space context block and binds the chat on the server.
-                ...(projectId && { projectId }),
+                ...(projectId && { threadId: projectId }),
                 // Include active page context if a page is bound
                 ...(activePage && { activePage }),
-                ...(model && { model })
+                ...(model && { model }),
             };
         };
+
+        // Set when this page sends a turn, so a turn it only rejoined (one
+        // started on another device) finishes without a cue.
+        let sentHere = false;
 
         // Create new Chat instance with transport that uses the getters
         const transport = new DefaultChatTransport({
             api: '/api/chat',
-            prepareSendMessagesRequest: ({ messages, trigger }) => {
+            prepareSendMessagesRequest: async ({ messages, trigger }) => {
+                sentHere = true;
                 const inputs = turnInputs();
-
                 // The box owns the history and rebuilds it from its own
                 // store, reading only the last user turn off the wire; it
                 // was sent the whole transcript every turn regardless. Now
@@ -323,17 +319,6 @@ class ChatInstanceStore {
                         this.applySubagent(conversationId, update);
                     }
                 }
-                // A local turn's measurements arrive as its last part, so they
-                // belong to the reply being written now.
-                else if (dataPart.type === 'data-local-stats') {
-                    const messages = this.instances.get(conversationId)?.chat.messages ?? [];
-                    const reply = [...messages].reverse().find((m) => m.role === 'assistant');
-                    if (reply) {
-                        const perChat = new Map(this.localStats.get(conversationId) ?? []);
-                        perChat.set(reply.id, dataPart.data as LocalStats);
-                        this.localStats.set(conversationId, perChat);
-                    }
-                }
                 // The interview's write_it_up finished: open the "In your own
                 // words" document beside the chat. Sent as a transient data
                 // part because tool parts land in the messages array mutably,
@@ -378,6 +363,20 @@ class ChatInstanceStore {
                     }
                 }
             },
+            // A reply this page asked for that finished while you were in
+            // another tab or app plays a cue, since you went elsewhere while
+            // it worked; one you watched finish stays silent. A reply that
+            // failed plays the error cue either way. Stopping it yourself
+            // plays nothing. A dropped connection plays nothing yet: the page
+            // rejoins the turn, and its end plays the cue.
+            onFinish: ({ isAbort, isError, isDisconnect }) => {
+                if (isDisconnect) return;
+                const mine = sentHere;
+                sentHere = false;
+                if (isAbort || !mine) return;
+                if (isError) playSound('reply-failed');
+                else if (document.hidden || (!onPhone && !document.hasFocus())) playSound('reply-ready');
+            },
             onError: (error) => {
                 console.error(`[ChatInstances] Error in chat ${conversationId}:`, error);
 
@@ -406,9 +405,8 @@ class ChatInstanceStore {
         // proxy's own target behind its cached length, and the sync below
         // then finds the slot already occupied (`'1' in target`) and never
         // bumps the length either. Result: a tool part that streamed in was
-        // invisible until a reload, in every room (found 2026-09-13 on the
-        // getting-started introductions card; create_page and the permission
-        // cards were equally blind). Push a decoupled clone, as replace does.
+        // invisible until a reload (create_page and the permission cards
+        // among them). Push a decoupled clone, as replace does.
         const originalPush = internalState.pushMessage.bind(internalState);
         internalState.pushMessage = (message: any) => {
             originalPush(snapshotMessage(message));

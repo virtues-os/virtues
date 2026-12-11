@@ -2532,7 +2532,7 @@ fn events_as<'a>(
     }
     // An article's raw tag that is no markup (`<unk>`, `Vec<String>`) is
     // the text its readers drew, as a paste's is; HTML the export writes
-    // (`<u>`, `<br>`, an applet) stays markup, so an export reads back.
+    // (`<u>`, `<br>`, a skill) stays markup, so an export reads back.
     let parsed = match dialect {
         Dialect::Written => parsed,
         Dialect::Paste | Dialect::Article => literal_tags(parsed),

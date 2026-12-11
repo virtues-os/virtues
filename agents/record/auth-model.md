@@ -1,233 +1,131 @@
 # Auth Model
 
-> Pair-only auth: no passwords, no email, no magic links. Every client that
-> talks to the box is a **device**; the device list is the auth surface.
+Auth is pair-only: no passwords, email, magic links, session cookie, bearer
+or CSRF token. Every client that talks to the server is a **device** with
+its own iroh key, and the server's allowlist of device keys is the auth
+surface.
 
-## TL;DR
+**Why.** Password and email auth add a leak risk per password, a bearer
+token in every magic link, the email provider in the trust chain, and a
+login page to brute-force. A single-owner server can use access to the
+machine as the root of trust, and pair codes extend it to devices.
 
-1. To get in for the first time, run `virtues link` on the box and open the printed URL.
-2. To add another device, open `Settings → Devices → Add device` from an already-paired session and scan/open the URL on the new device.
-3. To revoke access, delete the device from the same page. The credential is invalidated and (if applicable) the WireGuard peer is evicted in the same transaction.
-4. Sensitive actions (export-all, BYO-key swap, wipe, last-device revoke) require an additional `virtues sudo` confirmation from the box CLI.
+Paying for AI is a separate credential: one rotatable `api_key` for
+virtues-api (`virtues_api/renew.rs`), which authenticates nobody to the
+server. Atlas and virtues-api share an opaque `account_id`, so the two
+databases together can tie spend to an account
+([build/entitlement.md](../build/entitlement.md)).
 
-There is no login form, no password to brute-force, no email to phish, no
-magic-link URL to leak. The only way into the box is to (a) prove physical
-access to it (`virtues link`) or (b) hold a credential issued by something
-that already has access.
+## How a request is authenticated
 
-## Why pair-only
+`middleware/auth.rs` accepts three things, checked in order:
 
-Virtues stores concentrated personal data (financial, health, comms). Email/
-password auth assumes a recoverable account boundary — "I forgot my password,
-reset to my email." That assumption costs you: every password is now a leak
-risk, every magic-link URL is a single-use bearer token in flight, the email
-provider becomes a soft factor in the trust chain, and the login page itself
-is a continuously-present surface to brute-force.
+1. **A proven iroh key.** The server serves its API over iroh. The QUIC
+   handshake proves the peer's key, and `serve()` forwards only keys on the
+   allowlist, which `relay::reconcile` keeps equal to the `endpoint_id` of
+   every `app_device` row with no `revoked_at`. The extractor checks
+   `revoked_at IS NULL` again on every request. An agent device (an MCP
+   bridge on the owner's computer) reaches `/api/mcp` and no other route.
+2. **The console.** A caller on the server's own machine, on the console
+   Unix socket, admitted by its uid (`console_socket.rs`): root, the service
+   user and the `virtues-console` group are the owner, as the device
+   `local-console`. The outside agent's user reaches only the data verbs'
+   routes. A TCP connection from loopback is not the console, because other
+   logins and containers connect from there too.
+3. **The dev fallback.** With `ENVIRONMENT=dev`, a peer on loopback is the
+   owner. The installer writes `ENVIRONMENT=production`. The review demo
+   server sets dev behind its proxy, so whatever the proxy forwards acts as
+   the owner ([build/review-access.md](../build/review-access.md)).
 
-A single-tenant appliance has a stronger primitive available: **physical
-proximity to the box**. We treat that as the root of trust. Everything else
-descends from it via pair tokens. This is the same primitive Plex, Tailscale,
-Apple Continuity, and most modern consumer infra use; it's just rare in
-self-hosted because the legacy SaaS auth model leaked into self-hosted
-templates.
+The plain HTTP listener on port 8000 never carries a proven key, so a
+request there reaches only the routes that need no device, such as
+`/api/pair/consume`. A pair code, a signed OAuth state and a face token each
+open one thing, and none of them opens the API.
 
-## The money plane: how the box pays for AI
+`middleware/security.rs` refuses, with 421, a request in those three classes
+whose `Host` the server does not serve, which keeps a DNS-rebinding page off
+them. It refuses, with 403, a write in those classes whose `Origin` the CORS
+layer would refuse. It sets `X-Frame-Options: DENY`, `nosniff` and a CSP on
+every response, and `no-store` on any that carries a secret or a pair code.
 
-Pair-only governs getting *into* the box. A separate, equally-deliberate token
-model governs how the box *pays for AI* — across three services: the **box**
-(consumer), **atlas** (the money/identity plane: Stripe, accounts), and
-**virtues-api** (the metered-usage plane: the AI wallet). The whole design
-exists to keep one promise: the cloud can never tie your spend to your identity.
+## The desktop app's loopback port
 
-Three properties make it elegant:
+On a computer where the desktop app is paired, the reach plugin listens on
+`127.0.0.1:7117` and copies each connection onto the app's own iroh
+connection (`virtues-reach-client`, `proxy.rs`). The server sees the app's
+key, so any process on that computer that opens the port is that device for
+every route the owner proof does not cover. The owner accepted this gap on
+2026-10-27 ([secrets-audit-2026-10-27.md](secrets-audit-2026-10-27.md)). A
+page on another site can also send a request to the port. CORS keeps it from
+reading the reply, and the `Origin` check refuses its writes.
 
-1. **The two tokens never cross.** The `billing_token` (stable "I'm a paying
-   customer," box↔atlas) and the `bearer` (ephemeral monthly, box↔api, funded by
-   a voucher) live in separate planes. atlas never sees your bearer; virtues-api
-   never sees your billing_token *or your identity*.
+## The owner proof
 
-2. **The voucher is a privacy seam, not just a credential.** The only thing
-   crossing atlas→api is a voucher's *value* — amount, hash, expiry. No customer,
-   no Stripe ID, no email. virtues-api literally cannot tie AI spend to a paying
-   identity. That's the "make the server layer extinct" doctrine realized in the
-   money plane — a real architectural property, not marketing.
+A few routes need a fresh signature that only the app can make. The app asks
+`POST /api/owner-proof/nonce` for a single-use nonce that lasts a minute,
+signs the method, path and nonce with the device's iroh key in Rust, and
+sends `X-Virtues-Owner-Proof`. The `OwnerProven` extractor verifies it.
+Console requests are exempt, and an agent device never passes.
 
-3. **Everything is hashed at rest, claimed atomically.** `billing_token`,
-   `bearer`, the magic-link token, `device_code` — all SHA-256 in the DB, raw
-   only in transit. Every single-use claim (voucher redeem, device-link,
-   magic-link verify) is an atomic `UPDATE … WHERE … RETURNING`, so replays and
-   races fail closed.
+`api/owner_proof.rs` lists the routes: revealing a password or a key, adding
+a device, Start over, changing the AI key or the ChatGPT sign-in, auto
+top-up, the web terminal, and an admin skill chat turn.
 
-```
-   box ──billing_token──► atlas        atlas ──voucher value──► virtues-api
-   (consumer)            (money)       (amount · hash · expiry — nothing else)
-   box ─────────bearer───────────────────────────────────────► virtues-api
-                                                                (metered AI)
-```
+The proof is only as strong as where the key is kept. The Mac app and iOS
+keep the seed in the Keychain. Windows, Linux and Android keep it in
+`box.json`, which any program running as the same user can read
+(`apps/web/plugins/reach/src/store.rs`).
 
-Note the deliberate asymmetry with the box's own auth: device access is
-**pair-only** (no email, no magic links — proximity is the root of trust),
-because the box holds your data. The *account* identity at atlas — a billing
-relationship, not a data boundary — uses an email magic-link, because that's the
-right primitive for "prove you're the person paying Stripe." Two planes, two
-roots of trust, chosen on purpose.
+## Tables
 
-## Schema (4 + 3 tables)
-
-Four tables hold authority:
-
-| Table | What it holds |
+| Table | Contents |
 |---|---|
-| `app_auth_user` | Singleton owner in v1 (`is_owner = true`). Multi-user `user_id` seam present but UI not yet wired. |
-| `app_device` | The canonical paired-device record. Every client (browser, mobile app, sensor, CLI) is one row. Soft-revoked via `revoked_at`. |
-| `app_auth_session` | Browser cookies. FKs to `app_device`. Has `last_used_at` for idle timeout (8h). |
-| `credentials` | App/sensor bearers + WG peers. FKs to `app_device` via `device_id` (nullable; OAuth source credentials don't have a device). |
+| `app_device` | One row per paired device: `kind` (`mobile_app`, `desktop_app`, `sensor`, `cli`, `agent`), iroh `endpoint_id`, `last_seen_at`, `revoked_at`. The `local-console` row stands for the server. |
+| `app_pair_token` | Pair codes. Only SHA-256 of a code is stored, except a standing code's sealed display copy, which the CLI shows. |
+| `app_auth_event` | Append-only log of pairings, enrollments, revokes, pair codes, AI key changes and each secret revealed. `GET /api/audit/auth` reads it, and no page shows it. |
 
-Three tables support the auth machinery:
+A device has no row in `credentials`.
 
-| Table | What it holds |
-|---|---|
-| `app_pair_token` | RFC-8628-shape bootstrap tokens. SHA-256 hash persisted, raw token only exists in the response/QR. State machine: `pending → authorized → consumed | expired | denied`. |
-| `app_sudo_request` | Pending confirmations for the four gated actions. 5-min TTL. State: `pending → approved → consumed | expired | denied`. Approved by `virtues sudo` (v1) or push-confirm (v1.1). `consumed` is the terminal "approval was actually used" state — distinguished from `expired` so the audit log can tell them apart. |
-| `app_auth_event` | Append-only audit log of pair/revoke/session/sudo events with IP + UA. Written on every event and served by `GET /api/audit/auth`; **no UI surfaces it** since the Activity page was removed. |
+## Pairing
 
-## Flows
+- **An unclaimed server** shows a standing six-digit code (`virtues pair`).
+  It rotates every 15 minutes, lasts 20, pairs one device, and expires when
+  the server is claimed.
+- **Adding a device.** `virtues pair` on the server prints a one-time code
+  that lasts 30 minutes. Add device in Settings calls `POST /api/pair/mint`
+  with the owner proof for a code that lasts 5 minutes, and closing the
+  modal denies it.
+- **Consume.** The new device makes its own iroh key and sends it with the
+  code to `POST /api/pair/consume`, the one pair route that needs no device.
+  One transaction creates the `app_device` row and marks the code consumed,
+  then the key is allowlisted and a `paired` row is written.
+- **Guessing a code.** 10 attempts per 30 minutes per address. An IPv6 peer
+  counts by its /64, loopback is one bucket, and codes sent over the relay
+  share one bucket of 30. A code also dies after 20 refused attempts from
+  anywhere. A server-wide lockout was rejected because an attacker could use
+  it to lock the owner out.
+- **Handoff.** For a phone that cannot reach the server, a paired laptop
+  mints a key for it, enrolls it with `POST /api/devices/enroll-peer` and
+  the owner proof, and shows one QR (`virtues-reach-client`, `handoff.rs`).
+  The QR carries a private key, so whoever photographs it gets a device.
 
-### First device (fresh box)
+## Revoking
 
-```
-[box]
-$ sudo -u virtues virtues link
-  → mints a pair_token with status = 'authorized' (CLI = physical proof)
-  → prints http://localhost:8000/pair#t=<24B hex>   (or http://localhost:5173/pair#t=… in dev)
+- **From the app,** `DELETE /api/devices/:id` refuses the last active device
+  (409). Otherwise it sets `revoked_at` and clears the push address in one
+  transaction, the allowlist drops the key, and a `revoked` row is written.
+  The key is the device's only credential.
+- **From the server,** `virtues device rm <id>` sets `revoked_at` with no
+  last-device check and no audit row. The CLI process has no allowlist, so
+  the running server drops the key at its next reconcile, within 15 minutes.
+  Until then the `revoked_at` check refuses that device's requests.
+- **Start over** (`POST /api/pair/reopen-onboarding`) revokes every device
+  and keeps the data.
 
-[laptop browser]
-1. Open the URL — the `t=…` is in the URL fragment, so it never hits server
-   logs or referer headers. JS reads it, POSTs /api/pair/consume.
-2. Server creates app_device + app_auth_session, returns redirect + Set-Cookie.
-3. Browser lands at /onboarding (or / if already onboarded).
-```
+## What pair-only does not defend against
 
-### Add a device from a paired session
-
-```
-[Mac browser, paired]
-1. Settings → Devices → Add device.
-2. Frontend POSTs /api/pair/mint → token (status 'pending').
-3. Modal renders a QR + the pair URL + a Confirm/Cancel.
-4. User clicks Confirm. POST /api/pair/confirm/:id flips token to 'authorized'.
-
-[iPhone]
-5. Scan QR → /pair#t=… in mobile Safari.
-6. POST /api/pair/consume → cookie set, browser lands at /.
-
-[Mac browser]
-7. Polling /api/pair/status/:id sees 'consumed', shows "iPhone · Safari paired", closes.
-```
-
-The Confirm step exists specifically to defeat shoulder-surf-the-QR. The QR
-alone is inert until the minting device explicitly authorizes it.
-
-### Revoke a device
-
-```
-[any paired session]
-DELETE /api/devices/:id
-  → in one transaction:
-      UPDATE app_device   SET revoked_at = now()
-      UPDATE credentials  SET status = 'revoked', secret_lookup_hash = NULL
-      DELETE FROM app_auth_session WHERE device_id = $1
-  → after commit, evict any WG peer attached to that credential:
-      wg set wg0 peer <pubkey> remove
-  → append `revoked` to app_auth_event
-
-  Guard: refuses if this would leave zero active devices (lockout
-  prevention). User must `virtues sudo` to confirm the last-device revoke.
-```
-
-### Sudo (4 gated actions)
-
-```
-[browser]
-1. Click "Export all data" (or BYO-key swap / wipe / last-device revoke).
-2. Frontend POSTs /api/sudo/request {action: "export_data"}.
-   Server inserts app_sudo_request row (status 'pending', 5-min TTL).
-3. Modal: "Run `virtues sudo` on the box to confirm."
-4. Frontend polls /api/sudo/status/:id.
-
-[box]
-5. $ sudo -u virtues virtues sudo
-   → prints pending request (action, requesting device label, IP, expiry)
-   → prompts y/N. On 'y': status → 'approved', approved_by = 'cli'.
-
-[browser]
-6. Polling sees 'approved'. Frontend reissues the gated action with the
-   request id in the body or header. Server `verify_and_consume`s it
-   (single-use) and proceeds. Request row flips to 'expired' (consumed).
-```
-
-v1 uses CLI as the proof mechanism. v1.1 will add a push-confirm channel to
-the iOS app; the rest of the state machine doesn't change.
-
-## Idle timeout
-
-Beyond the 30-day hard expiry on every session, the middleware enforces an
-**8-hour idle ceiling** keyed off `app_auth_session.last_used_at`. Every
-authenticated request bumps the timestamp. A tab left open overnight is
-silently invalid the next morning; the user re-pairs. The `peek_session`
-helper (used by `/auth/session` and `/auth/signout`) explicitly does NOT
-bump the timestamp, so a polling check doesn't keep an idle session alive.
-
-## Defenses
-
-| Concern | How it's handled |
-|---|---|
-| Brute-force the login | No login surface exists. `/pair` w/o a token shows static copy and accepts no credentials. |
-| Phished pair URL | URL only valid on the LAN (TLS pinned to the box CA) and revoked after one use within ~5–15 min. |
-| Token leakage via referer | Pair token is in the URL fragment (`#t=…`), not the query (`?t=…`). Fragments are not sent by browsers to servers. |
-| Token leakage via server logs | Raw tokens are never logged. Only SHA-256(token) is persisted in `app_pair_token`. |
-| Shoulder-surfing the QR | Web-minted tokens start `pending` and require the minting device to explicitly confirm before they become `authorized`. |
-| Network died mid-consume | The consume path uses a single transaction; partial failure leaves the token unconsumed and retryable until TTL. |
-| Stolen device — read access | Inherent to "logged in." Mitigated by: 8h idle timeout, easy revoke from any other device (Settings → Devices). The auth-event log is recorded and readable at `GET /api/audit/auth`, but has no UI — so noticing an unfamiliar pairing depends on the Devices list, not on a log anyone reads. |
-| Stolen device — irreversible actions | Sudo gate on `export_data`, `change_byo_key`, `wipe_box`, `revoke_last_device`. A thief without physical access to the box can't approve. |
-| Clickjacking the Add-Device modal | `X-Frame-Options: DENY` + CSP `frame-ancestors 'none'` on every response. |
-| CSRF on state-changing requests | Double-submit cookie: `virtues.csrf-token` (NOT HttpOnly) + `X-CSRF-Token` header. Client-side `hooks.client.ts` wraps `fetch` to auto-attach. Exempt: `/api/pair/consume` (anonymous, body-token = capability), `/auth/signout` (idempotent, kills only own session), `/webhook/*`, `/internal/*`, `/oauth/callback`. |
-| MIME sniffing | `X-Content-Type-Options: nosniff` on every response. |
-| WG peer survives revoke | Revoke handler reads the credential's `wg_public_key` from metadata before the tx, then after commit calls `virtues_wg::manager::remove_peer()` (Linux-only; no-op on the macOS dev host where there's no kernel WG anyway). |
-
-## What pair-only DOES NOT defend against
-
-- A trusted device that's running malicious code (compromised browser
-  extension, malware on the laptop). Same as any auth model — credential
-  access = full access at the credential's scope.
-- A coerced approval (the box owner forced to run `virtues link`). Out of
-  scope for a digital control plane.
-- Disclosure of data the user already saw. Read access is unavoidable once
-  authenticated; that's true of any system.
-
-## v1.1+ roadmap
-
-- **Push-confirm sudo** via the iOS app (replaces CLI as the default proof).
-<!-- iOS migration shipped in v1; see "Shipped in v1 (already done)" below. -->
-- **Per-device scopes** (a sensor that should only write health data; a
-  dev browser that shouldn't be able to wipe). Stored on `app_device` and
-  enforced at handler entry.
-- **Multi-user UI** — the `user_id` column already exists; only the UI to
-  add/manage additional users is gated.
-
-## Shipped in v1 (already done)
-
-- **Server-side QR rendering** — Add-Device modal renders SVG QR codes
-  in-process via the `qrcode` crate. The pair URL never leaves the box's
-  process boundary on its way to the user's browser. (Previous implementations
-  routed through `api.qrserver.com`; that dependency was removed.)
-- **Sudo `consumed` terminal state** — `verify_and_consume` flips an approved
-  sudo request to `consumed` (not `expired`) so the audit log distinguishes
-  "approval was used to perform the action" from "approval timed out."
-- **iOS unified pair-only auth** — the legacy `/api/pairing/initiate` and
-  `/api/pairing/complete/:id` endpoints were removed. iOS now pairs via
-  `/api/pair/consume` with `kind = "mobile_app"`, gets a server-issued
-  bearer (stored in Keychain via the new `KeychainStore`), and the
-  endpoint also returns the action-id fan-out + (when a `wg_public_key`
-  was supplied) the WireGuard provisioning bundle.
-
+- A paired device running malicious code, which on a computer with the
+  desktop app means any process there.
+- A stolen device, until it is revoked. Noticing an unfamiliar device
+  depends on the Devices list.
+- A coerced owner.

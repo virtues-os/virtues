@@ -7,14 +7,17 @@
 //! — with **no public inbound port**. The plain-HTTP `:8000` listener stays for
 //! LAN/loopback and the desktop `:7117` helper.
 //!
-//! Security is layered: iroh enforces an [`AllowPolicy`](virtues_iroh::AllowPolicy)
-//! over paired-device EndpointIds at the transport; the app-layer bearer/cookie
-//! remains the authorization keystone on top.
+//! The key is the credential. iroh enforces an
+//! [`AllowPolicy`](virtues_iroh::AllowPolicy) over paired-device EndpointIds at
+//! the transport, and [`reconcile`] keeps that allowlist equal to the endpoint
+//! ids of the devices that are not revoked. There is no bearer or cookie on
+//! top: `middleware::auth` maps the proven EndpointId to its `app_device` row,
+//! and refuses a revoked row, on every request.
 //!
-//! Config (env for now; atlas `/relay/config` → relay_url and DB-backed allowlist
-//! land in Steps 4/5):
-//! - `VIRTUES_RELAY_URL`   — our relay, e.g. `https://relay.virtues.ch`. Unset =
-//!   dev mode (n0 relays + discovery).
+//! The relay comes from the stored config (atlas `/relay/config`, or the off
+//! word Settings writes), then `VIRTUES_RELAY_URL`, then [`DEFAULT_RELAY_URL`]
+//! on an installed box (`resolve_relay_url`). With none of them, as in a dev
+//! checkout, the endpoint binds with its relay disabled.
 
 use anyhow::{Context, Result};
 use sqlx::PgPool;
@@ -23,11 +26,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use tokio::sync::Notify;
 use virtues_iroh::{
-    build_endpoint, iroh_port, serve, AllowPolicy, Endpoint, EndpointId, RelayUrl, SecretKey,
-    StaticAllow, Watcher,
+    build_endpoint, iroh_port, serve_with_pairing, AllowPolicy, Endpoint, EndpointId, RelayUrl,
+    SecretKey, StaticAllow, Watcher,
 };
 
-/// `box_secrets` key holding this box's persistent iroh secret key (hex of the
+/// Box secret holding this box's persistent iroh secret key (hex of the
 /// 32-byte seed) — so the box keeps a stable `EndpointId` across restarts.
 const BOX_IROH_SECRET: &str = "iroh_secret_key";
 
@@ -80,6 +83,49 @@ fn rebind_notify() -> Arc<Notify> {
 /// config. Safe to call from anywhere, any number of times: a `Notify` permit
 /// is stored if the loop is busy (the request is never lost), and the loop
 /// drops requests whose resolved relay matches the one it is already on.
+/// Whether this server pins the iroh UDP port. An install does, so its
+/// `IP:port` stays the same across restarts. A dev run (`ENVIRONMENT=dev`,
+/// or a machine with no install) does not unless `VIRTUES_IROH_PORT` says
+/// so, because it can share the machine with an installed server that
+/// needs that port. The install's env file alone does not say which this
+/// is: a dev checkout on a Mac that also runs the installed server sees it.
+fn pins_iroh_port() -> bool {
+    if std::env::var_os("VIRTUES_IROH_PORT").is_some() {
+        return true;
+    }
+    !crate::middleware::auth::is_dev() && crate::box_env::installed_path().exists()
+}
+
+/// Bind the box's endpoint. When the pinned port is taken (another program
+/// holds it, or the OS has not released it after a rebind), bind a free port
+/// instead of retrying the pinned one forever: the box stays reachable
+/// through the relay and by the direct addresses the reconcile loop
+/// refreshes. The next rebind tries the pinned port again.
+async fn bind_box_endpoint(secret: &SecretKey, relay_url: Option<RelayUrl>) -> Result<Endpoint> {
+    if !pins_iroh_port() {
+        return build_endpoint(secret.clone(), relay_url, None).await;
+    }
+    let port = iroh_port();
+    match build_endpoint(secret.clone(), relay_url.clone(), Some(port)).await {
+        Ok(e) => Ok(e),
+        Err(pinned) => {
+            let endpoint = build_endpoint(secret.clone(), relay_url, None).await?;
+            tracing::warn!(
+                port,
+                bound = ?bound_port(&endpoint),
+                error = %format!("{pinned:#}"),
+                "iroh: UDP port {port} is not free, so the endpoint took another port; reach works through the relay and the refreshed direct addresses"
+            );
+            Ok(endpoint)
+        }
+    }
+}
+
+/// The UDP port the endpoint actually bound, for the log.
+fn bound_port(endpoint: &Endpoint) -> Option<u16> {
+    endpoint.bound_sockets().first().map(|a| a.port())
+}
+
 pub fn request_rebind() {
     rebind_notify().notify_one();
 }
@@ -177,7 +223,7 @@ fn refresh_direct_addrs(endpoint: &Endpoint) {
 /// binds, so it can't use the in-memory getters above. `None` before first boot
 /// provisions the secret.
 async fn endpoint_id_from_secret(db: &PgPool) -> Option<String> {
-    let (hex_seed, _) = crate::box_secrets::get(db, BOX_IROH_SECRET).await.ok()??;
+    let (hex_seed, _) = crate::secrets::get(db, crate::secrets::Kind::Box, BOX_IROH_SECRET).await.ok()??;
     let bytes = hex::decode(hex_seed.trim()).ok()?;
     let arr: [u8; 32] = bytes.as_slice().try_into().ok()?;
     Some(SecretKey::from_bytes(&arr).public().to_string())
@@ -195,8 +241,6 @@ pub struct ReachReport {
     pub db_reachable: bool,
     /// The box's EndpointId (from its stored secret), or `None` pre-provision.
     pub endpoint_id: Option<String>,
-    /// The stored relay URL, or `None` when LAN-only (unclaimed / atlas down).
-    pub relay_url: Option<String>,
     /// How many device keys are currently on the allowlist, or `None` when the
     /// query failed. Optional like every other leg: a bare `0` here reads as
     /// "no devices paired", which is a different and much more alarming
@@ -213,18 +257,12 @@ pub async fn reach_report(db: &PgPool) -> ReachReport {
         return ReachReport {
             db_reachable: false,
             endpoint_id: None,
-            relay_url: None,
             allowlisted_devices: None,
         };
     }
     ReachReport {
         db_reachable: true,
         endpoint_id: endpoint_id_from_secret(db).await,
-        relay_url: crate::virtues_api::relay::load(db)
-            .await
-            .ok()
-            .flatten()
-            .map(|rc| rc.relay_url),
         allowlisted_devices: allowed_ids(db).await.ok().map(|ids| ids.len()),
     }
 }
@@ -280,9 +318,7 @@ pub fn maybe_spawn(db: PgPool, app: axum::Router) {
             // strictly worse than the LAN-only state the rebind was meant to
             // improve on. Retry with backoff instead; the previous endpoint is
             // already gone, so there is nothing to preserve by giving up.
-            let endpoint = match build_endpoint(secret.clone(), relay_url.clone(), Some(iroh_port()))
-                .await
-            {
+            let endpoint = match bind_box_endpoint(&secret, relay_url.clone()).await {
                 Ok(e) => e,
                 Err(e) => {
                     let msg = format!("{e:#}");
@@ -328,8 +364,8 @@ pub fn maybe_spawn(db: PgPool, app: axum::Router) {
                 })
             };
             match &relay_url {
-                Some(u) => tracing::info!(endpoint_id = %eid, relay = %u, port = iroh_port(), "iroh endpoint bound; box reachable by EndpointId via our relay (+ LAN-direct)"),
-                None => tracing::info!(endpoint_id = %eid, port = iroh_port(), "iroh endpoint bound; box reachable by EndpointId LAN-direct (no relay)"),
+                Some(u) => tracing::info!(endpoint_id = %eid, relay = %u, port = ?bound_port(&endpoint), "iroh endpoint bound; box reachable by EndpointId via our relay (+ LAN-direct)"),
+                None => tracing::info!(endpoint_id = %eid, port = ?bound_port(&endpoint), "iroh endpoint bound; box reachable by EndpointId LAN-direct (no relay)"),
             }
 
             // Capture direct addresses for zero-third-party LAN reach (dial the box
@@ -341,13 +377,16 @@ pub fn maybe_spawn(db: PgPool, app: axum::Router) {
             let ep_handle = endpoint.clone();
 
             let allow = load_allowlist(&db).await;
-            // Serve the existing axum app over iroh. Hold the router handle until a
-            // rebind (dropping it aborts the accept loop).
-            let router = serve(endpoint, app.clone(), allow);
+            // Serve the existing axum app over iroh, and the pair code exchange
+            // on its own protocol for a phone pairing through the relay. Hold the
+            // router handle until a rebind (dropping it aborts the accept loop).
+            let pairing = crate::api::pair::pairing_router(db.clone());
+            let router = serve_with_pairing(endpoint, app.clone(), allow, Some(pairing));
             // Periodic reconcile catches drift the event-driven path (after_pairing_change)
-            // can't: atlas restarting and losing our registration, a device that paired
-            // while atlas was unreachable, or relay config that only became available
-            // after we bound. Idempotent + best-effort.
+            // can't: a revoke from the `virtues device rm` CLI, which runs in another
+            // process and cannot reach this allowlist, an allowlist query that failed,
+            // or relay config that only became available after we bound.
+            // Idempotent + best-effort.
             let mut tick =
                 tokio::time::interval(std::time::Duration::from_secs(RECONCILE_INTERVAL_SECS));
             tick.tick().await; // consume the immediate first tick — startup already reconciled above
@@ -398,15 +437,21 @@ fn set_box_endpoint_id(eid: &str) {
     }
 }
 
-/// The relay every box homes on unless told otherwise. A compiled-in default,
-/// not a fetched one, because the alternative is the bootstrap problem: a box
-/// cannot fetch the address of the thing it needs in order to be reachable,
-/// and requiring an account link to learn it is the coupling the open-relay
-/// work deleted (agents/record/open-relay.md). This is the industry-normal shape —
-/// Tailscale bakes its DERP list, Syncthing its relay pool, iroh its n0
-/// relays. What it reveals is only "this pubkey is online at this IP": the
-/// relay is open-admission, e2e-blind, and reports to no one.
-pub const DEFAULT_RELAY_URL: &str = "https://relay.virtues.ch";
+/// Publish this server's id and direct addresses, as binding the endpoint
+/// does, for a test that serves the app over an endpoint of its own.
+/// Process-wide, like the real ones.
+#[cfg(test)]
+pub(crate) fn publish_reach_for_test(eid: &str, direct_addrs: Vec<String>) {
+    set_box_endpoint_id(eid);
+    let cell = BOX_DIRECT_ADDRS.get_or_init(|| RwLock::new(Vec::new()));
+    if let Ok(mut g) = cell.write() {
+        *g = direct_addrs;
+    }
+}
+
+/// The relay every box homes on unless told otherwise. Defined in
+/// `virtues-iroh`, so a phone pairing through the relay dials the same one.
+pub use virtues_iroh::DEFAULT_RELAY_URL;
 
 /// `VIRTUES_RELAY_URL=off` (or `none`/`disabled`): run relay-less. The off
 /// switch must be an explicit word — an *empty* env var falls through to the
@@ -421,17 +466,18 @@ fn relay_disabled_by_env(raw: &str) -> bool {
 /// in is still reachable from its first boot. `None` → relay-less.
 ///
 /// **Stored beats env, and that order is deliberate** — Settings writes the
-/// off word into the stored slot so the owner's choice survives an upgrade
-/// that rewrites `/etc/virtues/env`. The consequence to know before debugging
-/// it: on a box that has ever been linked (so a stored config exists),
-/// `VIRTUES_RELAY_URL` is never consulted, and setting it there — including
-/// setting it to `off` — does nothing at all, silently. The env var is the
-/// override for a box with no stored config; the switch for every other box is
-/// `PUT /api/network/relay`.
+/// off word into the stored slot so the owner's choice survives an update
+/// that rewrites the box env file (`box_env::path`). The consequence to know
+/// before debugging it: on a box that has ever been linked (so a stored config
+/// exists), `VIRTUES_RELAY_URL` is never consulted, and setting it there —
+/// including setting it to `off` — does nothing at all, silently. The env var
+/// is the override for a box with no stored config; the switch for every other
+/// box is `PUT /api/network/relay`.
 ///
-/// The default is gated on the box-install marker: a dev checkout on a
-/// laptop must not home on the production relay just because someone ran
-/// `make dev` (same guard, same reasoning as the sudo re-exec in main.rs).
+/// The default is gated on the box-install marker, the env file at
+/// `box_env::installed_path`: a dev checkout on a laptop must not home on the
+/// production relay just because someone ran `make dev` (same guard, same
+/// reasoning as the sudo re-exec in main.rs).
 async fn resolve_relay_url(db: &PgPool) -> Option<RelayUrl> {
     // Self-heal a missing relay config (box claimed before the relay existed, or
     // a claim-time fetch that 503'd) before we bind — but on a BUDGET. This
@@ -449,7 +495,7 @@ async fn resolve_relay_url(db: &PgPool) -> Option<RelayUrl> {
     if let Ok(Some(rc)) = crate::virtues_api::relay::load(db).await {
         if relay_disabled_by_env(&rc.relay_url) {
             // The stored config can also carry the off word (Settings writes
-            // it there so the choice survives upgrades and env rewrites).
+            // it there so the choice survives updates and env rewrites).
             tracing::info!("iroh: relay disabled by stored config");
             return None;
         }
@@ -469,7 +515,15 @@ async fn resolve_relay_url(db: &PgPool) -> Option<RelayUrl> {
             }
         }
     }
-    if std::path::Path::new("/var/lib/virtues/virtues.env").exists() {
+    default_relay(&crate::box_env::installed_path())
+}
+
+/// [`DEFAULT_RELAY_URL`] on a box install, which is when the box env file is
+/// where the install manifest says the installer put it. The
+/// `VIRTUES_ENV_FILE` override does not count, so a test's env file never
+/// homes a dev machine on the production relay.
+fn default_relay(installed_env_file: &std::path::Path) -> Option<RelayUrl> {
+    if installed_env_file.exists() {
         return RelayUrl::from_str(DEFAULT_RELAY_URL).ok();
     }
     None
@@ -522,10 +576,10 @@ async fn ensure_relay_config(db: &PgPool) {
     }
 }
 
-/// Load the box's persistent iroh secret key from `box_secrets`, generating and
+/// Load the box's persistent iroh secret key from its secrets, generating and
 /// persisting a fresh one on first boot so the `EndpointId` is stable.
 async fn load_or_create_secret(db: &PgPool) -> Result<SecretKey> {
-    if let Some((hex_seed, _meta)) = crate::box_secrets::get(db, BOX_IROH_SECRET).await? {
+    if let Some((hex_seed, _meta)) = crate::secrets::get(db, crate::secrets::Kind::Box, BOX_IROH_SECRET).await? {
         let bytes = hex::decode(hex_seed.trim()).context("decode stored iroh secret")?;
         let arr: [u8; 32] = bytes.as_slice().try_into().context("iroh secret is not 32 bytes")?;
         return Ok(SecretKey::from_bytes(&arr));
@@ -536,7 +590,7 @@ async fn load_or_create_secret(db: &PgPool) -> Result<SecretKey> {
         rand::rng().fill_bytes(&mut seed);
     }
     let secret = SecretKey::from_bytes(&seed);
-    crate::box_secrets::put(db, BOX_IROH_SECRET, &hex::encode(seed), &serde_json::json!({}))
+    crate::secrets::put(db, crate::secrets::Kind::Box, BOX_IROH_SECRET, &hex::encode(seed), &serde_json::json!({}))
         .await
         .context("persist iroh secret key")?;
     tracing::info!("iroh: generated + persisted new box secret key");
@@ -576,17 +630,6 @@ async fn allowed_ids(db: &PgPool) -> Result<Vec<EndpointId>, sqlx::Error> {
     Ok(ids)
 }
 
-/// Is `id` one of this box's paired, non-revoked devices? The same set the
-/// transport admits, read fresh — for proofs that arrive outside iroh (the
-/// Bluetooth owner proof on an offline box), where there is no connection for
-/// the allowlist to guard. A query error is an `Err`, never a `false` or a
-/// `true`: the caller refuses on it.
-// Its one caller is the BlueZ half of `ble_provision`, which only builds on Linux.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) async fn is_paired_endpoint(db: &PgPool, id: &EndpointId) -> Result<bool, sqlx::Error> {
-    Ok(allowed_ids(db).await?.contains(id))
-}
-
 /// Build + install the live allowlist for `serve`.
 ///
 /// A failed query leaves the previous set in place: on a rebind that is the
@@ -607,12 +650,35 @@ async fn load_allowlist(db: &PgPool) -> Arc<dyn AllowPolicy> {
     Arc::new(allow)
 }
 
-/// Fire-and-forget reconcile after a pairing or revocation. Non-blocking so the
-/// pairing handlers don't wait on the atlas round-trip.
-pub fn after_pairing_change(db: PgPool) {
+/// After a pairing or revocation: put the database's device keys into the
+/// live allowlist before returning, then run the rest of the reconcile in the
+/// background. A new device dials as soon as it has its reply, and the
+/// reconcile can first fetch relay config from atlas, so the allowlist can't
+/// wait for it. It swaps the allowlist only in the server process, the one
+/// that set `ALLOW`.
+pub async fn after_pairing_change(db: PgPool) {
+    refresh_allowlist(&db).await;
     tokio::spawn(async move {
         reconcile(&db).await;
     });
+}
+
+/// Make the live allowlist the database's non-revoked device keys. Nothing
+/// to do outside the server process, where no allowlist was installed.
+async fn refresh_allowlist(db: &PgPool) {
+    let Some(allow) = ALLOW.get() else { return };
+    match allowed_ids(db).await {
+        Ok(ids) => {
+            tracing::debug!(count = ids.len(), "iroh allowlist refreshed");
+            allow.replace(ids);
+        }
+        // Keep serving the live allowlist. Replacing it with an empty set here
+        // is what locked whole fleets out for a reconcile interval.
+        Err(e) => tracing::error!(
+            error = %e,
+            "iroh allowlist query failed — keeping the live allowlist"
+        ),
+    }
 }
 
 /// The one place that makes the box's live reach state match the DB. Idempotent
@@ -623,21 +689,7 @@ pub fn after_pairing_change(db: PgPool) {
 ///   3. model files present (health signal only — the installer owns fetching)
 pub async fn reconcile(db: &PgPool) {
     ensure_relay_config(db).await;
-
-    match allowed_ids(db).await {
-        Ok(ids) => {
-            if let Some(allow) = ALLOW.get() {
-                tracing::debug!(count = ids.len(), "iroh allowlist refreshed");
-                allow.replace(ids);
-            }
-        }
-        // Keep serving the live allowlist. Replacing it with an empty set here
-        // is what locked whole fleets out for a reconcile interval.
-        Err(e) => tracing::error!(
-            error = %e,
-            "iroh allowlist query failed — keeping the live allowlist"
-        ),
-    }
+    refresh_allowlist(db).await;
 
     let report = crate::inference_report::resolution_report();
     let missing = report.missing();
@@ -649,6 +701,20 @@ pub async fn reconcile(db: &PgPool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The relay is on by default only where the installed env file exists,
+    /// wherever the manifest put the data dir (`box_env::installed_path`).
+    #[test]
+    fn the_default_relay_is_on_only_on_a_box_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_file = dir.path().join("virtues.env");
+        assert!(default_relay(&env_file).is_none(), "a dev machine has no env file");
+        std::fs::write(&env_file, "VIRTUES_ENCRYPTION_KEY=k\n").unwrap();
+        assert_eq!(
+            default_relay(&env_file).map(|u| u.to_string()),
+            RelayUrl::from_str(DEFAULT_RELAY_URL).ok().map(|u| u.to_string()),
+        );
+    }
 
     /// A database error must reach the caller, not arrive disguised as "no
     /// devices are paired". Every installer of the allowlist branches on this

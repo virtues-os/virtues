@@ -5,24 +5,22 @@
  * rail, a bookmark is a page from the world you kept.
  */
 
-type FetchFn = typeof fetch;
+import { ApiError, apiSend, request } from "$lib/api/client";
 
 /**
- * The sentence a person reads when a call fails.
- *
- * A status code is not copy. Every one of these used to reach the screen
- * verbatim - "Failed to load bookmark: 404" is what a broken route looked
- * like to the person who hit it, and a bad save rendered the server's raw
- * JSON. The code goes to the console, where it is useful; the screen gets
- * what happened and what to do about it.
+ * Run a call, and when it fails, give the person a sentence instead of the
+ * server's. A status code is not copy: the code and the server's detail go to
+ * the console, where they are useful, and the screen gets what happened and
+ * what to do about it. `sentence` picks it from the status.
  */
-async function failure(res: Response, fallback: string): Promise<Error> {
-	const detail = await res
-		.clone()
-		.text()
-		.catch(() => "");
-	console.warn(`bookmarks: ${res.status} on ${res.url}`, detail);
-	return new Error(fallback);
+async function said<T>(call: Promise<T>, what: string, sentence: (status: number) => string): Promise<T> {
+	try {
+		return await call;
+	} catch (e) {
+		if (!(e instanceof ApiError)) throw e;
+		console.warn(`bookmarks: ${e.status} on ${what}`, e.body);
+		throw new ApiError(e.status, sentence(e.status), e.body, e.requestId);
+	}
 }
 
 
@@ -37,12 +35,18 @@ export interface BookmarkApi {
 	bookmark_type: string | null;
 	author: string | null;
 	tags: string[] | null;
-	thumbnail_url: string | null;
+	/** The picture, always a copy on your server, or null. */
+	picture_url: string | null;
+	/** How it arrived. */
+	door: BookmarkDoor;
+	/** What the card shows beyond the row's columns. Absent facts are left out. */
+	details: BookmarkDetails;
+	/** The source's own time: when a post was written, or a page bookmarked. */
 	timestamp: string;
+	/** When it was saved, as well as your server can tell. The room groups by this. */
+	saved_at: string;
 	/** From the extraction record — "article", "reference", "repository". */
 	medium: string | null;
-	/** How much the box knows about this one yet. */
-	state: BookmarkState;
 }
 
 /**
@@ -59,17 +63,34 @@ export type BookmarkState =
 	| "failed"
 	| "skipped";
 
-export interface ShelfCounts {
-	enriched: number;
-	queued: number;
-	held: number;
+/** A post's link: the short form in its text, where it leads, and how X shows it. */
+export interface PostLink {
+	short: string;
+	expanded: string;
+	display: string;
 }
+
+/** Every picture here is a copy on your server. */
+export interface BookmarkDetails {
+	author_name?: string;
+	author_picture_url?: string;
+	site_name?: string;
+	icon_url?: string;
+	duration_secs?: number;
+	reading_minutes?: number;
+	links?: PostLink[];
+	/** The short link X appends for the post's own picture. */
+	media_short_url?: string;
+	/** The page a post links to. */
+	link_preview?: { url?: string; title?: string; site_name?: string; picture_url?: string };
+}
+
+/** The door a save came through, as the room's filters name it. */
+export type BookmarkDoor = "instagram" | "x" | "github" | "youtube" | "iphone" | "hand" | "browser";
 
 export interface BookmarkPageApi {
 	items: BookmarkApi[];
 	total: number;
-	/** Shelf-wide, deliberately unaffected by the current filters. */
-	counts: ShelfCounts;
 }
 
 export async function getBookmarksPage(
@@ -78,28 +99,23 @@ export async function getBookmarksPage(
 		limit: number;
 		search?: string;
 		dir?: "asc" | "desc";
-		platform?: string;
-		bookmark_type?: string;
-		medium?: string;
-		state?: string;
-	},
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkPageApi> {
-	const params = new URLSearchParams();
-	params.set("offset", String(opts.offset));
-	params.set("limit", String(opts.limit));
-	if (opts.search) params.set("search", opts.search);
-	if (opts.dir) params.set("dir", opts.dir);
-	if (opts.platform) params.set("platform", opts.platform);
-	if (opts.bookmark_type) params.set("bookmark_type", opts.bookmark_type);
-	if (opts.medium) params.set("medium", opts.medium);
-	if (opts.state) params.set("state", opts.state);
-
-	const res = await fetchFn(`/api/bookmarks?${params}`, { cache: "no-store" });
-	if (!res.ok) {
-		throw await failure(res, "Your server couldn't list your bookmarks. Try again.");
+		door?: BookmarkDoor;
 	}
-	return res.json();
+): Promise<BookmarkPageApi> {
+	return said(
+		request<BookmarkPageApi>("/bookmarks", {
+			query: {
+				offset: opts.offset,
+				limit: opts.limit,
+				search: opts.search || undefined,
+				dir: opts.dir,
+				door: opts.door,
+			},
+			cache: "no-store",
+		}),
+		"/bookmarks",
+		() => "Your server couldn't list your bookmarks. Try again."
+	);
 }
 
 /** The extraction record, as the enrichment pass writes it. */
@@ -113,28 +129,24 @@ export interface ExtractionRecord {
 }
 
 export interface BookmarkDetailApi extends BookmarkApi {
+	/** How much the box knows about this one yet. */
+	state: BookmarkState;
 	/** Set when the source no longer has it. The row and its note survive. */
 	deleted_at_source: string | null;
 	enrichment_model: string | null;
+	enriched_at: string | null;
 	extraction: ExtractionRecord | null;
+	/** The record's entities, each with its Wiki page when one has exactly that name. */
+	mentions: { name: string; route: string | null }[];
 }
 
-export async function getBookmark(
-	id: string,
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkDetailApi> {
-	const res = await fetchFn(`/api/bookmarks/${encodeURIComponent(id)}`, {
-		cache: "no-store",
-	});
-	if (!res.ok) {
-		throw await failure(
-			res,
-			res.status === 404
-				? "That bookmark isn't on your server. Go back to Bookmarks to see what is."
-				: "Your server couldn't open that bookmark. Try again."
-		);
-	}
-	return res.json();
+export function getBookmark(id: string): Promise<BookmarkDetailApi> {
+	const path = `/bookmarks/${encodeURIComponent(id)}`;
+	return said(request<BookmarkDetailApi>(path, { cache: "no-store" }), path, (status) =>
+		status === 404
+			? "That bookmark isn't on your server. Go back to Bookmarks to see what is."
+			: "Your server couldn't open that bookmark. Try again."
+	);
 }
 
 /**
@@ -143,44 +155,20 @@ export async function getBookmark(
  * The note is part of the bookmark's embed text, so an edit changes what the
  * row is findable by; the indexer picks that up on its next pass.
  */
-export async function updateBookmarkNote(
-	id: string,
-	note: string | null,
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkDetailApi> {
-	const res = await fetchFn(`/api/bookmarks/${encodeURIComponent(id)}/note`, {
-		method: "PATCH",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ note }),
-	});
-	if (!res.ok) {
-		throw await failure(
-			res,
-			res.status === 404
-				? "That bookmark isn't on your server, so the note has nowhere to go."
-				: "Your server couldn't save that note. Try again."
-		);
-	}
-	return res.json();
+export function updateBookmarkNote(id: string, note: string | null): Promise<BookmarkDetailApi> {
+	const path = `/bookmarks/${encodeURIComponent(id)}/note`;
+	return said(apiSend<BookmarkDetailApi>("PATCH", path, { note }), path, (status) =>
+		status === 404
+			? "That bookmark isn't on your server, so the note has nowhere to go."
+			: "Your server couldn't save that note. Try again."
+	);
 }
 
 /** Save a URL. Idempotent on the canonicalized URL — re-saving updates. */
-export async function saveBookmark(
-	body: { url: string; note?: string; tags?: string[] },
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkApi> {
-	const res = await fetchFn("/api/bookmarks", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-	if (!res.ok) {
-		throw await failure(
-			res,
-			res.status === 400
-				? "That isn't an address your server can save. Enter one starting with http:// or https://."
-				: "Your server couldn't save that link. Try again."
-		);
-	}
-	return res.json();
+export function saveBookmark(body: { url: string; note?: string; tags?: string[] }): Promise<BookmarkApi> {
+	return said(apiSend<BookmarkApi>("POST", "/bookmarks", body), "/bookmarks", (status) =>
+		status === 400
+			? "That isn't an address your server can save. Enter one starting with http:// or https://."
+			: "Your server couldn't save that link. Try again."
+	);
 }

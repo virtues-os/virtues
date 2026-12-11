@@ -7,9 +7,10 @@
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { fade } from "svelte/transition";
 	import { isMacOS } from "$lib/utils/platform";
 	import StepFrame from "$lib/components/setup/StepFrame.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import WaitingDots from "../WaitingDots.svelte";
 	import { applyUpdate, getUpdateStatus, type UpdateStatus } from "$lib/api/client";
 	import { boxApiVersion, MIN_BOX_API } from "$lib/boxApi";
 
@@ -17,6 +18,9 @@
 	let phase = $state<Phase>("checking");
 	let status = $state<UpdateStatus | null>(null);
 	let error = $state<string | null>(null);
+	/** The update request is on its way: the button holds still so a second
+	 *  press can't send it twice. */
+	let starting = $state(false);
 
 	/** A box downloading, migrating and restarting can take a while. */
 	const UPDATE_WAIT_MS = 20 * 60_000;
@@ -40,12 +44,17 @@
 	}
 
 	async function update() {
+		if (starting) return;
+		starting = true;
 		error = null;
 		try {
 			await applyUpdate();
 		} catch (e) {
-			error = e instanceof Error ? e.message : "Your server couldn't start the update. Try again.";
+			console.error("[server-update] starting the update failed", e);
+			error = "Your server couldn't start the update. Check that it's on and connected, then try again.";
 			return;
+		} finally {
+			starting = false;
 		}
 		phase = "updating";
 		const until = Date.now() + UPDATE_WAIT_MS;
@@ -75,12 +84,24 @@
 		phase === "checking"
 			? "Checking for an update."
 			: phase === "available"
-				? `This version of the app needs a newer server. Updating to ${status?.latest ?? "the latest version"} takes a few minutes, and your server restarts once.`
+				? "This version of the app needs a newer server."
 				: phase === "updating"
-					? "Your server is downloading and installing the update, then restarting. This page opens the app when it's done."
+					? "Your server is downloading and installing the update, then restarting."
 					: phase === "none"
-						? "This version of the app needs a newer server, and your server's update channel doesn't have one yet. Check again later."
-						: "Couldn't reach your server to check for an update. Make sure it's on, then try again.",
+						? "This version of the app needs a newer server, and your server's update channel doesn't have one yet."
+						: "Couldn't reach your server to check for an update.",
+	);
+	/** What follows the subtitle, in the page's body. */
+	const detail = $derived(
+		phase === "available"
+			? `Updating to ${status?.latest ?? "the latest version"} takes a few minutes, and your server restarts once.`
+			: phase === "updating"
+				? "This page opens the app when it's done."
+				: phase === "none"
+					? "Check again later."
+					: phase === "unreachable"
+						? "Make sure it's on, then check again."
+						: null,
 	);
 </script>
 
@@ -88,20 +109,14 @@
 	<title>Update your server</title>
 </svelte:head>
 
-<div class="setup-stage" aria-hidden="true"></div>
-{#if isMacOS}<div class="drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
+{#if isMacOS}<div class="setup-drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
 
-<main class="flow">
-	<div class="leaf" in:fade={{ duration: 200 }}>
+<main class="setup">
+	<div>
 		<StepFrame {title} {subtitle}>
+			{#if detail}<p class="hint">{detail}</p>{/if}
 			{#if phase === "checking" || phase === "updating"}
-				<div class="waiting" aria-hidden="true">
-					<svg viewBox="0 0 24 24" width="40" height="40">
-						<circle cx="4.5" cy="18" r="2.85" />
-						<circle cx="19.5" cy="18" r="2.85" />
-						<circle cx="12" cy="5" r="2.85" />
-					</svg>
-				</div>
+				<WaitingDots />
 			{/if}
 			{#if status && phase !== "checking"}
 				<p class="hint">Your server is running {status.running_version}.</p>
@@ -110,9 +125,9 @@
 
 			{#snippet actions()}
 				{#if phase === "available"}
-					<button type="button" class="setup-go" onclick={() => void update()}>Update your server</button>
+					<Button onclick={() => void update()} disabled={starting} loading={starting}>Update your server</Button>
 				{:else if phase === "none" || phase === "unreachable"}
-					<button type="button" class="setup-go" onclick={() => void check()}>Check again</button>
+					<Button onclick={() => void check()}>Check again</Button>
 				{/if}
 			{/snippet}
 		</StepFrame>
@@ -120,71 +135,19 @@
 </main>
 
 <style>
-	.drag {
-		position: fixed;
-		z-index: 5;
-		inset: 0 0 auto 0;
-		height: 28px;
-	}
-	.flow {
-		position: relative;
-		z-index: 1;
-		min-height: 100vh;
-		padding-top: 64px;
-		display: grid;
-	}
-	.leaf {
-		grid-area: 1 / 1;
-		display: flex;
-		flex-direction: column;
-	}
-	.waiting {
-		display: flex;
-		justify-content: center;
-		padding: 24px 0;
-	}
-	.waiting circle {
-		fill: var(--color-foreground);
-		animation: seek 1.4s var(--m-ease) infinite;
-	}
-	.waiting circle:nth-child(2) {
-		animation-delay: 0.18s;
-	}
-	.waiting circle:nth-child(3) {
-		animation-delay: 0.36s;
-	}
-	@keyframes seek {
-		0%,
-		100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
-	}
 	.hint {
-		max-width: 28rem;
-		margin: 0 auto;
-		text-align: center;
-		font-size: 15px;
-		line-height: 1.5;
+		font-size: var(--text-body);
+		line-height: 24px;
 		color: var(--color-foreground-muted);
 	}
 	.note {
-		margin: 12px auto 0;
-		max-width: 28rem;
-		min-height: 1.5em;
-		text-align: center;
-		font-size: 14px;
+		min-height: 20px;
+		margin: 12px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
 		color: var(--color-foreground-muted);
 	}
 	.note.error {
-		color: var(--color-error, var(--color-foreground));
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.waiting circle {
-			animation: none;
-			opacity: 0.6;
-		}
+		color: var(--color-error);
 	}
 </style>

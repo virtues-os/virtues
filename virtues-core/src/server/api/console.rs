@@ -3,14 +3,15 @@
 //!
 //! The CLI's read verbs run their tools in the CLI process. Its write verbs
 //! cannot: a page edit has to go through the live Yjs document this process
-//! holds, `setup_applet` reloads this process's applet catalog, and
-//! `run_applet` dispatches through this process's runner. A write made from
+//! holds, skill setup reloads this process's skill catalog, and an
+//! skill run dispatches through this process's runner. A write made from
 //! another process would land in the database behind all three, and the next
 //! save of an open page would put it back.
 //!
 //! So the CLI sends the tool here and the server runs it through the same
 //! executor chat uses. Only the local console may call it: a process on the
-//! box itself, over loopback, which is what `virtues` on the box is. Each call
+//! box itself, on the console socket (`crate::console_socket`), which is what
+//! `virtues` on the box is. Each call
 //! logs one audit line, which is the record of what an outside agent changed.
 //! The plan is agents/plan/cli-data-verbs-plan.md.
 
@@ -25,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::middleware::auth::{AuthUser, CONSOLE_DEVICE_ID};
 use crate::server::AppState;
-use crate::tools::{ToolContext, ToolExecutor, CLI_TOOLS, CLI_WRITE_TOOLS};
+use crate::tools::{cli_reads, cli_writes, ToolContext, ToolExecutor};
 
 /// The agent key a call arrived on (`cli/agent_key.rs`), for the audit line.
 /// Trusted only as far as an audit label: only the console reaches this door.
@@ -51,16 +52,12 @@ async fn console_tool_handler(
     }
     // Writes always come here; reads come here from an agent key, whose user
     // has no database of its own.
-    if !CLI_WRITE_TOOLS.contains(&tool.as_str()) && !CLI_TOOLS.contains(&tool.as_str()) {
+    if !cli_writes(&tool, &arguments) && !cli_reads(&tool, &arguments) {
         return refuse(StatusCode::NOT_FOUND, &format!("{tool} is not a CLI verb"));
     }
     let key = headers.get(AGENT_KEY_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
 
-    let args_sha = {
-        let mut h = Sha256::new();
-        h.update(arguments.to_string().as_bytes());
-        format!("{:x}", h.finalize())
-    };
+    let args_sha = args_sha(&arguments);
     let exec = ToolExecutor::new_with_yjs(state.db.pool().clone(), state.yjs_state.clone());
     let context = ToolContext { console: true, ..Default::default() };
     let outcome = exec.execute(&tool, arguments, &context).await;
@@ -121,7 +118,7 @@ async fn convert_pages_handler(
 /// 422 saying why.
 async fn convert_pages(yjs: crate::server::yjs::YjsState, user: &AuthUser, ask: ConvertPages) -> Response {
     if user.device_id != CONSOLE_DEVICE_ID {
-        return refuse(StatusCode::FORBIDDEN, "the console door takes local callers only");
+        return refuse(StatusCode::FORBIDDEN, "the console endpoint accepts only local callers");
     }
     let run = tokio::spawn(async move {
         crate::api::page_convert::apply_on(&yjs, ask.database.as_ref(), ask.which).await
@@ -144,6 +141,15 @@ async fn convert_pages(yjs: crate::server::yjs::YjsState, user: &AuthUser, ask: 
         Err(crate::Error::InvalidInput(why)) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &why),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
+}
+
+/// The audit line's stand-in for a call's arguments: their hash, so the
+/// journal shows two calls were the same without holding what they said.
+/// Shared with `/api/mcp` (`server/api/mcp.rs`).
+pub(crate) fn args_sha(arguments: &serde_json::Value) -> String {
+    let mut h = Sha256::new();
+    h.update(arguments.to_string().as_bytes());
+    format!("{:x}", h.finalize())
 }
 
 fn refuse(status: StatusCode, message: &str) -> Response {

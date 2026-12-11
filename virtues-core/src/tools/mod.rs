@@ -19,23 +19,33 @@
 //!
 //! # Available Tools
 //!
-//! - `web_search`: Search the web using Exa AI
+//! - `web_search`: Search the web (Parallel, through the Vercel AI Gateway)
 //! - `sql_query`: Read-only SQL queries against user data
 //! - `edit_page`: AI-assisted page editing (applied immediately via Yjs)
 
 mod executor;
 mod web_search;
+pub(crate) mod send_imessage;
+pub(crate) mod connection;
+pub(crate) mod connection_registry;
+pub(crate) mod delete_data;
+pub(crate) mod google;
 pub(crate) mod sql_query;
 pub(crate) mod sql_write;
-pub(crate) mod shell;
-pub(crate) mod sql_sudo;
-pub(crate) mod sudo_gate;
-mod page_editor;
+pub(crate) mod answers;
+pub(crate) mod heard;
+pub(crate) mod notes;
+pub(crate) mod tasks;
+pub(crate) mod page_editor;
 mod semantic_search;
-mod show;
-pub mod applet_schema;
-pub mod applet_setup;
-pub mod applet_management;
+pub mod spoken_yes;
+pub(crate) mod show;
+pub mod skill_schema;
+pub mod skill_setup;
+pub mod skill_management;
+pub(crate) mod use_skill;
+pub(crate) mod offer_skill;
+pub(crate) mod view_check;
 
 pub use executor::{
     SubagentStatus, SubagentUpdate, ToolAttachment, ToolContext, ToolError, ToolExecutor, WorkerStep,
@@ -50,7 +60,7 @@ pub use semantic_search::SemanticSearchTool;
 
 /// One registry tool as the LLM reads it (OpenAI/Anthropic function format),
 /// with the detailed `llm_description` as its description.
-fn llm_definition(tool: virtues_registry::tools::ToolConfig) -> serde_json::Value {
+pub(crate) fn llm_definition(tool: virtues_registry::tools::ToolConfig) -> serde_json::Value {
     serde_json::json!({
         "type": "function",
         "function": {
@@ -78,50 +88,43 @@ pub fn get_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
         .filter(|tool| !tool.is_system)
-        .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
 }
 
-/// The owner's browser: `browse`, which the chat is offered only while it is
-/// connected (`ChatMode::tools`), and the browsing agent's own tools.
+/// What the Mac app does for the chat: `browse` and `send_imessage`, which the
+/// chat is offered only while the app is connected (`ChatMode::tools`), and
+/// the browsing agent's own tools.
 fn is_browser_tool(id: &str) -> bool {
-    id == crate::browse::TOOL || crate::browser::TOOLS.contains(&id)
+    id == crate::browse::TOOL || id == send_imessage::TOOL || crate::browser::TOOLS.contains(&id)
 }
 
 /// Get ALL tool definitions including system tools (for action runners).
-/// Still not the sudo-only ones: "all" has never meant "a root shell".
 pub fn get_all_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
-        .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
-        // An applet runs with nobody watching; the browser is the owner's.
+        // A skill runs with nobody watching; the browser is the owner's.
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
 }
 
-/// Tools that exist only in sudo mode: the owner's admin shell. Every other
-/// tool list is built by filtering these out or by an allowlist that never
-/// names them, and the executor refuses them outside a sudo turn as well.
-pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["shell"];
-
-/// The explicit allowlist for a headless applet run — the runtime capability
-/// table from agents/record/applets.md, enforced. What an applet's
+/// The explicit allowlist for a headless skill run — the runtime capability
+/// table from agents/record/skills.md, enforced. What a skill's
 /// agent may do: think, read (sql_query/semantic_search/web_search), write
-/// its own applet_* tables (sql_write), keep notes (update_applet_memory),
-/// write pages, compute in the jail, and introspect applets read-only. Its
+/// its own skill_* tables (sql_write), keep notes (update_skill_memory),
+/// write pages, run commands in the sandbox (`shell`), and introspect skills read-only. Its
 /// run RESULT posts to the linked chat — that's the delivery verb, not a
-/// tool. Everything else — applet management (self-modification), memory/
+/// tool. Everything else — skill management (self-modification), memory/
 /// profile/name writes, fan-out, image spend — is absent by construction.
-const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
+const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
     "think",
     "sql_query",
     "sql_write",
     "semantic_search",
     "web_search",
-    "update_applet_memory",
+    "update_skill_memory",
     "create_page",
     "get_page_content",
     "edit_page",
@@ -131,40 +134,166 @@ const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
     // check this tool exists to enforce. The brief says which to use; the
     // allowlist is what makes it available at all.
     "revise_article",
-    "code_interpreter",
-    "list_applets",
-    "get_applet",
+    "shell",
 ];
 
-/// Tools for an autonomous **applet** run: the explicit allowlist above.
-pub fn get_tools_for_applet() -> Vec<serde_json::Value> {
-    tools_named(APPLET_RUN_ALLOWED_TOOLS)
+/// What a skill does with something the owner asked for: add a task, keep a
+/// note, pass a question on, or offer a task it is unsure of. Offered to a
+/// run only when its `allowed-tools` lists them. The last three only a
+/// shipped skill may list. `create_task` any skill may, and a run that lists
+/// it may add tasks: a skill that starts itself may change what its
+/// `allowed-tools` allow, and its run history says what it made.
+const REQUEST_TOOLS: &[&str] =
+    &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
+
+/// `browse`, offered to a run whose file lists it and names its
+/// `websites`, and only where the server runs its own browser: a run browses
+/// there, held to its websites (`browse::run_tool`), never in the owner's
+/// Mac pane.
+fn run_may_browse() -> bool {
+    crate::chromium::can_run()
+}
+
+/// The request tools only a shipped skill may list. A skill given one reads
+/// words that anyone near the phone may have said, so its run is not offered
+/// `update_skill_memory`: a note it kept would be read as instructions by
+/// every later run.
+const HEARING_TOOLS: &[&str] = &[notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
+
+/// The tool a run keeps notes for its later runs with.
+const MEMORY_TOOL: &str = "update_skill_memory";
+
+/// What a run started by something said aloud may use: the tools that read,
+/// and the one that adds rows to the skill's own tables.
+const ADD_ONLY_TOOLS: &[&str] = &["think", "sql_query", "semantic_search", "sql_write"];
+
+/// Tools for a run started by something said near the owner's phone
+/// (`heard::tell`). Anyone there may have said it, so whatever the skill's
+/// file lists, the run gets no more than [`ADD_ONLY_TOOLS`], and `sql_write`
+/// takes an INSERT alone (`ToolContext::add_only`).
+pub fn tools_for_add_only_run(allowed: Option<&[String]>) -> Vec<serde_json::Value> {
+    get_tools_for_skill(false, allowed)
+        .into_iter()
+        .filter(|t| t["function"]["name"].as_str().is_some_and(|name| ADD_ONLY_TOOLS.contains(&name)))
+        .collect()
+}
+
+/// The tools a skill's `allowed-tools` may name.
+pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
+    SKILL_RUN_ALLOWED_TOOLS
+}
+
+/// Tools for an autonomous **skill** run: the explicit allowlist above, and
+/// the skill tool with only its reads (`skill_management::execute` refuses
+/// the rest from a run as well). `has_chat` is whether the run has a chat id;
+/// without one, sql_query is offered without `save_as`, which the tool
+/// refuses when there is no chat to keep the file in.
+///
+/// `allowed` is the skill's own list (`allowed-tools` in a `SKILL.md`), which
+/// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay, except
+/// that a skill that hears speech keeps no memory ([`HEARING_TOOLS`]). `None`
+/// gives the whole allowlist. This is the list the model is offered, and the
+/// agent loop refuses a call to a tool that was not offered.
+pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<serde_json::Value> {
+    let ids: Vec<&str> = match allowed {
+        Some(list) => {
+            let hears = list.iter().any(|t| HEARING_TOOLS.contains(&t.as_str()));
+            SKILL_RUN_ALLOWED_TOOLS
+                .iter()
+                .chain(REQUEST_TOOLS)
+                .copied()
+                .filter(|id| {
+                    crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
+                })
+                .filter(|id| !(hears && *id == MEMORY_TOOL))
+                .chain(
+                    Some(crate::browse::TOOL)
+                        .filter(|b| run_may_browse() && list.iter().any(|t| t == b)),
+                )
+                .collect()
+        }
+        None => SKILL_RUN_ALLOWED_TOOLS.to_vec(),
+    };
+    let mut tools = tools_named(&ids);
+    if !has_chat {
+        if let Some(sql) = tools.iter_mut().find(|t| t["function"]["name"] == "sql_query") {
+            *sql = llm_definition(virtues_registry::tools::sql_query_tool(false));
+        }
+    }
+    tools.push(llm_definition(virtues_registry::tools::skill_tool(
+        &virtues_registry::tools::SKILL_READ_ACTIONS,
+    )));
+    tools
 }
 
 /// The tools behind the CLI's data verbs (`virtues query`, `search`,
-/// `schema`, `applet`, `page`). Each verb is one of these run through the
+/// `schema`, `skill`, `page`). Each verb is one of these run through the
 /// executor, so it gets the same role drop, timeout and arguments as chat;
-/// `cli::data` refuses anything not named here.
-pub(crate) const CLI_TOOLS: &[&str] = &[
-    "sql_query",
-    "semantic_search",
-    "list_applets",
-    "get_applet",
-    "get_page_content",
-    // `virtues applet check` only, which always sends `check_only`.
-    "setup_applet",
-];
+/// `cli::data` refuses anything [`cli_reads`] does not allow.
+const CLI_TOOLS: &[&str] = &["sql_query", "semantic_search", "get_page_content"];
 
 /// The tools behind the CLI's write verbs. These run in the server, not the
 /// CLI process (`server/api/console.rs` says why), and that door refuses
-/// anything not named here.
-pub(crate) const CLI_WRITE_TOOLS: &[&str] = &[
+/// anything [`cli_reads`] or [`cli_writes`] does not allow.
+const CLI_WRITE_TOOLS: &[&str] = &["create_page", "edit_page", "sql_write"];
+
+/// Whether a CLI read verb may make this call. For `skill` that is
+/// `virtues skill ls` and `get`, and `check`, which always sends
+/// `check_only` and so creates nothing.
+pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
+    match tool {
+        "skill" => {
+            skill_management::is_read(arguments)
+                || (skill_management::action(arguments) == Some("setup") && skill_setup::wants_check_only(arguments))
+        }
+        _ => CLI_TOOLS.contains(&tool),
+    }
+}
+
+/// Whether a CLI write verb may make this call. For `skill` that is
+/// `virtues skill put` (setup) and `run`; edit and delete have no verb.
+pub(crate) fn cli_writes(tool: &str, arguments: &serde_json::Value) -> bool {
+    match tool {
+        "skill" => matches!(skill_management::action(arguments), Some("setup" | "run")),
+        _ => CLI_WRITE_TOOLS.contains(&tool),
+    }
+}
+
+/// The tools `/api/mcp` lists (`server/api/mcp.rs`). Its callers are agents
+/// the owner runs on their own machine, the same caller as the CLI's verbs on
+/// another transport, so these are the CLI's reads and writes and `skill`.
+/// agents/plan/mcp-plan.md.
+const MCP_TOOLS: &[&str] = &[
+    "sql_query",
+    "semantic_search",
+    "get_page_content",
     "create_page",
     "edit_page",
-    "setup_applet",
-    "run_applet",
     "sql_write",
+    "skill",
 ];
+
+/// The registry rows `/api/mcp` lists, in registry order, each with whether
+/// it only reads.
+pub(crate) fn tools_for_mcp() -> Vec<(virtues_registry::tools::ToolConfig, bool)> {
+    virtues_registry::tools::default_tools()
+        .into_iter()
+        .filter(|tool| MCP_TOOLS.contains(&tool.id.as_str()))
+        // An outside agent cannot load the new-skill skill, so its skill
+        // tool carries the setup guide.
+        .map(|tool| if tool.id == "skill" { virtues_registry::tools::skill_tool_for_mcp() } else { tool })
+        .map(|tool| {
+            let reads_only = CLI_TOOLS.contains(&tool.id.as_str());
+            (tool, reads_only)
+        })
+        .collect()
+}
+
+/// Whether `/api/mcp` may make this call: a listed tool, with arguments a CLI
+/// verb could send. For `skill` that rules out edit and delete.
+pub(crate) fn mcp_allows(tool: &str, arguments: &serde_json::Value) -> bool {
+    MCP_TOOLS.contains(&tool) && (cli_reads(tool, arguments) || cli_writes(tool, arguments))
+}
 
 /// The read-only research tools a Deep Research **subagent** (worker) may use. Explicit allow-list
 /// (not a category filter) so workers get pure research capability — no memory/profile writes, and
@@ -174,27 +303,13 @@ const SUBAGENT_TOOLS: &[&str] = &[
     "web_search",
     "semantic_search",
     "sql_query",
-    "code_interpreter",
+    "shell",
 ];
 
 /// Get tool definitions for a Deep Research subagent (worker).
 pub fn get_tools_for_subagent() -> Vec<serde_json::Value> {
     tools_named(SUBAGENT_TOOLS)
 }
-
-/// The orchestrator's tools in Deep Research mode: the read-only research set, plus the fan-out
-/// tool and `create_page` for the report artifact. Explicit allow-list (not a category filter) so
-/// genuinely read-write Data-category tools (`update_memory`, `sql_write`)
-/// can't leak into a mode that's meant to be read-only.
-pub(crate) const DEEP_RESEARCH_TOOLS: &[&str] = &[
-    "think",
-    "web_search",
-    "semantic_search",
-    "sql_query",
-    "code_interpreter",
-    "dispatch_subagents",
-    "create_page",
-];
 
 #[cfg(test)]
 mod slot_model_smoke {
@@ -404,9 +519,8 @@ mod slot_model_smoke {
 }
 
 #[cfg(test)]
-mod sudo_scope {
+mod tool_scope {
     use super::*;
-    use crate::api::chat_mode::ChatMode;
 
     fn names(tools: &[serde_json::Value]) -> Vec<String> {
         tools
@@ -415,29 +529,88 @@ mod sudo_scope {
             .collect()
     }
 
+    /// `allowed-tools` narrows a skill run's tools and keeps the ones
+    /// every prompt skill has.
     #[test]
-    fn only_sudo_mode_lists_the_shell() {
-        let mode = |name| ChatMode::from_wire(name).tools();
-        assert!(names(&mode("sudo")).contains(&"shell".to_string()));
-        for listing in [
-            mode("chat"),
-            mode("deep_research"),
-            mode("interview"),
-            mode("getting_started"),
-            mode("anything-else"),
-            get_tool_definitions_for_llm(),
-            get_all_tool_definitions_for_llm(),
-            get_tools_for_applet(),
-            get_tools_for_subagent(),
-        ] {
-            assert!(!names(&listing).contains(&"shell".to_string()));
-        }
+    fn an_skills_allowed_tools_narrow_what_its_run_is_offered() {
+        let allowed = vec!["sql_query".to_string(), "browse".to_string()];
+        let listed = names(&get_tools_for_skill(true, Some(&allowed)));
+        assert!(listed.contains(&"sql_query".to_string()));
+        assert!(listed.contains(&"think".to_string()));
+        assert!(listed.contains(&"update_skill_memory".to_string()));
+        assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
+        assert_eq!(
+            listed.contains(&"browse".to_string()),
+            crate::chromium::can_run(),
+            "browse only where the server has its own browser"
+        );
+        assert!(names(&get_tools_for_skill(true, None)).contains(&"create_page".to_string()));
     }
 
+    /// A shipped skill that starts itself is offered every tool its file
+    /// lists. A tool the file names and the run is not offered is a skill
+    /// that can never do its job, and nothing else says so: the file reads
+    /// as valid, because a chat turn may use tools a run may not.
     #[test]
-    fn sudo_mode_keeps_everything_chat_has() {
-        let chat = names(&ChatMode::Chat.tools());
-        let sudo = names(&ChatMode::Sudo.tools());
-        assert!(chat.iter().all(|t| sudo.contains(t)));
+    fn a_shipped_skill_that_starts_itself_is_offered_every_tool_it_lists() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let Ok(text) = std::fs::read_to_string(entry.path().join("SKILL.md")) else { continue };
+            let key = |k: &str| crate::skill_templates::key_value(&text, k);
+            // Started from chat as a turn, it gets chat's tools instead.
+            let starts_itself = key("trigger").is_some() || key("invoke").as_deref() == Some("none");
+            let Some(listed) = key("allowed-tools").filter(|_| starts_itself) else { continue };
+            let allowed: Vec<String> = listed.split_whitespace().map(str::to_string).collect();
+            let offered = names(&get_tools_for_skill(false, Some(&allowed)));
+            for tool in &allowed {
+                assert!(offered.contains(tool), "{}: `{tool}` is listed and never offered to its run", entry.path().display());
+            }
+            checked += 1;
+        }
+        assert!(checked >= 3, "found {checked} shipped skills that start themselves");
+    }
+
+    /// The two shipped skills that work from what the phone heard are
+    /// offered no way to keep a note for a later run. Read from their files,
+    /// as their runs are built: the listening skill by its own list, the
+    /// answering skill as a run started by speech (`tools::answers`).
+    #[test]
+    fn the_skills_that_hear_speech_cannot_write_their_own_memory() {
+        let listed = |skill: &str| -> Vec<String> {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills").join(skill).join("SKILL.md");
+            let text = std::fs::read_to_string(&path).unwrap();
+            crate::skill_templates::key_value(&text, "allowed-tools").unwrap().split_whitespace().map(str::to_string).collect()
+        };
+        let listening = names(&get_tools_for_skill(false, Some(&listed("spoken-requests"))));
+        assert!(listening.contains(&"create_task".to_string()), "it is still offered its own tools");
+        assert!(!listening.contains(&MEMORY_TOOL.to_string()), "the listening run can leave itself instructions");
+
+        let answering = names(&tools_for_add_only_run(Some(&listed(answers::ANSWER_SKILL))));
+        assert_eq!(answering, ["think", "semantic_search", "sql_query"], "the answering run reads and nothing else");
+
+        // The pass that reads messages and email gives its model no tools at
+        // all, and its code only offers tasks: someone else wrote what it
+        // reads.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/semantic-resolution/SKILL.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(crate::skill_templates::key_value(&text, "allowed-tools"), None, "a run over what other people wrote has tools");
+
+        // A skill that hears nothing keeps its memory.
+        let plain = names(&get_tools_for_skill(false, Some(&["sql_query".to_string()])));
+        assert!(plain.contains(&MEMORY_TOOL.to_string()));
+    }
+
+    /// A run started by something said aloud gets the reading tools and the
+    /// one that adds rows, whatever its file lists.
+    #[test]
+    fn a_run_started_by_speech_reads_and_adds_and_nothing_else() {
+        let wide = names(&tools_for_add_only_run(None));
+        assert!(wide.contains(&"sql_write".to_string()) && wide.contains(&"sql_query".to_string()));
+        for tool in ["create_page", "edit_page", "web_search", "shell", "update_skill_memory", "skill"] {
+            assert!(!wide.contains(&tool.to_string()), "`{tool}` is offered to a run anyone could have started");
+        }
+        let allowed = vec!["sql_query".to_string(), "create_task".to_string(), "web_search".to_string()];
+        assert_eq!(names(&tools_for_add_only_run(Some(&allowed))), ["think", "sql_query"]);
     }
 }

@@ -10,6 +10,8 @@
 	a removed note doesn't come back to the page.
 -->
 <script lang="ts">
+	import TextAction from "$lib/components/TextAction.svelte";
+
 	interface Props {
 		text: string;
 		/** When you wrote it, e.g. "Oct 6". */
@@ -18,7 +20,6 @@
 		lost?: string | null;
 		/** The sentence it sits beside, for screen readers (the bracket only shows it). */
 		about?: string | null;
-		drawing?: boolean;
 		/** Removed, and waiting out its few seconds of Undo. */
 		removing?: boolean;
 		/** The last removal failed. */
@@ -27,19 +28,19 @@
 		onundo?: () => void;
 	}
 
-	let { text, written, lost = null, about = null, drawing = false, removing = false, failed = false, onremove, onundo }: Props = $props();
+	let { text, written, lost = null, about = null, removing = false, failed = false, onremove, onundo }: Props = $props();
 
 	const short = $derived(text.length > 40 ? `${text.slice(0, 40)}…` : text);
 </script>
 
 <div class="hand" class:removing>
 	{#if lost}<span class="about">On “{lost}”</span>{:else if about}<span class="sr-only">On “{about}”</span>{/if}
-	<span class="words" class:drawing>{text}</span>
+	<span class="words">{text}</span>
 	<span class="meta">
 		{#if removing}
-			Removed<span aria-hidden="true">{" · "}</span><button type="button" class="act" onclick={onundo}>Undo</button>
+			Removed<span aria-hidden="true">{" · "}</span><TextAction inline quiet onclick={onundo}>Undo</TextAction>
 		{:else}
-			{written}{#if onremove}<span aria-hidden="true">{" · "}</span><button type="button" class="act" aria-label="Remove note: {short}" onclick={onremove}>Remove note</button>{/if}
+			{written}{#if onremove}<span aria-hidden="true">{" · "}</span><TextAction inline quiet onclick={onremove}>Remove note<span class="sr-only">: {short}</span></TextAction>{/if}
 		{/if}
 	</span>
 	{#if failed}<span class="err" role="status">Your server couldn't remove that note. Try again.</span>{/if}
@@ -68,25 +69,12 @@
 		transform: rotate(-2.5deg);
 		transform-origin: left top;
 		overflow-wrap: anywhere;
-		transition: opacity 0.2s ease;
+		transition: opacity var(--motion-hover-out) ease;
 	}
 
 	.removing .words {
 		opacity: 0.35;
 		text-decoration: line-through;
-	}
-
-	.words.drawing {
-		animation: write 0.85s cubic-bezier(0.3, 0.7, 0.4, 1) both;
-	}
-
-	@keyframes write {
-		from {
-			clip-path: inset(-20% 100% -20% 0);
-		}
-		to {
-			clip-path: inset(-20% -5% -20% 0);
-		}
 	}
 
 	.meta {
@@ -95,24 +83,8 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	.act {
-		font: inherit;
-		color: inherit;
-		background: none;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-		text-decoration: underline;
-		text-underline-offset: 2px;
-	}
-
-	.act:hover {
-		color: var(--color-foreground);
-	}
-
 	@media (prefers-reduced-motion: reduce) {
-		.words,
-		.words.drawing {
+		.words {
 			animation: none;
 			transition: none;
 		}

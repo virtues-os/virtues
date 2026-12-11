@@ -7,7 +7,7 @@
  * can my shell run it?" without downloading anything first.
  *
  * The bundle describes ITSELF rather than inheriting the box's version. That
- * matters: once a client caches a bundle, the box can be upgraded while the
+ * matters: once a client caches a bundle, the box can be updated while the
  * client still runs the previous one, and reporting the box's number would
  * assert something the client never loaded. See agents/record/spa-delivery.md and
  * agents/record/mac-silent-outage.md ("no component asserts a fact it didn't observe").
@@ -42,7 +42,7 @@ function deriveChannel(raw) {
  * is what a client actually compares, so a same-tag rebuild still updates and
  * an identical rebuild does not.
  *
- * The `.gz` siblings precompress.mjs writes are an encoding of these files,
+ * The `.br` and `.gz` siblings precompress.mjs writes are an encoding of these files,
  * not content, and the phone's OTA tarball excludes them — so they are left
  * out here too, and the hash of a bundle is the hash of what a client unpacks.
  * The manifest itself is left out, as the client leaves it out, so stamping
@@ -68,7 +68,7 @@ function hashTree(dir) {
 				process.exit(1);
 			}
 			if (st.isDirectory()) walk(p);
-			else if (!p.endsWith('.gz') && p !== MANIFEST) files.push(p);
+			else if (!p.endsWith('.gz') && !p.endsWith('.br') && p !== MANIFEST) files.push(p);
 		}
 	})(dir);
 

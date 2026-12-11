@@ -23,14 +23,14 @@
 	 *              the filter chip needs a colored dot and a checkbox, neither
 	 *              of which is an iconify name.
 	 *   words      `label`, and `description` beneath it when the row is
-	 *              explaining a choice rather than naming one (the applet
+	 *              explaining a choice rather than naming one (the skill
 	 *              "New" menu is three of these).
 	 *   trailing   `shortcut`, the `checked` tick, the `submenu` chevron, or
 	 *              anything else (`trailing` snippet).
 	 *
-	 * `checked` is the state, not a picture: it paints the row's ground AND
-	 * renders the tick, so a caller stops hand-drawing `ri:check-line` beside
-	 * a `class:on`. Pass `role="menuitemcheckbox"` or `"menuitemradio"` when
+	 * `checked` is the state, not a picture: it renders the tick and, except
+	 * on a `menuitemcheckbox`, paints the row's ground, so a caller stops
+	 * hand-drawing `mynaui:check` beside a `class:on`. Pass `role="menuitemcheckbox"` or `"menuitemradio"` when
 	 * the menu is a set of choices rather than a list of commands — `checked`
 	 * then reports `aria-checked` instead of `aria-current`, which is the
 	 * difference between "this is selected" and "you are here".
@@ -56,6 +56,7 @@
 		focused = false,
 		role = "menuitem",
 		id,
+		tabindex,
 		onclick,
 		onmouseenter,
 		onmouseleave,
@@ -83,6 +84,8 @@
 		role?: "menuitem" | "menuitemcheckbox" | "menuitemradio" | "option";
 		/** For a menu whose keyboard cursor the focused element points at (`aria-activedescendant`). */
 		id?: string;
+		/** -1 where a field keeps the focus and the arrows move a cursor over the rows. */
+		tabindex?: number;
 		onclick?: (e: MouseEvent) => void;
 		onmouseenter?: (e: MouseEvent) => void;
 		onmouseleave?: (e: MouseEvent) => void;
@@ -98,6 +101,7 @@
 	type="button"
 	{role}
 	{id}
+	{tabindex}
 	class="v-menuitem {className}"
 	data-destructive={destructive ? "true" : undefined}
 	class:is-checked={checked}
@@ -116,7 +120,7 @@
 	{#if leading}
 		<span class="mi-lead">{@render leading()}</span>
 	{:else if loading}
-		<span class="mi-lead mi-spin"><Icon icon="ri:loader-4-line" width="16" /></span>
+		<span class="mi-lead mi-spin"><Icon icon="mynaui:spinner" width="16" /></span>
 	{:else if icon}
 		<span class="mi-lead"><Icon {icon} width="16" /></span>
 	{/if}
@@ -133,11 +137,11 @@
 	{:else if shortcut}
 		<span class="mi-trail mi-shortcut">{shortcut}</span>
 	{:else if checked}
-		<span class="mi-trail"><Icon icon="ri:check-line" width="14" /></span>
+		<span class="mi-trail"><Icon icon="mynaui:check" width="14" /></span>
 	{/if}
 
 	{#if submenu}
-		<span class="mi-trail mi-chevron"><Icon icon="ri:arrow-right-s-line" width="16" /></span>
+		<span class="mi-trail mi-chevron"><Icon icon="mynaui:chevron-right" width="16" /></span>
 	{/if}
 </button>
 
@@ -149,17 +153,17 @@
 		width: 100%;
 		padding: 6px 10px;
 		border: none;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--color-foreground);
 		font-family: var(--font-sans);
-		font-size: 13px;
+		font-size: var(--chrome-label-font-size);
 		text-align: left;
 		cursor: pointer;
-		transition: background-color 100ms ease;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	/* A thumb's 44pt, inside the row (design-grammar §6): a long press on a
+	/* A thumb's 44pt, inside the row (design.md, "Primitives"): a long press on a
 	   block page opens these menus on a phone. */
 	@media (pointer: coarse) {
 		.v-menuitem {
@@ -173,6 +177,21 @@
 	.v-menuitem:hover:not(:disabled),
 	.v-menuitem.is-focused:not(:disabled) {
 		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	/* In a list with one gliding fill (lib/actions/glide) the fill says
+	   which row is lit, so the row draws none of its own. A destructive row
+	   and a single checked choice keep theirs, and the glide skips them. */
+	:global([data-glide]) .v-menuitem:not([data-destructive="true"]):not(.is-checked):hover:not(:active),
+	:global([data-glide]) .v-menuitem:not([data-destructive="true"]):not(.is-checked).is-focused:not(:active) {
+		background: transparent;
+	}
+
+	/* Rows take the press fill and never shrink (design.md, Motion). */
+	.v-menuitem:active:not(:disabled) {
+		background: var(--press-bg);
+		transition-duration: var(--motion-press);
 	}
 
 	.v-menuitem:disabled {
@@ -180,12 +199,9 @@
 		cursor: not-allowed;
 	}
 
-	.v-menuitem:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: -2px;
-	}
-
-	.v-menuitem.is-checked {
+	/* A checkbox in a set shows only its tick; shading every checked row
+	   reads as that many highlights. Any other checked row is shaded. */
+	.v-menuitem.is-checked:not([role="menuitemcheckbox"]) {
 		background: var(--active-bg);
 	}
 
@@ -196,6 +212,10 @@
 	[data-destructive="true"]:hover:not(:disabled),
 	[data-destructive="true"].is-focused:not(:disabled) {
 		background: color-mix(in srgb, var(--color-error) 12%, transparent);
+	}
+
+	[data-destructive="true"]:active:not(:disabled) {
+		background: color-mix(in srgb, var(--color-error) 20%, transparent);
 	}
 
 	.mi-lead {
@@ -213,12 +233,17 @@
 	}
 
 	/* A two-line row puts its glyph on the first line, not in the middle of
-	   the pair — the eye reads the glyph against the title it belongs to. */
+	   the pair — the eye reads the glyph against the title it belongs to.
+	   It also takes more air than a one-line row, with a little more below
+	   than above, as the website's menu rows do: two lines in a 6px box read
+	   as one cramped block. */
 	.v-menuitem:has(.mi-desc) {
 		align-items: flex-start;
+		padding-top: 8px;
+		padding-bottom: 9px;
 	}
 	.v-menuitem:has(.mi-desc) .mi-lead {
-		margin-top: 1px;
+		margin-top: 2px;
 	}
 
 	.mi-words {
@@ -226,7 +251,7 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
+		gap: 3px;
 	}
 
 	.mi-label {
@@ -236,8 +261,8 @@
 	}
 
 	.mi-desc {
-		font-size: 12px;
-		line-height: 1.35;
+		font-size: 13px;
+		line-height: 1.4;
 		color: var(--color-foreground-muted);
 		white-space: normal;
 	}
@@ -259,16 +284,7 @@
 	}
 
 	.mi-spin :global(svg) {
-		animation: mi-spin 1s linear infinite;
-	}
-
-	@keyframes mi-spin {
-		from {
-			transform: rotate(0deg);
-		}
-		to {
-			transform: rotate(360deg);
-		}
+		animation: virtues-spin 1s linear infinite;
 	}
 
 	/* Keep the information, drop the travel. A spinner that cannot spin still

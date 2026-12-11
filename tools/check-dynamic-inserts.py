@@ -6,7 +6,7 @@ them and the compiler cannot see them. That is not hypothetical: the 2026-08-17
 column renames left `"timestamp"` and `"start_time"` in the column arrays of
 seven ingest paths — heart rate, HRV, steps, active energy, distance, calendar
 (Google and EventKit), Strava — and every one would have failed at the first
-insert, on a box, with the applet reporting an error nobody reads.
+insert, on a box, with the skill reporting an error nobody reads.
 
 Usage:  DATABASE_URL=postgres://... python3 tools/check-dynamic-inserts.py
 Exit 1 if any named column does not exist on its table.
@@ -54,15 +54,19 @@ METADATA = re.compile(
 # `#[cfg(test)] mod ...` — the test module's own header, not a test-only
 # `use` or a single `#[cfg(test)]` item above real code.
 TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub\s+)?mod\b')
-INSERT = re.compile(r'INSERT INTO\s+(?P<table>[a-z_]+)[\s\\]*\((?P<cols>[^)]*)\)', re.S | re.I)
+# The table may carry an alias (`INSERT INTO data_content_photo AS p (...)`,
+# for an upsert that reads the old row); without it here, that writer's
+# columns read as never written.
+INSERT = re.compile(r'INSERT INTO\s+(?P<table>[a-z_]+)(?:\s+AS\s+[a-z_]+)?[\s\\]*\((?P<cols>[^)]*)\)', re.S | re.I)
 UPDATE_HEAD = re.compile(r'UPDATE\s+(?P<table>[a-z_]+)\b', re.I)
 ASSIGN = re.compile(r'([a-z_]+)\s*=')
 # build_batch_insert_query with either an inline &[..] or a named array var,
 # borrowed at the call (`&cols`) or already a slice (`columns`, declared
-# `let columns: &[&str] = &[..]`). Missing the second shape hid the message
-# and transaction writers, which only the demo seed SQL had been covering.
+# `let columns: &[&str] = &[..]`), or a module constant (`&COLUMNS`). Missing
+# the second shape hid the message and transaction writers, which only the
+# demo seed SQL had been covering.
 BATCH = re.compile(
-    r'build_batch_(?:insert|upsert)_query\(\s*"(?P<table>[a-z_]+)"\s*,\s*(?:&\[(?P<inline>.*?)\]|&?(?P<var>[a-z_]+))',
+    r'build_batch_(?:insert|upsert)_query\(\s*"(?P<table>[a-z_]+)"\s*,\s*(?:&\[(?P<inline>.*?)\]|&?(?P<var>[A-Za-z_][A-Za-z0-9_]*))',
     re.S,
 )
 
@@ -86,6 +90,12 @@ def update_assignments(txt):
 WRITTEN_BY_DDL = {
     # wiki_day_prose is a VIEW; its columns are projections, not writes.
     ("wiki_day_prose", "day_id"), ("wiki_day_prose", "date"), ("wiki_day_prose", "prose"),
+    # wiki_project_records is a VIEW over wiki_refs: a project's records,
+    # one row each. Its columns are projections of the link's own, which
+    # `api::project_records` writes on wiki_refs.
+    ("wiki_project_records", "project_id"), ("wiki_project_records", "url"),
+    ("wiki_project_records", "source_table"), ("wiki_project_records", "source_id"),
+    ("wiki_project_records", "made_by"), ("wiki_project_records", "reason"),
 }
 
 # The catalog moved out of `virtues-core/src/tools/sql_query.rs` into its own
@@ -94,6 +104,15 @@ WRITTEN_BY_DDL = {
 # check reports rather than passing silently, because a scraper that stops
 # matching would otherwise wave every drifted column through.
 CATALOG_SRC = "crates/virtues-registry/src/sql_catalog.rs"
+
+
+# Columns a writer names only in a statement it builds at run time, which the
+# text scan above cannot read. Every entry names the writer.
+WRITTEN_BY_BUILT_SQL = {
+    # sessionize/threads.rs: `INSERT INTO {table} (...{extra_cols})`, where
+    # extra_cols is ", subject, is_automated" for email threads.
+    ("data_email_session", "subject"),
+}
 
 
 def catalog(root):
@@ -124,7 +143,8 @@ def check_catalog(url, written, cache, bad):
                 bad.append(f"catalog: {table}.{c} advertised but does not exist")
             elif (c not in written.get(table, set())
                   and c not in defaulted
-                  and (table, c) not in WRITTEN_BY_DDL):
+                  and (table, c) not in WRITTEN_BY_DDL
+                  and (table, c) not in WRITTEN_BY_BUILT_SQL):
                 bad.append(f"catalog: {table}.{c} advertised but NO writer names it")
     return n
 
@@ -163,13 +183,15 @@ def main():
         if f.suffix != ".rs":
             continue
         # Writer columns via build_batch_insert_query — inline arrays AND
-        # named `let cols = [...]` arrays (the weather_sync shape).
+        # named arrays: `let cols = [...]` (the weather_sync shape) or a
+        # module's `const COLUMNS: [&str; N] = [...]` (the listening shape),
+        # whose type has a `;` of its own.
         for m in BATCH.finditer(txt):
             if m.group("inline") is not None:
                 note(m.group("table"), re.findall(r'"([a-z_]+)"', m.group("inline")))
             else:
                 var = m.group("var")
-                decl = re.search(r"let\s+" + var + r"[^=;]*=\s*&?\[([^;]*?)\]\s*;", txt, re.S)
+                decl = re.search(r"\b(?:let|const|static)\s+" + var + r"\b[^=]*=\s*&?\[([^;]*?)\]\s*;", txt, re.S)
                 if decl:
                     note(m.group("table"), re.findall(r'"([a-z_]+)"', decl.group(1)))
         for m in CALL.finditer(txt):

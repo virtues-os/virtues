@@ -1,432 +1,446 @@
-# Onboarding & Setup
+# Onboarding and setup
 
 > **Order of authority:**
 >
-> 1. [onboarding-paradigm.md](onboarding-paradigm.md) — the settled model
->    (three relationships, codes as the fallback for a missing channel, two
->    tiers of device trust, recovery as an ordinary join). That is the *intent*.
-> 2. The code: `crates/virtues-improv/src/protocol.rs`,
->    `maintenance/ble_provision.rs`, `api/setup_phrase.rs`, `api/pair.rs`,
->    `api/box_status.rs`, `api/getting_started.rs`, `api/identity.rs`,
->    `apps/web/src/routes/(onboarding)/setup/`,
+> 1. [onboarding-diy-plan.md](../plan/onboarding-diy-plan.md): the current
+>    design, for a person who installs the server on their own always-on
+>    machine and then connects the app to it.
+> 2. The code. Server: `virtues-core/src/main.rs` (`print_link_output`),
+>    `cli/link.rs`, `api/pair.rs`, `maintenance/pair_rotator.rs`,
+>    `api/box_status.rs`, `api/getting_started.rs`, `api/setup_pass.rs`,
+>    `api/setup_meet.rs`. App: `apps/web/src/routes/(onboarding)/onboarding/`,
 >    `apps/web/src/lib/components/setup/`,
->    `apps/web/src-tauri/ui/connect.html`,
->    `apps/web/src/routes/(public)/display`.
-> 3. This file — what is *built*.
+>    `apps/web/src-tauri/ui/connect.html`.
+> 3. This file: the rules Setup follows and what is built.
 
-Imaging and manufacturing live in [appliance-image.md](appliance-image.md),
-written against the boot chain as measured on hardware.
-
----
-
-## Doctrine
-
-Four rules everything else follows from.
-
-1. **The channel picks the path — no one is ever asked.**
-   Flashed Virtues hardware ⇒ kiosk enabled in the image. `curl
-   virtues.com/sh` ⇒ CLI handoff (the user is, by definition, in a shell).
-   There is no "monitor or CLI?" prompt and no separate dev domain.
-
-2. **The app owns onboarding; the CLI owns infra; the screen mirrors state.**
-   One setup/status state machine lives on the box and is rendered three ways:
-   the 7" front panel, the app, and `virtues status`. The CLI never hosts an
-   account/billing/OAuth conversation — a TTY is the worst possible medium for
-   those.
-
-3. **Setup transport ≠ long-term reachability.**
-   Setup needs exactly two things: the setup device and the box sharing a local
-   link, and the box having *outbound* internet. Remote reachability (iroh over
-   the relay — [relay-control-plane.md](../archive/relay-control-plane.md)) is assessed
-   *after* setup, on the network where the box actually lives. Overlays/VPNs are
-   never mentioned during setup.
-
-4. **Auto-enable nothing, auto-notice everything.**
-   Virtues never installs, configures, or recommends a transport — but it
-   notices the ones the user already has. The SSH session you are typing in
-   becomes the handoff's local-forward hint; a user-run overlay becomes
-   "Available via your own network" in the reachability verdict. Disclosure
-   climbs a ladder, never jumps: silent (preflight) → one verdict line
-   (handoff) → evidence-triggered hint (90s, nobody arrived) → intent-triggered
-   options (`[Fix remote access]`) → forensics (`virtues doctor`). Weather
-   reports, not errors; never say "wait"; never block forward motion on network
-   class.
+Virtues sells no hardware. Setup has one path: install the server from a
+terminal, then pair the app with the code the install prints. Every
+user-facing string says "server"; code identifiers still say box.
 
 ---
 
-## The one wire
+## Four rules the design follows
 
-Everything the setup device says to an unclaimed box rides **one Bluetooth
-conversation** (Improv, extended). This is the single most important thing to
-get right.
+1. **The server's half of setup happens in a shell.** A person who ran
+   `curl virtues.com/sh` is already in one, so the install ends there with a
+   code to type into the app. Someone who opens the app first meets Setup's
+   "Where Virtues runs" page, which shows the same command.
 
-`crates/virtues-improv/src/protocol.rs` holds the wire format once; the box
-re-exports it and a round-trip test builds every command as a client and parses
-it as the box. The BLE *client* stack (`btleplug`) is behind the `client`
-feature — **the box must never carry it**.
+2. **The app handles onboarding and the CLI handles infrastructure.** One
+   setup state lives on the server (`/api/setup/state`), and both the app and
+   `virtues status` read it. The CLI never runs an account, billing or OAuth
+   flow, because a terminal is a poor interface for those.
 
-| RPC | Command | What it does |
+3. **The transport used for setup is separate from long-term reachability.**
+   Pairing needs the device and the server to reach each other once, on the
+   local network or through an SSH forward. Remote reachability (iroh over
+   the Virtues relay) is reported after setup. Overlays and VPNs are never
+   mentioned during setup.
+
+4. **Auto-enable nothing, auto-notice everything.** Virtues never installs,
+   configures or recommends a transport, and it detects the ones that exist.
+   The SSH session the install ran in becomes the `ssh -L` hint in the
+   handoff. A user-run overlay (Tailscale, WireGuard) becomes "Available via
+   your own network" in the network summary (`net_check.rs`, `detect_byo`).
+   Network detail is shown in steps: nothing during the installer's
+   preflight, the SSH hint in the handoff, a hint after 90 seconds in which
+   nobody paired, and full detail in `virtues doctor`. The **headline is a
+   weather report**: it states a fact about the network and never instructs,
+   blames or says "wait". Instructions belong to the guidance, which only
+   `virtues doctor` prints. Network state never blocks the person from
+   moving forward.
+
+---
+
+## Installing the server
+
+`curl -sSL https://virtues.com/sh | sudo sh` runs the installer
+(`tools/virtues-installer/src/flow.rs`). It ends by running
+`virtues pair --no-wait` as the service user (`print_pairing` in
+`platform/mod.rs`), which prints the handoff (`print_link_output`):
+
+- "Your server is ready", the downloads link, and the 6-digit code with how
+  many minutes it lasts;
+- a terminal QR code of the line `http://<LAN IP>:8000   123 456`;
+- over SSH, the `ssh -L` forward recipe (`cli/link.rs`, `ssh_handoff_block`);
+- every address the server answers on, each followed by the code, to paste
+  into the app when its search finds nothing.
+
+Rules for the handoff:
+
+- **It never prints a pairing URL.** A browser cannot pair, because the
+  credential is an allowlisted iroh key and a browser tab has none.
+  `POST /api/pair/consume` accepts only the app, sensor, CLI and agent kinds,
+  and the `/pair` page only explains this. The test
+  `handoff_block_offers_no_browser_pair_link` in `cli/link.rs` enforces it.
+- **The QR uses the raw LAN IP** (`forward_host`), because phone cameras
+  resolve `.local` names unreliably.
+- **The QR carries the same short-lived code as the printed line and never a
+  key.**
+
+The installer targets Linux. The app can also install the server on the Mac
+it runs on (`apps/web/src-tauri/src/server_install.rs`); what remains for a
+server on a Mac is in [macos-server-plan.md](../plan/macos-server-plan.md).
+
+---
+
+## The pair code
+
+`api/pair.rs` and `maintenance/pair_rotator.rs`. The code is six digits,
+shown `123 456`, because a person types what they read.
+
+- **While the server is unclaimed** there is one standing code. It pairs one
+  device and is then used up. The rotator mints a new one every 15 minutes
+  (`STANDING_ROTATE_INTERVAL_MIN`) and the old one stays valid for 5 more
+  (`STANDING_GRACE_MIN`), so a code read just before a rotation does not
+  expire while it is typed.
+- **At the first pairing every standing code is expired**
+  (`expire_standing_codes`). A code that stays live on a claimed server is a
+  permanent password anyone on the network can guess at. The rotator keeps
+  running, so a server reset to unclaimed gets a code again.
+- **After that**, `virtues pair` and `virtues device add` mint a one-time
+  code that lasts 30 minutes (`CLI_REDEEM_TTL_MIN`); `cli_pair_code` picks
+  between the two. Codes minted inside the app last 5 minutes
+  (`AUTHORIZED_REDEEM_TTL_MIN`).
+- **Codes are stored hashed.** Only `SHA-256(code)` is matched. The standing
+  code's raw value is also stored encrypted so `virtues pair` on the server
+  can print it. It is never served over the network.
+- **Guessing is limited per source IP**: 10 consume attempts per 30 minutes
+  (`middleware/rate_limit.rs`). There is no server-wide lockout, because
+  that would let anyone on the network lock the owner out.
+- **Claimed means a human brought a device.** `pair::paired_device_count`
+  and `pair::is_unclaimed` exclude the loopback console row and agent
+  devices. `is_unclaimed` returns false on a database error, because a
+  claimed server wrongly treated as unclaimed would hand out a standing
+  code.
+- **After a typed code, the app shows the server's fingerprint** to compare
+  with the one `virtues pair` printed, with "It doesn't match", which
+  forgets that server.
+
+Before an owner exists the server calls itself by a number from its
+machine-id ("Virtues 4812", `codename::box_number`). After pairing it goes
+by the owner's name ("Nick's server", `identity::box_label`). There is no
+naming step.
+
+---
+
+## The connect page
+
+`apps/web/src-tauri/ui/connect.html` is compiled into the app binary and
+served ahead of any OTA overlay or baked web assets, so a stale web bundle
+can never replace it. It is plain HTML with no build step, because it draws
+before the SPA exists.
+
+| Device | Unpaired | Paired |
 |---|---|---|
-| `0x86` | `ClaimSetup { phrase, label }` | **The gate.** Four-word phrase + the setup device's own name. Opens a session bound to this connection; drop the link and the session dies. Nothing else is permitted until this succeeds. |
-| `0x01` | `WifiSettings` | Join a network. Cleartext — the accepted setup-window risk. |
-| `0x81` | `EnterpriseSettings` | 802.1X variant. |
-| `0x04` | `ScanWifi` | The **box's** own scan, so the owner picks from what the box can hear, not what the phone can. |
-| `0x02` / `0x03` | `Identify` / `DeviceInfo` | Stock Improv. |
-| `0x82` | `ClaimGrant { grant }` | **Account link.** The app carries a short-lived single-use grant *to* the box; the box polls atlas with it. Outbound-only — atlas never gains a path in. |
-| `0x83` | `PairConsume { kind, source, label, endpoint_id }` | **Pair — codeless.** Session-authorized: the box fetches its own standing code and redeems it against its own consume endpoint over loopback, streaming the response back. First device only; a successful pair claims the box and the reconciler stops the BLE service. |
+| Mac | `/onboarding` from its own baked copy | its own copy; `/reconnect` when the server refuses or does not answer |
+| iPhone | `/onboarding` from its own baked copy; `connect.html#existing` only for the QR scanner | `connect.html`, which sends it on to its server |
+| Windows, Linux | `connect.html`: network search, address and code, pairing | the server's copy of the app through the loopback, or `connect.html#reset` / `#unreachable` |
+| Android | `connect.html` | `connect.html` |
 
-State bytes: `0x01` AuthorizationRequired · `0x02` Authorized · `0x03`
-Provisioning · `0x04` Provisioned. Errors: `0x01` InvalidPacket · `0x02`
-UnknownCommand · `0x03` UnableToConnect · `0x04` NotAuthorized.
-
-> **`0x84` and `0x85` are retired and never reused** — a stale client sending
-> one gets `UnknownCommand`, which is the honest answer, and a test asserts it.
-> Both read a code *off* the box for the app to carry back: the grant (`0x82`)
-> inverts the account-link round-trip, and the codeless `0x83` does the pair
-> hand-off box-internally, so **nothing reads a code off the box**. `0x83`
-> needs no code field either: it sits behind `needs_session`, and a session is
-> only opened by the phrase printed on the box's own screen — the proof of
-> line of sight is already made.
-
-`0x83` exists at all because pairing's LAN leg dies on hostile networks: client
-isolation at an office blocked `POST /api/pair/consume` between phone and box on
-the same wifi (live, 2026-08-11) while BLE sat there working.
-
----
-
-## The two journeys
-
-### Appliance (flashed hardware, 7" non-touch display)
-
-```
-power on
-  → boot ~10s (no desktop session, no wait-online)
-  → display: the box's number ("Virtues 4812") · "Get Virtues for your
-    computer" · the FOUR-WORD PHRASE
-    (rotates 15 min + 5 min grace while unclaimed; freezes forever at first claim)
-  → owner opens the app → Setup: Welcome · Letter · Account (sign in first —
-    the grant must cross BLE before pairing)
-  → Server: nearby boxes listed by that number; types the phrase (0x86 — the
-    session gate; line of sight = authority)
-  → KEEP: the phrase is shown back and must be copied or written down — the
-    only way back in if every paired device is lost
-  → Wi-Fi: the BOX's own scan (0x04, 802.1X via 0x81); owner picks and types
-    the password; the join is WATCHED over BLE (0x01)
-  → account grant (0x82); the box polls atlas. A failed grant does not block:
-    the Subscription step links through the box afterwards.
-  → pair: codeless 0x83. Nothing is typed and nothing is read off the glass.
-  → display flips to the ambient screen; Setup continues in the app
-```
-
-Ethernet removes the wifi step — the box is online from boot; phrase, account
-link, and pair still ride BLE.
-
-The CLI is never seen. The **display is output-only** — the digitizer does not
-work through the cover glass, so nothing is ever typed on it.
-
-**Breakglass, unadvertised:** a box whose Bluetooth is dead in the field can
-revive the setup AP by touching `/var/lib/virtues/enable-setup-ap`
-(`maintenance::setup_ap::AP_BREAKGLASS`). Its client is `/api/provision/*` plus
-the airlock's LAN path — **not** a browser page (see
-[Paths ruled out](#paths-ruled-out)).
-
-### DIY / headless (`curl virtues.com/sh | sudo sh`)
-
-```
-installer: deps → db → user → env → binary → systemd → health check
-  → execs `sudo -u virtues virtues init` (plumbing: migrations + handoff)
-  → handoff block:
-      wordmark (skipped when the installer already printed it)
-      the 6-digit pair code, "Rotates automatically · valid while shown"
-      [if over SSH] the `ssh -L` local-forward recipe
-      "Don't have the app yet?  https://virtues.com/downloads"
-        — with the plain statement that a browser cannot pair
-      "If the app can't find this box, give it an address:" + mDNS name,
-        raw LAN IP, loopback, and the global IPv6 origin when there is one
-  → user enters the code in the desktop or mobile app
-```
-
-**The handoff never prints a pairing URL.** A browser cannot pair — an
-allowlisted iroh key is the credential and a tab holds none, so
-`/api/pair/consume` rejects `kind: "browser"` and the `/pair` page exists only
-to say so. A pairing link would send the one reader without the app to a dead
-end, as the last thing the installer prints. A test
-(`handoff_block_offers_no_browser_pair_link`) holds that shut.
-
-What the addresses are *for* is the app's "enter its address" field, when mDNS
-does not carry.
-
----
-
-## The phrase and the pair code
-
-Two secrets, deliberately never on the glass at the same time.
-
-### The four-word phrase (`api/setup_phrase.rs`)
-
-The Bluetooth setup key **and** the recovery key, because those were never two
-things.
-
-- **Unclaimed** → on the panel, rotating every **15 min** with a **5 min**
-  grace. Rotation is what stops a box left unclaimed for a week from being a
-  permanent key on display for every houseguest with a camera.
-- **Claimed** → **freezes** and leaves the screen forever. It freezes rather
-  than being replaced, so what the owner saved is exactly what they typed.
-
-Four words from a ~400-word list is ~2^34.6; capping words at 7 characters (so
-the phrase always fits one 585px line) costs 50 words and lands at ~2^33.8.
-Verification is rate-limited **globally on the box** — 10 attempts per 15 min —
-because a BLE central can change its address between attempts, so per-device
-throttling is theatre.
-
-That asymmetry is what makes the case button safe: anyone who can open the case
-can reset a box (a nuisance — the data survives), but only someone with the
-phrase can *claim* it.
-
-### The rotating pair code (`api/pair.rs`, `maintenance::pair_rotator`)
-
-Six digits, shown `123 456`. Digits beat a letter alphabet because the primary
-surface is a human typing what they read.
-
-- **Rotates every 15 min with a 5 min overlap**, so a code read mid-rotation
-  never dies under the user. Multi-use within its window, unlike the single-use
-  "+ Add Device" token.
-- **It is alive only while the box is UNCLAIMED.** On claim it is retired
-  (`expire_standing_codes`) — an always-live multi-use code on a claimed box is
-  a permanent brute-forceable password. The rotator keeps looping so a reset
-  back to unclaimed re-arms it.
-- **Stored hashed, handed over proximate channels only.** Only `SHA-256(code)`
-  matches; the raw value is kept encrypted so `virtues pair` in the box's own
-  terminal can print it. **Never served over the LAN.**
-- **The panel does not render it, and there is no state where it should.**
-- **No QR for the code.** The desktop app has no camera. A QR is fine for a
-  *public* value and never for a secret.
-
----
-
-## The display
-
-`/display`, one responsive route in the one UI codebase. The canvas is
-**585 × 329 CSS px**, not 1920×1080.
-
-**States, in the order they outrank each other:**
-
-| Rank | State | Shows |
-|---|---|---|
-| 0 | button held | a countdown, because something is about to happen |
-| 0 | updating | the server is going away on purpose |
-| 0 | no data disk | the box booted so that it could say exactly this |
-| 1 | unclaimed, factory | get the app, and the four words that let it in |
-| 2 | unclaimed, frozen | reset box: the words are the ones you saved |
-| 3 | session live | the words are spent; who is setting up, instead |
-| 4 | claimed | ambient — devices, record lines, clock |
-
-The three at rank 0 are **interruptions, not steps** — most sharply the last,
-where an ambient "REACHABLE · 3 devices syncing" over a missing disk would spend
-the entire reason the OS lives on the eMMC.
-
-**There is no QR on this screen.** It pointed a phone at the download page, and
-setup is a desktop job — scanning it handed the page to the wrong device.
-Dropping it also let the phrase go to one line, which is what makes it readable
-across a room while you type it on another machine.
-
-`/api/display/state` is **loopback-only**, enforced in the handler rather than
-by router placement, because it carries the live phrase. Proximity is the
-authority: a stranger on the wifi who cannot see the screen must not be able to
-claim the box.
-
-The top line is the box's name from `api/identity.rs::face_label`: "Virtues
-4812" (a number from its machine-id, `codename::box_number`) until it has an
-owner, then the person and the assistant side by side, "Nick · Ari". The radio
-name stays machine-shaped (`Virtues-4812`).
-
-**Never trust this panel's EDID.** It claims 53 × 30 cm (~24"), so WebKit
-computes ~92 DPI against a real 315 and renders the UI 3.28× too small — body
-text at 1.4 mm. The kiosk therefore sets **zoom = `mode_width / 585`, derived
-from the connected connector's pixel mode**. A *pinned* 3.28 was correct only
-for a 1080p panel and is not what ships.
-
----
-
-## The kiosk (appliance only)
-
-- **Runtime:** `cage` (Wayland kiosk compositor) + **WebKit** on bare DRM — no
-  X, no desktop session. On Ubuntu 24.04 arm64 `chromium-browser` is a snap
-  transition stub, which would put a second self-updating release channel under
-  ours; `cog`/WPE has no arm64 build; `libwebkit2gtk-4.1` is a first-class deb
-  and already Tauri's Linux webview.
-- **Unit:** `virtues-display.service`, written by the installer.
-- **Detection as guard, not decision:** the image always ships the unit; an
-  `ExecStartPre` guard (`grep -qx connected /sys/class/drm/*/status`) keeps a
-  headless board from crash-looping. The same image works with and without a
-  screen. There is no `virtues panel enable|disable` — use systemctl;
-  `virtues doctor` reports the unit's state in its Appliance ledger.
-- **No touch (decided).** Every input happens on the setup device. The physical
-  control is the case button (`maintenance/reset_button.rs`).
-- **Hygiene:** dark theme default, dim/sleep schedule, burn-in-safe layout — it
-  runs 24/7.
-
-**The kiosk caches the SPA.** After an upgrade the panel can draw the old
-interface until `systemctl restart virtues-display`.
-
----
-
-## The airlock
-
-**`apps/web/src-tauri/ui/connect.html`**, compiled into the app binary. It is
-the first-device path only where the app does not bake the SPA — Windows,
-Linux, Android — and the recovery page everywhere it is still linked
-(`connect.html#reset`, `#unreachable`). An unpaired **iPhone** opens `/setup`
-from its own baked copy (`src-tauri/src/lib.rs`), and an unpaired **Mac** does
-the same (`main.rs`, `tauri.macos.conf.json`), handing over to the server's
-copy at the same step after pairing; a paired Mac that cannot reach its server
-opens `/reconnect` from its baked copy.
-
-**It is served from the BINARY**, before the OTA overlay and before the baked
-assets. An airlock must not depend on packaging, and must not be *overridable*
-by it either: `tauri ios dev` never runs `beforeBuildCommand`, so a
-packaging-served connect screen went stale on every dev build.
-
-**Desktop and Windows are first-class FIRST devices.** A computer does the
-Bluetooth wifi step itself, which is the right default anyway: 802.1X
-credentials and a checkout page both want a keyboard. `tauri.windows.conf.json`
-overlays the macOS-shaped base config (RFC 7396 — arrays replace) with `nsis`
-targets, an `.ico`, no collector sidecar, and `createUpdaterArtifacts: false`.
-Windows has no collector and no tray — it is a viewer that can also be the
-setup instrument.
-
-**macOS will not do Bluetooth from `tauri dev`.** TCC attributes permission to
-an app *bundle*, so a bare dev binary aborts with SIGABRT, no dialog, nothing on
-stdout. Embedding an `Info.plist` in the executable does not satisfy it (tried).
-BLE work needs `pnpm tauri build --debug` then `open` on the bundle — launching
-the inner binary directly fails the same way, because LaunchServices is what
-confers bundle identity. In a browser, `/setup?radio=fake` walks the first half
-against a scripted server (`setup/prepair.svelte.ts`).
-
-**Register.** Light, serif, ink — transcribed by hand from `themes.css`
-`:root`, because the SPA's theme system does not exist when this page draws.
-`∴ Virtues` top-left; `Server ID · <label>` top-right once a specific machine is
-in play (`setServer`), where the label is what the box advertises ("Virtues
-4812"), matching the panel for the two-servers-in-one-house case. **"Server",
-not "box"**, in every user-facing string; code identifiers and comments still
-say box.
-
-`offerUpgrade` runs at the end: a box is flashed at manufacture and then sits in
-a warehouse, so an owner's first minute is often spent on code older than
-everything they just read about.
+- The scanner (`#existing`) accepts the server's QR line, which it pairs by
+  address, and a paired computer's handoff QR
+  (`plugin:reach|pair_handoff_accept`). After a phone pairs it opens
+  `/onboarding?paired`.
+- `connect.html` keeps its own copy of the pasted-line split and the error
+  wording from `setup/pairing.ts`, and copies its look by hand from
+  `themes.css`, because it loads nothing. A change to either must be made in
+  both places until Windows and Linux carry their own copy of the app (dated
+  TODO in `pairing.ts`).
+- The reconnect screen (`recovery/reconnect.svelte.ts`, route `/reconnect`)
+  runs from the device's own copy and tells apart four cases: the server is
+  back, the server refuses this device, this device is offline, and no
+  answer. It checks the device's own pairing first, since a missing or
+  unreadable key is fixed only on the device.
 
 ---
 
 ## Setup
 
-**Setup is one linear flow**, at `/setup/[[step]]`, from the box on the desk to
-the app. The order is `ORDER` in `apps/web/src/lib/components/setup/setup.svelte.ts`:
+**Setup is one linear flow** at `/onboarding/[[step]]`, and it is the only
+place any of its steps runs. The app has no Setup tab, rail tile or drawer
+row, and there is no `/setup` route. The order is `orderFor` in
+`apps/web/src/lib/components/setup/setup.svelte.ts`:
 
 ```
-Welcome → Letter → Account → Server → Wi-Fi → Names → Subscription → Connections → Timeline → Interview → ∴ → app
+Welcome → Server → You → Your AI → this device → the other device
+        → Chats → Connections → Meet yourself → app
 ```
 
-- **Everything through Subscription is required**; Connections, Timeline and
-  Interview each carry *Skip* (next step) and *Finish later* (open the app now).
-  Subscription has no skip — a subscription, an existing account, or the
-  person's own AI each settle it.
-- **The first half** (Account, Server, Wi-Fi, pairing) runs only on a device
-  that has no server yet and carries the SPA itself: the iPhone and the Mac
-  (`setup/prepair.svelte.ts`). Anywhere else — a browser, a paired device —
-  those steps are done by construction.
-- **Resume is derived, never stored.** Each in-app step reads its status from
-  `GET /api/getting-started`, whose steps are `STEP_IDS` in
-  `virtues-core/src/api/getting_started.rs`: `connect_ai` (Subscription),
-  `introductions` (Names), `connect_world` (Connections), `timeline`,
-  `interview`. `/setup` alone lands on the first step still to do.
-- **After the app opens**, any step not done keeps a **Setup** tile on the rail
-  whose panel lists the same steps; it is the same process continued.
-- **Names** names the assistant; after an owner exists the box goes by that
-  household's names (`identity::box_label` in lists — "Nick's server";
-  `face_label` on the glass). There is no codename step and no box-naming step.
-- **Interview** is one question per screen over the same interviewer chat and
-  close (`write_it_up`, which writes the "In your own words" article); drawn
-  chapters from Timeline are sent as the first answer.
+On a phone the phone step comes before the Mac, because it is the device in
+hand. Server, You and Your AI are required (`REQUIRED`). Meet yourself is
+the close and cannot be set aside. The two device steps, Chats and
+Connections offer Skip for now.
 
-The app gate (`routes/(app)/+layout.ts`) redirects to `/setup` on
-`onboarding_status` only — `onboarding`, or not `active` with
-`onboarding_complete` false — never on `setup_complete`, which on an appliance
-also requires the account and would loop an account-less box. Setup's close
-sets `active`.
+| Step id | Label | Component (`steps/`) | Done when |
+|---|---|---|---|
+| `welcome` | Welcome | `StepWelcome` | this device moved past it, or the server is no longer fresh |
+| `server` | Server | `StepServer` | this device has a server |
+| `names` | You | `StepNames` | the server's `introductions` step is done |
+| `ai` | Your AI | `StepAi` | the server's `connect_ai` step is done |
+| `mac` | This Mac, or Your Mac | `StepMac` | messages, browsing or app sessions are arriving, or this device left by Continue |
+| `phone` | This iPhone, This iPad, or Your phone | `StepPhone` | locations, Health, recordings or photos are arriving, or this device left by Continue |
+| `chats` | Chats | `StepChats` | chat history has arrived, or this device left by Continue |
+| `more` | Connections | `StepMore` | the server's `connect_world` step is acknowledged |
+| `meet` | Meet yourself | `StepMeet` | this device went on from it into the app |
 
-`/onboarding/[[view]]` is a **308 redirect to `/setup`**, kept rather than
-deleted: old step URLs are in browser histories, and SPA delivery is OTA — a
-bundle baked before the rename can meet a box after it. `/founders-letter`
-stays as a read-only re-read of the letter.
+Why this order: Your AI comes before the devices because everything after
+it sends data the server's AI reads as it arrives, and the setup pass needs
+AI. The names come straight after the server so the assistant has a name
+before any step uses it. The devices come before the accounts because
+Messages and Safari history take longest to arrive. Chats follow the devices
+because exports arrive by email, sometimes days later.
+
+`/onboarding/subscription` redirects to `/onboarding/ai` (`renamedStep()`),
+so a bookmark or an older shell still opens the step.
+
+The founder's letter is not a step and Setup does not link it. A standing
+code lasts 20 minutes at most (`STANDING_TTL_MIN`), so nothing may stand
+between opening the app and pairing. The letter is a default page every
+server makes once (`api/default_pages.rs`) and waits in Pages.
+
+### How the pages look
+
+Every step but Welcome is a sheet on the desk with the page bar
+(`SetupBar.svelte`) along its top; `StepFrame.svelte` lays out each page and
+`setup.css` draws it on the app's theme tokens. The recovery screens use the
+same frame. The rules:
+
+- The ways on stand at the sheet's bottom right, in reading order with the
+  main one last, and stay in view while the step scrolls. Continue is in one
+  place on every step and Tab reaches it last.
+- Under a coarse pointer every control reaches 44px and field text is 16px,
+  so iOS does not zoom into a field. The exception is a `TextAction inline`
+  inside a sentence, which keeps the line's height so it does not take taps
+  meant for the lines around it.
+- Arriving on a step moves focus to its heading. The step list in the bar is
+  plain buttons with `aria-current="step"` on the current one.
+- A step left by Continue records it (`setup.pass(id, 'continued')`), so a
+  device set up here counts as done before its first rows arrive. Skip
+  records a plain pass.
+- The bar says "Connected" for Connections only when this device left it by
+  Continue, since Skip and Continue settle it the same way on the server.
+
+### The steps
+
+- **Welcome** asks "What brings you here?" with five optional answers
+  (`$lib/settings/startWith`) beside an invented example week
+  (`welcome/life.ts`). The answer is the profile's `start_with`. It sets what
+  the person sees first and is kept out of the assistant's prompt. A pick
+  made before pairing waits on the device until a server takes it; after
+  that the server's copy, which Settings changes, is the answer. Welcome is
+  the landing step only while the server is fresh (You and Connections both
+  open) and stays reachable from the list.
+- **Server** runs only on a device that has no server yet and carries the
+  app itself: the iPhone and the Mac (`prepair.svelte.ts`). It opens on
+  "Where Virtues runs" with two cards: **A separate server** (Recommended,
+  with the install command) and **This Mac, for now** (marked "Not
+  recommended for lasting use", with **Install on this Mac** and a choice
+  between the released and the early build). A phone gets the first card
+  only. **Find my server** scans the QR on an iPhone, or searches the
+  network (`plugin:reach|discover`, a subnet scan, so it works where mDNS
+  does not) and falls back to typing the address and code. One line pasted
+  from `virtues pair` fills both fields (`splitPasted`). Rules:
+  - The page never calls either computer more private, since the person owns
+    both.
+  - The page names no model of computer.
+  - When the search finds nothing, the address form comes first, because
+    some networks block the search while the server is right there.
+  - On a device that is already paired the page says so and offers
+    **Continue**.
+  - In dev, `/onboarding?radio=fake` walks this step in a browser against a
+    scripted server.
+- **You** asks for the assistant's name, what it should call the person, a
+  home city and a time zone, plus appearance and background. Appearance
+  calls the same `setTheme` Settings uses. In the background picker, arrow
+  keys move focus only and Space, Enter or a click picks, so passing over a
+  style never starts its download. The step is done once `preferred_name` is
+  saved.
+- **Your AI** is required, with no way past. It offers a Virtues
+  subscription (checkout opens in the browser after the server is linked to
+  an account by an emailed link), the person's ChatGPT plan
+  (`ChatGptPlan.svelte`; only the desktop app can catch the redirect, so
+  elsewhere it says to sign in from the Mac app), or their own AI (an
+  OpenAI-style chat completions address and key, saved with the app's owner
+  proof). Switching choices stops a sign-in poll still running, so it cannot
+  open checkout under another choice. Pairing and collecting need no
+  account.
+- **The Mac step** on the Mac mints a collector token, installs the
+  collector, then lists Full Disk Access (needed for Messages and Safari
+  history) and Accessibility (optional) in `MacPermissions.svelte`. macOS
+  has no prompt for either, so each row opens its System Settings pane.
+  Continue waits for Full Disk Access or for messages to arrive, and "Go on
+  without Messages and Safari history" is the other way on. On any other
+  device the step shows a paired Mac's permissions or **Pair a Mac**
+  (`PairDevice.svelte`).
+- **The phone step** on the iPhone or iPad has one row each for Location,
+  Health, Microphone, Photo favorites, Contacts and Calendar, each with what
+  it brings and its state in words. The microphone first shows the same
+  consent Settings asks for, because it records everyone in the room. On any
+  other device the step pairs the phone with `PairDevice.svelte`.
+- **Chats** imports history from other assistants. ChatGPT and Claude get
+  **Request export**, which opens the site's own export setting; the zip is
+  dropped on the page when it arrives. The server reads one export at a
+  time, and a second drop meanwhile is refused in words. Hermes Agent and
+  OpenClaw databases are found by `LocalAgentImport.svelte` in the Mac app.
+  Gemini is left out until the importer has been checked against a real
+  Google Takeout export.
+- **Connections** lists the source catalog less the two devices and past
+  chats. Each row connects the way Sources does (`connectDispatch.ts`).
+  Leaving it by Continue or Skip acknowledges `connect_world`. It does not
+  start the setup pass.
+- **Meet yourself** (`StepMeet.svelte`, parts in `setup/meet/`) starts the
+  setup pass and reads `GET /api/setup/meet` every five seconds while it
+  runs. Its phases:
+  - **Gate** (`MeetGate`), when `GET /api/setup/readiness` says fewer than
+    three of the last seven days have enough for a page, or nothing has come
+    from an iPhone. It names the sources the server has and the ones that
+    would add the most, never a count. **Skip for now** enters the app, and
+    `MeetReadyNotice` then asks readiness every five minutes, starts the
+    pass once there is enough, and says when Meet yourself is ready.
+  - **Wait** (`MeetWait`) lists the pass's steps and a ring per source that
+    says reading or read, with no number.
+  - **Wall** (`MeetWall`) shows the week as pictures read in code
+    (`api::setup_wall`), the two composed sentences, and the suggested
+    projects with their evidence. Every line a model wrote stands beside the
+    record it cites. Welcome's answer orders the parts.
+  - **Projects** (`MeetProjects`): a
+    checkbox per suggestion. Accepting enters on `/projects`; **Not now**
+    enters on `/chat`.
+
+  Rules for Meet yourself:
+  - **The page shows no counts, percentages or tallies**, because a person
+    in recovery reads the same page. `GET /api/setup/meet` returns none.
+  - Code checks every part the model writes before it is stored.
+  - **Open Virtues** and every card release the app's gate first, so a link
+    into a day page does not bounce back.
+  - The page draws only once the step is reachable, so a typed
+    `/onboarding/meet` does not start the pass on a server with little to
+    read.
+
+### A device that has just paired
+
+Setup opens the device's own step (`OWN_STEP`: the phone step on a phone, the
+Mac step elsewhere) after `/onboarding?paired` or a pairing by address. On a
+new server that step is not reachable yet, so Setup goes to the first step
+still open.
+
+A device joins a Setup when another app of the same person is already paired
+(`joinsSetup`). Rules for a joining device:
+
+- Its own step is its whole Setup. It ends on "This device is set up",
+  because Meet yourself belongs to the device running the owner's Setup.
+- While You or Your AI is still open, it waits on "Setup is open on another
+  device", so two devices never edit the names at once.
+- Its close does not release the server's gate, which would let the other
+  device skip Meet yourself. The app's gate (`(app)/+layout.ts`,
+  `joinedDone`) lets this device alone in.
+- A Welcome answer it picked before pairing is dropped, so it never replaces
+  the owner's.
+
+The first app after Start over runs Setup itself, since Start over unpaired
+every device.
+
+### Running it again from Settings
+
+"Run the introduction again" opens `/onboarding/welcome?replay`. The walk
+shows every step in order except Server (`nextStep` in `routing.ts`) and
+closes the server's Setup at the end.
+
+### A server too old for this app
+
+A server whose `api_version` is below `MIN_BOX_API` (`$lib/boxApi.ts`) goes
+to "Your server needs an update" (`/server-update`) before Setup starts, or
+right after pairing by address.
+
+### Where Setup resumes
+
+**Setup stores no resume position.** It works it out from each step's
+status, and most statuses come from real rows: the server's getting-started
+steps (`STEP_IDS` in `api/getting_started.rs`; Setup reads `introductions`,
+`connect_ai` and `connect_world`), the profile, the device list, stream
+health and chat history. `STEP_IDS` still lists `timeline` and `interview` so
+older apps find every step they know.
+
+The rest is in localStorage on the device, one record per pairing
+(`setup/memory.ts`), keyed by the id the server gave the device
+(`virtues-setup:<device id>`). Pairing another server, pairing again, or
+Start over begins with nothing remembered. A record contains `passed`,
+`continued`, `joined`, `joinedDone`, `replay` and `exportsAsked`. Losing a
+record only shows those steps again.
+
+- **Forward is strict and backward is free.** A step can be entered only
+  while every step before it is settled, and a URL for a later step goes to
+  the first step still to do. A dev build opens every step from the list
+  (`OPEN_EVERY_STEP`); a release build and the tests keep the rule.
+- A step set aside is done later elsewhere: the Mac and the phone from
+  Devices, Chats and Connections from Sources.
+- Chats is set aside once Connections is done.
+- When the server does not answer, Setup shows "Couldn't reach your server"
+  with **Try again**.
+- **The app gate** (`(app)/+layout.ts`) redirects to `/onboarding` on
+  `onboarding_status` only: when it is `onboarding`, or when it is not
+  `active` and `onboarding_complete` is false. Setup's close sets `active`
+  (`skipOnboarding(true)`).
 
 ### `/api/setup/state` (`api/box_status.rs::compute_setup_state`, public)
 
 ```
-setup:      claimed · account · network
-setup_complete:  appliance → claimed + account
-                 DIY      → claimed only
-onboarding: device_named · device_collecting · first_source · living_source ·
-            first_device · first_phone · chat_imported · remote_access ·
-            first_sync · narrative_identity_ready
+setup:               claimed · account · network
+setup_complete:      claimed
+onboarding:          device_named · device_collecting · first_source ·
+                     living_source · first_device · first_phone ·
+                     chat_imported · remote_access · first_sync ·
+                     narrative_identity_ready
 onboarding_complete: first_source OR device_collecting
 onboarding_status:   new | onboarding | active   (app_user_profile)
 ```
 
-`setup_complete` uses a positive **allow-list**, so a newly-added step is
-non-gating by default — you opt a step *into* blocking the gate, never
-accidentally out of it. `network` is deliberately excluded: it is an
-informational weather-report the user cannot "do", and it flips false on any
-transient LAN blip, which used to bounce a fully-set-up user back into setup.
+- **`setup_complete` uses a positive allow-list**, currently `claimed` alone,
+  so a new step does not block the gate unless someone adds it. `account` is
+  not required, because the server is the owner's own. `network` is not
+  required, because the person cannot act on it and it goes false on any
+  brief drop.
+- **Every signal is derived from existing rows. There is no wizard-progress
+  table**, so the state survives reinstalls, restores and changes made
+  elsewhere.
+- **`compute_setup_state` counts the loopback console device row as claimed
+  and `pair::paired_device_count` excludes it.** Counting it in
+  `paired_device_count` would make a fresh server report itself claimed from
+  the moment it starts.
+- **`make dev` sets `VIRTUES_DEV_SKIP_SETUP=1`** to mark every setup step
+  done. Never set it in production.
 
-`account` gates the **appliance only** (`setup_ap::is_appliance()`). A DIY box
-is somebody's own server, and forcing an account on it contradicts "prescribe,
-never enforce" outright — which it did, with no exit, for exactly the users the
-doctrine was written for.
+### The setup pass (`api/setup_pass.rs`)
 
-Signals are **derived**, never stored as a wizard-progress table: claimed =
-unrevoked device rows · account = API key in the box vault · network = a primary
-IP · first_source = an active non-device credential · remote_access = **iroh
-relay registered** · first_sync = a successful applet run ·
-narrative_identity_ready = the narrative-identity ARTICLE exists
-(`wiki_articles`, subject_type `narrative_identity`) — the document is the one
-artifact. Derivation means the state survives re-installs, restores, and
-out-of-band changes.
+`POST /api/setup/pass` starts a one-time pass. It is idempotent and refuses
+with 400 while AI is not connected. Meet yourself and `MeetReadyNotice` are
+the only callers. The pass:
 
-Note the deliberate split on `claimed`: `compute_setup_state` **counts** the
-`local-console` device row, while `pair::paired_device_count` **excludes** it.
-The questions differ — "is there any session here" versus "did a human bring a
-device to this box". Counting it naively once made a fresh box report itself
-claimed from the moment it powered on, silently disabling the whole appliance
-onboarding path.
+1. waits up to `SETTLE_LIMIT` for the last 30 days to stop arriving, because
+   devices paired a moment ago are still sending them;
+2. matches people across contacts, calendar and mail from 90 days back to 30
+   ahead;
+3. asks once for project suggestions over the last 30 days
+   (`api/project_suggestions.rs`, table `app_project_suggestions`);
+4. writes each of the last 7 finished days, oldest first, through the
+   nightly chain. A day with too little in it gets no page, and a day that
+   already has a page keeps it;
+5. composes Meet yourself (`api/setup_meet.rs`): one Standard call for the
+   two sentences, the first read, the quote and first tasks, then one run of
+   the `meet-yourself` skill when at least five days are written.
 
-`make dev` sets `VIRTUES_DEV_SKIP_SETUP=1` to pre-satisfy the wizard. Never set
-in prod.
+Rules:
 
-**Entitlement is one step with three exits** (`StepSubscription.svelte`):
-subscribe, sign in to an account that already pays, or bring your own AI. The
-first BYO key saved during setup from the pairing device needs no command-line
-approval (`settings_byo.rs`, `first_key_during_setup`) — an appliance owner has
-no command line.
-
-### The four laws
-
-Written after a page-by-page review against Arc's and Dia's onboarding: each
-page was well made alone, and together they read as four web pages with a
-progress bar over them. A new step obeys them before it ships.
-
-1. **One stage.** Paper and grain are painted once by the route
-   (`.setup-stage`, `lib/components/setup/setup.css`); steps crossfade on it
-   and never fade through a blank page.
-2. **One mark.** The ∴ is the progress (`SetupMark`): three dots for the three
-   thirds of Setup, filling as each third is done, the current one breathing.
-   Welcome's big ∴ flies up to become it; the close brings it down whole and
-   the app opens beneath it. No dots row, no "next" label.
-3. **One motion.** Three durations, one ease, one spring for presses, one text
-   entrance, one exit (`setup.css` tokens, `motion.ts` for Svelte). Every
-   button gives under the finger.
-4. **One voice and one alignment.** Titles, sentences and the way forward on
-   the center line (`StepFrame` centers by default); copy through
-   [voice.md](voice.md).
+- **Progress lives in rows** (`app_user_profile.setup_pass_started_at`,
+  `setup_pass_suggested_at`, one `app_setup_pass_days` row per day), and
+  every step can run twice without doing its work twice, so a pass stopped
+  by a restart carries on at the next start.
+- **The pass has a spend limit and a call limit** (`SPEND_LIMIT_MICROS`,
+  `CALL_LIMIT`), and the skill run's own limit (`SKILL_RUN_MICROS`) must fit
+  under it. The spend goes to the wallet like any other background call.
+- **The findings (`api/findings.rs`) use no model.** Each compares two
+  groups of the person's own nights and is shown only when the gap is clear.
 
 ---
 
@@ -434,12 +448,11 @@ progress bar over them. A new step obeys them before it ships.
 
 | Situation | Behavior |
 |---|---|
-| **Client-isolated wifi** (offices, hotels) | This is what BLE is for on the appliance path — `0x83` exists because client isolation blocked `/api/pair/consume` between a phone and a box on the same wifi while Bluetooth sat there working. **DIY/SSH:** the session the installer ran in is the transport. `ssh -L 8000:localhost:8000 user@box` and the forwarded browser authenticates as the **loopback console** (`middleware/auth.rs` — peer is loopback and not proxied), so it lands *in*; it does not "pair", and does not need to. The box stays on its own uplink: the multi-GB model pull never rides the forward. |
-| **Wifi-only first boot** (appliance, no ethernet) | Shipped, over Bluetooth: the app reads the box's own scan (`0x04`), sends credentials (`0x01`), and watches the join. No AP, no join-QR, no captive page. |
-| **Bluetooth dead in the field** | Breakglass only: touch `/var/lib/virtues/enable-setup-ap` to revive the setup AP. Client is `/api/provision/*` + the airlock's LAN path. Unadvertised by design. |
-| **Onboarding venue ≠ deployment venue** | Fine by design: reachability is re-assessed wherever the box is plugged in. Setup never depends on inbound reachability. |
-| **Two boxes on one LAN** | mDNS auto-suffixes; panel and CLI print the box's *actual* name, never hardcoded copy. Before an owner, each box shows its own number ("Virtues 4812") on its glass, in its radio name, and in the app's list, so matching four digits tells them apart. |
-| **mDNS-hostile clients** | Every printed handoff includes the raw-IP fallback line. |
+| **Client-isolated wifi** (offices, hotels) | The SSH session the install ran in is the transport. The handoff prints `ssh -L 8000:localhost:8000 user@server` and the address `http://localhost:8000` to give the app, with port 18000 as the fallback when 8000 is busy. A browser at the forwarded address arrives over loopback TCP, which an installed server treats like any unpaired device. A browser uses `ssh -L 8000:/run/virtues/console.sock` instead, which is the owner for a login in `virtues-console` (`console_socket.rs`). |
+| **Nobody pairs within 90 seconds** | `virtues pair` (`wait_for_new_device`) prints a hint that the network may block device-to-device traffic: the forward recipe over SSH, otherwise a hotspot or a network the person controls. |
+| **The app's search finds nothing** | The Server step falls back to address and code. Every handoff lists the raw LAN IP beside the mDNS name. |
+| **Server set up in one place and moved** | Reachability is assessed wherever the server runs. Setup never depends on inbound reachability; remote access is the server dialing out to the relay. |
+| **Two servers on one LAN** | mDNS adds a suffix, and the CLI prints the server's actual name. Before an owner, each server's number appears in the app's list. |
 
 ---
 
@@ -449,72 +462,51 @@ Three human verbs:
 
 | Verb | Question it answers |
 |---|---|
-| `virtues pair` (aliases `login`, `link`) | *get me into my box* — prints the standing 6-digit code and waits. No URL, no QR: a browser cannot pair. |
-| `virtues status` | *how is it* — the textual mirror of the panel, same state machine. `--json` for pasting. |
-| `virtues doctor` | *what's wrong* — three ledgers (Inference, Reach, Appliance) and one verdict. Never binds the iroh endpoint and treats the DB as optional, so it answers when other things are broken. Every issue names a runnable remedy; exit code is the diagnosis. |
+| `virtues pair` (aliases `login`, `link`) | *Connect a device.* Prints the code, how long it lasts, the QR code and the addresses, then waits for a device (`--no-wait` exits at once). |
+| `virtues status` | *How is it.* The server's state; `--json` for pasting into a support thread. |
+| `virtues doctor` | *What is wrong.* It never binds the iroh endpoint and treats the database as optional, so it answers when other parts are broken. Every issue names a command that fixes it, and the exit code is 1 on an error. |
 
-Everything else is plumbing or admin: `init` (auto-run by the installer:
-migrations + handoff), `migrate`, `backup`/`restore`, `volumes`, `upgrade`,
-`prepare`/`activate`, `rollback`, `channel`, `reindex`, `configure-inference`,
-`uninstall`, `sudo`, `server`. `subscribe` and `account-login` survive as hidden
-power-user commands. See [recovery.md](recovery.md) for the operator runbook.
+Everything else is plumbing or admin: `init` (hidden, run by the installer;
+it is plumbing and never a wizard), `device`, `migrate`, `backup`,
+`restore`, `volumes`, `update`, `prepare`, `activate`, `rollback`,
+`channel`, `reindex`, `configure-inference`, `uninstall`. `subscribe` and
+`account-login` are hidden, and `reset --keep-data` (hidden) revokes devices
+so setup opens again. The operator runbook is [recovery.md](recovery.md).
 
-**Wrong-user self-correction:** on a box install, DB-touching commands re-exec
-as the `virtues` service user (Unix-socket peer auth maps OS user → Postgres
-role). Miss one and it runs as the login user, whose role does not exist in the
-cluster — `virtues reindex` died with `role "root" does not exist` after an
-hour-long restore. Permanent Postgres auth errors fail fast with the
-`sudo -u virtues` hint instead of a 30-second fake timeout.
+**Wrong-user self-correction:** on an installed server, commands that touch
+the database re-exec as the `virtues` service user, because Postgres uses
+Unix-socket peer auth and the login user has no role. Permanent Postgres
+auth errors fail fast with the `sudo -u virtues` hint.
 
 ---
 
 ## Paths ruled out
 
-Each of these was built, failed on hardware or with people, and is gone. Do not
-rebuild one without answering the failure.
+Do not rebuild one of these without first addressing why it failed.
 
-- **A captive portal / browser setup flow.** It could provision wifi and then
-  strand the owner one step from the end, because pairing needs a held iroh key
-  that a browser tab does not have — it served a user who cannot exist. Its
-  failures (iOS rendering the SPA as a blank captive sheet, force-reopening it,
-  caching a stale portal page per-SSID across upgrades) were all on OS surfaces
-  we cannot patch.
-- **The setup AP as the main path.** AP+STA concurrency does **not** work on
-  the Q6A despite what `iw list` advertises, so the switchover is sequential;
-  an AP raised while "unclaimed" lands on the one radio holding the owner's
-  wifi and drops the box off it. The AP rises only while unclaimed **and**
-  offline, which is breakglass-only in practice.
-- **The app joining the setup AP itself** (`NEHotspotConfiguration`). The
-  screens were unreachable in practice.
-- **QRs on the panel.** A wifi join-QR's camera-banner presentation failed on
-  hardware; an app QR hands the download page to a phone when setup is a
-  desktop-or-app job. A QR never carries a secret.
-- **Two secrets on screen at once.** The first person shown the pair code and
-  the wifi password together typed the code as the password — a *sequence*
-  presented as a *set*. The panel shows the phrase and never the pair code.
-- **A download link on a box with no uplink.** Never offer a link at the one
-  moment the device reading it cannot follow it.
-- **A codename for the box.** A two-word name ("Quaint Tern") read as a mystery
-  to testers; nobody knew it was the server. Before an owner the box goes by a
-  number; after, by the household's names.
+- **Setup in a browser.** A browser can reach the server but cannot pair,
+  because pairing stores an iroh key that a browser tab cannot keep. A
+  browser flow leaves the person one step from the end.
+- **A pairing link in the install output.** Same reason. The output points
+  to the app download.
+- **A codename for the server.** A two-word name ("Quaint Tern") meant
+  nothing to testers. Before an owner the server goes by a number; after, by
+  the owner's name.
+- **Setup without a terminal** (Bluetooth provisioning, a setup hotspot, an
+  on-server screen). It was built for the hardware Virtues no longer sells
+  and removed with it. The reasoning is in
+  [onboarding-paradigm.md](../archive/onboarding-paradigm.md).
 
 ---
 
 ## Open questions
 
-1. **Resume token.** Setup-device↔box session continuity across network
-   handoffs — the flow must resume, not restart. Note the `0x86` session is
-   bound to the BLE *connection*, so today a dropped link means retyping the
-   phrase.
-2. **Stripe on LAN.** The account gate's checkout poll loop — confirm the
-   success-URL redirect story or keep poll-only.
-3. **Airlock/atlas drift.** The airlock ships in the app bundle but talks to
-   live atlas; define the compat posture (min-version check → "update your box
-   first").
-4. **Drop-off visibility vs privacy.** No telemetry means we never learn where
-   onboarding loses people. Decide deliberately: nothing, or an explicit opt-in
-   at the end.
+The DIY plan's open decisions are the current list
+([onboarding-diy-plan.md](../plan/onboarding-diy-plan.md#open-decisions)).
+Also open:
 
-Settled: screen hardware (the 7" panel on the Q6A —
-[npu-hardware-findings.md](../record/npu-hardware-findings.md)) and the naming
-step (the assistant's name, not the box's — reach is by EndpointId).
+1. **Windows and Linux on their own copy of the app.** Until then they pair
+   on `connect.html` and keep its duplicate pairing code.
+2. **Drop-off visibility versus privacy.** With no telemetry we never learn
+   where setup loses people. Decide between nothing and an explicit opt-in
+   at the end.

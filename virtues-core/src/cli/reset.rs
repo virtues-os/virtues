@@ -3,12 +3,15 @@
 //! HIDDEN, destructive, no `--keep-data` (yet). Drops the entire `public`
 //! schema (all data PLUS the box's identity — iroh secret, paired
 //! devices, subscription link), re-runs migrations to an empty schema, then
-//! clears the data lake. The encryption key in the env file is left untouched.
-//! Because `box_secrets` is gone, the box must re-register with atlas and
+//! clears the data lake and the per-box files that copy dropped rows
+//! (`crate::box_files`: the shared pages with the door's key, and leftover
+//! skill run files). The encryption key in the env file and the backup
+//! recipient are left untouched, since the same owner keeps the box.
+//! Because the box's own secrets are gone, the box must re-register with atlas and
 //! re-pair every device afterward.
 //!
 //! Guards mirror `restore`/`uninstall`:
-//!   1. Refuses if `systemctl is-active virtues` (unless `--force`) — a live
+//!   1. Refuses while the server runs (unless `--force`) — a live
 //!      server holds locks on the tables we're dropping.
 //!   2. Typed-hostname confirmation (unless `--yes`) — proves WHICH box.
 //!
@@ -37,8 +40,10 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     println!("     • the entire Postgres database: all data AND the box's");
     println!("       identity (iroh secret, paired devices, billing link)");
     println!("     • the data lake at {}", lake.display());
+    println!("     • shared pages, the door key and leftover skill run files");
     println!("   The box will re-register with atlas and you must re-pair every");
-    println!("   device afterward. The encryption key in the env file is kept.");
+    println!("   device afterward. The encryption key in the env file and the");
+    println!("   backup recipient are kept.");
     println!("   Consider `virtues backup` first.");
     println!();
 
@@ -65,21 +70,21 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     // survive, so re-migration's `CREATE EXTENSION IF NOT EXISTS` is a no-op.
     // Works regardless of who owns the schema and needs no superuser.
     //
-    // **And the `applet_*` schemas, which this used to miss entirely.** An
-    // authored applet gets a schema of its own (`faces`/`applet_schema`), so a
+    // **And each skill's own schema, `skill_*`, which this used to miss
+    // entirely.** A skill gets a schema of its own (`faces`/`skill_schema`),
+    // and one the rename from `applet_*` could not move keeps the old name,
+    // so both are dropped. Without this a
     // wipe scoped to `public` left every one of them — tables, rows and all —
     // standing in a database that had just reported itself erased. On this
     // machine that was three schemas of the owner's own data.
     //
-    // The consequence was not a tidiness problem. `deprovision` delegates the
-    // database wipe here, and deprovision is what runs immediately before a
-    // disk is imaged — so the owner's personal applet data would have been
-    // cloned onto every unit shipped from that master, invisibly, since nothing
-    // downstream looks inside the database it was told had been emptied.
+    // The consequence was not a tidiness problem: a reset that reports the
+    // database erased while the owner's skill data stays in it is a false
+    // claim about where their data is.
     //
-    // `LIKE 'applet\_%'` with the underscore escaped: unescaped, `_` is a
+    // `LIKE 'skill\_%'` with the underscore escaped: unescaped, `_` is a
     // single-character wildcard and would also match a schema called
-    // `appletx...`. Nothing is named that today, which is exactly when this
+    // `skillx...`. Nothing is named that today, which is exactly when this
     // sort of thing gets written wrong and stays wrong.
     println!();
     println!("→ dropping all database objects (keeping extensions)…");
@@ -101,7 +106,8 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
                LOOP \
                  EXECUTE format('DROP TYPE IF EXISTS public.%I CASCADE', r.typname); \
                END LOOP; \
-               FOR r IN SELECT nspname FROM pg_namespace WHERE nspname LIKE 'applet\\_%' LOOP \
+               FOR r IN SELECT nspname FROM pg_namespace \
+                 WHERE nspname LIKE 'skill\\_%' OR nspname LIKE 'skill\\_%' LOOP \
                  EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', r.nspname); \
                END LOOP; \
                /* Routines too — dropping a table takes its triggers but NOT \
@@ -109,7 +115,7 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
                   migrations created functions with OR REPLACE; the squashed \
                   0001 is pg_dump output, which does not, so the first \
                   post-squash reset collided on search_embeddings_derive_id \
-                  and every reset/deprovision died at migration 1 — found \
+                  and every reset died at migration 1 — found \
                   sealing the first master, 2026-08-18. The deptype filter is \
                   load-bearing: pgvector's functions are extension-owned, and \
                   dropping them cascades the extension away on a box whose \
@@ -146,10 +152,19 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     std::fs::create_dir_all(&lake)
         .map_err(|e| crate::Error::Other(format!("recreate lake: {e}")))?;
 
+    // ── Per-box files that copy the rows dropped above ──────────────────────
+    // The door's key file copies the `door_key` row, and a run file copies
+    // credentials. Left in place, they keep values the wipe above removed.
+    println!("→ removing per-box files that copy the database…");
+    let files = crate::box_files::all();
+    crate::box_files::remove_each(
+        files.iter().filter(|f| f.on_reset == crate::box_files::OnReset::Remove),
+    )?;
+
     println!();
     println!("✓ reset complete — box is back to a fresh state.");
     println!("  Next steps:");
-    println!("    sudo systemctl start virtues   # seeds defaults on boot");
+    println!("    {}   # seeds defaults on boot", crate::service::start_command("virtues"));
     println!("    virtues pair                   # re-pair this + other devices");
     Ok(())
 }
@@ -207,21 +222,8 @@ async fn run_keep_data(database_url: &str, yes: bool) -> Result<(), crate::Error
 }
 
 /// Refuse while the server is up — it holds locks on the tables we drop.
-/// Mirrors `restore::check_service_inactive`. Missing `systemctl` (dev macOS)
-/// reads as inactive.
 fn check_service_inactive() -> Result<(), crate::Error> {
-    let out = Command::new("systemctl")
-        .arg("is-active")
-        .arg("virtues")
-        .output();
-    match out {
-        Ok(o) if o.status.success() => Err(crate::Error::Other(
-            "virtues.service is running. Stop it first (`sudo systemctl stop virtues`) \
-             or re-run with --force."
-                .to_string(),
-        )),
-        _ => Ok(()),
-    }
+    crate::service::require_server_stopped()
 }
 
 fn hostname() -> String {

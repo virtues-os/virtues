@@ -55,19 +55,6 @@ export function formatDateTime(
 }
 
 /**
- * Format a date as a human-readable string in the user's local timezone.
- * e.g. "Tuesday, February 10, 2026"
- */
-export function formatLongDate(date: Date): string {
-	return date.toLocaleDateString('en-US', {
-		weekday: 'long',
-		year: 'numeric',
-		month: 'long',
-		day: 'numeric',
-	});
-}
-
-/**
  * Format a UTC timestamp string for relative display.
  * Shows time for today, "Yesterday" for yesterday, weekday name for last 7 days,
  * and short date for older.
@@ -129,6 +116,35 @@ export function formatTimeAgo(timestamp: string | null): string {
 }
 
 /**
+ * When something happened, or will, worded to sit inside a sentence: "just
+ * now", "4 minutes ago", "in 20 minutes", "today at 7:00 AM", "yesterday at
+ * 11:00 PM", "tomorrow at 9:00 AM", "on Monday at 9:00 AM", "on November 12".
+ *
+ * Use where a page writes a full sentence ("Ran today at 7:00 AM."). The
+ * compact forms above are for columns and lists.
+ */
+export function whenInWords(timestamp: string, now: number = Date.now()): string {
+	const then = new Date(timestamp);
+	const t = then.getTime();
+	if (Number.isNaN(t)) return '';
+	const mins = Math.round(Math.abs(now - t) / 60_000);
+	if (mins < 1) return 'just now';
+	if (mins < 60) {
+		const n = `${mins} minute${mins === 1 ? '' : 's'}`;
+		return t <= now ? `${n} ago` : `in ${n}`;
+	}
+	const midnight = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+	// Rounded, so a day that gains or loses an hour still counts as one day.
+	const days = Math.round((midnight(now) - midnight(t)) / 86_400_000);
+	const clock = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+	if (days === 0) return `today at ${clock}`;
+	if (days === 1) return `yesterday at ${clock}`;
+	if (days === -1) return `tomorrow at ${clock}`;
+	if (Math.abs(days) < 7) return `on ${then.toLocaleDateString(undefined, { weekday: 'long' })} at ${clock}`;
+	return `on ${then.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`;
+}
+
+/**
  * Parse a date slug (YYYY-MM-DD) into a Date object.
  * Treats the slug as a local date (midnight in the user's timezone).
  *
@@ -138,4 +154,16 @@ export function formatTimeAgo(timestamp: string | null): string {
 export function parseDateSlug(slug: string): Date {
 	const [year, month, day] = slug.split('-').map(Number);
 	return new Date(year, month - 1, day);
+}
+
+/**
+ * The day and its part, as home's headline says it: "Friday afternoon".
+ * Home shows it for now; a new chat in the essay layout carries it as its
+ * name until a real one is written.
+ */
+export function dayPartHeadline(date: Date): string {
+	const day = date.toLocaleDateString(undefined, { weekday: 'long' });
+	const h = date.getHours();
+	const part = h >= 5 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 22 ? 'evening' : 'night';
+	return `${day} ${part}`;
 }

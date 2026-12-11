@@ -34,13 +34,13 @@
 	import { onMount, untrack } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import { backendUrl } from "$lib/config/backend";
-	import { onContextGesture } from "$lib/codemirror/extensions/long-press";
+	import { onContextGesture } from "$lib/components/contextMenu/gesture";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
 	import { fileIcon } from "$lib/utils/refRoutes";
 	import { driveFileId, mediaSrc, nameOfSrc } from "$lib/document/media";
 	import { askUpload, retryUpload, watchUpload, type LocalUpload, type RemoteUpload } from "$lib/document/uploads";
-	import { shareableHref } from "$lib/document/links";
+	import { shareableHref } from "$lib/document/share";
 	import { dragToResize, sizeByKey } from "$lib/document/resize";
 	import type { ViewState } from "$lib/document/nodeviews.svelte";
 
@@ -192,35 +192,35 @@
 			{
 				id: "open",
 				label: "Open",
-				icon: "ri:arrow-right-up-line",
+				icon: "mynaui:arrow-up-right",
 				action: () => void window.open(href, "_blank", "noopener"),
 			},
 			{
 				id: "copy-link",
 				label: "Copy link",
-				icon: "ri:file-copy-line",
+				icon: "mynaui:copy",
 				action: () => void navigator.clipboard?.writeText(shareableHref(src)),
 			},
 		];
 		if (!view.editable) return items;
 		items.push(
-			{ id: "edit", label: "Edit", icon: "ri:edit-line", dividerBefore: true, action: () => edit(x, y) },
-			{ id: "turn-into-link", label: "Turn into link", icon: "ri:link", action: turnIntoLink },
+			{ id: "edit", label: "Edit", icon: "mynaui:edit", dividerBefore: true, action: () => edit(x, y) },
+			{ id: "turn-into-link", label: "Turn into link", icon: "mynaui:link", action: turnIntoLink },
 		);
 		if (isImage) {
 			items.push(
 				{
 					id: "width-small",
 					label: "Small (320px)",
-					icon: "ri:contract-left-right-line",
+					icon: "mynaui:move-horizontal",
 					dividerBefore: true,
 					action: () => view.setAttrs({ width: 320 }),
 				},
-				{ id: "width-medium", label: "Medium (600px)", icon: "ri:pause-line", action: () => view.setAttrs({ width: 600 }) },
+				{ id: "width-medium", label: "Medium (600px)", icon: "mynaui:pause", action: () => view.setAttrs({ width: 600 }) },
 				{
 					id: "width-original",
 					label: "Original size",
-					icon: "ri:expand-left-right-line",
+					icon: "mynaui:move-horizontal",
 					action: () => view.setAttrs({ width: null }),
 				},
 			);
@@ -228,7 +228,7 @@
 		items.push({
 			id: "remove",
 			label: "Remove",
-			icon: "ri:delete-bin-line",
+			icon: "mynaui:trash",
 			variant: "destructive",
 			dividerBefore: true,
 			action: () => view.remove(),
@@ -253,7 +253,7 @@
 
 {#snippet uploading(o: { here: boolean; percent: number | null })}
 	<div class="doc-file-card doc-upload" role="status">
-		<Icon icon="ri:loader-4-line" width="20" class="doc-upload-spinner" />
+		<Icon icon="mynaui:spinner" width="20" class="doc-upload-spinner" />
 		<span class="doc-file-info">
 			<span class="doc-file-name">{o.here ? `Uploading ${name}…` : `${name} is uploading on another device…`}</span>
 			{#if o.percent !== null}<span class="doc-file-ext">{o.percent}%</span>{/if}
@@ -263,7 +263,7 @@
 
 {#snippet notUploaded(o: { here: boolean; reason: string; mayRecover: boolean; refused: boolean })}
 	<div class="doc-file-card doc-upload doc-upload-failed" role="alert">
-		<Icon icon="ri:error-warning-line" width="20" />
+		<Icon icon="mynaui:danger-circle" width="20" />
 		<span class="doc-file-info">
 			<span class="doc-file-name">
 				{o.here
@@ -326,7 +326,7 @@
 	{:else if view.type === "audio"}
 		<div class="doc-audio">
 			<div class="doc-audio-head">
-				<Icon icon="ri:music-2-line" width="16" />
+				<Icon icon="mynaui:music" width="16" />
 				<span class="doc-file-name">{name}</span>
 			</div>
 			<audio controls preload="metadata" src={href} onerror={didNotLoad}></audio>
@@ -367,7 +367,7 @@
 		width: 100%;
 		max-width: 100%;
 		height: auto;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 	}
 
 	.doc-image-handle {
@@ -377,22 +377,19 @@
 		width: 8px;
 		height: 48px;
 		transform: translateY(-50%);
-		border-radius: 9999px;
+		border-radius: var(--radius-full);
 		background: var(--color-foreground-muted);
 		opacity: 0;
 		cursor: ew-resize;
 		touch-action: none;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 
 	.doc-image-frame:hover .doc-image-handle,
 	.doc-media.selected .doc-image-handle,
 	.doc-image-handle:focus-visible {
 		opacity: 0.6;
-	}
-
-	.doc-image-handle:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
+		transition-duration: var(--motion-hover-in);
 	}
 
 	/* On touch the handle takes the pointer only on a selected image: a thumb
@@ -426,7 +423,7 @@
 		gap: 8px;
 		padding: 12px;
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface);
 	}
 
@@ -444,7 +441,7 @@
 	video {
 		display: block;
 		max-width: 100%;
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 	}
 
 	.doc-file-card {
@@ -454,7 +451,7 @@
 		max-width: 100%;
 		padding: 8px 12px;
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface);
 		color: var(--color-foreground);
 		text-decoration: none;
@@ -491,13 +488,7 @@
 	}
 
 	.doc-upload :global(.doc-upload-spinner) {
-		animation: doc-upload-spin 1s linear infinite;
-	}
-
-	@keyframes doc-upload-spin {
-		to {
-			transform: rotate(360deg);
-		}
+		animation: virtues-spin 1s linear infinite;
 	}
 
 	.doc-upload-failed {
@@ -513,7 +504,7 @@
 	.doc-upload-actions button {
 		padding: 4px 8px;
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		color: var(--color-foreground);
 		font-size: 0.875rem;
@@ -532,7 +523,7 @@
 		left: 8px;
 		bottom: 8px;
 		padding: 2px 8px;
-		border-radius: 9999px;
+		border-radius: var(--radius-full);
 		background: var(--color-surface);
 		color: var(--color-foreground-muted);
 		font-size: 0.75rem;

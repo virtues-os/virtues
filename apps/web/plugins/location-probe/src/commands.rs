@@ -35,6 +35,13 @@ pub(crate) async fn request_push<R: Runtime>(app: AppHandle<R>) -> Result<PushSt
   app.location_probe().request_push()
 }
 
+/// The route of the notification the owner last tapped, once; `None` when
+/// there is none. See `NotificationTaps.swift`.
+#[command]
+pub(crate) async fn take_opened_route<R: Runtime>(app: AppHandle<R>) -> Result<OpenedRouteResponse> {
+  app.location_probe().take_opened_route()
+}
+
 /// The current location authorization (see `LocationStatusResponse`). Never
 /// prompts.
 #[command]
@@ -59,6 +66,16 @@ pub(crate) async fn request_location<R: Runtime>(
 #[command]
 pub(crate) async fn open_settings<R: Runtime>(app: AppHandle<R>) -> Result<OpenSettingsResponse> {
   app.location_probe().open_settings()
+}
+
+/// Open a service's sign-in in Apple's sign-in sheet over the app, and
+/// resolve when the sheet closes. Shell-level like `open_settings`.
+#[command]
+pub(crate) async fn sign_in<R: Runtime>(
+  app: AppHandle<R>,
+  payload: SignInRequest,
+) -> Result<SignInResponse> {
+  app.location_probe().sign_in(payload).await
 }
 
 #[command]

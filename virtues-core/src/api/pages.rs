@@ -177,11 +177,117 @@ pub struct Page {
     /// How the page's text is held, which decides how it is edited.
     #[sqlx(try_from = "String")]
     pub format: PageFormat,
+    /// `screen`, or a sheet to print on: `a4` or `letter`.
+    pub paper: String,
+    /// One column or two. Two is drawn only on paper with room for it.
+    pub column_count: i16,
+    /// A report's header, drawn above the page's text when set.
+    pub masthead: Option<sqlx::types::Json<Masthead>>,
+}
+
+/// A report's header: the label above the title ("Insight report"), who
+/// wrote it, the last day its records cover, what it is about as app routes,
+/// and its abstract. Every field is optional; what is missing is not drawn.
+/// `hidden` keeps it without drawing it, so turning the header off and on
+/// again loses nothing a writer put in it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Masthead {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub records_through: Option<chrono::NaiveDate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subjects: Vec<String>,
+    #[serde(default, rename = "abstract", skip_serializing_if = "Option::is_none")]
+    pub abstract_text: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+/// How a page is laid out. Every field is optional: what is absent keeps
+/// its current value, and `masthead: null` takes the header off.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PageLayout {
+    #[serde(default)]
+    pub paper: Option<String>,
+    #[serde(default)]
+    pub column_count: Option<i16>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub masthead: Option<Option<Masthead>>,
+}
+
+const PAPERS: [&str; 3] = ["screen", "a4", "letter"];
+const MAX_LABEL_CHARS: usize = 60;
+const MAX_BYLINE_CHARS: usize = 160;
+const MAX_ABSTRACT_CHARS: usize = 2_000;
+const MAX_SUBJECTS: usize = 8;
+const MAX_SUBJECT_CHARS: usize = 200;
+
+impl PageLayout {
+    /// Refuse a layout the page cannot draw, with a sentence for what to fix.
+    pub fn check(&self) -> Result<()> {
+        if let Some(paper) = &self.paper {
+            if !PAPERS.contains(&paper.as_str()) {
+                return Err(Error::InvalidInput(format!("paper is one of screen, a4 or letter, not \"{paper}\"")));
+            }
+        }
+        if let Some(n) = self.column_count {
+            if !(1..=2).contains(&n) {
+                return Err(Error::InvalidInput(format!("column_count is 1 or 2, not {n}")));
+            }
+        }
+        if let Some(Some(m)) = &self.masthead {
+            let long = |field: &str, value: &Option<String>, max: usize| match value {
+                Some(v) if v.chars().count() > max => {
+                    Err(Error::InvalidInput(format!("the masthead's {field} is longer than {max} characters")))
+                }
+                _ => Ok(()),
+            };
+            long("label", &m.label, MAX_LABEL_CHARS)?;
+            long("byline", &m.byline, MAX_BYLINE_CHARS)?;
+            long("abstract", &m.abstract_text, MAX_ABSTRACT_CHARS)?;
+            if m.subjects.len() > MAX_SUBJECTS {
+                return Err(Error::InvalidInput(format!("a masthead names at most {MAX_SUBJECTS} subjects")));
+            }
+            if let Some(bad) = m.subjects.iter().find(|s| s.len() > MAX_SUBJECT_CHARS || !virtues_document::contract::is_route(s)) {
+                return Err(Error::InvalidInput(format!("a masthead subject is an app route like /project/…, not \"{bad}\"")));
+            }
+            let mut seen = std::collections::HashSet::new();
+            if let Some(twice) = m.subjects.iter().find(|s| !seen.insert(s.as_str())) {
+                return Err(Error::InvalidInput(format!("the masthead names \"{twice}\" twice")));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Set how a page is laid out: its paper, its columns and its masthead.
+pub async fn set_layout(pool: &PgPool, id: &str, layout: &PageLayout) -> Result<Page> {
+    layout.check()?;
+    let masthead_given = layout.masthead.is_some();
+    let masthead = layout.masthead.clone().flatten().map(sqlx::types::Json);
+    sqlx::query_as::<_, Page>(&format!(
+        "UPDATE app_pages \
+         SET paper = COALESCE($2, paper), column_count = COALESCE($3, column_count), \
+             masthead = CASE WHEN $4 THEN $5 ELSE masthead END \
+         WHERE id = $1 AND deleted_at IS NULL \
+         RETURNING {PAGE_COLUMNS}"
+    ))
+    .bind(id)
+    .bind(&layout.paper)
+    .bind(layout.column_count)
+    .bind(masthead_given)
+    .bind(masthead)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| Error::NotFound(format!("Page not found: {id}")))
 }
 
 /// The columns every query returning a `Page` selects.
 const PAGE_COLUMNS: &str =
-    "id, title, content, icon, icon_color, cover_url, tags, created_at, updated_at, format";
+    "id, title, content, icon, icon_color, cover_url, tags, created_at, updated_at, format, paper, column_count, masthead";
 
 /// A page as created, with what converting its markdown into blocks changed
 /// on the way in (a tree page only; never present for markdown).
@@ -202,7 +308,7 @@ pub const TREE_CONTENT_REFUSED: &str =
 const TREE_PAGES_OFF: &str = "Block pages are turned off on this server.";
 
 /// Summary of a page (for list views)
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageSummary {
     pub id: String,
     pub title: String,
@@ -210,8 +316,69 @@ pub struct PageSummary {
     pub icon_color: Option<String>,
     pub cover_url: Option<String>,
     pub tags: Option<serde_json::Value>, // JSONB array: ["tag1", "tag2"]
+    /// The page's first line of text after its title, as plain text. Empty
+    /// for a page with no text yet.
+    pub excerpt: String,
+    /// The open projects that hold this page, oldest membership first. A page
+    /// can be in several.
+    #[serde(rename = "threads")]
+    pub projects: Vec<PageProject>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// A project a page belongs to, as the Pages list names it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageProject {
+    pub id: String,
+    pub name: String,
+}
+
+/// One row of the Pages list query, before the excerpt is cut from `content`.
+#[derive(sqlx::FromRow)]
+struct PageSummaryRow {
+    id: String,
+    title: String,
+    content: String,
+    icon: Option<String>,
+    icon_color: Option<String>,
+    cover_url: Option<String>,
+    tags: Option<serde_json::Value>,
+    projects: sqlx::types::Json<Vec<PageProject>>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+/// The longest excerpt the Pages list gets, in characters.
+const EXCERPT_CHARS: usize = 200;
+
+/// The first line of `content` that says something: not blank, not a rule,
+/// fence, image or table line, and not the title repeated as a heading.
+fn page_excerpt(title: &str, content: &str) -> String {
+    let title = title.trim();
+    for line in content.lines() {
+        let t = line.trim();
+        if t.is_empty()
+            || t.starts_with("```")
+            || t.starts_with("![")
+            || t.starts_with('|')
+            || t.chars().all(|c| matches!(c, '-' | '*' | '_' | ' '))
+        {
+            continue;
+        }
+        let plain = strip_markdown(t);
+        // A task-list item's box is markup, not text.
+        let plain = ["[ ]", "[x]", "[X]"]
+            .iter()
+            .find_map(|b| plain.strip_prefix(b))
+            .unwrap_or(&plain)
+            .trim();
+        if plain.is_empty() || plain == title {
+            continue;
+        }
+        return truncate_chars(plain, EXCERPT_CHARS);
+    }
+    String::new()
 }
 
 /// Request to create a page
@@ -220,8 +387,8 @@ pub struct CreatePageRequest {
     pub title: String,
     #[serde(default)]
     pub content: String,
-    #[serde(rename = "projectId", alias = "notebookId")]
-    pub project_id: Option<String>,  // For auto-add to project_items (not stored on page)
+    #[serde(rename = "threadId")]
+    pub project_id: Option<String>,  // Adds the new page to this project (not stored on the page)
     pub icon: Option<String>,
     pub icon_color: Option<String>,
     pub cover_url: Option<String>,
@@ -282,6 +449,30 @@ pub struct RefSearchResult {
     pub icon: String,
     pub url: String,
     pub mime_type: Option<String>,
+    /// The line a menu shows under the name, by kind: how you know a person
+    /// (your bond, their relationship, else their first email), a place's
+    /// address or category, an organization's relationship or type, and the
+    /// project a page or chat is in. None when the kind has nothing to say.
+    pub detail: Option<String>,
+    /// A person's picture as stored, usually a box path into the media store.
+    pub picture: Option<String>,
+    /// When the row was written; the composer's `@` panel shows and filters by it.
+    pub created_at: Timestamp,
+    /// When the row last changed; the page's `@` menu shows it for a project
+    /// or chat, which have no other line to show.
+    pub updated_at: Timestamp,
+}
+
+/// What narrows an entity search beyond its text.
+#[derive(Debug, Clone, Default)]
+pub struct RefSearchFilter {
+    /// Keep only these entity types (`person`, `place`, `org`, `file`,
+    /// `page`, `chat`, `project`). `None` keeps every type.
+    pub kinds: Option<Vec<String>>,
+    /// Keep only rows created at or after this instant.
+    pub created_after: Option<chrono::DateTime<chrono::Utc>>,
+    /// How many rows to return. `None` is 15, and it is capped at 50.
+    pub limit: Option<i64>,
 }
 
 /// Entity search response
@@ -392,7 +583,7 @@ pub struct Restored {
     pub changed: bool,
     /// What converting a version from before the page held blocks changed.
     pub notes: Vec<virtues_document::Problem>,
-    /// What changed, counted (`wiki_editor::change_line`) between the export
+    /// What changed, counted (`wiki_maintainer::change_line`) between the export
     /// just before the restore and just after, both read under its lock.
     pub change: String,
     /// False when the restore is on the page but its save failed and waits
@@ -466,6 +657,16 @@ pub struct PageVersionsListResponse {
 // CRUD Operations
 // ============================================================================
 
+/// The pages the Pages list shows, as a condition on `app_pages p`
+/// (`list_pages` says why each is left out).
+const LISTED_PAGES: &str = "p.kind = 'page' AND p.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM wiki_articles a WHERE a.page_id = p.id)
+    AND NOT EXISTS (
+        SELECT 1 FROM app_skill_run_outputs o
+          JOIN app_skill_runs r ON r.id = o.run_id
+         WHERE o.kind = 'page' AND o.ref_id = p.id
+           AND r.trigger = 'cron' AND p.created_at >= r.started_at)";
+
 /// List pages with pagination, ordered by updated_at descending
 pub async fn list_pages(
     pool: &PgPool,
@@ -475,9 +676,6 @@ pub async fn list_pages(
     let limit = limit.unwrap_or(50).min(100);
     let offset = offset.unwrap_or(0);
 
-    // Two exclusions, for two different reasons.
-    //
-    //
     // `kind = 'page'` drops ARTICLES (migration 0081). An article is a page in
     // storage — same table, same editor, same revision history — but it is not
     // a document a person made, and the Pages list is a list of things you
@@ -485,26 +683,59 @@ pub async fn list_pages(
     // hundreds of machine-written entity articles into it, and the destination
     // would be swallowed by an implementation detail. Articles remain in
     // SEARCH, because prose about your life is exactly what you want to find.
-    let total: i64 =
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM app_pages WHERE kind = 'page' AND deleted_at IS NULL"#)
+    //
+    // `LISTED_PAGES` drops two more kinds of page nobody made by hand. A page
+    // a `wiki_articles` row owns is an article whatever its kind says
+    // (`page_convert`'s `is_article`). A page a scheduled skill run created,
+    // such as the morning examen's page for each day, is the skill's output:
+    // its skill's page lists it and search finds it. A page a run only edited
+    // was made before the run started, so it stays.
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM app_pages p WHERE {LISTED_PAGES}"
+    ))
         .fetch_one(pool)
         .await
         .map_err(|e| Error::Database(format!("Failed to count pages: {}", e)))?;
 
-    let pages = sqlx::query_as::<_, PageSummary>(
+    let rows = sqlx::query_as::<_, PageSummaryRow>(&format!(
         r#"
-        SELECT id, title, icon, icon_color, cover_url, tags, created_at, updated_at
-        FROM app_pages
-        WHERE kind = 'page' AND deleted_at IS NULL
-        ORDER BY updated_at DESC
+        SELECT p.id, p.title, p.content, p.icon, p.icon_color, p.cover_url, p.tags,
+               COALESCE((
+                   SELECT json_agg(json_build_object('id', s.id, 'name', s.name)
+                                   ORDER BY i.added_at)
+                   FROM app_project_items i
+                   JOIN app_projects s ON s.id = i.project_id
+                   WHERE i.url = '/page/' || p.id
+                     AND s.deleted_at IS NULL AND s.archived_at IS NULL
+               ), '[]'::json) AS projects,
+               p.created_at, p.updated_at
+        FROM app_pages p
+        WHERE {LISTED_PAGES}
+        ORDER BY p.updated_at DESC
         LIMIT $1 OFFSET $2
         "#,
-    )
+    ))
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to list pages: {}", e)))?;
+
+    let pages = rows
+        .into_iter()
+        .map(|r| PageSummary {
+            excerpt: page_excerpt(&r.title, &r.content),
+            id: r.id,
+            title: r.title,
+            icon: r.icon,
+            icon_color: r.icon_color,
+            cover_url: r.cover_url,
+            tags: r.tags,
+            projects: r.projects.0,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        })
+        .collect();
 
     Ok(PageListResponse {
         pages,
@@ -841,15 +1072,16 @@ pub async fn delete_page(pool: &PgPool, id: &str) -> Result<()> {
 
 /// Raw entity search result from database (before URL computation)
 #[derive(Debug, Clone, sqlx::FromRow)]
-#[allow(dead_code)]
 struct RawRefSearchResult {
     id: String,
     name: String,
     entity_type: String,
     icon: String,
     mime_type: Option<String>,
+    detail: Option<String>,
+    picture: Option<String>,
+    created_at: Timestamp,
     updated_at: Timestamp,
-    relevance: i32,
 }
 
 /// Compute the canonical URL for an entity based on its type and ID
@@ -882,7 +1114,11 @@ fn get_entity_url(entity_type: &str, id: &str) -> String {
 /// Results are ranked by:
 /// 1. Relevance: prefix matches (name starts with query) come before contains matches
 /// 2. Recency: within each relevance tier, most recently updated items come first
-pub async fn search_refs(pool: &PgPool, query: &str) -> Result<RefSearchResponse> {
+pub async fn search_refs(
+    pool: &PgPool,
+    query: &str,
+    filter: &RefSearchFilter,
+) -> Result<RefSearchResponse> {
     let query = query.trim();
 
     // For empty query, show most recent items
@@ -900,67 +1136,89 @@ pub async fn search_refs(pool: &PgPool, query: &str) -> Result<RefSearchResponse
     // lowercases the surface before matching, so this must too.
     let exact = query.to_lowercase();
 
-    let limit = 15i64;
+    let limit = filter.limit.unwrap_or(15).clamp(1, 50);
 
-    // Search across multiple tables with UNION
+    // Search across multiple tables with UNION, then narrow by type and
+    // creation date outside it, where every leg has both columns.
     // Relevance: 0 = prefix match (highest), 1 = contains match
     let raw_results = sqlx::query_as::<_, RawRefSearchResult>(
         r#"
-        -- Aliases are the whole point of 0037: "a mention resolves iff its
-        -- normalized surface matches EXACTLY ONE entity, by canonical name,
-        -- nickname, or an alias a human put here". The column shipped and this
-        -- navigator never read it, so linking "Sarah" once resolved nothing —
-        -- the decision had a home and no door. An exact alias hit ranks with a
-        -- prefix hit: it is not a fuzzy match, it is a name you declared.
+        SELECT id, name, entity_type, icon, mime_type, detail, picture, created_at, updated_at, relevance
+        FROM (
+        -- An exact alias that holds everywhere (`wiki_aliases`) ranks with a
+        -- prefix hit: it is not a fuzzy match, it is a name the subject goes
+        -- by. An alias scoped to one person is left out; nothing here says who
+        -- the conversation is with.
         SELECT id, name, 'person' as entity_type, 'ri:user-line' as icon,
-               NULL as mime_type, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               NULL as mime_type,
+               COALESCE(NULLIF(bond, ''), NULLIF(relationship_category, ''), emails->>0) as detail,
+               picture, created_at, updated_at,
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_people
-        WHERE name ILIKE $1 OR nickname ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, name, 'place' as entity_type, 'ri:map-pin-line' as icon,
-               NULL as mime_type, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               NULL as mime_type,
+               COALESCE(NULLIF(address, ''), NULLIF(category, '')) as detail,
+               NULL as picture, created_at, updated_at,
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_places.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_places
-        WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_places.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, name, 'org' as entity_type, 'ri:building-line' as icon,
-               NULL as mime_type, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               NULL as mime_type,
+               COALESCE(NULLIF(relationship_type, ''), NULLIF(organization_type, '')) as detail,
+               NULL as picture, created_at, updated_at,
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_orgs.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_orgs
-        WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_orgs.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, filename as name, 'file' as entity_type, 'ri:file-line' as icon,
-               mime_type, updated_at,
+               mime_type, NULL as detail, NULL as picture, created_at, updated_at,
                CASE WHEN filename ILIKE $2 THEN 0 ELSE 1 END as relevance
         FROM app_drive_files
         WHERE filename ILIKE $1 AND deleted_at IS NULL
         UNION ALL
-        SELECT id, title as name, 'page' as entity_type, 'ri:file-text-line' as icon,
-               NULL as mime_type, updated_at,
-               CASE WHEN title ILIKE $2 THEN 0 ELSE 1 END as relevance
-        FROM app_pages
+        SELECT p.id, p.title as name, 'page' as entity_type, 'ri:file-text-line' as icon,
+               NULL as mime_type,
+               (SELECT s.name FROM app_project_items i
+                JOIN app_projects s ON s.id = i.project_id
+                WHERE i.url = '/page/' || p.id
+                  AND s.deleted_at IS NULL AND s.archived_at IS NULL
+                ORDER BY i.added_at LIMIT 1) as detail,
+               NULL as picture, p.created_at, p.updated_at,
+               CASE WHEN p.title ILIKE $2 THEN 0 ELSE 1 END as relevance
+        FROM app_pages p
         -- Articles are excluded here and surfaced under their SUBJECT instead:
         -- typing "Sarah" should land on Sarah, not on a page that happens to be
         -- about her (migration 0081).
-        WHERE title ILIKE $1 AND kind = 'page' AND deleted_at IS NULL
+        WHERE p.title ILIKE $1 AND p.kind = 'page' AND p.deleted_at IS NULL
         UNION ALL
-        SELECT id, title as name, 'chat' as entity_type,
-               CASE WHEN icon LIKE 'ri:%' THEN icon ELSE 'ri:chat-3-line' END as icon,
-               NULL as mime_type, updated_at,
-               CASE WHEN title ILIKE $2 THEN 0 ELSE 1 END as relevance
-        FROM app_chats
-        WHERE title ILIKE $1 AND title <> '' AND deleted_at IS NULL
+        SELECT c.id, c.title as name, 'chat' as entity_type,
+               CASE WHEN c.icon LIKE 'ri:%' THEN c.icon ELSE 'ri:chat-3-line' END as icon,
+               NULL as mime_type,
+               (SELECT s.name FROM app_project_items i
+                JOIN app_projects s ON s.id = i.project_id
+                WHERE i.url = '/chat/' || c.id
+                  AND s.deleted_at IS NULL AND s.archived_at IS NULL
+                ORDER BY i.added_at LIMIT 1) as detail,
+               NULL as picture, c.created_at, c.updated_at,
+               CASE WHEN c.title ILIKE $2 THEN 0 ELSE 1 END as relevance
+        FROM app_chats c
+        WHERE c.title ILIKE $1 AND c.title <> '' AND c.deleted_at IS NULL
         UNION ALL
         SELECT id, name, 'project' as entity_type,
                CASE WHEN icon LIKE 'ri:%' THEN icon ELSE 'ri:folder-line' END as icon,
-               NULL as mime_type, updated_at,
+               NULL as mime_type, NULL as detail, NULL as picture, created_at, updated_at,
                CASE WHEN name ILIKE $2 THEN 0 ELSE 1 END as relevance
         FROM app_projects
         WHERE name ILIKE $1 AND deleted_at IS NULL
+        ) refs
+        WHERE ($5::text[] IS NULL OR entity_type = ANY($5))
+          AND ($6::timestamptz IS NULL OR created_at >= $6)
         ORDER BY relevance ASC, updated_at DESC
         LIMIT $3
         "#,
@@ -969,6 +1227,8 @@ pub async fn search_refs(pool: &PgPool, query: &str) -> Result<RefSearchResponse
     .bind(&prefix_pattern)
     .bind(limit)
     .bind(&exact)
+    .bind(&filter.kinds)
+    .bind(filter.created_after)
     .fetch_all(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to search entities: {}", e)))?;
@@ -983,6 +1243,10 @@ pub async fn search_refs(pool: &PgPool, query: &str) -> Result<RefSearchResponse
             entity_type: r.entity_type,
             icon: r.icon,
             mime_type: r.mime_type,
+            detail: r.detail,
+            picture: r.picture,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
         })
         .collect();
 
@@ -1770,7 +2034,7 @@ pub async fn restore_version(
         version_number: None,
         changed: false,
         notes: notes.clone(),
-        change: crate::api::wiki_editor::change_line("", ""),
+        change: crate::api::wiki_maintainer::change_line("", ""),
         saved: true,
     };
 
@@ -1824,7 +2088,7 @@ pub async fn restore_version(
         version_number,
         changed: true,
         notes,
-        change: crate::api::wiki_editor::change_line(&edit.before.text, &after.text),
+        change: crate::api::wiki_maintainer::change_line(&edit.before.text, &after.text),
         saved,
     })
 }
@@ -1938,6 +2202,18 @@ mod tests {
     use super::*;
     use crate::server::yjs::YjsState;
 
+    #[test]
+    fn excerpt_skips_the_title_and_markup() {
+        let content = "# Neighborhoods we liked\n\n---\n![map](/f/1.png)\n- Sellwood felt the most like [home](/page/x).\n";
+        assert_eq!(
+            page_excerpt("Neighborhoods we liked", content),
+            "Sellwood felt the most like home."
+        );
+        assert_eq!(page_excerpt("Untitled", "\n\n"), "");
+        assert_eq!(page_excerpt("Errands", "- [ ] Return the library books"), "Return the library books");
+        assert_eq!(page_excerpt("Errands", "- [x] Call the plumber"), "Call the plumber");
+    }
+
     async fn page(pool: &PgPool, content: &str) -> String {
         create_page(
             pool,
@@ -1955,6 +2231,84 @@ mod tests {
         .await
         .unwrap()
         .id
+    }
+
+    /// The Pages list leaves out what nobody made by hand: an article, even
+    /// one whose kind still says 'page', and a page a scheduled skill run
+    /// created. A page a run only edited stays.
+    #[sqlx::test]
+    async fn the_list_leaves_out_articles_and_scheduled_runs_pages(pool: PgPool) {
+        let mine = page(&pool, "My own notes.").await;
+        let day = page(&pool, "You walked to the park.").await;
+        let examen = page(&pool, "What are you grateful for?").await;
+        let edited = page(&pool, "Plans for the weekend.").await;
+        sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_2030-01-08', '2030-01-08')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO wiki_articles (id, subject_type, subject_id, page_id) VALUES ('art_d', 'day', 'day_2030-01-08', $1)")
+            .bind(&day).execute(&pool).await.unwrap();
+        // The examen's run started before its page was made; the edit's run after.
+        sqlx::query(
+            "INSERT INTO app_skill_runs (id, trigger, started_at) VALUES
+                ('run_examen', 'cron', now() - interval '1 minute'),
+                ('run_edit', 'cron', now() + interval '1 minute')",
+        )
+        .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_skill_run_outputs (run_id, kind, ref_id) VALUES ('run_examen', 'page', $1), ('run_edit', 'page', $2)")
+            .bind(&examen).bind(&edited).execute(&pool).await.unwrap();
+
+        let listed = list_pages(&pool, None, None).await.unwrap();
+        let mut ids: Vec<String> = listed.pages.into_iter().map(|p| p.id).collect();
+        ids.sort();
+        let mut want = vec![mine, edited];
+        want.sort();
+        assert_eq!(ids, want);
+        assert_eq!(listed.total, 2);
+    }
+
+    /// A page starts on the screen in one column with no masthead. Its
+    /// layout is set in parts (what a request leaves out keeps its value),
+    /// `masthead: null` takes the header off, and a layout the page cannot
+    /// draw is refused with nothing written.
+    #[sqlx::test]
+    async fn a_page_keeps_its_layout(pool: PgPool) {
+        let page = create_page(&pool, request("Text.\n")).await.unwrap();
+        assert_eq!((page.paper.as_str(), page.column_count, page.masthead.is_none()), ("screen", 1, true));
+
+        let report = Masthead {
+            label: Some("Insight report".into()),
+            byline: Some("Written by your server".into()),
+            records_through: Some("2030-01-08".parse().unwrap()),
+            subjects: vec!["/project/nb_hall".into()],
+            abstract_text: Some("A short abstract.".into()),
+            hidden: false,
+        };
+        let laid = set_layout(
+            &pool,
+            &page.id,
+            &PageLayout { paper: Some("a4".into()), column_count: Some(2), masthead: Some(Some(report.clone())) },
+        )
+        .await
+        .unwrap();
+        assert_eq!((laid.paper.as_str(), laid.column_count), ("a4", 2));
+        assert_eq!(laid.masthead.map(|m| m.0), Some(report.clone()));
+
+        let kept = set_layout(&pool, &page.id, &PageLayout { column_count: Some(1), ..Default::default() }).await.unwrap();
+        assert_eq!((kept.paper.as_str(), kept.column_count), ("a4", 1));
+        assert!(kept.masthead.is_some());
+        let off = set_layout(&pool, &page.id, &PageLayout { masthead: Some(None), ..Default::default() }).await.unwrap();
+        assert!(off.masthead.is_none());
+
+        for bad in [
+            PageLayout { paper: Some("legal".into()), ..Default::default() },
+            PageLayout { column_count: Some(3), ..Default::default() },
+            PageLayout {
+                masthead: Some(Some(Masthead { subjects: vec!["thread".into()], ..Default::default() })),
+                ..Default::default()
+            },
+        ] {
+            assert!(set_layout(&pool, &page.id, &bad).await.is_err(), "{bad:?}");
+        }
+        assert_eq!(get_page(&pool, &page.id).await.unwrap().paper, "a4");
     }
 
     /// Two writers cutting a version of one page at once both read the same

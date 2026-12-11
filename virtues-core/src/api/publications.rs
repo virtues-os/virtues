@@ -1,6 +1,6 @@
 //! Publications: what the owner has shared (migration 0043).
 //!
-//! Publishing freezes an applet's face or a page (`api::publish_page`) into
+//! Publishing freezes a skill's face or a page (`api::publish_page`) into
 //! a bundle the door serves
 //! (`virtues-door`), records it in `app_publications`, and hands back a link.
 //! The door has no database access, so the bundle directory is what is live
@@ -71,22 +71,12 @@ fn findings(html: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
         .collect()
 }
 
-const WELL_KNOWN_DATA_DIR: &str = "/var/lib/virtues";
-const DEV_STATE_DIR_FROM_CORE: &str = "../.publication-state";
-
-/// Where publication state lives: `VIRTUES_PUBLICATIONS_DIR`, then the box's
-/// data directory, then a gitignored folder in a dev checkout.
-fn state_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("VIRTUES_PUBLICATIONS_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
-    }
-    let installed = Path::new(WELL_KNOWN_DATA_DIR);
-    if installed.is_dir() {
-        return installed.join("publications");
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_STATE_DIR_FROM_CORE)
+/// Where publication state lives: `VIRTUES_PUBLICATIONS_DIR`, then
+/// `publications` under the state root, then a gitignored folder in a dev
+/// checkout (`paths::state_path`). It holds the shared pages and the door's
+/// key file, so `crate::box_files` lists it for `reset`.
+pub(crate) fn state_dir() -> PathBuf {
+    crate::paths::state_path("VIRTUES_PUBLICATIONS_DIR", "publications")
 }
 
 /// The bundle directory the door serves.
@@ -99,9 +89,9 @@ pub fn door_dir() -> PathBuf {
     state_dir().join("door")
 }
 
-/// Where the door key lives in `box_secrets`, sealed with the vault key, so
-/// it travels with database backups. Losing it ends every link the box has
-/// shared.
+/// The door key's name among the box's secrets (`crate::secrets`). It is
+/// sealed with the vault key and travels with database backups. Losing it
+/// ends every link the box has shared.
 const DOOR_KEY_SECRET: &str = "door_key";
 
 fn door_id_cache() -> &'static std::sync::RwLock<Option<String>> {
@@ -114,23 +104,26 @@ fn door_id() -> Option<String> {
     door_id_cache().read().ok()?.clone()
 }
 
-/// The door's secret key: from `box_secrets`, else adopted from a key file a
+/// The door's secret key: from the box's secrets, else adopted from a key file a
 /// door made for itself before the key moved here (so its links keep
-/// working), else new. Also caches the door's EndpointId for links.
+/// working, and only when this database has shared links, see
+/// [`adoptable_key_file`]), else new. Also caches the door's EndpointId for
+/// links.
 pub async fn door_key(pool: &PgPool) -> Result<[u8; 32]> {
+    door_key_with_file(pool, &door_dir().join("door.key")).await
+}
+
+async fn door_key_with_file(pool: &PgPool, key_file: &Path) -> Result<[u8; 32]> {
     let decode = |hex_key: &str| -> Option<[u8; 32]> {
         hex::decode(hex_key.trim()).ok()?.try_into().ok()
     };
-    let stored = crate::box_secrets::get(pool, DOOR_KEY_SECRET)
+    let stored = crate::secrets::get(pool, crate::secrets::Kind::Box, DOOR_KEY_SECRET)
         .await
         .map_err(|e| Error::Other(format!("read the door key: {e:#}")))?;
     let seed = match stored.and_then(|(secret, _)| decode(&secret)) {
         Some(seed) => seed,
         None => {
-            let adopted = std::fs::read(door_dir().join("door.key"))
-                .ok()
-                .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok());
-            let seed = match adopted {
+            let seed = match adoptable_key_file(pool, key_file).await? {
                 Some(seed) => seed,
                 None => {
                     use ring::rand::SecureRandom;
@@ -142,8 +135,9 @@ pub async fn door_key(pool: &PgPool) -> Result<[u8; 32]> {
                 }
             };
             let id = virtues_iroh::SecretKey::from_bytes(&seed).public().to_string();
-            crate::box_secrets::put_if_absent(
+            crate::secrets::put_if_absent(
                 pool,
+                crate::secrets::Kind::Box,
                 DOOR_KEY_SECRET,
                 &hex::encode(seed),
                 &serde_json::json!({ "endpoint_id": id }),
@@ -151,11 +145,11 @@ pub async fn door_key(pool: &PgPool) -> Result<[u8; 32]> {
             .await
             .map_err(|e| Error::Other(format!("store the door key: {e:#}")))?;
             // Another caller may have stored one first; theirs wins.
-            let (secret, _) = crate::box_secrets::get(pool, DOOR_KEY_SECRET)
+            let (secret, _) = crate::secrets::get(pool, crate::secrets::Kind::Box, DOOR_KEY_SECRET)
                 .await
                 .map_err(|e| Error::Other(format!("read the door key: {e:#}")))?
                 .ok_or_else(|| Error::Other("the door key vanished after storing it".into()))?;
-            decode(&secret).ok_or_else(|| Error::Other("the door key in box_secrets is not 32 bytes of hex".into()))?
+            decode(&secret).ok_or_else(|| Error::Other("the stored door key is not 32 bytes of hex".into()))?
         }
     };
     let id = virtues_iroh::SecretKey::from_bytes(&seed).public().to_string();
@@ -163,6 +157,30 @@ pub async fn door_key(pool: &PgPool) -> Result<[u8; 32]> {
         *cached = Some(id);
     }
     Ok(seed)
+}
+
+/// The key in a door's own key file, when this database shared links under it.
+///
+/// A database without the key row is either one from before the key moved
+/// into the database, whose links name the key in the file, or one that was
+/// just reset or created on a disk where an earlier database
+/// left the file. Only the first lists publications: `create`, `update` and
+/// `list` all ask for the key before they write or read a row, so a fresh
+/// database has none when it gets here. Adopting the file there would hand
+/// the new database the previous owner's link identity, so it mints its own,
+/// and the door's next start overwrites the file from the database.
+async fn adoptable_key_file(pool: &PgPool, key_file: &Path) -> Result<Option<[u8; 32]>> {
+    let shared_here: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_publications)")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| Error::Database(format!("check for publications: {e}")))?;
+    if !shared_here {
+        return Ok(None);
+    }
+    // A missing or short file leaves nothing to adopt, and the key is minted.
+    Ok(std::fs::read(key_file)
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()))
 }
 
 /// A door's EndpointId (64 hex characters, as iroh prints it) in the 43
@@ -233,7 +251,7 @@ const COLUMNS: &str = "id, token, producer_kind, producer_id, title, size_bytes,
 
 /// The page in `face_dir`, if it stands alone off the box with nothing to
 /// stand in for. `Err` names what to change.
-pub fn standalone_html(face_dir: &Path) -> Result<String> {
+pub fn standalone_html(face_dir: &crate::server::faces::Face) -> Result<String> {
     let html = read_face(face_dir)?;
     let findings = box_only_findings(&html);
     if !findings.is_empty() {
@@ -248,7 +266,7 @@ pub fn standalone_html(face_dir: &Path) -> Result<String> {
 
 /// The page in `face_dir` if sharing it through the door can work, and
 /// whether it reads data.
-fn shareable_html(face_dir: &Path) -> Result<(String, bool)> {
+fn shareable_html(face_dir: &crate::server::faces::Face) -> Result<(String, bool)> {
     let html = read_face(face_dir)?;
     let findings = server_only_findings(&html);
     if !findings.is_empty() {
@@ -263,15 +281,18 @@ fn shareable_html(face_dir: &Path) -> Result<(String, bool)> {
 }
 
 /// One face file, within the size limit.
-fn read_face(face_dir: &Path) -> Result<String> {
+fn read_face(face: &crate::server::faces::Face) -> Result<String> {
     // One file goes out. A face that loads a sibling file would publish with
-    // that file missing.
-    let siblings: Vec<String> = std::fs::read_dir(face_dir)
+    // that file missing. A `view.html` is one file already.
+    let siblings: Vec<String> = match face {
+        crate::server::faces::Face::View(_) => Vec::new(),
+        crate::server::faces::Face::Folder(face_dir) => std::fs::read_dir(face_dir)
         .map_err(|e| Error::Other(format!("reading the face: {e}")))?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n != "index.html")
-        .collect();
+        .collect(),
+    };
     if !siblings.is_empty() {
         return Err(Error::InvalidInput(format!(
             "only a single-file face publishes; this one also has {}. Inline them \
@@ -279,7 +300,7 @@ fn read_face(face_dir: &Path) -> Result<String> {
             siblings.join(", ")
         )));
     }
-    let html = std::fs::read_to_string(face_dir.join("index.html"))
+    let html = std::fs::read_to_string(face.index())
         .map_err(|e| Error::Other(format!("reading the face: {e}")))?;
     if html.len() > MAX_FACE_BYTES {
         return Err(Error::InvalidInput(format!(
@@ -391,10 +412,10 @@ pub fn freeze(html: &str, queries: &[FrozenQuery], live: bool) -> Result<String>
     Ok(out)
 }
 
-/// Run each query this applet's face ran recently, for a snapshot or for the
+/// Run each query this skill's face ran recently, for a snapshot or for the
 /// owner to see what a live page would show today.
-async fn run_seen_queries(pool: &PgPool, applet_id: &str) -> Result<Vec<FrozenQuery>> {
-    let seen = crate::server::faces::seen_queries(applet_id);
+async fn run_seen_queries(pool: &PgPool, skill_id: &str) -> Result<Vec<FrozenQuery>> {
+    let seen = crate::server::faces::seen_queries(skill_id);
     if seen.is_empty() {
         return Err(Error::InvalidInput(
             "open this page in virtues once so your server can see what it shows, then share it."
@@ -402,8 +423,9 @@ async fn run_seen_queries(pool: &PgPool, applet_id: &str) -> Result<Vec<FrozenQu
         ));
     }
     let mut out = Vec::with_capacity(seen.len());
+    let schema = crate::scheduler::skills::skill_schema_name(skill_id);
     for sql in seen {
-        let rows = crate::server::faces::run_face_query(pool, &sql).await.map_err(|e| {
+        let rows = crate::server::faces::run_face_query(pool, &sql, schema.as_deref()).await.map_err(|e| {
             Error::InvalidInput(format!(
                 "one of this page's queries failed just now ({e}). Open the page again, then share it."
             ))
@@ -413,13 +435,13 @@ async fn run_seen_queries(pool: &PgPool, applet_id: &str) -> Result<Vec<FrozenQu
     Ok(out)
 }
 
-/// An applet's name and its face, if the face stands alone.
-pub async fn standalone_face(pool: &PgPool, applet_id: &str) -> Result<(String, String)> {
-    let name = crate::scheduler::applets::get_applet(pool, applet_id)
+/// A skill's name and its face, if the face stands alone.
+pub async fn standalone_face(pool: &PgPool, skill_id: &str) -> Result<(String, String)> {
+    let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
-        .map_err(|_| Error::NotFound(format!("no applet {applet_id:?}")))?;
-    let face_dir = crate::server::faces::face_dir_for(applet_id)
+        .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
+    let face_dir = crate::server::faces::face_for(skill_id)
         .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
     let html = standalone_html(&face_dir)?;
     Ok((name, html))
@@ -445,7 +467,7 @@ pub struct SharePreview {
     pub names: Vec<String>,
     /// Images that are not in Drive and so are left out of the shared page.
     pub images_left_out: usize,
-    /// A page's applets, audio, video and files, which work only on the
+    /// A page's skills, audio, video and files, which work only on the
     /// box and so are left out.
     pub embeds_left_out: usize,
     /// A chat: how many messages go, and how many attachments stay behind.
@@ -490,33 +512,33 @@ impl SharePreview {
     }
 }
 
-/// What a link shares: an applet's face, a page, or a chat.
+/// What a link shares: a skill's face, a page, or a chat.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Producer {
-    Applet(String),
+    Skill(String),
     Page(String),
     Chat(String),
 }
 
 impl Producer {
-    /// From a request naming exactly one of `applet_id`, `page_id` or `chat_id`.
+    /// From a request naming exactly one of `skill_id`, `page_id` or `chat_id`.
     pub fn from_ids(
-        applet_id: Option<String>,
+        skill_id: Option<String>,
         page_id: Option<String>,
         chat_id: Option<String>,
     ) -> Result<Self> {
         let named = |v: Option<String>| v.filter(|s| !s.is_empty());
-        match (named(applet_id), named(page_id), named(chat_id)) {
-            (Some(a), None, None) => Ok(Producer::Applet(a)),
+        match (named(skill_id), named(page_id), named(chat_id)) {
+            (Some(a), None, None) => Ok(Producer::Skill(a)),
             (None, Some(p), None) => Ok(Producer::Page(p)),
             (None, None, Some(c)) => Ok(Producer::Chat(c)),
-            _ => Err(Error::InvalidInput("name exactly one of applet_id, page_id or chat_id".into())),
+            _ => Err(Error::InvalidInput("name exactly one of skill_id, page_id or chat_id".into())),
         }
     }
 
     fn from_row(kind: &str, id: &str) -> Result<Self> {
         match kind {
-            "applet" => Ok(Producer::Applet(id.to_string())),
+            "skill" => Ok(Producer::Skill(id.to_string())),
             "page" => Ok(Producer::Page(id.to_string())),
             "chat" => Ok(Producer::Chat(id.to_string())),
             other => Err(Error::Other(format!("unknown publication producer {other:?}"))),
@@ -525,7 +547,7 @@ impl Producer {
 
     fn kind(&self) -> &'static str {
         match self {
-            Producer::Applet(_) => "applet",
+            Producer::Skill(_) => "skill",
             Producer::Page(_) => "page",
             Producer::Chat(_) => "chat",
         }
@@ -533,7 +555,7 @@ impl Producer {
 
     fn id(&self) -> &str {
         match self {
-            Producer::Applet(id) | Producer::Page(id) | Producer::Chat(id) => id,
+            Producer::Skill(id) | Producer::Page(id) | Producer::Chat(id) => id,
         }
     }
 }
@@ -582,7 +604,7 @@ fn scan(html: &str) -> (usize, Vec<String>, Vec<String>) {
 /// What sharing would send.
 pub async fn preview(pool: &PgPool, drive: &DriveConfig, producer: &Producer) -> Result<SharePreview> {
     match producer {
-        Producer::Applet(id) => preview_applet(pool, id).await,
+        Producer::Skill(id) => preview_skill(pool, id).await,
         Producer::Page(id) => {
             let frozen = match crate::api::publish_page::freeze_page(pool, drive, id).await {
                 Ok(f) => f,
@@ -665,22 +687,22 @@ pub async fn preview(pool: &PgPool, drive: &DriveConfig, producer: &Producer) ->
     }
 }
 
-/// What sharing this applet's face would send. For a page that reads data,
+/// What sharing this skill's face would send. For a page that reads data,
 /// `html` is the snapshot, which is also what a live page shows today.
-async fn preview_applet(pool: &PgPool, applet_id: &str) -> Result<SharePreview> {
-    let name = crate::scheduler::applets::get_applet(pool, applet_id)
+async fn preview_skill(pool: &PgPool, skill_id: &str) -> Result<SharePreview> {
+    let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
-        .map_err(|_| Error::NotFound(format!("no applet {applet_id:?}")))?;
-    let Some(face_dir) = crate::server::faces::face_dir_for(applet_id) else {
+        .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
+    let Some(face_dir) = crate::server::faces::face_for(skill_id) else {
         return Ok(SharePreview::cannot(
             name,
-            "This applet has nothing to show, so there is no page to share.".into(),
+            "This skill has nothing to show, so there is no page to share.".into(),
         ));
     };
     let built = async {
         let (html, reads) = shareable_html(&face_dir)?;
-        let queries = if reads { run_seen_queries(pool, applet_id).await? } else { Vec::new() };
+        let queries = if reads { run_seen_queries(pool, skill_id).await? } else { Vec::new() };
         let page = if reads || html.to_lowercase().contains("virtues.") {
             freeze(&html, &queries, false)?
         } else {
@@ -732,7 +754,7 @@ async fn build(
     live: bool,
 ) -> Result<(String, String, Vec<FrozenQuery>)> {
     match producer {
-        Producer::Applet(id) => build_applet(pool, id, live).await,
+        Producer::Skill(id) => build_skill(pool, id, live).await,
         Producer::Page(id) => {
             let frozen = crate::api::publish_page::freeze_page(pool, drive, id).await?;
             if frozen.html.len() > MAX_FACE_BYTES {
@@ -758,19 +780,19 @@ async fn build(
     }
 }
 
-async fn build_applet(pool: &PgPool, applet_id: &str, live: bool) -> Result<(String, String, Vec<FrozenQuery>)> {
-    let name = crate::scheduler::applets::get_applet(pool, applet_id)
+async fn build_skill(pool: &PgPool, skill_id: &str, live: bool) -> Result<(String, String, Vec<FrozenQuery>)> {
+    let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
-        .map_err(|_| Error::NotFound(format!("no applet {applet_id:?}")))?;
-    let face_dir = crate::server::faces::face_dir_for(applet_id)
+        .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
+    let face_dir = crate::server::faces::face_for(skill_id)
         .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
     let (html, reads) = shareable_html(&face_dir)?;
     if !reads {
         let page = if html.to_lowercase().contains("virtues.") { freeze(&html, &[], false)? } else { html };
         return Ok((name, page, Vec::new()));
     }
-    let queries = run_seen_queries(pool, applet_id).await?;
+    let queries = run_seen_queries(pool, skill_id).await?;
     let page = freeze(&html, &queries, live)?;
     Ok((name, page, if live { queries } else { Vec::new() }))
 }
@@ -791,7 +813,7 @@ fn door_error(e: anyhow::Error) -> Error {
 pub struct CreateRequest {
     /// Exactly one of these names what is shared.
     #[serde(default)]
-    pub applet_id: Option<String>,
+    pub skill_id: Option<String>,
     #[serde(default)]
     pub page_id: Option<String>,
     #[serde(default)]
@@ -805,10 +827,10 @@ pub struct CreateRequest {
     pub live: bool,
 }
 
-/// Share an applet's face: freeze it, put the bundle where the door serves
+/// Share a skill's face: freeze it, put the bundle where the door serves
 /// it, record it.
 pub async fn create(pool: &PgPool, drive: &DriveConfig, req: CreateRequest) -> Result<Publication> {
-    let producer = Producer::from_ids(req.applet_id, req.page_id, req.chat_id)?;
+    let producer = Producer::from_ids(req.skill_id, req.page_id, req.chat_id)?;
     door_key(pool).await?;
     let (title, page, live) = build(pool, drive, &producer, req.live).await?;
     create_frozen(pool, &bundles_dir(), &producer, &title, page.as_bytes(), req.expires_in_days, &live)
@@ -915,7 +937,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Publication>> {
     Ok(rows.into_iter().map(Publication::with_link).collect())
 }
 
-/// Re-freeze the applet's face under the same link.
+/// Re-freeze the skill's face under the same link.
 /// A live link stays live and a snapshot takes a new snapshot.
 pub async fn update(pool: &PgPool, drive: &DriveConfig, id: &str) -> Result<Publication> {
     door_key(pool).await?;
@@ -1027,8 +1049,8 @@ pub async fn answer(pool: &PgPool, request: virtues_door::core::CoreRequest) -> 
     let no = CoreAnswer { ok: false, rows: None };
     match request {
         CoreRequest::Query { token, key } => {
-            let sql: Option<String> = match sqlx::query_scalar(
-                "SELECT q.sql FROM app_publication_queries q \
+            let found: Option<(String, String)> = match sqlx::query_as(
+                "SELECT q.sql, p.producer_id FROM app_publication_queries q \
                  JOIN app_publications p ON p.id = q.publication_id \
                  WHERE p.token = $1 AND q.query_key = $2 AND p.revoked_at IS NULL \
                    AND (p.expires_at IS NULL OR p.expires_at > now())",
@@ -1038,14 +1060,15 @@ pub async fn answer(pool: &PgPool, request: virtues_door::core::CoreRequest) -> 
             .fetch_optional(pool)
             .await
             {
-                Ok(sql) => sql,
+                Ok(found) => found,
                 Err(e) => {
                     tracing::warn!(error = %e, "door: approved-query lookup failed");
                     return no;
                 }
             };
-            let Some(sql) = sql else { return no };
-            match crate::server::faces::run_face_query(pool, &sql).await {
+            let Some((sql, skill_id)) = found else { return no };
+            let schema = crate::scheduler::skills::skill_schema_name(&skill_id);
+            match crate::server::faces::run_face_query(pool, &sql, schema.as_deref()).await {
                 Ok(rows) => CoreAnswer { ok: true, rows: Some(rows) },
                 Err(e) => {
                     tracing::warn!(error = %e, "door: an approved query failed");
@@ -1081,31 +1104,39 @@ mod tests {
         let live = r#"<script src="virtues.js"></script><script>virtues.query("select 1")</script>"#;
         assert_eq!(box_only_findings(live).len(), 2);
         assert_eq!(box_only_findings("<img src='http://LOCALHOST:7117/x.png'>").len(), 1);
-        assert!(box_only_findings("<h1>Rome</h1><p>Day 1: Pantheon</p>").is_empty());
+        assert!(box_only_findings("<h1>Harbor walk</h1><p>Day 1: the north pier</p>").is_empty());
     }
 
     #[test]
     fn only_a_single_standalone_file_publishes() {
+        use crate::server::faces::Face;
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("index.html"), "<h1>Rome</h1>").unwrap();
-        assert_eq!(standalone_html(dir.path()).unwrap(), "<h1>Rome</h1>");
+        let face = Face::Folder(dir.path().to_path_buf());
+        std::fs::write(dir.path().join("index.html"), "<h1>Harbor walk</h1>").unwrap();
+        assert_eq!(standalone_html(&face).unwrap(), "<h1>Harbor walk</h1>");
 
         std::fs::write(dir.path().join("style.css"), "h1{}").unwrap();
-        assert!(matches!(standalone_html(dir.path()), Err(Error::InvalidInput(_))));
+        assert!(matches!(standalone_html(&face), Err(Error::InvalidInput(_))));
         std::fs::remove_file(dir.path().join("style.css")).unwrap();
 
         std::fs::write(dir.path().join("index.html"), "<script src=virtues.js></script>").unwrap();
-        assert!(matches!(standalone_html(dir.path()), Err(Error::InvalidInput(_))));
+        assert!(matches!(standalone_html(&face), Err(Error::InvalidInput(_))));
+
+        // A view.html is one file however much sits beside it.
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("view.html"), "<h1>Harbor walk</h1>").unwrap();
+        std::fs::write(folder.path().join("SKILL.md"), "---\nname: harbor-walk\n---\n").unwrap();
+        assert_eq!(standalone_html(&Face::View(folder.path().join("view.html"))).unwrap(), "<h1>Harbor walk</h1>");
     }
 
     #[test]
     fn the_preview_names_what_leaves() {
         let html = r#"<p>Call +1 512 555 0142 or mail nick@example.com</p>
-            <a href="https://maps.example.com/rome">map</a>
+            <a href="https://maps.example.com/harbor-walk">map</a>
             <img src="data:image/png;base64,MTIzNDU2Nzg5MDEyMzQ1Ng==">"#;
         let (images, links, private) = scan(html);
         assert_eq!(images, 2, "one <img>, one data:image");
-        assert_eq!(links, vec!["https://maps.example.com/rome".to_string()]);
+        assert_eq!(links, vec!["https://maps.example.com/harbor-walk".to_string()]);
         assert_eq!(private, vec!["+1 512 555 0142".to_string(), "nick@example.com".to_string()]);
         let (_, _, none) = scan("<h1>Day 3 · Vatican</h1><p>Museums at 9:00, 2026-10-14</p>");
         assert!(none.is_empty(), "{none:?}");
@@ -1176,7 +1207,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
 
-        let p = create_frozen(&pool, dir.path(), &Producer::Applet("applet_user__rome".into()), "Rome", b"v1", None, &[])
+        let p = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"v1", None, &[])
             .await
             .unwrap();
         assert_eq!(store.load(&p.token).as_deref(), Some(&b"v1"[..]));
@@ -1191,10 +1222,10 @@ mod tests {
         let revoked = revoke_in(&pool, dir.path(), &p.id).await.unwrap();
         assert!(revoked.revoked_at.is_some());
         assert_eq!(store.load(&p.token), None);
-        assert!(update_frozen(&pool, dir.path(), revoked, "Rome", b"v3").await.is_err());
+        assert!(update_frozen(&pool, dir.path(), revoked, "Harbor walk", b"v3").await.is_err());
         assert_eq!(store.load(&p.token), None, "a revoked link stays dead");
 
-        let never = create_frozen(&pool, dir.path(), &Producer::Applet("applet_user__rome".into()), "Rome", b"x", Some(0), &[])
+        let never = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"x", Some(0), &[])
             .await
             .unwrap();
         assert!(never.expires_at.is_none());
@@ -1206,7 +1237,7 @@ mod tests {
         use virtues_door::core::CoreRequest;
         let dir = tempfile::tempdir().unwrap();
         let approved = FrozenQuery { key: query_key("SELECT 1 AS n"), sql: "SELECT 1 AS n".into(), rows: serde_json::Value::Null };
-        let p = create_frozen(&pool, dir.path(), &Producer::Applet("applet_user__rome".into()), "Rome", b"x", None, &[approved.clone()])
+        let p = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"x", None, &[approved.clone()])
             .await
             .unwrap();
 
@@ -1229,8 +1260,8 @@ mod tests {
     async fn a_restored_database_rebuilds_its_bundles(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
-        let kept = create_frozen(&pool, dir.path(), &Producer::Applet("applet_user__rome".into()), "Rome", b"kept", None, &[]).await.unwrap();
-        let gone = create_frozen(&pool, dir.path(), &Producer::Applet("applet_user__rome".into()), "Rome", b"gone", None, &[]).await.unwrap();
+        let kept = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"kept", None, &[]).await.unwrap();
+        let gone = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"gone", None, &[]).await.unwrap();
         revoke_in(&pool, dir.path(), &gone.id).await.unwrap();
 
         // A fresh disk, as after a restore onto a new box, plus a stray bundle
@@ -1247,10 +1278,9 @@ mod tests {
         assert_eq!(store.load(&kept.token).as_deref(), Some(&b"kept"[..]));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
-    async fn the_door_key_is_minted_once_and_kept(pool: PgPool) {
-        // Sealing needs a vault key; CI has none. Thirty-two zero bytes, as
-        // the crypto crate's own tests use, and only when nothing is set.
+    /// Sealing needs a vault key; CI has none. Thirty-two zero bytes, as the
+    /// crypto crate's own tests use, and only when nothing is set.
+    fn ensure_vault_key() {
         if std::env::var("VIRTUES_ENCRYPTION_KEY").is_err() {
             use base64::Engine;
             std::env::set_var(
@@ -1258,11 +1288,46 @@ mod tests {
                 base64::engine::general_purpose::STANDARD.encode([0u8; 32]),
             );
         }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_door_key_is_minted_once_and_kept(pool: PgPool) {
+        ensure_vault_key();
         let a = door_key(&pool).await.unwrap();
         let b = door_key(&pool).await.unwrap();
         assert_eq!(a, b);
         let id = virtues_iroh::SecretKey::from_bytes(&a).public().to_string();
         assert_eq!(door_id().as_deref(), Some(id.as_str()));
+    }
+
+    /// A database with no links mints its own key, even with an earlier
+    /// database's key file on the disk, as after a reset or a resale.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_fresh_database_ignores_a_leftover_key_file(pool: PgPool) {
+        ensure_vault_key();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("door.key");
+        std::fs::write(&file, [7u8; 32]).unwrap();
+
+        let seed = door_key_with_file(&pool, &file).await.unwrap();
+
+        assert_ne!(seed, [7u8; 32]);
+        assert_eq!(door_key_with_file(&pool, &file).await.unwrap(), seed, "kept once minted");
+    }
+
+    /// A database that shared links before the key moved into it adopts the
+    /// key file its door made, so those links keep working.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_database_with_links_adopts_its_doors_key_file(pool: PgPool) {
+        ensure_vault_key();
+        let dir = tempfile::tempdir().unwrap();
+        create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"page", None, &[])
+            .await
+            .unwrap();
+        let file = dir.path().join("door.key");
+        std::fs::write(&file, [7u8; 32]).unwrap();
+
+        assert_eq!(door_key_with_file(&pool, &file).await.unwrap(), [7u8; 32]);
     }
 
     #[test]

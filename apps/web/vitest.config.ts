@@ -43,7 +43,22 @@ export default defineConfig({
 			{
 				extends: true,
 				plugins: [svelte({ configFile: false, emitCss: false })],
-				resolve: { conditions: ['browser'] },
+				resolve: {
+					conditions: ['browser'],
+					// A rune store that imports SvelteKit's navigation (the tab
+					// shell does) gets a no-op stand-in, anything that asks
+					// SvelteKit whether it is in the browser is told it is, and
+					// a page that reads `page` gets an empty one to mock.
+					alias: {
+						'$app/navigation': fileURLToPath(
+							new URL('./src/lib/testing/app-navigation.ts', import.meta.url),
+						),
+						'$app/environment': fileURLToPath(
+							new URL('./src/lib/testing/app-environment.ts', import.meta.url),
+						),
+						'$app/state': fileURLToPath(new URL('./src/lib/testing/app-state.ts', import.meta.url)),
+					},
+				},
 				test: {
 					name: 'components',
 					include: ['src/**/*.svelte.test.ts'],

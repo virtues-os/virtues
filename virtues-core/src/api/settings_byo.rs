@@ -1,17 +1,18 @@
 //! `POST /api/settings/byo-key` + `DELETE /api/settings/byo-key`.
 //!
 //! BYO ("bring your own") provider key is the user's escape hatch from the
-//! Virtues wallet: with one set, every `/v1/ai/*` call leaves by their
-//! endpoint and virtues-api is out of the inference path.
+//! Virtues wallet: with one set, every chat completion leaves by their
+//! endpoint and virtues-api is out of the inference path. Web search stays on
+//! the subscription, because their endpoint cannot answer it.
 //!
 //! **This module is storage; the routing lives in one place —
 //! `virtues_api/client.rs`.** Both `stream()` and `post_json()` call
-//! `load_byo_credential` below and divert, gated on the same `is_ai_path`
+//! `load_byo_credential` below and divert, gated on the same `diverts_to_byo`
 //! predicate, so all seven AI callers are covered without opting in:
 //! `agent/stream.rs`, `api/compaction.rs`, `api/day_summary.rs`,
 //! `api/image_gen.rs`, `api/entity_article_gen.rs`,
 //! `api/narrative_draft.rs`, `api/chats.rs`, plus the
-//! `transcription_resolution` applet.
+//! `transcription_resolution` skill.
 //!
 //! Until 2026-08-05 only `stream()` honored the key and the other seven
 //! quietly billed the wallet while the UI said "BYO active" — a claim false by
@@ -36,24 +37,22 @@
 //! Bedrock alone is out, because SigV4 is not a bearer token; it is reached
 //! through a gateway that fronts it.
 //!
-//! Two honest gaps remain, both design rather than oversight: request bodies
-//! that pin a model send *our* gateway's id (`google/gemini-3-flash`), which
-//! another gateway may spell differently, and audio rides as an `image_url`
-//! data-URI, which is a Vercel quirk that OpenRouter will reject. Per-slot
-//! model ids and a per-route audio encoder fix them —
-//! `agents/plan/byo-ai-plan.md` phases 2 and 3. The Billing UI and
-//! `agents/build/virtues-api.md` are now true as written.
+//! Request bodies name *our* gateway's ids, which another endpoint may spell
+//! differently or not carry. The credential's slot map re-addresses them
+//! (`apply_byo_model` in `virtues_api/client.rs` holds the rules). One gap
+//! remains: audio rides as an `image_url` data-URI, which is a Vercel quirk
+//! that OpenRouter will reject; a per-route audio encoder fixes it
+//! (`agents/plan/byo-ai-plan.md` phase 3).
 //!
-//! The key is stored as a `credentials` row with `source_id = "__byo_ai_key__"`,
+//! The key is stored as a `credentials` row with `key = "__byo_ai_key__"`,
 //! encrypted at rest via the same `TokenEncryptor` that protects every other
 //! secret. It never lives in the chat request body or in the URL.
 //!
-//! Both endpoints are sudo-gated (`change_byo_key` is one of the four locked
-//! sudo actions). The handler verifies a sudo request id before doing
-//! anything destructive — with ONE exception, the first key saved during
-//! setup (`first_key_during_setup`): an appliance owner has no command line
-//! to approve at, and Setup's "Use my own AI" was a form they could fill in
-//! and never finish.
+//! Saving and clearing the key both need the app's owner proof
+//! (`api::owner_proof`). Whoever sets this key receives every message the
+//! assistant sends out, so a process on the owner's Mac must not be able to
+//! point it elsewhere through the app's loopback port. The app signs the proof
+//! natively, so the owner sees no extra step, during setup or after.
 
 use axum::{
     extract::State,
@@ -65,19 +64,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
 
+use crate::api::owner_proof::OwnerProven;
 use crate::middleware::auth::AuthUser;
 
 /// BYO credential's `source_id`. Stable string so the agent + the
 /// settings handlers agree on the row to look up.
 pub const BYO_SOURCE_ID: &str = "__byo_ai_key__";
 
+/// The save body. Released apps also send a `sudo_request_id`, which serde
+/// ignores as an unknown field; keep it that way (no `deny_unknown_fields`).
 #[derive(Debug, Deserialize)]
 pub struct SaveRequest {
-    /// Sudo request id obtained from `/api/sudo/request`. Required, except
-    /// for the first key saved during setup (`first_key_during_setup`),
-    /// where it may be absent.
-    #[serde(default)]
-    pub sudo_request_id: String,
     /// The endpoint to POST to. **This is the field that matters** — any URL
     /// speaking OpenAI-style `/chat/completions` with a Bearer token.
     #[serde(default)]
@@ -109,11 +106,6 @@ pub struct SaveRequest {
     pub context_window: Option<i64>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct DeleteRequest {
-    pub sudo_request_id: String,
-}
-
 #[derive(Debug, Serialize)]
 pub struct ByoStatus {
     pub configured: bool,
@@ -125,21 +117,33 @@ pub struct ByoStatus {
     pub created_at: Option<String>,
 }
 
-/// `GET /api/settings/byo-key` — non-sudo'd status read. Returns the
+/// `GET /api/settings/byo-key` — status read, no proof needed. Returns the
 /// provider + model + endpoint metadata so the UI can render "BYO active
 /// (Anthropic)" or "Using Virtues subscription"; never returns the key
 /// itself.
 pub async fn status_handler(State(pool): State<PgPool>, _user: AuthUser) -> impl IntoResponse {
-    let row: Option<(serde_json::Value, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+    let row: Option<(serde_json::Value, chrono::DateTime<chrono::Utc>)> = match sqlx::query_as(
         "SELECT metadata, created_at FROM credentials \
-         WHERE source_id = $1 AND status = 'active' \
+         WHERE kind = 'source' AND key = $1 AND status = 'active' \
          LIMIT 1",
     )
     .bind(BYO_SOURCE_ID)
     .fetch_optional(&pool)
     .await
-    .ok()
-    .flatten();
+    {
+        Ok(row) => row,
+        // A failed read is not "no key". Answering `configured: false` here
+        // would tell the owner their calls use the subscription while they
+        // may still be going to their own endpoint.
+        Err(e) => {
+            tracing::warn!("BYO key status: read failed: {e:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "status_read_failed" })),
+            )
+                .into_response();
+        }
+    };
 
     match row {
         Some((metadata, created_at)) => {
@@ -183,14 +187,13 @@ pub async fn status_handler(State(pool): State<PgPool>, _user: AuthUser) -> impl
     }
 }
 
-/// `POST /api/settings/byo-key` — save a BYO provider key. Requires sudo.
+/// `POST /api/settings/byo-key` — save a BYO provider key. Needs the app's
+/// owner proof.
 pub async fn save_handler(
     State(pool): State<PgPool>,
-    user: AuthUser,
+    OwnerProven(user): OwnerProven,
     Json(req): Json<SaveRequest>,
 ) -> impl IntoResponse {
-    // Resolve + validate the endpoint before we even check sudo, so a simple
-    // input error doesn't burn the sudo approval.
     let endpoint_url = match resolve_endpoint(req.endpoint_url.as_deref(), req.provider.as_deref())
     {
         Ok(url) => url,
@@ -235,50 +238,14 @@ pub async fn save_handler(
      * watching. It stopped being true when a step in a setup walk started
      * reading this row as an answer.
      *
-     * Runs BEFORE the sudo gate, for the same reason the URL check does: a
-     * typo should not burn an approval the person then has to grant again.
      * It is one request to a host they just named, under the scheme rules
      * `validate_endpoint` already enforced.
      */
-    let probe = probe_endpoint(
-        &endpoint_url,
-        req.api_key.trim(),
-        req.models
-            .as_ref()
-            .map(normalize_slot_keys)
-            .and_then(|m| m.get(virtues_registry::models::ModelSlot::Standard.as_str()).cloned())
-            .as_deref(),
-    )
-    .await;
+    let probe_model = probe_model(req.models.as_ref());
+    let probe = probe_endpoint(&endpoint_url, req.api_key.trim(), &probe_model).await;
     let host = endpoint_host(&endpoint_url).unwrap_or_else(|| "that endpoint".to_string());
-    if let Some(refusal) = probe_refusal(probe, &host) {
+    if let Some(refusal) = probe_refusal(&probe, &host, &probe_model) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": refusal }))).into_response();
-    }
-
-    // Sudo gate. The id must be approved + matched to the requesting device,
-    // unless this is the first key, saved during setup, by the device that
-    // set the server up.
-    let exempt = match first_key_during_setup(&pool, &user.device_id).await {
-        Ok(v) => v,
-        Err(e) => {
-            // Fails closed: an unreadable state means the approval is asked for.
-            tracing::warn!("BYO key save: setup exemption unreadable, requiring sudo: {e}");
-            false
-        }
-    };
-    if exempt {
-        tracing::info!("BYO key save: first key during setup, from the first device; no sudo asked");
-    } else if let Err(resp) =
-        crate::api::sudo::verify_and_consume(&pool, &req.sudo_request_id, "change_byo_key", &user.device_id)
-            .await
-            .map(|_| ())
-    {
-        tracing::warn!("BYO key save: sudo verify failed: {resp}");
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "sudo_not_approved" })),
-        )
-            .into_response();
     }
 
     // Encrypt the key + assemble the credential row.
@@ -327,9 +294,22 @@ pub async fn save_handler(
         metadata["provider"] = json!(p);
     }
 
-    // Replace any existing BYO credential in one transaction. We never
-    // keep both old and new live at the same time — the user expects "I
-    // pasted a new key, the old one is gone."
+    // Replace any existing BYO credential in one transaction, so old and new
+    // are never live at the same time. The owner expects "I pasted a new key,
+    // the old one is gone", so the old row's sealed key is replaced with an
+    // empty payload as it is revoked. The row itself stays as the record that
+    // a key was set.
+    let emptied = match crate::credentials::emptied_secrets() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("BYO key save: {e}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "encrypt_failed" })),
+            )
+                .into_response();
+        }
+    };
     let mut tx = match pool.begin().await {
         Ok(t) => t,
         Err(e) => {
@@ -341,18 +321,18 @@ pub async fn save_handler(
                 .into_response();
         }
     };
-    let _ = sqlx::query(
-        "UPDATE credentials SET status = 'revoked', \
-                                 status_reason = 'replaced_by_user', updated_at = now() \
-         WHERE source_id = $1 AND status = 'active'",
-    )
-    .bind(BYO_SOURCE_ID)
-    .execute(&mut *tx)
-    .await;
+    if let Err(e) = revoke_active_key(&mut *tx, "replaced_by_user", &emptied).await {
+        tracing::warn!("BYO key save: revoking the old key failed: {e:#}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "internal" })),
+        )
+            .into_response();
+    }
 
     if let Err(e) = sqlx::query(
         "INSERT INTO credentials \
-         (id, source_id, name, status, secrets_ciphertext, metadata) \
+         (id, key, name, status, secrets_ciphertext, metadata) \
          VALUES ($1, $2, $3, 'active', $4, $5)",
     )
     .bind(&credential_id)
@@ -383,16 +363,15 @@ pub async fn save_handler(
             .into_response();
     }
 
-    // Audit log — `app_auth_event`, readable at GET /api/audit/auth. (It had a
-    // UI at /virtues/activity; that page is gone. The row is still written.)
-    let _ = sqlx::query(
-        "INSERT INTO app_auth_event (user_id, device_id, event_type, detail) \
-         VALUES ($1, $2, 'byo_key_set', $3)",
+    // Audit log, readable at GET /api/audit/auth.
+    crate::api::audit::record(
+        &pool,
+        Some(&user.device_id),
+        "byo_key_set",
+        json!({ "provider": req.provider }),
+        None,
+        None,
     )
-    .bind(&user.id)
-    .bind(&user.device_id)
-    .bind(json!({ "provider": req.provider }))
-    .execute(&pool)
     .await;
 
     /* A non-2xx that is not an auth rejection is REPORTED, never blocking.
@@ -401,90 +380,72 @@ pub async fn save_handler(
      * `validate_endpoint`), and a rule we cannot state correctly would refuse
      * working setups. The key is saved; the sentence rides along. */
     let mut ok = json!({ "ok": true });
-    if let Probe::Answered(status) = probe {
-        if !(200..300).contains(&status) {
-            ok["warning"] = json!(format!(
-                "Saved. {host} answered with {status} — if turns fail, check the path and the model id."
-            ));
-        }
+    if let Some(warning) = probe_warning(&probe, &host, &probe_model) {
+        ok["warning"] = json!(warning);
     }
     (StatusCode::OK, Json(ok)).into_response()
 }
 
-/// Whether this save may skip the sudo approval: the FIRST key the server
-/// has ever held, saved while setup is still open, by the first device paired
-/// to it.
-///
-/// The approval exists because whoever sets this key receives every message
-/// the assistant sends out, so a stolen device could quietly point it
-/// elsewhere. None of that applies here: there has never been a key to
-/// redirect, and the only device asking is the one that claimed the server
-/// minutes ago (a phone added later can never be first; a Mac's collector
-/// pairs after the Mac app does). Every later save, every delete, and any
-/// save once setup is finished still asks.
-///
-/// "Ever held" counts revoked rows too: a key someone removed means the
-/// server is past its first one.
-async fn first_key_during_setup(pool: &PgPool, device_id: &str) -> Result<bool, sqlx::Error> {
-    let (status, had_key, first): (Option<String>, bool, Option<String>) = sqlx::query_as(
-        "SELECT \
-            (SELECT onboarding_status FROM app_user_profile LIMIT 1), \
-            EXISTS (SELECT 1 FROM credentials WHERE source_id = $1), \
-            (SELECT id FROM app_device WHERE revoked_at IS NULL AND id <> $2 \
-               ORDER BY paired_at ASC, id ASC LIMIT 1)",
+/// Revoke the active BYO row and replace its sealed key with `emptied` (a
+/// sealed `{}`) in the same statement, so a revoked row never keeps a key the
+/// owner removed or replaced.
+async fn revoke_active_key<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    reason: &str,
+    emptied: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE credentials SET status = 'revoked', status_reason = $2, \
+                                 secrets_ciphertext = $3, expires_at = NULL, \
+                                 next_refresh_at = NULL, updated_at = now() \
+         WHERE kind = 'source' AND key = $1 AND status = 'active'",
     )
     .bind(BYO_SOURCE_ID)
-    .bind(crate::middleware::auth::CONSOLE_DEVICE_ID)
-    .fetch_one(pool)
-    .await?;
-    Ok(status.as_deref() != Some("active") && !had_key && first.as_deref() == Some(device_id))
+    .bind(reason)
+    .bind(emptied)
+    .execute(db)
+    .await
+    .map(|_| ())
 }
 
-/// `DELETE /api/settings/byo-key` — clear the BYO key. Requires sudo.
+/// `DELETE /api/settings/byo-key` — clear the BYO key. Needs the app's owner
+/// proof. Released apps send a JSON body with a `sudo_request_id`; nothing
+/// reads the body.
 pub async fn delete_handler(
     State(pool): State<PgPool>,
-    user: AuthUser,
-    Json(req): Json<DeleteRequest>,
+    OwnerProven(user): OwnerProven,
 ) -> impl IntoResponse {
-    if let Err(_) = crate::api::sudo::verify_and_consume(
-        &pool,
-        &req.sudo_request_id,
-        "change_byo_key",
-        &user.device_id,
-    )
-    .await
-    {
+    let emptied = match crate::credentials::emptied_secrets() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("BYO key delete: {e}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Your server couldn't remove the key because its encryption key is missing from virtues.env. Put the key back in that file, then restart the server." })),
+            )
+                .into_response();
+        }
+    };
+
+    // A failed write is reported. Answering ok would show "Key removed" while
+    // every AI call kept going to the owner's endpoint.
+    if let Err(e) = revoke_active_key(&pool, "user_deleted", &emptied).await {
+        tracing::warn!("BYO key delete: revoke failed: {e:#}");
         return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "sudo_not_approved" })),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Your server couldn't remove the key. Nothing changed. Try again." })),
         )
             .into_response();
     }
 
-    let _ = sqlx::query(
-        "UPDATE credentials SET status = 'revoked', \
-                                 status_reason = 'user_deleted', updated_at = now() \
-         WHERE source_id = $1 AND status = 'active'",
-    )
-    .bind(BYO_SOURCE_ID)
-    .execute(&pool)
-    .await;
-
-    let _ = sqlx::query(
-        "INSERT INTO app_auth_event (user_id, device_id, event_type, detail) \
-         VALUES ($1, $2, 'byo_key_cleared', '{}'::jsonb)",
-    )
-    .bind(&user.id)
-    .bind(&user.device_id)
-    .execute(&pool)
-    .await;
+    crate::api::audit::record(&pool, Some(&user.device_id), "byo_key_cleared", json!({}), None, None).await;
 
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
 }
 
 /// Is a BYO credential active right now?
 ///
-/// For the *streaming* recorders (`api/chat.rs`, `agent/applet_runner.rs`)
+/// For the *streaming* recorders (`api/chat.rs`, `agent/skill_runner.rs`)
 /// which build their own `AiCall` rows far from the fork in `client.rs` and so
 /// cannot see which way the call went. One indexed `EXISTS` and no decryption,
 /// which is nothing beside the LLM call it is labelling.
@@ -516,7 +477,7 @@ pub async fn byo_is_active(pool: &PgPool) -> bool {
 pub async fn byo_is_active_checked(pool: &PgPool) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM credentials \
-          WHERE source_id = $1 AND status = 'active')",
+          WHERE kind = 'source' AND key = $1 AND status = 'active')",
     )
     .bind(BYO_SOURCE_ID)
     .fetch_one(pool)
@@ -532,10 +493,18 @@ pub async fn byo_is_active_checked(pool: &PgPool) -> Result<bool, sqlx::Error> {
 const PROBE_TIMEOUT_SECS: u64 = 20;
 
 /// What came back when we asked the endpoint whether it is there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Probe {
-    /// Something HTTP answered, with this status.
+    /// Something HTTP answered, with this status, and it was not a 401 or 403.
     Answered(u16),
+    /// The endpoint answered 401 or 403. `said` is the provider's own error
+    /// message, when its reply carried one we could read.
+    ///
+    /// The status alone does not say what was refused. A gateway answers 403
+    /// both for a bad key and for a model the account may not use (the
+    /// Vercel AI Gateway does the second for some accounts on our default
+    /// model), so the message is what tells them apart.
+    Refused { status: u16, said: Option<String> },
     /// Nothing answered: DNS, TLS, refused, timed out.
     Unreachable(&'static str),
     /// We never asked — our own HTTP client would not build. Reads as a pass,
@@ -555,7 +524,10 @@ enum Probe {
 /// reported, not blocked.
 ///
 /// `max_tokens: 1` so a provider that does answer is charged for a syllable.
-async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: Option<&str>) -> Probe {
+///
+/// It sends `model`, the id a chat turn would send ([`probe_model`]), so a 400
+/// or 404 here is what every turn would get, and the warning says so.
+async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: &str) -> Probe {
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(PROBE_TIMEOUT_SECS))
         .build()
@@ -567,17 +539,11 @@ async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: Option<&str>) 
         }
     };
 
-    let mut body = json!({
+    let body = json!({
+        "model": model,
         "messages": [{ "role": "user", "content": "ping" }],
         "max_tokens": 1,
     });
-    // Only when we know what THIS endpoint calls its chat model. Sending our
-    // gateway's spelling to someone else's gateway is the known gap at the
-    // top of this file, and guessing here would turn it into a save that
-    // fails for a reason the person cannot act on.
-    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
-        body["model"] = json!(m);
-    }
 
     match client
         .post(endpoint_url)
@@ -587,15 +553,107 @@ async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: Option<&str>) 
         .send()
         .await
     {
-        Ok(resp) => Probe::Answered(resp.status().as_u16()),
+        Ok(resp) => match resp.status().as_u16() {
+            status @ (401 | 403) => {
+                // A reply we cannot read leaves `said` empty and the refusal
+                // unclassified, which still blocks the save.
+                let body = resp.text().await.unwrap_or_default();
+                Probe::Refused { status, said: provider_message(&body, api_key) }
+            }
+            status => Probe::Answered(status),
+        },
         // The person reads this sentence, so it says what to go and look at,
         // never `reqwest::Error`'s chain of middle names.
         Err(e) if e.is_timeout() => Probe::Unreachable("it didn't answer in time"),
         Err(e) if e.is_connect() => Probe::Unreachable("nothing is listening there"),
         Err(e) => {
-            tracing::warn!("BYO probe: request failed: {e:#}");
+            // `without_url`: an endpoint may carry its key in the query string
+            // (`?key=` for Google, `api-key=` on some Azure setups), and the
+            // URL would put it in the log.
+            tracing::warn!("BYO probe: request failed: {:#}", e.without_url());
             Probe::Unreachable("the address didn't resolve, or the connection failed")
         }
+    }
+}
+
+/// The provider's own error message out of a refusal's body, short enough to
+/// show in a sentence. OpenAI-style gateways send `{"error": {"message"}}`;
+/// some send `{"error": "..."}` or `{"message": "..."}`; anything else is
+/// taken as plain text. The key is cut out in case a provider echoes it.
+fn provider_message(body: &str, api_key: &str) -> Option<String> {
+    let parsed: Option<serde_json::Value> = serde_json::from_str(body).ok();
+    let text = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("error").filter(|e| e.is_string()))
+                .or_else(|| v.get("message"))
+                .or_else(|| v.get("detail"))
+                .and_then(|m| m.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| if parsed.is_some() { String::new() } else { body.to_string() });
+    let key = api_key.trim();
+    let text = if key.len() >= 8 { text.replace(key, "[key]") } else { text };
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    const MAX_CHARS: usize = 200;
+    Some(if line.chars().count() > MAX_CHARS {
+        format!("{}…", line.chars().take(MAX_CHARS).collect::<String>())
+    } else {
+        line
+    })
+}
+
+/// What a 401 or 403 refused, read from the provider's message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Key,
+    Model,
+    /// No message, or one that names neither.
+    Unclear,
+}
+
+/// A message that talks about the model and not the key is a refused model.
+/// One that talks about the key, a token or authorization is a refused key.
+/// The model is checked first only when the key is not also named, because
+/// "invalid API key for model access" is a key problem.
+fn refused_what(said: Option<&str>, model: &str) -> Refused {
+    let Some(said) = said else { return Refused::Unclear };
+    let s = said.to_lowercase();
+    let names_key = ["key", "token", "credential", "unauthori", "authenticat"]
+        .iter()
+        .any(|w| s.contains(w));
+    let names_model = s.contains("model") || (!model.is_empty() && s.contains(&model.to_lowercase()));
+    match (names_key, names_model) {
+        (false, true) => Refused::Model,
+        (true, _) => Refused::Key,
+        (false, false) => Refused::Unclear,
+    }
+}
+
+/// The model a chat turn would send this endpoint: what the owner calls the
+/// Standard slot, or our own id when they named none (their endpoint is then
+/// taken to use our ids).
+fn probe_model(models: Option<&std::collections::BTreeMap<String, String>>) -> String {
+    use virtues_registry::models::ModelSlot;
+    models
+        .map(normalize_slot_keys)
+        .and_then(|m| m.get(ModelSlot::Standard.as_str()).map(|v| v.trim().to_string()))
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| crate::api::model_catalog::model_for_slot(ModelSlot::Standard))
+}
+
+/// What the save says when the endpoint answered the test call with an error
+/// that does not block it. `None` for a success or no answer to judge.
+fn probe_warning(probe: &Probe, host: &str, model: &str) -> Option<String> {
+    match *probe {
+        Probe::Answered(status) if !(200..300).contains(&status) => Some(format!(
+            "Your server saved the key, but {host} answered a test call for the model {model} with error {status}. If replies fail, check the address and the model names."
+        )),
+        _ => None,
     }
 }
 
@@ -608,13 +666,32 @@ async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: Option<&str>) 
 /// and `validate_endpoint` already argues at length that a rule we cannot
 /// state correctly refuses working setups to no benefit. Adding `404` to this
 /// list would break Azure and every gateway with its own model names.
-fn probe_refusal(probe: Probe, host: &str) -> Option<String> {
+///
+/// A 401 or 403 blocks whatever it refused, but the sentence says which: a
+/// refused model told as a refused key sends people to make new keys that
+/// can never work. The web app's setup step matches these sentences
+/// (`StepAi.svelte`, `byoError`), so change both together.
+fn probe_refusal(probe: &Probe, host: &str, model: &str) -> Option<String> {
     match probe {
         Probe::Unreachable(why) => {
             Some(format!("Your server couldn't reach {host}: {why}. Nothing was saved."))
         }
-        Probe::Answered(401) | Probe::Answered(403) => {
-            Some(format!("{host} answered, but wouldn't take that key. Nothing was saved."))
+        Probe::Refused { status, said } => {
+            let they_said = said
+                .as_deref()
+                .map(|s| format!(" {host} said: {s}"))
+                .unwrap_or_default();
+            Some(match refused_what(said.as_deref(), model) {
+                Refused::Key => format!(
+                    "{host} answered, but wouldn't take that key. Nothing was saved.{they_said}"
+                ),
+                Refused::Model => format!(
+                    "{host} refused the model {model} for this key. Enter a model your account can use, then try again. Nothing was saved.{they_said}"
+                ),
+                Refused::Unclear => format!(
+                    "{host} refused a test call for the model {model} with error {status}. Either the key or the model isn't allowed for this account. Nothing was saved.{they_said}"
+                ),
+            })
         }
         Probe::Answered(_) | Probe::NotRun => None,
     }
@@ -789,7 +866,7 @@ fn normalize_slot_keys(
 pub async fn load_byo_credential(pool: &PgPool) -> Result<Option<ByoCredential>, crate::Error> {
     let row: Option<(String, serde_json::Value)> = sqlx::query_as(
         "SELECT secrets_ciphertext, metadata FROM credentials \
-         WHERE source_id = $1 AND status = 'active' \
+         WHERE kind = 'source' AND key = $1 AND status = 'active' \
          LIMIT 1",
     )
     .bind(BYO_SOURCE_ID)
@@ -849,6 +926,7 @@ pub async fn load_byo_credential(pool: &PgPool) -> Result<Option<ByoCredential>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::credentials::ensure_test_key;
 
     /// A credential saved before the Standard/Deep rename keys its chat model
     /// as `chat`. Every lookup is by the current name, so an unnormalized map
@@ -872,30 +950,129 @@ mod tests {
     /// "improve" it by refusing more statuses.
     #[test]
     fn only_silence_and_a_refused_key_block_the_save() {
-        assert!(probe_refusal(Probe::Unreachable("nothing is listening there"), "gw.example").is_some());
-        assert!(probe_refusal(Probe::Answered(401), "gw.example").is_some());
-        assert!(probe_refusal(Probe::Answered(403), "gw.example").is_some());
+        let refuse = |p: Probe| probe_refusal(&p, "gw.example", "m");
+        let refused = |status| Probe::Refused { status, said: None };
+        assert!(refuse(Probe::Unreachable("nothing is listening there")).is_some());
+        assert!(refuse(refused(401)).is_some());
+        assert!(refuse(refused(403)).is_some());
 
         // A wrong path, a model name this gateway spells differently, an
         // Azure deployment — all 404, all indistinguishable from here, none
         // of them ours to refuse.
-        assert!(probe_refusal(Probe::Answered(404), "gw.example").is_none());
-        assert!(probe_refusal(Probe::Answered(400), "gw.example").is_none());
+        assert!(refuse(Probe::Answered(404)).is_none());
+        assert!(refuse(Probe::Answered(400)).is_none());
         // Their rate limit is not our verdict on their key.
-        assert!(probe_refusal(Probe::Answered(429), "gw.example").is_none());
-        assert!(probe_refusal(Probe::Answered(500), "gw.example").is_none());
-        assert!(probe_refusal(Probe::Answered(200), "gw.example").is_none());
+        assert!(refuse(Probe::Answered(429)).is_none());
+        assert!(refuse(Probe::Answered(500)).is_none());
+        assert!(refuse(Probe::Answered(200)).is_none());
         // Our own HTTP client failing to build says nothing about their URL.
-        assert!(probe_refusal(Probe::NotRun, "gw.example").is_none());
+        assert!(refuse(Probe::NotRun).is_none());
+    }
+
+    /// The test call sends the model a chat turn would send, so a 400 from a
+    /// provider that does not know our ids is reported, not hidden behind a
+    /// request that named no model at all.
+    #[test]
+    fn the_probe_asks_for_the_model_a_turn_would_send() {
+        use std::collections::BTreeMap;
+        use virtues_registry::models::ModelSlot;
+        let theirs: BTreeMap<String, String> = [("chat".to_string(), "gpt-example".to_string())].into();
+        assert_eq!(probe_model(Some(&theirs)), "gpt-example", "the legacy `chat` key is Standard");
+        let ours = crate::api::model_catalog::model_for_slot(ModelSlot::Standard);
+        assert_eq!(probe_model(None), ours);
+        let blank: BTreeMap<String, String> = [("standard".to_string(), "  ".to_string())].into();
+        assert_eq!(probe_model(Some(&blank)), ours);
+
+        let warning = probe_warning(&Probe::Answered(400), "api.example.com", "gpt-example").unwrap();
+        assert!(warning.contains("api.example.com") && warning.contains("gpt-example") && warning.contains("400"));
+        assert!(!warning.contains('—'), "UI strings use no em dashes");
+        assert!(probe_warning(&Probe::Answered(200), "api.example.com", "gpt-example").is_none());
+        assert!(probe_warning(&Probe::NotRun, "api.example.com", "gpt-example").is_none());
+    }
+
+    /// A failed probe's log line carries no URL, so a key in the query string
+    /// stays out of the log.
+    #[tokio::test]
+    async fn a_failed_probe_logs_no_url() {
+        let err = reqwest::Client::new()
+            .post("http://127.0.0.1:1/v1/chat/completions?key=sk-example")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("sk-example"), "reqwest's own message names the URL");
+        assert!(!format!("{:#}", err.without_url()).contains("sk-example"));
     }
 
     /// The person reads the refusal, so it names the host and says the key
     /// was not stored — the two things they need to act.
     #[test]
     fn a_refusal_names_the_host_and_says_nothing_was_saved() {
-        let msg = probe_refusal(Probe::Answered(401), "api.openai.com").unwrap();
+        let msg = probe_refusal(&Probe::Refused { status: 401, said: None }, "api.openai.com", "m").unwrap();
         assert!(msg.contains("api.openai.com"));
         assert!(msg.contains("Nothing was saved"));
+    }
+
+    /// A 403 that names the model is a refused model, and the sentence says
+    /// so and names it. Telling it as a refused key sends people to make new
+    /// keys that can never work.
+    #[test]
+    fn a_refused_model_is_not_told_as_a_refused_key() {
+        let probe = Probe::Refused {
+            status: 403,
+            said: provider_message(
+                r#"{"error":{"message":"The model example/model-x is not available for this account.","type":"forbidden"}}"#,
+                "sk-test-0000",
+            ),
+        };
+        let msg = probe_refusal(&probe, "gw.example", "example/model-x").unwrap();
+        assert!(msg.contains("refused the model example/model-x"), "{msg}");
+        assert!(!msg.contains("wouldn't take that key"), "{msg}");
+        assert!(msg.contains("gw.example said: The model example/model-x is not available"), "{msg}");
+        assert!(!msg.contains('—'), "UI strings use no em dashes");
+
+        let key = Probe::Refused { status: 401, said: provider_message(r#"{"error":"Invalid API key"}"#, "sk-x") };
+        assert!(probe_refusal(&key, "gw.example", "m").unwrap().contains("wouldn't take that key"));
+        // Names both: the key is the problem.
+        assert_eq!(refused_what(Some("Invalid API key for model access"), "m"), Refused::Key);
+        // Names the model id only.
+        assert_eq!(refused_what(Some("example/model-x is restricted"), "example/model-x"), Refused::Model);
+        assert_eq!(refused_what(Some("Forbidden"), "m"), Refused::Unclear);
+
+        let unclear = Probe::Refused { status: 403, said: None };
+        let msg = probe_refusal(&unclear, "gw.example", "m").unwrap();
+        assert!(msg.contains("Either the key or the model"), "{msg}");
+    }
+
+    /// The two 403 shapes the Vercel AI Gateway documents or is reported to
+    /// send. Its model allowlist puts the message in a string `error` and
+    /// runs past the 200-character cut, so the model has to be named early.
+    /// Its free-credit restriction names neither a key nor a model, and must
+    /// not be told as a refused key.
+    #[test]
+    fn vercel_refusals_are_told_apart() {
+        let allowlist = provider_message(
+            r#"{"error":"Your team has restricted access to this model. Team owners can edit AI Gateway Settings (https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fsettings&title=AI+Gateway+Settings) to enable this model in Model Allowlist. Model: example/model-name","type":"no_providers_available","statusCode":403}"#,
+            "vck_test_0000",
+        );
+        assert_eq!(refused_what(allowlist.as_deref(), "example/model-name"), Refused::Model);
+
+        let credits = provider_message(
+            r#"{"error":{"message":"Free credits temporarily have restricted access. Paid credits continue to have unrestricted access.","type":"no_providers_available","param":{"statusCode":403,"name":"RestrictedModelsError"}}}"#,
+            "vck_test_0000",
+        );
+        assert_eq!(refused_what(credits.as_deref(), "example/model-name"), Refused::Unclear);
+    }
+
+    /// The provider's message rides into a sentence a person reads, so it is
+    /// one short line and never carries the key back.
+    #[test]
+    fn the_provider_message_is_short_and_keyless() {
+        let echoed = provider_message(r#"{"message":"bad key sk-test-0000-abcd"}"#, "sk-test-0000-abcd").unwrap();
+        assert_eq!(echoed, "bad key [key]");
+        assert_eq!(provider_message("  Forbidden\n ", "k").as_deref(), Some("Forbidden"));
+        assert_eq!(provider_message("{}", "k"), None);
+        assert_eq!(provider_message("", "k"), None);
+        assert!(provider_message(&"x ".repeat(500), "k").unwrap().chars().count() <= 201);
     }
 
     /// The legacy table resolves old rows and old clients; it must still be
@@ -977,43 +1154,51 @@ mod tests {
         assert_eq!(endpoint_host("not-a-url").as_deref(), None);
     }
 
-    /// The one save that skips the approval: the first key, during setup,
-    /// from the first device. Each condition alone must close it again.
+    /// Removing or replacing the key revokes the row and wipes the sealed key
+    /// in one statement. The revoked row stays.
     #[sqlx::test(migrations = "./migrations")]
-    async fn only_the_first_device_skips_approval_for_the_first_key(pool: PgPool) {
-        // The migrations seed the one profile row; setup is open on it.
-        sqlx::query("UPDATE app_user_profile SET onboarding_status = 'onboarding'").execute(&pool).await.unwrap();
-        for (id, at) in [("dev_first", "2026-01-01T00:00:00Z"), ("dev_later", "2026-01-02T00:00:00Z")] {
-            sqlx::query(
-                "INSERT INTO app_device (id, user_id, kind, label, paired_at) \
-                 VALUES ($1, $2, 'mobile_app', 'test', $3::timestamptz)",
-            )
-            .bind(id)
-            .bind(crate::middleware::http::OWNER_USER_ID)
-            .bind(at)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-
-        assert!(first_key_during_setup(&pool, "dev_first").await.unwrap());
-        // A device paired later never qualifies.
-        assert!(!first_key_during_setup(&pool, "dev_later").await.unwrap());
-
-        // Setup finished: the approval is asked for again.
-        sqlx::query("UPDATE app_user_profile SET onboarding_status = 'active'").execute(&pool).await.unwrap();
-        assert!(!first_key_during_setup(&pool, "dev_first").await.unwrap());
-        sqlx::query("UPDATE app_user_profile SET onboarding_status = 'onboarding'").execute(&pool).await.unwrap();
-
-        // Any key the server has held, even one since removed, ends the exemption.
+    async fn a_removed_key_is_wiped(pool: PgPool) {
+        ensure_test_key();
+        let enc = crate::crypto::TokenEncryptor::from_env().unwrap();
+        let sealed = enc.encrypt(r#"{"api_key":"sk-example"}"#).unwrap();
         sqlx::query(
-            "INSERT INTO credentials (id, source_id, name, status, secrets_ciphertext, metadata) \
-             VALUES ('cred_old', $1, 'BYO old', 'revoked', 'x', '{}'::jsonb)",
+            "INSERT INTO credentials (id, key, name, status, secrets_ciphertext, metadata) \
+             VALUES ('cred_byo', $1, 'BYO gw.example', 'active', $2, $3)",
         )
         .bind(BYO_SOURCE_ID)
+        .bind(&sealed)
+        .bind(json!({ "endpoint_url": "https://gw.example/v1/chat/completions" }))
         .execute(&pool)
         .await
         .unwrap();
-        assert!(!first_key_during_setup(&pool, "dev_first").await.unwrap());
+        assert_eq!(
+            load_byo_credential(&pool).await.unwrap().map(|c| c.api_key).as_deref(),
+            Some("sk-example")
+        );
+
+        let emptied = crate::credentials::emptied_secrets().unwrap();
+        revoke_active_key(&pool, "user_deleted", &emptied).await.unwrap();
+
+        let (status, reason, ciphertext): (String, Option<String>, String) = sqlx::query_as(
+            "SELECT status, status_reason, secrets_ciphertext FROM credentials WHERE id = 'cred_byo'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((status.as_str(), reason.as_deref()), ("revoked", Some("user_deleted")));
+        assert_eq!(enc.decrypt(&ciphertext).unwrap(), "{}", "the removed key is gone");
+        assert!(!byo_is_active_checked(&pool).await.unwrap());
+        assert!(load_byo_credential(&pool).await.unwrap().is_none());
+
+        // Removing again, with no active key, is not an error.
+        revoke_active_key(&pool, "user_deleted", &emptied).await.unwrap();
+
+        let (had_key,): (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM credentials WHERE kind = 'source' AND key = $1)")
+                .bind(BYO_SOURCE_ID)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(had_key, "the revoked row stays");
     }
 }

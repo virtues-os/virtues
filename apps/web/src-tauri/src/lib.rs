@@ -49,10 +49,10 @@ pub mod web_bundle;
 /// |   | apply, for the sidebar's "Relaunch to X" chip (desktop-only commands;
 /// |   | mobile at 3 still rejects them and the UI treats that as silence) |
 /// | 4 | `check_app_update_cmd` — manual check trigger for This Mac's ledger |
-/// | 5 | `reach|improv_owner_claim` — reopen a moved, offline server over
-/// |   | Bluetooth as its owner (`$lib/tauri/boxRadio.ts` gates on this) |
-/// | 6 | `reach|reach_rehome` — point the pairing at a moved server's new
-/// |   | address after it joins over Bluetooth (the `/reconnect` screen) |
+/// | 5 | `reach|improv_owner_claim`, since removed with the hardware setup
+/// |   | path; the number stays taken |
+/// | 6 | `reach|reach_rehome`, since removed with the hardware setup path;
+/// |   | the number stays taken |
 /// | 7 | `recheck_collector` — make the Mac collector re-check its permissions
 /// |   | now (SIGUSR1); `get_collector_status` gains `safari_library` |
 /// |   | On iOS, same release: `location-probe|status`, `|request_location`
@@ -60,7 +60,7 @@ pub mod web_bundle;
 /// |   | `status` gain `mic`/`enabled` and `permission` (Setup's Connections) |
 /// | 8 | `bundle_update_ready` on both shells, and `ota_check_now` on the Mac:
 /// |   | a staged UI bundle applies by reloading while hidden, each page load
-/// |   | pinned to one bundle (`checkForNewUi` in `routes/(app)/+layout.svelte`, local-ui-plan.md) |
+/// |   | pinned to one bundle (`checkForNewUi` in `routes/(app)/+layout.svelte`, agents/record/local-ui.md) |
 /// | 9 | a shell that can run a bundle the box serves: overlay files typed by
 /// |   | extension, and only a navigation starts a page load. Below 9 every new
 /// |   | chunk was served as `text/html` and the bundle booted white |
@@ -72,6 +72,58 @@ pub mod web_bundle;
 /// |   | the Mac `browser_login` opens there instead of a window of its own |
 /// | 12 | `start_dictation` (desktop; the Mac implements it): the composer's
 /// |   | mic button starts the system's dictation in the focused field |
+/// | 13 | `connect_agent` (desktop): pair an AI agent's MCP bridge as a device
+/// |   | of its own; the bridge is this binary run as `mcp --name <name>` |
+/// | 14 | `location-probe|sign_in` (iOS): a service's sign-in opens in Apple's
+/// |   | sign-in sheet over the app instead of in Safari (`SignInSheet.swift`) |
+/// | 15 | `reach|owner_proof_sign` (every shell): signs the owner proof for the
+/// |   | reveal, pair, AI key and import routes (`ownerProofHeaders` in
+/// |   | `$lib/api/client.ts`); `reach|reach_status` gains `problem` and
+/// |   | `keyMissing` for a pairing this device has but cannot use |
+/// | 16 | `close_permission_tile` (desktop; the Mac implements it): the Full
+/// |   | Disk Access and Accessibility panes open with a drag tile for the
+/// |   | collector, which the page closes once the grant lands |
+/// | 17 | `browser_login_user_agent` (desktop): the user agent a `browser_login`
+/// |   | session was made with, which the connect form sends to the server
+/// |   | beside the cookies so a sync replays the session as that browser |
+/// | 18 | `local_agent_stores` / `local_agent_snapshot` (desktop; Windows finds
+/// |   | none): a snapshot of the chats Hermes Agent or OpenClaw keep on this
+/// |   | computer, which Setup uploads through the chat import |
+/// | 19 | `chatgpt_sign_in` (desktop): open the server's ChatGPT authorize URL
+/// |   | in the system browser and return the `code` and `state` of OpenAI's
+/// |   | redirect to `127.0.0.1:1455`, for "Use your ChatGPT plan" |
+/// | 20 | `server_install_start` / `server_install_status` (desktop; the Mac
+/// |   | implements them): install the Virtues server on this Mac through
+/// |   | macOS's password prompt and report its progress and pairing code,
+/// |   | for Setup's "This Mac, for now" (`server_install.rs`) |
+/// | 21 | `finish_opening` / `move_to_applications` (desktop; the Mac plays
+/// |   | them): the first launch's opening over the desktop shows the app's
+/// |   | window (`opening.rs`), and its Begin moves an app opened from a disk
+/// |   | image or Downloads into Applications (`app_location.rs`) |
+/// | 22 | `stop_dictation` (desktop; the Mac implements it): a second ⌘D, or
+/// |   | sending the message, stops the dictation `start_dictation` began |
+/// | 23 | `server_install_start` takes `channel` (`stable` or `prerelease`):
+/// |   | "This Mac, for now" can install an early build. An older shell
+/// |   | ignores the argument and installs the released server |
+/// | 24 | `plugin:audio|start_dictation` / `stop_dictation` (iOS): the phone
+/// |   | composer's mic, Apple's speech recognizer run on the phone, with the
+/// |   | words sent to the page over a channel as they are heard |
+/// | 25 | `open_inspector` (desktop): ⌥⇧⌘I opens Web Inspector on the app's
+/// |   | own window, in release builds too (the `devtools` feature) |
+/// | 26 | `plugin:location-probe|take_opened_route` (iOS): the page a tapped
+/// |   | notification names, which the phone shell opens
+/// |   | (`NotificationTaps.swift`, `notificationTaps.ts`) |
+/// | 27 | `plugin:audio|voice_open` / `voice_tool_result` / `voice_tell` /
+/// |   | `voice_close` (iOS): a live voice session on the phone, with events
+/// |   | sent to the page over a channel (`VoiceSession.swift`, `voice/native.ts`) |
+/// | 28 | `plugin:audio|wake_listen` / `wake_claim` / `set_wake_talk_back` /
+/// |   | `set_greetings` (iOS): talk back after "Hey Virtues", where a checked
+/// |   | wake opens a live voice session (`WakeTalk.swift`, `voice/wake.ts`) |
+/// | 29 | (iOS) the phone plays the sound that ends a voice session itself,
+/// |   | so the page plays none there, and `voice_close` with no session
+/// |   | open reports a start the page gave up on (`VoiceCue.swift`,
+/// |   | `voice/native.ts`); `voice_request` sends a voice session's
+/// |   | requests to your server over the app's own connection |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -79,7 +131,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 12;
+pub const COMMAND_SURFACE_VERSION: u32 = 29;
 
 /// What the native shell knows about itself.
 ///
@@ -226,6 +278,115 @@ pub fn update_ready<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 /// never cold-started would never check again. The UI calls this when it comes
 /// back to the foreground.
 ///
+/// The requests a voice session makes, under `/api`.
+#[cfg(mobile)]
+const VOICE_PATHS: &[&str] = &[
+  "/voice/session",
+  "/voice/ask",
+  "/voice/wait",
+  "/voice/steps",
+  "/voice/transcript",
+];
+
+#[cfg(mobile)]
+const VOICE_NOT_REACHED: &str = "Your server didn't answer. Try again in a moment.";
+
+/// How long one voice request keeps the endpoint up. Longer than the longest
+/// request, and long enough that a conversation with a request every minute
+/// or two never waits for a dial.
+#[cfg(mobile)]
+const VOICE_HOLD: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// A line for the phone's diagnostics log (`virtues_diag_note`, in the
+/// location plugin's Swift).
+#[cfg(target_os = "ios")]
+fn diag_note(line: &str) {
+  extern "C" {
+    fn virtues_diag_note(text: *const std::ffi::c_char);
+  }
+  if let Ok(text) = std::ffi::CString::new(line) {
+    unsafe { virtues_diag_note(text.as_ptr()) }
+  }
+}
+
+#[cfg(all(mobile, not(target_os = "ios")))]
+fn diag_note(_line: &str) {}
+
+/// One of a voice session's requests, sent by the app over its own
+/// connection to your server.
+///
+/// The page's `fetch` goes to the reach loopback, and in the background the
+/// reach plugin parks the endpoint behind it between uploads, so the page's
+/// request gets no answer on a locked phone. The app itself keeps running
+/// there for the recorder. "Hey Virtues" on a locked phone needs the session
+/// request to get through, and a conversation on a locked phone needs the
+/// assistant's requests to. So this builds the connection when it is parked,
+/// and each request holds it up for `VOICE_HOLD`. The request that saves the
+/// transcript is a session's last, and lets the endpoint park again.
+///
+/// Answers `{status, body}` for the page to read as it reads a `fetch`. An
+/// error is a sentence for the person.
+#[cfg(mobile)]
+#[tauri::command]
+async fn voice_request(
+  app: tauri::AppHandle,
+  path: String,
+  body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+  use tauri_plugin_reach::ReachExt;
+  if !VOICE_PATHS.contains(&path.as_str()) {
+    return Err(format!("{path} is not a voice request."));
+  }
+  // Only the request that starts a session is logged: the others repeat.
+  let starts = path == "/voice/session";
+  let ends = path == "/voice/transcript";
+  tauri_plugin_reach::hold_endpoint(VOICE_HOLD);
+  let asked = std::time::Instant::now();
+  let Some(client) = app.reach().client_now().await else {
+    if starts {
+      diag_note(&format!(
+        "audio: voice: no connection to your server for the session request after {:.1}s",
+        asked.elapsed().as_secs_f32()
+      ));
+    }
+    return Err(VOICE_NOT_REACHED.into());
+  };
+  let dialed = asked.elapsed().as_secs_f32();
+  let body = body.to_string();
+  let raw = format!(
+    "POST /api{path} HTTP/1.1\r\nHost: box\r\nContent-Type: application/json\r\n\
+     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+    body.len()
+  );
+  let answer = client
+    .request(raw.as_bytes())
+    .await
+    .and_then(|bytes| virtues_reach_client::http::parse_response(&bytes));
+  let took = asked.elapsed().as_secs_f32();
+  if ends {
+    tauri_plugin_reach::release_endpoint().await;
+  }
+  match answer {
+    Ok(reply) => {
+      if starts {
+        diag_note(&format!(
+          "audio: voice: your server answered the session request with {} in {took:.1}s ({dialed:.1}s to connect)",
+          reply.status
+        ));
+      }
+      // An answer with no JSON in it has no body to pass on.
+      let body = serde_json::from_slice::<serde_json::Value>(&reply.body).unwrap_or(serde_json::Value::Null);
+      Ok(serde_json::json!({ "status": reply.status, "body": body }))
+    }
+    Err(e) => {
+      if starts {
+        diag_note(&format!("audio: voice: the session request failed after {took:.1}s: {e:#}"));
+      }
+      Err(VOICE_NOT_REACHED.into())
+    }
+  }
+}
+
 /// Returns immediately; the work runs on its own thread so a slow or
 /// unreachable box cannot block the webview.
 #[cfg(mobile)]
@@ -276,18 +437,9 @@ pub fn ota_check<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
           "[ota] box bundle needs shell surface {needs}, this app has {have} — \
            staying on the bundled build until the app is updated"
         ),
-        web_bundle::Outcome::BoxBehind { box_version, have } => eprintln!(
-          "[ota] box serves UI {box_version}, this app already runs {have} — \
-           staying put (upgrade the box with `sudo virtues upgrade`)"
-        ),
-        // Loud, because this one refuses every bundle until it is fixed: it
-        // means a build went out without its version stamped (see
-        // tools/ios-release.sh) and OTA is inert on that binary.
-        web_bundle::Outcome::VersionUnreadable { box_version, have } => eprintln!(
-          "[ota] cannot order box UI {box_version} against this app's {} — \
-           refusing rather than risk a downgrade",
-          have.as_deref().unwrap_or("(unstamped)")
-        ),
+        web_bundle::Outcome::DevBuild => {
+          eprintln!("[ota] this app's UI is a dev build; not taking the box's")
+        }
         _ => {}
       }
       web_bundle::record_outcome(&dir, &outcome);
@@ -312,7 +464,6 @@ pub fn ota_check<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// that no component asserts a fact it did not observe.
 ///
 /// `None` when the manifest is missing — a build whose SPA was never stamped.
-/// The gate treats that as ambiguous and refuses, which is the safe direction.
 pub fn baked_bundle_version<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
   let asset = app.asset_resolver().get(".virtues-bundle.json".into())?;
   web_bundle::Manifest::parse(&String::from_utf8_lossy(&asset.bytes)).map(|m| m.version)
@@ -321,7 +472,7 @@ pub fn baked_bundle_version<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Opt
 /// Answer one request on the `virtues://` scheme: the app's own copy of the UI.
 ///
 /// Shared by both shells (the phone since it was built; the Mac since
-/// 2026-09-29, agents/plan/local-ui-plan.md), so the two can never serve the
+/// 2026-09-29, agents/record/local-ui.md), so the two can never serve the
 /// app two different ways. Airlock pages from the binary; then the page's
 /// pinned overlay bundle; then the build baked into the binary.
 ///
@@ -402,8 +553,7 @@ pub fn serve_ui<R: tauri::Runtime>(
     baked(p).filter(|a| p.ends_with(".html") || !a.mime_type.starts_with("text/html"))
   };
   let exists = |p: &str| {
-    dir.as_deref().is_some_and(|d| web_bundle::read_from_overlay(d, p).is_some())
-      || baked_exact(p).is_some()
+    dir.as_deref().is_some_and(|d| web_bundle::overlay_has(d, p)) || baked_exact(p).is_some()
   };
 
   // A navigation to a route whose last segment has a dot in it (a file name
@@ -437,24 +587,39 @@ pub fn serve_ui<R: tauri::Runtime>(
     eprintln!("[ui] {path} is not an app file; answered with 200.html (accept: {accept:?})");
   }
 
-  // Overlay first, baked second, typed by extension either way.
-  let overlay = dir.as_deref().and_then(|d| web_bundle::read_from_overlay(d, &resolved));
-  match (overlay, baked_exact(&resolved)) {
-    (Some(bytes), _) => tauri::http::Response::builder()
+  // Overlay first, baked second, typed by extension either way. The baked
+  // copy is looked up only on an overlay miss: the resolver decompresses it on
+  // every call, and an overlay hit threw that work away.
+  if let Some(bytes) = dir.as_deref().and_then(|d| web_bundle::read_from_overlay(d, &resolved)) {
+    return tauri::http::Response::builder()
       .status(200)
       .header("Content-Type", web_bundle::content_type(&resolved))
       .body(bytes)
-      .unwrap(),
-    (None, Some(asset)) => tauri::http::Response::builder()
+      .unwrap();
+  }
+  match baked_exact(&resolved) {
+    Some(asset) => tauri::http::Response::builder()
       .status(200)
       .header("Content-Type", asset.mime_type)
       .body(asset.bytes)
       .unwrap(),
-    (None, None) => tauri::http::Response::builder()
+    None => tauri::http::Response::builder()
       .status(404)
       .body(Vec::new())
       .unwrap(),
   }
+}
+
+/// `serve_ui` as an asynchronous scheme handler, for both shells. WebKit calls
+/// a synchronous handler on the main thread, so every UI file the page loaded
+/// (file reads, and decompressing the built-in copy) waited behind and
+/// blocked the UI. This answers from a blocking task instead.
+pub fn serve_ui_async<R: tauri::Runtime>(
+  app: tauri::AppHandle<R>,
+  request: tauri::http::Request<Vec<u8>>,
+  responder: tauri::UriSchemeResponder,
+) {
+  tauri::async_runtime::spawn_blocking(move || responder.respond(serve_ui(&app, &request)));
 }
 
 /// Reload a page that serves a pending bundle and has not confirmed within
@@ -494,9 +659,11 @@ pub fn run() {
   // OTA asset protocol: every request for the UI comes through `serve_ui`.
   let builder = tauri::Builder::default()
     .plugin(tauri_plugin_reach::init())
-    .register_uri_scheme_protocol("virtues", |ctx, request| serve_ui(ctx.app_handle(), &request));
+    .register_asynchronous_uri_scheme_protocol("virtues", |ctx, request, responder| {
+      serve_ui_async(ctx.app_handle().clone(), request, responder)
+    });
 
-  // The six collectors are iOS-only: Rust shims over Swift halves, with no
+  // The seven collectors are iOS-only: Rust shims over Swift halves, with no
   // Android counterpart yet (see Cargo.toml). Android boots reach + the webview
   // alone — a viewer. Chained conditionally rather than `cfg`-ing each line, the
   // same pattern main.rs uses for the single-instance plugin.
@@ -506,8 +673,10 @@ pub fn run() {
     .plugin(tauri_plugin_health::init())
     .plugin(tauri_plugin_eventkit::init())
     .plugin(tauri_plugin_contacts::init())
+    .plugin(tauri_plugin_photos::init())
     .plugin(tauri_plugin_finance::init())
-    .plugin(tauri_plugin_audio::init());
+    .plugin(tauri_plugin_audio::init())
+    .plugin(tauri_plugin_haptics::init());
 
   builder
     .invoke_handler(tauri::generate_handler![
@@ -516,7 +685,8 @@ pub fn run() {
       bundle_boot_ok,
       bundle_update_ready,
       shell_identity_cmd,
-      ota_check_now
+      ota_check_now,
+      voice_request
     ])
     .setup(|app| {
       // Collector resume — iOS only, mirroring the plugin registrations above.
@@ -528,6 +698,7 @@ pub fn run() {
         use tauri_plugin_finance::FinanceExt;
         use tauri_plugin_health::HealthExt;
         use tauri_plugin_location_probe::LocationProbeExt;
+        use tauri_plugin_photos::PhotosExt;
 
         // Background location: install the CLLocationManager delegate as early as
         // Tauri lets us (runs on every launch, incl. cold background relaunch).
@@ -549,6 +720,11 @@ pub fn run() {
         if let Err(e) = app.contacts().resume() {
           eprintln!("[contacts] resume failed: {e}");
         }
+        // Photos: send what changed since the last pass, or finish an
+        // interrupted first pass, if already authorized (never prompts).
+        if let Err(e) = app.photos().resume() {
+          eprintln!("[photos] resume failed: {e}");
+        }
         // Finance: re-sync on launch if already opted in (never prompts).
         if let Err(e) = app.finance().resume() {
           eprintln!("[finance] resume failed: {e}");
@@ -564,17 +740,12 @@ pub fn run() {
       // OTA rollback is settled per page load now, in `serve_ui` (web_bundle.rs,
       // "The bundle a page load serves from"), not once here.
       if let Some(dir) = ui_data_dir(app.handle()) {
-        // Drop an overlay the App Store has overtaken. An app update keeps
-        // the container, so a bundle applied weeks ago outlives the binary that
-        // fetched it and goes on shadowing the newer build THIS binary ships
-        // with. Before the window, because this moves the pointer a live page
-        // would be serving from.
+        // A dev build shows its own UI, not an overlay a release build left in
+        // the container. Before the window, because this moves the pointer a
+        // live page would be serving from.
         let baked = baked_bundle_version(app.handle());
-        if let Some(dropped) = web_bundle::drop_stale_overlay(&dir, baked.as_deref()) {
-          eprintln!(
-            "[ota] overlay {dropped} is older than this app's own UI — \
-             back to the build it shipped with"
-          );
+        if let Some(dropped) = web_bundle::drop_overlay_for_dev_build(&dir, baked.as_deref()) {
+          eprintln!("[ota] dev build: stopped serving overlay {dropped}");
         }
       }
 
@@ -585,9 +756,20 @@ pub fn run() {
       // the first request queues rather than gets refused.
       let reach = app.reach();
       let paired = reach.is_paired();
+      // Only the bind waits; the client build (a name lookup and a dial) runs
+      // on a task so the launch never waits on the network.
       if paired {
-        if let Err(e) = tauri::async_runtime::block_on(reach.ensure_serving()) {
-          eprintln!("[reach] serve failed: {e}");
+        match reach.bind_loopback() {
+          Ok(Some(bound)) => {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+              if let Err(e) = handle.reach().serve_bound(bound).await {
+                eprintln!("[reach] serve failed: {e}");
+              }
+            });
+          }
+          Ok(None) => {}
+          Err(e) => eprintln!("[reach] serve failed: {e}"),
         }
       }
 
@@ -620,7 +802,7 @@ pub fn run() {
       // overlay present this behaves exactly as before.
       //
       // UNPAIRED, THE iPHONE OPENS SETUP (2026-09-27). Setup's first half
-      // (sign in, find the server, its four words, Wi-Fi, pair) runs from
+      // (find the server, pair by address and code) runs from
       // this app's own baked copy, over the same reach commands the connect
       // page used (apps/web/src/lib/components/setup/prepair.svelte.ts), so
       // the flow runs unbroken from Welcome to the app. A route path is
@@ -630,7 +812,7 @@ pub fn run() {
       let start = if paired || cfg!(not(target_os = "ios")) {
         "virtues://localhost/connect.html"
       } else {
-        "virtues://localhost/setup"
+        "virtues://localhost/onboarding"
       }
       .parse()
       .expect("static url");

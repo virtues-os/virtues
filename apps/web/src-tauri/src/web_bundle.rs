@@ -11,40 +11,31 @@
 //! path from one to the other.
 //!
 //! **Why the box and nothing else?** Because the box is the only source that
-//! is guaranteed to have the API the UI calls. That was once the stronger claim
-//! "a client that can only run a bundle the box handed it cannot get ahead of
-//! the box" — see the next section for why it is no longer true.
+//! is guaranteed to have the API the UI calls.
 //!
-//! # Forward only, and what it costs
+//! # The box's bundle wins
 //!
-//! That same property, unguarded, is a downgrade machine. The phone updates on
-//! Apple's cadence; the box updates when its owner runs `sudo virtues upgrade`.
-//! A shell NEWER than its box is therefore the ordinary state of affairs, not a
-//! rare window — and "take whatever the box serves" then means a fresh
-//! TestFlight build OTAs itself backwards onto the box's older SPA on its first
-//! launch, silently. The airlock is where that bites: `ui/connect.html` is
-//! baked into the binary while `app.html` and the views ride the bundle, so a
-//! downgrade desynchronizes two halves of one launch that shipped together and
-//! were only ever tested together. Anything spanning that seam — a handoff, a
-//! shared constant, chrome one side draws and the other clears — is written
-//! against a partner the box can silently replace with an older one.
+//! A device runs whatever bundle its box serves, as long as this shell can run
+//! it (`minShellVersion`). Nothing here orders version strings. The content hash
+//! says whether the box's bundle is the one already running, and the box decides
+//! which bundle is current. The baked build is the fallback for a box that
+//! serves nothing this shell can use.
 //!
-//! So the bundle only ever moves forward: `version_gate` refuses an offer that
-//! is not provably newer than what this device can already serve, and
-//! `drop_stale_overlay` puts a device back on its baked build when an App Store
-//! update has overtaken the overlay it was running.
+//! Ordering by version was tried and removed. It needed every build stamped
+//! with a version that sorts correctly, so a version-line reset left devices
+//! refusing every box bundle as "older", and unstamped builds could not be
+//! ordered at all.
 //!
-//! **This retires the invariant the module was designed around.** "The client
-//! can never outrun the box" is now "the client runs whichever of {baked,
-//! box-served} is newer", and the class that invariant killed by construction —
-//! UI calling an endpoint the box does not have, the wrong-midnight `tz` bug of
-//! 2026-08-05 — is back in play whenever a phone is ahead of its box. The trade
-//! was made knowingly: the alternative is silently downgrading a freshly
-//! installed app onto UI its own airlock was not built against, which breaks a
-//! device that is otherwise fine. `minShellVersion` has no mirror image today
-//! (a bundle cannot declare a minimum BOX), and `shellSupports()` gates
-//! commands against the shell, not endpoints against the box. If the class
-//! comes back, that mirror is the structural answer.
+//! What this costs: a freshly updated app runs its box's interface, which can
+//! be older than the build the app shipped with until the box is updated. That
+//! includes the airlock seam. `ui/connect.html` is baked into the binary while
+//! `app.html` and the views ride the bundle, so the localStorage keys and routes
+//! the airlock hands to the app (`virtues-just-paired`, `/reconnect`, the theme
+//! keys) must keep working with older bundles. A bundle that fails to boot
+//! across that seam is caught by rollback below.
+//!
+//! A build stamped `dev` takes no box bundle and drops any overlay at startup,
+//! so a local build shows its own UI.
 //!
 //! # Fail-safe by construction
 //!
@@ -126,8 +117,8 @@ impl Manifest {
     /// Parse, requiring the three fields decisions are made on. A manifest
     /// missing `version`, `contentHash` or `minShellVersion` is unusable rather
     /// than defaulted: defaulting `minShellVersion` to 0 would let an
-    /// unrunnable bundle install itself, and defaulting `version` would let an
-    /// older bundle pass the forward-only gate.
+    /// unrunnable bundle install itself, and `version` is what the Interface
+    /// row and the `dev` check read.
     pub fn parse(s: &str) -> Option<Self> {
         let v: serde_json::Value = serde_json::from_str(s).ok()?;
         let content_hash = v.get("contentHash")?.as_str()?.to_string();
@@ -166,10 +157,9 @@ pub enum Outcome {
     /// or unparseable reply (the reach proxy drops the connection when the box
     /// cannot be reached). Tried again at the next check.
     BoxUnavailable { status: Option<u16> },
-    /// The box offers the same version this device already serves, built
-    /// differently. Not taken: a build is stamped with its nearest tag, so an
-    /// equal version says nothing about which build is newer.
-    SameVersion { version: String },
+    /// This app's own UI is stamped `dev`, a local build. It keeps the UI it
+    /// was built with, so nothing is checked.
+    DevBuild,
     /// The downloaded bundle cannot serve a page (no `index.html`, `200.html`
     /// or manifest). Remembered, so it is not downloaded again.
     Unusable { content_hash: String },
@@ -180,18 +170,6 @@ pub enum Outcome {
     /// to boot here once and is not given a second attempt. Clears itself when
     /// the box serves anything else.
     RolledBack { content_hash: String },
-    /// Box offers an OLDER release than this device already runs. The normal
-    /// case, not an error: the phone updates on Apple's cadence and the box
-    /// when its owner asks it to. Clears itself when the box is upgraded.
-    BoxBehind { box_version: String, have: String },
-    /// Neither forward nor backward could be established — one side's version
-    /// is not semver and the two are not the same string. Refuse: an update
-    /// that cannot be shown to move forward is not taken. `have` is `None` when
-    /// this device could not read its own version at all.
-    VersionUnreadable {
-        box_version: String,
-        have: Option<String>,
-    },
     /// The downloaded bundle is not what it says it is: its files do not hash
     /// to the `contentHash` in its own manifest, or it carries no readable
     /// manifest. Nothing is applied, and the offered hash is remembered so the
@@ -276,7 +254,7 @@ pub fn active_bundle(app_data: &Path) -> Option<PathBuf> {
 // Pinning per page load fixes that, and is what lets a staged bundle apply
 // with a plain page reload (on both platforms: a Mac is almost never
 // relaunched, since closing its window only hides it) instead of waiting for
-// the next launch. See agents/plan/local-ui-plan.md.
+// the next launch. See agents/record/local-ui.md.
 
 /// Held while pointers move, by an apply and by a page load settling
 /// rollback, so neither sees the other half-done. Held for file writes only,
@@ -309,7 +287,7 @@ fn pinned(app_data: &Path) -> Option<Option<String>> {
 /// (an image that renders nothing, an upload that "succeeds") and started a
 /// new page load in the middle of the page, moving its bundle pin.
 pub fn is_backend_path(uri_path: &str) -> bool {
-    const PREFIXES: [&str; 7] = ["/api", "/auth", "/webhook", "/health", "/face", "/ws", "/oauth"];
+    const PREFIXES: [&str; 7] = ["/api", "/auth", "/webhook", "/health", "/view", "/ws", "/oauth"];
     PREFIXES
         .iter()
         .any(|p| uri_path == *p || uri_path.starts_with(&format!("{p}/")))
@@ -340,6 +318,7 @@ pub fn content_type(resolved: &str) -> &'static str {
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
         Some("gif") => "image/gif",
         Some("ico") => "image/x-icon",
         Some("woff2") => "font/woff2",
@@ -347,6 +326,7 @@ pub fn content_type(resolved: &str) -> &'static str {
         Some("ttf") => "font/ttf",
         Some("wasm") => "application/wasm",
         Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
         Some("mp4") => "video/mp4",
         Some("txt") => "text/plain",
         _ => "application/octet-stream",
@@ -519,63 +499,35 @@ pub fn resolve_pending(app_data: &Path) -> bool {
     true
 }
 
-/// Abandon an active overlay that is OLDER than the build baked into this
-/// binary, and return the version dropped.
+/// Whether this app's own UI is a local build, which takes no box bundle.
+/// `write-bundle-manifest.mjs` stamps `dev` when no version was given.
+pub fn is_dev_build(baked_version: Option<&str>) -> bool {
+    baked_version == Some("dev")
+}
+
+/// On a `dev` build, stop serving the overlay a release build left in the app
+/// container, and return the bundle dropped. Without this, a local build
+/// installed over a release one would keep showing the box's UI.
 ///
-/// The other half of the forward-only rule, and the half the download gate
-/// cannot reach. An App Store update replaces the binary but keeps the app
-/// container, so the overlay applied weeks ago survives into a shell whose
-/// baked build is newer — and since `active_bundle` is consulted on every asset
-/// request, that stale overlay goes on shadowing the newer build it shipped
-/// with. `version_gate` stops the device taking anything worse; only this puts
-/// it back on what it already has.
-///
-/// # Why startup, and nowhere else
-///
-/// This clears the pointer the running session serves from, so it must happen
-/// before a page exists. Doing it from the mid-session check thread would swap
-/// the bundle under a live page: the `index.html` already loaded from the old
-/// overlay goes on requesting its own content-hashed chunks, which by
-/// construction are not in the baked build, and the app 404s its way into a
-/// white screen. Same reason an apply only takes effect at the next page load.
-///
-/// # Fail-safe
-///
-/// Every ambiguity keeps the overlay: no baked version, no active pointer, an
-/// unreadable bundle manifest, an unparseable baked version, or versions
-/// merely equal. An unparseable overlay under a stamped binary is dropped. Only a *strictly* newer baked build displaces one — equal versions
-/// mean the overlay is a rebuild of the same release, which is the ordinary
-/// state after any OTA and must be left alone.
+/// Startup only, before a page exists: clearing the pointer under a live page
+/// would leave its `index.html` requesting chunks the baked build does not
+/// have, and the app would load a white screen.
 ///
 /// Pointers only; the directories stay for `prune` to sweep on the next apply,
 /// so reclaiming disk never delays a launch.
-pub fn drop_stale_overlay(app_data: &Path, baked_version: Option<&str>) -> Option<String> {
-    let baked = baked_version?;
+pub fn drop_overlay_for_dev_build(app_data: &Path, baked_version: Option<&str>) -> Option<String> {
+    if !is_dev_build(baked_version) {
+        return None;
+    }
     let root = bundles_root(app_data);
     let active = read_pointer(&root, PTR_ACTIVE)?;
-    let have = bundle_version(&root, &active)?;
-
-    let Ok(baked) = semver::Version::parse(baked) else {
-        return None;
-    };
-    // An overlay whose version cannot be ordered against a stamped binary (a
-    // `dev` bundle left in a release app's container) would make every later
-    // offer unorderable and keep serving forever. The stamped build wins.
-    if let Ok(overlay) = semver::Version::parse(&have) {
-        if baked <= overlay {
-            return None;
-        }
-    }
-
-    // Back to the baked build outright, not to `previous`: if the active
-    // overlay is behind the binary, whatever it replaced is further behind
-    // still. Pending and booting go too — they describe a bundle this device
-    // has just stopped serving, and left behind they would have the next launch
-    // "roll back" something that is no longer active.
+    // Pending and booting go too. They describe a bundle this device has just
+    // stopped serving, and left behind they would have the next launch "roll
+    // back" something that is no longer active.
     for ptr in [PTR_ACTIVE, PTR_PENDING, PTR_BOOTING, PTR_PREVIOUS] {
         clear_pointer(&root, ptr);
     }
-    Some(have)
+    Some(active)
 }
 
 /// Called by the SPA once it has actually rendered. `booted` is the bundle the
@@ -678,9 +630,7 @@ pub fn record_outcome(app_data: &Path, outcome: &Outcome) {
         Outcome::BoxUnavailable { status } => serde_json::json!({
             "state": "box_unavailable", "status": status,
         }),
-        Outcome::SameVersion { version } => serde_json::json!({
-            "state": "same_version", "version": version,
-        }),
+        Outcome::DevBuild => serde_json::json!({ "state": "dev_build" }),
         Outcome::Unusable { content_hash } => serde_json::json!({
             "state": "unusable", "contentHash": content_hash,
         }),
@@ -689,12 +639,6 @@ pub fn record_outcome(app_data: &Path, outcome: &Outcome) {
         }),
         Outcome::RolledBack { content_hash } => serde_json::json!({
             "state": "rolled_back", "contentHash": content_hash,
-        }),
-        Outcome::BoxBehind { box_version, have } => serde_json::json!({
-            "state": "box_behind", "boxVersion": box_version, "have": have,
-        }),
-        Outcome::VersionUnreadable { box_version, have } => serde_json::json!({
-            "state": "version_unreadable", "boxVersion": box_version, "have": have,
         }),
         Outcome::Corrupt { expected, got } => serde_json::json!({
             "state": "corrupt", "expected": expected, "got": got,
@@ -733,131 +677,13 @@ pub fn last_outcome(app_data: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&raw).ok()
 }
 
-// ─── Forward-only ───────────────────────────────────────────────────────────
-
-/// How a version the box offers relates to one this device can already serve.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum Step {
-    /// Provably not a downgrade — apply.
-    Forward,
-    /// Provably a downgrade — refuse.
-    Backward,
-    /// Not orderable. Refuse, because "cannot tell" is not "forward".
-    Unreadable,
-    /// The same version string. Refuse: see [`step`].
-    Same,
-}
-
-/// Order one version string against another.
-///
-/// `version` is whatever the build was stamped with
-/// (`apps/web/scripts/write-bundle-manifest.mjs`: `GIT_DESCRIBE`, else
-/// `VIRTUES_BUILD_VERSION`, else the literal `dev`, with a leading `v`
-/// stripped). So ordering is semver, the same rule the box's own downgrade
-/// guard uses for release tags (`virtues-core/src/cli/upgrade.rs`). Two
-/// deliberate differences from that guard:
-///
-///   • **An unparseable version refuses here, where `virtues upgrade` waves it
-///     through.** That guard runs because an operator typed the command, and
-///     blocking them over an odd version string would be worse than the risk it
-///     guards. This one runs on a background thread with nobody watching, so
-///     the safe default is to do nothing and stay on what we have.
-///   • **Byte-equal strings are refused.** Builds are stamped with their
-///     nearest tag (`git describe --abbrev=0`), so an app built from `wave`
-///     after a tag carries that tag's version over newer code, and taking the
-///     box's build of the tag would downgrade it. Equal content is caught by
-///     the content hash before this is consulted; reaching here with equal
-///     versions means two builds that cannot be ordered. A release always
-///     moves the version, so nothing real waits on this.
-fn step(remote: &str, have: &str) -> Step {
-    if remote == have {
-        return Step::Same;
-    }
-    match (semver::Version::parse(remote), semver::Version::parse(have)) {
-        (Ok(r), Ok(h)) if r >= h => Step::Forward,
-        (Ok(_), Ok(_)) => Step::Backward,
-        _ => Step::Unreadable,
-    }
-}
-
-/// Refuse a bundle that cannot be shown to move forward against **every**
-/// version this device can already serve, or `None` to let it through.
-///
-/// `have` carries up to two entries and both matter:
-///
-///   • the build baked into this binary — the one an App Store update just
-///     replaced, and the floor the device can always fall back to;
-///   • the overlay bundle currently active, if any — which can be *older* than
-///     the baked build right after the app updates, and must not be treated as
-///     the ceiling.
-///
-/// Empty `have` is not a free pass. No version information at all is the
-/// ambiguous case, and ambiguity stays put; the refusal is recorded, so it
-/// reads as a stated reason rather than as OTA quietly not working.
-fn version_gate(remote: &str, have: &[String]) -> Option<Outcome> {
-    if have.is_empty() {
-        return Some(Outcome::VersionUnreadable {
-            box_version: remote.to_string(),
-            have: None,
-        });
-    }
-    // A proven downgrade is the more useful thing to report, so it wins over an
-    // unorderable sibling rather than being masked by it.
-    let mut unreadable = None;
-    for h in have {
-        match step(remote, h) {
-            Step::Forward => {}
-            Step::Backward => {
-                return Some(Outcome::BoxBehind {
-                    box_version: remote.to_string(),
-                    have: h.clone(),
-                })
-            }
-            Step::Unreadable => unreadable = unreadable.or(Some(h)),
-            Step::Same => {
-                return Some(Outcome::SameVersion {
-                    version: remote.to_string(),
-                })
-            }
-        }
-    }
-    unreadable.map(|h| Outcome::VersionUnreadable {
-        box_version: remote.to_string(),
-        have: Some(h.clone()),
-    })
-}
-
-/// The version recorded inside a bundle directory, if it is readable.
-fn bundle_version(root: &Path, hash: &str) -> Option<String> {
-    let raw = fs::read_to_string(root.join(hash).join(MANIFEST_NAME)).ok()?;
-    Manifest::parse(&raw).map(|m| m.version)
-}
-
-/// Every version this device can already serve, for `version_gate`.
-fn have_versions(root: &Path, baked: Option<&str>) -> Vec<String> {
-    let mut out: Vec<String> = baked.map(str::to_string).into_iter().collect();
-    if let Some(active) = read_pointer(root, PTR_ACTIVE) {
-        if let Some(v) = bundle_version(root, &active) {
-            if !out.contains(&v) {
-                out.push(v);
-            }
-        }
-    }
-    out
-}
-
 /// Every reason to stop before the tarball is downloaded, in order.
 ///
 /// `Some(outcome)` means stay on what we have and record why; `None` means the
 /// offer is good and worth the bytes. Split out from [`check_and_apply`] so the
 /// whole decision is testable without a box on the other end of a socket —
 /// which is the half of this module that decides what a device runs.
-fn decide(
-    root: &Path,
-    remote: &Manifest,
-    shell_surface: u32,
-    baked_version: Option<&str>,
-) -> Option<Outcome> {
+fn decide(root: &Path, remote: &Manifest, shell_surface: u32) -> Option<Outcome> {
     if remote.min_shell_version > shell_surface {
         return Some(Outcome::ShellTooOld {
             needs: remote.min_shell_version,
@@ -867,13 +693,6 @@ fn decide(
 
     if read_pointer(root, PTR_ACTIVE).as_deref() == Some(remote.content_hash.as_str()) {
         return Some(Outcome::UpToDate);
-    }
-
-    // Forward only. After the content-hash equality above, so the bundle we
-    // already run is "up to date" whatever its version string says, and before
-    // the download, so a downgrade costs nothing on the wire.
-    if let Some(refused) = version_gate(&remote.version, &have_versions(root, baked_version)) {
-        return Some(refused);
     }
 
     // A bundle this device already rolled back, or downloaded and refused,
@@ -899,20 +718,23 @@ fn marker(root: &Path, name: &str) -> Option<String> {
     fs::read_to_string(root.join(name)).ok().map(|s| s.trim().to_string())
 }
 
-/// Check the box and apply a newer bundle if there is one this shell can run.
+/// Check the box and apply its bundle if it differs from the one running and
+/// this shell can run it.
 ///
 /// `shell_surface` is `COMMAND_SURFACE_VERSION` — the contract the bundle is
 /// checked against before it is allowed anywhere near the active pointer.
 ///
 /// `baked_version` is the `version` of the build compiled into this binary,
-/// read off its own `.virtues-bundle.json` rather than asserted — the shell
-/// reports what it observed, per the delivery plan's invariant 4. `None` means
-/// it could not be read, which the gate treats as ambiguous, not as consent.
+/// read off its own `.virtues-bundle.json`. It is consulted only to skip the
+/// check on a `dev` build.
 pub fn check_and_apply(
     app_data: &Path,
     shell_surface: u32,
     baked_version: Option<&str>,
 ) -> std::io::Result<Outcome> {
+    if is_dev_build(baked_version) {
+        return Ok(Outcome::DevBuild);
+    }
     let body = match http_get(&box_addr(), "/api/web-bundle/version")? {
         Reply::Body(b) => b,
         Reply::Status(404) => return Ok(Outcome::NoBundleOnBox),
@@ -924,7 +746,7 @@ pub fn check_and_apply(
     };
 
     let root = bundles_root(app_data);
-    if let Some(stop) = decide(&root, &remote, shell_surface, baked_version) {
+    if let Some(stop) = decide(&root, &remote, shell_surface) {
         return Ok(stop);
     }
 
@@ -935,14 +757,14 @@ pub fn check_and_apply(
         Reply::Unreadable => return Ok(Outcome::BoxUnavailable { status: None }),
     };
 
-    apply_tarball(app_data, &tar_gz, &remote.content_hash, shell_surface, baked_version)
+    apply_tarball(app_data, &tar_gz, &remote.content_hash, shell_surface)
 }
 
 /// Unpack a downloaded bundle, prove it is what it says, and make it active.
 ///
 /// **The bundle is judged by the manifest INSIDE it, never by the offer.** The
 /// offer (`/api/web-bundle/version`) and the tarball are two requests, so a
-/// box upgraded between them hands over a different build than the one decided
+/// box updated between them hands over a different build than the one decided
 /// on, and filing it under the offer's hash would put one build in another's
 /// directory. So: read the manifest the tarball carries, recompute the hash of
 /// what was unpacked ([`content_hash`]), refuse on any mismatch, and when the
@@ -959,7 +781,6 @@ fn apply_tarball(
     tar_gz: &[u8],
     offered_hash: &str,
     shell_surface: u32,
-    baked_version: Option<&str>,
 ) -> std::io::Result<Outcome> {
     let root = bundles_root(app_data);
 
@@ -1003,7 +824,7 @@ fn apply_tarball(
     };
     if remote.content_hash != offered_hash {
         // A different build than the one decided on: decide again, on it.
-        if let Some(stop) = decide(&root, &remote, shell_surface, baked_version) {
+        if let Some(stop) = decide(&root, &remote, shell_surface) {
             return discard(stop);
         }
     }
@@ -1122,90 +943,14 @@ fn reply(raw: &[u8]) -> Reply {
     }
 }
 
-/// Split a raw HTTP/1.1 response into its body, if the status is 2xx.
-///
-/// Separated from the socket so it can be tested — response framing is where
-/// hand-rolled HTTP goes wrong. It went wrong here: this used to take
-/// everything after the header terminator as the body, which is correct for
-/// exactly one of the three framings HTTP/1.1 allows. It happens to be the one
-/// the box uses today (a buffered `Body::from(bytes)` behind
-/// `Connection: close`), so the bug was invisible — and would have surfaced as
-/// "OTA stopped working" the day the tarball handler started streaming or
-/// anything added a compression layer, with chunk-size lines being fed to a
-/// gzip decoder.
-///
-/// All three framings, in the precedence RFC 9112 gives them:
-///   • `Transfer-Encoding: chunked` wins over any content-length;
-///   • `Content-Length` otherwise;
-///   • close-delimited (read to EOF) when neither is present.
+/// The body of a 2xx answer, or `None` for any other status or anything
+/// malformed or cut off. `virtues_reach_client::http` undoes the framing; the
+/// box can send any of the three HTTP/1.1 allows, and the tarball must not be
+/// unpacked with chunk-size lines inside it. A body cut off at
+/// `MAX_TARBALL_BYTES` is refused there as a short read.
 fn split_http_response(raw: &[u8]) -> Option<Vec<u8>> {
-    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&raw[..head_end]).ok()?;
-
-    let mut lines = head.split("\r\n");
-    let status = lines.next()?.split_whitespace().nth(1)?;
-    if !status.starts_with('2') {
-        return None;
-    }
-
-    let mut content_length: Option<usize> = None;
-    let mut chunked = false;
-    for line in lines {
-        // A line we cannot read is skipped, not fatal: refusing the whole
-        // response over one odd header would be a worse failure than ignoring
-        // it, and the framing headers we care about are the ones below.
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        if name.eq_ignore_ascii_case("content-length") {
-            content_length = value.parse().ok();
-        } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            chunked = value
-                .split(',')
-                .any(|c| c.trim().eq_ignore_ascii_case("chunked"));
-        }
-    }
-
-    let body = &raw[head_end + 4..];
-    if chunked {
-        return dechunk(body);
-    }
-    match content_length {
-        // Shorter than advertised means the read was cut off — `MAX_TARBALL_BYTES`
-        // does exactly that at the cap. A truncated archive must not be
-        // reported as a body; the caller would unpack a torn bundle.
-        Some(n) if n <= body.len() => Some(body[..n].to_vec()),
-        Some(_) => None,
-        None => Some(body.to_vec()),
-    }
-}
-
-/// Reassemble a `Transfer-Encoding: chunked` body.
-///
-/// `None` for anything malformed or truncated, which the caller reads as "the
-/// box said nothing usable" — the same fail-safe every other path here takes.
-fn dechunk(mut body: &[u8]) -> Option<Vec<u8>> {
-    let mut out: Vec<u8> = Vec::new();
-    loop {
-        let eol = body.windows(2).position(|w| w == b"\r\n")?;
-        let line = std::str::from_utf8(&body[..eol]).ok()?;
-        // Chunk extensions (`1a;name=value`) are legal and ignorable.
-        let size = usize::from_str_radix(line.split(';').next()?.trim(), 16).ok()?;
-        body = &body[eol + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        if out.len().saturating_add(size) > MAX_TARBALL_BYTES {
-            return None;
-        }
-        // size + 2: the chunk, then its trailing CRLF.
-        if body.len() < size + 2 {
-            return None;
-        }
-        out.extend_from_slice(&body[..size]);
-        body = &body[size + 2..];
-    }
+    let r = virtues_reach_client::http::parse_response(raw).ok()?;
+    (200..300).contains(&r.status).then_some(r.body)
 }
 
 // ─── Serving ────────────────────────────────────────────────────────────────
@@ -1264,6 +1009,14 @@ pub fn read_from_overlay(app_data: &Path, path: &str) -> Option<Vec<u8>> {
     fs::read(file).ok()
 }
 
+/// Whether the serving overlay has a file at `path`, by the same rules as
+/// `read_from_overlay`, without reading it.
+pub fn overlay_has(app_data: &Path, path: &str) -> bool {
+    let Some(dir) = serving_dir(app_data) else { return false };
+    let file = dir.join(path);
+    file.starts_with(&dir) && file.is_file()
+}
+
 /// Whether an archive entry's path would write outside the destination.
 ///
 /// `tar`'s own `unpack_in` also refuses these (it errors rather than escaping),
@@ -1280,7 +1033,7 @@ fn escapes_dest(path: &Path) -> bool {
 /// A bundle's content hash, exactly as `apps/web/scripts/write-bundle-manifest.mjs`
 /// computes it: SHA-256 over each file's path relative to the bundle root
 /// (`/`-separated) followed by its bytes, in sorted path order, skipping the
-/// `.gz` siblings; the first 16 hex characters. The manifest itself is skipped
+/// `.br` and `.gz` siblings; the first 16 hex characters. The manifest itself is skipped
 /// too: the build stamps it AFTER hashing, so it was never part of the hash.
 ///
 /// Checked against a real box's shipped build (2026-09-29, 597 files): this
@@ -1293,7 +1046,7 @@ fn content_hash(dir: &Path) -> std::io::Result<String> {
             let path = entry.path();
             if entry.file_type()?.is_dir() {
                 walk(root, &path, out)?;
-            } else if path.extension().map_or(true, |e| e != "gz") {
+            } else if path.extension().map_or(true, |e| e != "gz" && e != "br") {
                 let rel = path
                     .strip_prefix(root)
                     .unwrap_or(&path)
@@ -1398,62 +1151,27 @@ mod tests {
         assert!(Manifest::parse("not json").is_none());
     }
 
-    // ── forward only ────────────────────────────────────────────────────────
+    // ── the box's bundle wins ───────────────────────────────────────────────
 
     #[test]
-    fn a_newer_box_is_taken() {
+    fn a_box_bundle_is_taken() {
         let d = tmp();
         let root = bundles_root(&d);
         // Nothing applied yet: this device runs the build baked into the app.
-        assert_eq!(decide(&root, &offer("0.1.5", "new1"), 4, Some("0.1.4")), None);
-        // Prereleases order below their release, exactly as semver intends —
-        // the whole reason the version line was reset to 0.1.0 (Cargo.toml).
-        assert_eq!(
-            decide(&root, &offer("0.1.5", "new1"), 4, Some("0.1.5-staging.7")),
-            None
-        );
+        assert_eq!(decide(&root, &offer("0.1.5", "new1"), 4), None);
     }
 
     #[test]
-    fn an_older_box_is_refused_and_recorded() {
+    fn a_lower_version_from_the_box_replaces_the_overlay() {
+        // A device kept an overlay stamped 0.1.10-staging.96 from before a
+        // version-line reset, and its box now serves 0.1.2-staging.5. Ordering
+        // by version refused every box bundle as older. The box's bundle wins.
         let d = tmp();
         let root = bundles_root(&d);
-        // The ordinary state: the phone updated through TestFlight, the box has
-        // not been upgraded yet. Without this it OTAs itself backwards.
-        let stop = decide(&root, &offer("0.1.4", "old9"), 4, Some("0.1.6"));
-        assert_eq!(
-            stop,
-            Some(Outcome::BoxBehind {
-                box_version: "0.1.4".into(),
-                have: "0.1.6".into(),
-            })
-        );
+        plant_at(&root, "prereset1", "0.1.10-staging.96");
+        write_pointer(&root, PTR_ACTIVE, "prereset1").unwrap();
 
-        record_outcome(&d, &stop.unwrap());
-        let v = last_outcome(&d).expect("recorded");
-        assert_eq!(v["state"], "box_behind");
-        assert_eq!(v["boxVersion"], "0.1.4");
-        assert_eq!(v["have"], "0.1.6");
-    }
-
-    #[test]
-    fn an_overlay_does_not_shadow_a_newer_baked_build() {
-        // An App Store update can land a baked build NEWER than the overlay
-        // applied weeks ago. The offer is ordered against both, so the stale
-        // overlay cannot vouch for a bundle the baked build has already passed.
-        let d = tmp();
-        let root = bundles_root(&d);
-        plant_at(&root, "stale1", "0.1.3");
-        write_pointer(&root, PTR_ACTIVE, "stale1").unwrap();
-
-        assert_eq!(
-            decide(&root, &offer("0.1.4", "next2"), 4, Some("0.1.6")),
-            Some(Outcome::BoxBehind {
-                box_version: "0.1.4".into(),
-                have: "0.1.6".into(),
-            }),
-            "forward against the overlay, backward against the baked build"
-        );
+        assert_eq!(decide(&root, &offer("0.1.2-staging.5", "current2"), 4), None);
     }
 
     #[test]
@@ -1462,123 +1180,51 @@ mod tests {
         let root = bundles_root(&d);
         plant_at(&root, "same3", "0.1.4");
         write_pointer(&root, PTR_ACTIVE, "same3").unwrap();
-        // Content-hash equality answers first — it is the only thing that
-        // actually says "this is the build you are running".
-        assert_eq!(
-            decide(&root, &offer("0.1.4", "same3"), 4, Some("0.1.6")),
-            Some(Outcome::UpToDate)
-        );
+        // Content-hash equality is the only thing that says "this is the build
+        // you are running".
+        assert_eq!(decide(&root, &offer("9.9.9", "same3"), 4), Some(Outcome::UpToDate));
     }
 
     #[test]
-    fn an_unorderable_version_refuses_rather_than_risking_a_downgrade() {
+    fn a_dev_build_checks_nothing() {
+        // Returns before any request, so no box is needed here.
         let d = tmp();
-        let root = bundles_root(&d);
-        // A box build that was never stamped. `virtues upgrade` waves this case
-        // through because an operator asked; nobody asked for this one.
-        assert_eq!(
-            decide(&root, &offer("dev", "odd4"), 4, Some("0.1.6")),
-            Some(Outcome::VersionUnreadable {
-                box_version: "dev".into(),
-                have: Some("0.1.6".into()),
-            })
-        );
-        // Our own side unstamped is the same answer from the other direction.
-        assert_eq!(
-            decide(&root, &offer("0.1.6", "odd4"), 4, Some("dev")),
-            Some(Outcome::VersionUnreadable {
-                box_version: "0.1.6".into(),
-                have: Some("dev".into()),
-            })
-        );
-        // And no version information at all is ambiguity, not consent.
-        assert_eq!(
-            decide(&root, &offer("0.1.6", "odd4"), 4, None),
-            Some(Outcome::VersionUnreadable {
-                box_version: "0.1.6".into(),
-                have: None,
-            })
-        );
+        assert_eq!(check_and_apply(&d, 4, Some("dev")).unwrap(), Outcome::DevBuild);
 
-        record_outcome(&d, &decide(&root, &offer("dev", "odd4"), 4, None).unwrap());
-        let v = last_outcome(&d).expect("recorded");
-        assert_eq!(v["state"], "version_unreadable");
-        assert!(v["have"].is_null());
+        record_outcome(&d, &Outcome::DevBuild);
+        assert_eq!(last_outcome(&d).unwrap()["state"], "dev_build");
     }
 
     #[test]
-    fn an_app_update_drops_an_overlay_it_has_overtaken() {
-        // The state a TestFlight update leaves behind: the container survives,
-        // so the overlay fetched by the OLD binary is still active inside a new
-        // one whose own build is newer. Nothing else notices — `active_bundle`
-        // just keeps serving it.
+    fn a_dev_build_drops_the_overlay_a_release_build_left() {
         let d = tmp();
         let root = bundles_root(&d);
-        plant_at(&root, "older1", "0.1.4");
-        plant_at(&root, "oldest0", "0.1.2");
-        write_pointer(&root, PTR_ACTIVE, "older1").unwrap();
-        write_pointer(&root, PTR_PREVIOUS, "oldest0").unwrap();
-        write_pointer(&root, PTR_PENDING, "older1").unwrap();
+        plant(&root, "boxui1");
+        plant(&root, "boxui0");
+        write_pointer(&root, PTR_ACTIVE, "boxui1").unwrap();
+        write_pointer(&root, PTR_PREVIOUS, "boxui0").unwrap();
+        write_pointer(&root, PTR_PENDING, "boxui1").unwrap();
 
-        assert_eq!(drop_stale_overlay(&d, Some("0.1.7")).as_deref(), Some("0.1.4"));
-        assert_eq!(active_bundle(&d), None, "serves the build it shipped with");
-        // `previous` goes too: if the active overlay is behind the binary,
-        // what it replaced is further behind still.
+        assert_eq!(drop_overlay_for_dev_build(&d, Some("dev")).as_deref(), Some("boxui1"));
+        assert_eq!(active_bundle(&d), None, "serves the build it was built with");
         assert_eq!(read_pointer(&root, PTR_PREVIOUS), None);
-        // And so do pending/booting, which named a bundle we no longer serve —
-        // left behind, the next launch would "roll back" what is not active.
         assert_eq!(read_pointer(&root, PTR_PENDING), None);
         assert!(!resolve_pending(&d), "nothing left to resolve");
     }
 
     #[test]
-    fn a_current_overlay_is_left_alone() {
-        let d = tmp();
-        let root = bundles_root(&d);
-        plant_at(&root, "ahead1", "0.1.7");
-        write_pointer(&root, PTR_ACTIVE, "ahead1").unwrap();
-
-        // Newer than the baked build — the ordinary, working state.
-        assert_eq!(drop_stale_overlay(&d, Some("0.1.4")), None);
-        // Equal is a rebuild of the same release, not a stale overlay. Only a
-        // STRICTLY newer baked build displaces one.
-        assert_eq!(drop_stale_overlay(&d, Some("0.1.7")), None);
-        assert!(active_bundle(&d).is_some(), "still served");
-    }
-
-    #[test]
-    fn an_overlay_survives_every_ambiguity() {
+    fn a_release_build_keeps_its_overlay() {
         let d = tmp();
         let root = bundles_root(&d);
         plant_at(&root, "kept1", "0.1.4");
         write_pointer(&root, PTR_ACTIVE, "kept1").unwrap();
 
-        assert_eq!(drop_stale_overlay(&d, None), None, "no baked version");
-        assert_eq!(drop_stale_overlay(&d, Some("dev")), None, "unparseable baked");
-        assert!(active_bundle(&d).is_some());
-
-        // An unreadable overlay manifest is the rollback path's business, not
-        // this one's — dropping the pointer on a read error would turn a
-        // transient failure into a downgrade of its own.
-        fs::write(root.join("kept1").join(MANIFEST_NAME), "not json").unwrap();
-        assert_eq!(drop_stale_overlay(&d, Some("9.9.9")), None);
-        assert_eq!(read_pointer(&root, PTR_ACTIVE).as_deref(), Some("kept1"));
-    }
-
-    #[test]
-    fn an_equal_version_built_differently_is_not_taken() {
-        // An app built from wave after a tag is stamped with that tag over
-        // newer code; the box's build of the tag must not replace it.
-        let d = tmp();
-        let root = bundles_root(&d);
-        assert_eq!(
-            decide(&root, &offer("0.1.5", "rebuilt"), 4, Some("0.1.5")),
-            Some(Outcome::SameVersion { version: "0.1.5".into() })
-        );
-        assert_eq!(
-            decide(&root, &offer("dev", "rebuilt"), 4, Some("dev")),
-            Some(Outcome::SameVersion { version: "dev".into() })
-        );
+        // Newer or older than the baked build makes no difference: the overlay
+        // came from the box.
+        assert_eq!(drop_overlay_for_dev_build(&d, Some("0.1.7")), None);
+        assert_eq!(drop_overlay_for_dev_build(&d, Some("0.1.2")), None);
+        assert_eq!(drop_overlay_for_dev_build(&d, None), None, "no baked version");
+        assert!(active_bundle(&d).is_some(), "still served");
     }
 
     #[test]
@@ -1595,16 +1241,15 @@ mod tests {
 
     #[test]
     fn a_too_new_bundle_is_still_refused_first() {
-        // The shell-surface guard answers before the version gate: a bundle
-        // that is both newer AND unrunnable should say why it cannot run.
+        // The shell-surface guard answers first: a bundle this shell cannot
+        // run says why, even when it is also poisoned.
         let d = tmp();
         let root = bundles_root(&d);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(POISON_FILE), "future5").unwrap();
         let mut m = offer("0.9.0", "future5");
         m.min_shell_version = 9;
-        assert_eq!(
-            decide(&root, &m, 4, Some("0.1.6")),
-            Some(Outcome::ShellTooOld { needs: 9, have: 4 })
-        );
+        assert_eq!(decide(&root, &m, 4), Some(Outcome::ShellTooOld { needs: 9, have: 4 }));
     }
 
     #[test]
@@ -1792,7 +1437,7 @@ mod tests {
         assert!(is_backend_path("/health"));
         assert!(!is_backend_path("/apiary"), "a route that merely starts with the letters");
         assert!(!is_backend_path("/"));
-        assert!(!is_backend_path("/setup"));
+        assert!(!is_backend_path("/onboarding"));
         assert!(!is_backend_path("/_app/immutable/a.js"));
     }
 
@@ -1804,6 +1449,7 @@ mod tests {
         assert_eq!(content_type("index.html"), "text/html");
         assert_eq!(content_type("fonts/EBGaramond-Regular-latin.woff2"), "font/woff2");
         assert_eq!(content_type("favicon.PNG"), "image/png");
+        assert_eq!(content_type("backgrounds/watercolors/beach/light/amalfi-coast-896.avif"), "image/avif");
         assert_eq!(content_type("LICENSE"), "application/octet-stream");
     }
 
@@ -1817,13 +1463,13 @@ mod tests {
             .into_iter()
             .filter(|(p, _)| p != "index.html")
             .collect();
-        let out = apply_tarball(&app, &tarball(&files), "noindex1", 4, Some("0.1.4")).unwrap();
+        let out = apply_tarball(&app, &tarball(&files), "noindex1", 4).unwrap();
         assert_eq!(out, Outcome::Unusable { content_hash: "noindex1".into() });
         assert_eq!(
-            decide(&root, &offer("0.1.5", "noindex1"), 4, Some("0.1.4")),
+            decide(&root, &offer("0.1.5", "noindex1"), 4),
             Some(Outcome::RefusedBefore { content_hash: "noindex1".into() })
         );
-        assert_eq!(decide(&root, &offer("0.1.6", "fixed2"), 4, Some("0.1.4")), None);
+        assert_eq!(decide(&root, &offer("0.1.6", "fixed2"), 4), None);
     }
 
     #[test]
@@ -1874,7 +1520,7 @@ mod tests {
             .expect("the box build carries a readable manifest");
 
         let app = tmp();
-        let out = apply_tarball(&app, &tar_gz, &manifest.content_hash, crate::COMMAND_SURFACE_VERSION, Some("0.0.0"))
+        let out = apply_tarball(&app, &tar_gz, &manifest.content_hash, crate::COMMAND_SURFACE_VERSION)
             .unwrap();
         assert_eq!(out, Outcome::Applied { content_hash: manifest.content_hash.clone() });
         assert!(manifest.min_shell_version <= crate::COMMAND_SURFACE_VERSION, "this shell can run it");
@@ -1963,7 +1609,7 @@ mod tests {
         write_pointer(&root, PTR_ACTIVE, "prevA").unwrap();
 
         let tar_b = tarball(&bundle("0.2.0", BUNDLE_HASH));
-        assert!(matches!(apply_tarball(&app, &tar_b, BUNDLE_HASH, 1, Some("0.1.0")).unwrap(), Outcome::Applied { .. }));
+        assert!(matches!(apply_tarball(&app, &tar_b, BUNDLE_HASH, 1).unwrap(), Outcome::Applied { .. }));
         assert_eq!(read_pointer(&root, PTR_PREVIOUS).as_deref(), Some("prevA"));
 
         // C: a different bundle, hashed for real, applied while B is pending.
@@ -1979,7 +1625,7 @@ mod tests {
                 format!(r#"{{"version":"0.3.0","contentHash":"{c_hash}","minShellVersion":1}}"#),
             ),
         ]);
-        assert!(matches!(apply_tarball(&app, &tar_c, &c_hash, 1, Some("0.1.0")).unwrap(), Outcome::Applied { .. }));
+        assert!(matches!(apply_tarball(&app, &tar_c, &c_hash, 1).unwrap(), Outcome::Applied { .. }));
         assert_eq!(read_pointer(&root, PTR_PREVIOUS).as_deref(), Some("prevA"), "the unconfirmed B never becomes previous");
         assert_eq!(read_pointer(&root, PTR_ACTIVE).as_deref(), Some(c_hash.as_str()));
     }
@@ -2145,7 +1791,7 @@ mod tests {
     fn a_bundle_that_hashes_to_its_manifest_is_applied() {
         let app = tmp();
         let tar = tarball(&bundle("0.2.0", BUNDLE_HASH));
-        let out = apply_tarball(&app, &tar, BUNDLE_HASH, 1, Some("0.1.0")).unwrap();
+        let out = apply_tarball(&app, &tar, BUNDLE_HASH, 1).unwrap();
         assert_eq!(out, Outcome::Applied { content_hash: BUNDLE_HASH.into() });
         assert_eq!(read_pointer(&bundles_root(&app), PTR_ACTIVE).as_deref(), Some(BUNDLE_HASH));
     }
@@ -2155,7 +1801,7 @@ mod tests {
         let app = tmp();
         let fake = "0000000000000000";
         let tar = tarball(&bundle("0.2.0", fake));
-        let out = apply_tarball(&app, &tar, fake, 1, Some("0.1.0")).unwrap();
+        let out = apply_tarball(&app, &tar, fake, 1).unwrap();
         assert_eq!(
             out,
             Outcome::Corrupt { expected: Some(fake.into()), got: BUNDLE_HASH.into() }
@@ -2168,12 +1814,12 @@ mod tests {
 
     #[test]
     fn a_different_build_than_offered_goes_under_its_own_hash() {
-        // The box was upgraded between the offer and the download. The
+        // The box was updated between the offer and the download. The
         // tarball is a sound bundle, just not the one decided on: it is filed
         // under the hash it actually has, after passing the same checks.
         let app = tmp();
         let tar = tarball(&bundle("0.3.0", BUNDLE_HASH));
-        let out = apply_tarball(&app, &tar, "offered0000000000", 1, Some("0.1.0")).unwrap();
+        let out = apply_tarball(&app, &tar, "offered0000000000", 1).unwrap();
         assert_eq!(out, Outcome::Applied { content_hash: BUNDLE_HASH.into() });
         let root = bundles_root(&app);
         assert!(root.join(BUNDLE_HASH).exists());
@@ -2181,14 +1827,17 @@ mod tests {
     }
 
     #[test]
-    fn a_different_build_that_moved_backward_is_refused() {
-        // Same race, but the box went BACK between the two requests: the
-        // forward-only gate judges what arrived, not what was offered.
+    fn a_different_build_than_offered_is_judged_on_what_arrived() {
+        // Same race, and the build that arrived is one this device rolled
+        // back: the checks run on what arrived, not on what was offered.
         let app = tmp();
+        let root = bundles_root(&app);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(POISON_FILE), BUNDLE_HASH).unwrap();
         let tar = tarball(&bundle("0.0.9", BUNDLE_HASH));
-        let out = apply_tarball(&app, &tar, "offered0000000000", 1, Some("0.1.0")).unwrap();
-        assert!(matches!(out, Outcome::BoxBehind { .. }), "{out:?}");
-        assert_eq!(read_pointer(&bundles_root(&app), PTR_ACTIVE), None);
+        let out = apply_tarball(&app, &tar, "offered0000000000", 1).unwrap();
+        assert_eq!(out, Outcome::RolledBack { content_hash: BUNDLE_HASH.into() });
+        assert_eq!(read_pointer(&root, PTR_ACTIVE), None);
     }
 
     #[test]
@@ -2200,14 +1849,14 @@ mod tests {
 
         // The bundle that failed is still refused.
         assert_eq!(
-            decide(&root, &offer("0.1.5", "bad1"), 4, Some("0.1.4")),
+            decide(&root, &offer("0.1.5", "bad1"), 4),
             Some(Outcome::RolledBack { content_hash: "bad1".into() })
         );
         assert!(root.join(POISON_FILE).exists(), "still the offered bundle");
 
         // A different bundle is taken. The marker stays until one is applied,
         // so a tarball that turns out to be the bad build is still caught.
-        assert_eq!(decide(&root, &offer("0.1.5", "good2"), 4, Some("0.1.4")), None);
+        assert_eq!(decide(&root, &offer("0.1.5", "good2"), 4), None);
         assert!(root.join(POISON_FILE).exists(), "kept until an apply");
     }
 

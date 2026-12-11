@@ -170,6 +170,9 @@ pub struct ConversationMeta {
     /// list holds only the most recent chats, and an older chat opened from a
     /// project could not otherwise say where it lives.
     pub project_id: Option<String>,
+    /// A project your server suggests for a chat in none, until you file the
+    /// chat or say no. Picked by the title call.
+    pub suggested_project_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -193,8 +196,6 @@ pub struct MessageResponse {
     pub reasoning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
-    #[serde(rename = "reasoningDetails", skip_serializing_if = "Option::is_none")]
-    pub reasoning_details: Option<serde_json::Value>,
     #[serde(default, with = "crate::api::chat::wire_parts")]
     pub parts: Option<Vec<UIPart>>,
     /// The span of the turn that wrote an assistant row (migration 0040),
@@ -212,9 +213,9 @@ pub struct UpdateChatRequest {
     pub icon: Option<Option<String>>,
     #[serde(default)]
     pub icon_color: Option<Option<String>>,
-    /// Tri-state: absent = leave, null = detach from Project, value = set Project.
+    /// Tri-state: absent = leave, null = take out of its project, value = file in that project.
     /// Routed through `projects::set_chat_project` (also folds chat into membership).
-    #[serde(default, rename = "projectId", alias = "notebookId")]
+    #[serde(default, rename = "threadId")]
     pub project_id: Option<Option<String>>,
 }
 
@@ -223,8 +224,8 @@ pub struct UpdateChatRequest {
 pub struct CreateChatRequest {
     pub title: String,
     pub messages: Vec<ChatMessage>,
-    #[serde(rename = "projectId", alias = "notebookId")]
-    pub project_id: Option<String>, // For auto-add to project_items (not stored on chat)
+    #[serde(rename = "threadId")]
+    pub project_id: Option<String>, // Files the new chat in this project
 }
 
 /// Response after creating a chat
@@ -277,6 +278,9 @@ pub struct GenerateTitleResponse {
     /// No automatic title will ever be written to this chat again: the person
     /// named it, or the one re-title has happened. The client stops asking.
     pub done: bool,
+    /// The project this call suggested for the chat, when it suggested one.
+    /// It is also on the chat (`suggested_project_id`), so a reload shows it.
+    pub suggested_project_id: Option<String>,
 }
 
 /// User turns a chat needs before its generated title is replaced, once, by
@@ -287,10 +291,23 @@ const SETTLE_AFTER_USER_TURNS: i64 = 6;
 // Functions
 // ============================================================================
 
-/// List recent chats (without messages)
-pub async fn list_chats(pool: &PgPool, limit: i64) -> Result<ChatListResponse> {
-    let rows = sqlx::query(
-        r#"
+/// A chat's messages, oldest first. Onboarding's synthetic triggers are left
+/// out so a revisit shows only the AI's opening message. A constant for
+/// `query_plan_tests`.
+const TRANSCRIPT_SQL: &str = r#"
+    SELECT
+        id, role, content, model, provider, agent_id,
+        reasoning, tool_calls, intent, subject, created_at, parts,
+        started_at, ended_at
+    FROM app_chat_messages
+    WHERE chat_id = $1
+      AND (subject IS NULL OR subject != 'onboarding_synthetic')
+    ORDER BY sequence_num ASC
+"#;
+
+/// The chat list's query. A constant so `query_plan_tests` plans the very
+/// SQL this runs.
+const LIST_CHATS_SQL: &str = r#"
         SELECT
             id,
             title,
@@ -314,11 +331,14 @@ pub async fn list_chats(pool: &PgPool, limit: i64) -> Result<ChatListResponse> {
         WHERE deleted_at IS NULL
         ORDER BY last_message_at DESC
         LIMIT $1
-        "#,
-    )
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
+"#;
+
+/// List recent chats (without messages)
+pub async fn list_chats(pool: &PgPool, limit: i64) -> Result<ChatListResponse> {
+    let rows = sqlx::query(LIST_CHATS_SQL)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
 
     let conversations = rows
         .into_iter()
@@ -356,7 +376,7 @@ pub async fn list_chats(pool: &PgPool, limit: i64) -> Result<ChatListResponse> {
 }
 
 /// The person has this chat on screen as of now: every reply in it so far is
-/// read. Upserted, so the first open of a chat an applet started makes its row;
+/// read. Upserted, so the first open of a chat a skill started makes its row;
 /// an id with no chat behind it (a new chat not yet sent) is a no-op.
 pub async fn mark_seen(pool: &PgPool, chat_id: &str) -> Result<()> {
     sqlx::query(
@@ -381,6 +401,7 @@ pub async fn get_chat(pool: &PgPool, chat_id: String) -> Result<ChatDetailRespon
             title,
             icon,
             project_id,
+            suggested_project_id,
             message_count,
             created_at,
             updated_at
@@ -399,25 +420,12 @@ pub async fn get_chat(pool: &PgPool, chat_id: String) -> Result<ChatDetailRespon
     let title: String = row.get("title");
     let icon: Option<String> = row.get("icon");
     let project_id: Option<String> = row.get("project_id");
+    let suggested_project_id: Option<String> = row.get("suggested_project_id");
     let message_count: i64 = row.get("message_count");
     let created_at: Timestamp = row.get("created_at");
     let updated_at: Timestamp = row.get("updated_at");
 
-        // Query messages from normalized table
-        // Filter out onboarding synthetic triggers (subject='onboarding_synthetic')
-        // so the user only sees the AI's opening message on revisit
-        let message_rows = sqlx::query(
-            r#"
-            SELECT
-                id, role, content, model, provider, agent_id,
-                reasoning, tool_calls, intent, subject, reasoning_details, created_at, parts,
-                started_at, ended_at
-            FROM app_chat_messages
-            WHERE chat_id = $1
-              AND (subject IS NULL OR subject != 'onboarding_synthetic')
-            ORDER BY sequence_num ASC
-            "#,
-        )
+        let message_rows = sqlx::query(TRANSCRIPT_SQL)
         .bind(&chat_id_str)
         .fetch_all(pool)
         .await?;
@@ -433,22 +441,31 @@ pub async fn get_chat(pool: &PgPool, chat_id: String) -> Result<ChatDetailRespon
                 let model: Option<String> = row.get("model");
                 let provider: Option<String> = row.get("provider");
                 let agent_id: Option<String> = row.get("agent_id");
-                let reasoning: Option<String> = row.get("reasoning");
-                let tool_calls_raw: Option<serde_json::Value> = row.get("tool_calls");
                 let subject: Option<String> = row.get("subject");
-                let reasoning_details: Option<serde_json::Value> = row.get("reasoning_details");
                 let timestamp: Timestamp = row.get("created_at");
                 let parts_raw: Option<serde_json::Value> = row.get("parts");
                 let started_at: Option<Timestamp> = row.get("started_at");
                 let ended_at: Option<Timestamp> = row.get("ended_at");
 
-                let tool_calls: Option<Vec<ToolCall>> = tool_calls_raw.and_then(|tc| {
-                    serde_json::from_value(tc)
-                        .map_err(|e| tracing::warn!(msg_id = %id, error = %e, "tool_calls did not parse"))
-                        .ok()
-                });
                 let parts: Option<Vec<UIPart>> = parts_raw
                     .and_then(|p| crate::api::chat::parts_from_jsonb(p, &id));
+                // A row with parts carries its reasoning and tool calls inside
+                // them, and the client builds the message from parts alone. The
+                // legacy columns are sent only for older rows without parts:
+                // sending both moved every tool result over the wire twice.
+                let has_parts = parts.as_ref().is_some_and(|p| !p.is_empty());
+                let (reasoning, tool_calls) = if has_parts {
+                    (None, None)
+                } else {
+                    let reasoning: Option<String> = row.get("reasoning");
+                    let tool_calls_raw: Option<serde_json::Value> = row.get("tool_calls");
+                    let tool_calls: Option<Vec<ToolCall>> = tool_calls_raw.and_then(|tc| {
+                        serde_json::from_value(tc)
+                            .map_err(|e| tracing::warn!(msg_id = %id, error = %e, "tool_calls did not parse"))
+                            .ok()
+                    });
+                    (reasoning, tool_calls)
+                };
 
                 MessageResponse {
                     id,
@@ -461,7 +478,6 @@ pub async fn get_chat(pool: &PgPool, chat_id: String) -> Result<ChatDetailRespon
                     tool_calls,
                     reasoning,
                     subject,
-                    reasoning_details,
                     parts,
                     started_at,
                     ended_at,
@@ -487,6 +503,7 @@ pub async fn get_chat(pool: &PgPool, chat_id: String) -> Result<ChatDetailRespon
         model: last_message.and_then(|m| m.model.clone()),
         provider: None, // Provider not stored in MessageResponse
         project_id,
+        suggested_project_id,
     };
 
     Ok(ChatDetailResponse {
@@ -773,8 +790,8 @@ pub async fn append_message(
     // The sequence number is chosen INSIDE the insert. It used to be a
     // `SELECT MAX + 1` followed by a separate statement, described in its own
     // comment as atomic; `(chat_id, sequence_num)` is UNIQUE, so two appends
-    // that read the same maximum — a turn finishing while the
-    // getting-started room's poll narrates, or one chat open on two devices —
+    // that read the same maximum — a turn finishing while a background job
+    // appends, or one chat open on two devices —
     // raced, and whichever lost was simply never written. If that was the
     // assistant row, the reply the person had just watched was gone on reload.
     let result = sqlx::query(
@@ -832,92 +849,6 @@ pub async fn append_message(
     Ok(msg_id)
 }
 
-/// Update messages in a chat (replace all messages)
-///
-/// Deletes all existing messages and re-inserts the new set.
-/// Used for editing messages or regenerating responses.
-pub async fn update_messages(
-    pool: &PgPool,
-    chat_id: String,
-    messages: Vec<ChatMessage>,
-) -> Result<()> {
-    let chat_id_str = chat_id.clone();
-    let message_count = messages.len() as i32;
-
-    // Delete all existing messages for this chat
-    sqlx::query("DELETE FROM app_chat_messages WHERE chat_id = $1")
-        .bind(&chat_id_str)
-        .execute(pool)
-        .await?;
-
-    // Re-insert all messages with new sequence numbers
-    for (idx, msg) in messages.into_iter().enumerate() {
-        let msg_id = msg.id.clone().unwrap_or_else(|| {
-            crate::ids::generate_id(crate::ids::MESSAGE_PREFIX, &[&chat_id_str, &uuid::Uuid::new_v4().to_string()])
-        });
-
-        let tool_calls_json: Option<serde_json::Value> = msg.tool_calls
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()?;
-        let intent_json: Option<serde_json::Value> = msg.intent
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()?;
-        // `parts` is the turn's order — what was said before which call. This
-        // insert was written before the column existed and never grew it, so
-        // every message in the chat came back flattened. The other two insert
-        // sites carry it; a column that only two of three writers know about
-        // is how a rewrite silently becomes a loss.
-        let parts_json: Option<serde_json::Value> =
-            msg.parts.as_deref().map(crate::api::chat::parts_to_jsonb);
-
-        let sequence_num = (idx + 1) as i32;
-
-        sqlx::query(
-            r#"
-            INSERT INTO app_chat_messages (
-                id, chat_id, role, content, model, provider, agent_id,
-                reasoning, tool_calls, intent, subject, reasoning_details, sequence_num, created_at, parts
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-            "#,
-        )
-        .bind(&msg_id)
-        .bind(&chat_id_str)
-        .bind(&msg.role)
-        .bind(&msg.content)
-        .bind(&msg.model)
-        .bind(&msg.provider)
-        .bind(&msg.agent_id)
-        .bind(&msg.reasoning)
-        .bind(&tool_calls_json)
-        .bind(&intent_json)
-        .bind(&msg.subject)
-        .bind(&msg.reasoning_details)
-        .bind(sequence_num)
-        .bind(&msg.timestamp)
-        .bind(&parts_json)
-        .execute(pool)
-        .await?;
-    }
-
-    // Update chat metadata
-    sqlx::query(
-        r#"
-        UPDATE app_chats
-        SET message_count = $1, updated_at = now()
-        WHERE id = $2
-        "#,
-    )
-    .bind(message_count)
-    .bind(&chat_id_str)
-    .execute(pool)
-    .await?;
-
-    Ok(())
-}
-
 /// Delete a chat — into the trash, not for good. The row is stamped
 /// `deleted_at` and leaves every listing and the search index; Recently
 /// deleted holds it for `trash::TRASH_RETENTION_DAYS` with a restore, and the
@@ -933,11 +864,14 @@ pub async fn delete_chat(pool: &PgPool, chat_id: String) -> Result<DeleteChatRes
             "The interview conversation can't be deleted — it is the source of \"In your own words\".".into(),
         ));
     }
-    // Same for getting started: the room is seeded, and the sidebar's way
-    // back to any open step is this chat.
-    if chat_id == crate::api::getting_started::GETTING_STARTED_CHAT_ID {
+    // On an older server the interview ran in the getting-started chat, and
+    // `interview_source` points the drafter there. That chat is then the
+    // interview's transcript and gets the same protection.
+    if chat_id == crate::api::getting_started::GETTING_STARTED_CHAT_ID
+        && crate::api::getting_started::interview_source(pool).await?.0 == chat_id
+    {
         return Err(crate::Error::InvalidInput(
-            "You can't delete the getting-started conversation.".into(),
+            "The interview conversation can't be deleted — it is the source of \"In your own words\".".into(),
         ));
     }
     crate::api::trash::trash(pool, crate::api::trash::TrashKind::Chat, &chat_id).await?;
@@ -979,7 +913,7 @@ pub async fn generate_title(
                     "In your own words".to_string()
                 }
             });
-        return Ok(GenerateTitleResponse { chat_id, title, done: true });
+        return Ok(GenerateTitleResponse { suggested_project_id: None, chat_id, title, done: true });
     }
 
     // Who wrote the current title decides whether to write another. The
@@ -1003,9 +937,9 @@ pub async fn generate_title(
         "seed" => "generated",
         "generated" if user_turns >= SETTLE_AFTER_USER_TURNS => "settled",
         "generated" => {
-            return Ok(GenerateTitleResponse { chat_id, title: current, done: false });
+            return Ok(GenerateTitleResponse { suggested_project_id: None, chat_id, title: current, done: false });
         }
-        _ => return Ok(GenerateTitleResponse { chat_id, title: current, done: true }),
+        _ => return Ok(GenerateTitleResponse { suggested_project_id: None, chat_id, title: current, done: true }),
     };
 
     // The first title reads the opening. The re-title reads the opening and
@@ -1034,6 +968,8 @@ pub async fn generate_title(
     let prompt = format!(
         r#"Based on this conversation, generate a very short title (3-6 words maximum) that captures the main topic or theme.
 
+Name the subject, not the question. For "who is David Okafor" write "David Okafor" or "Finding David Okafor", never "Who Is David Okafor". Don't repeat the person's first message.
+
 Return the title as plain text only. No markdown, no asterisks, no bold, no quotation marks, no trailing punctuation, no preamble — just the words of the title.
 
 Conversation:
@@ -1041,11 +977,41 @@ Conversation:
         conversation_summary
     );
 
+    // The same call suggests a project for a chat that is in none, so a
+    // suggestion costs no model call of its own. Empty when the chat is
+    // filed, already has a suggestion, or there is nothing left to suggest.
+    let options = project_options(pool, &chat_id).await?;
+    let prompt = if options.is_empty() {
+        prompt
+    } else {
+        let list = options
+            .iter()
+            .enumerate()
+            .map(|(i, t)| match &t.about {
+                Some(about) => format!("{}. {}: {}", i + 1, t.name, about),
+                None => format!("{}. {}", i + 1, t.name),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            r#"{prompt}
+
+Then pick the project this conversation belongs in, from the person's projects below, or none. Pick one only when the conversation is plainly about that project. Most conversations belong in none.
+
+Projects:
+{list}
+
+Answer in exactly two lines:
+Title: the title
+Project: the project's number, or none"#
+        )
+    };
+
     // Through the shared background helper: the Lite slot via the owner's
     // background pin, thinking off, no cap. The prompt bounds the title; the
     // 50-token cap that sat here was spent thinking on a model that thinks
     // and returned no title at all.
-    let mut title = crate::virtues_api::completion::system_completion(
+    let answer = crate::virtues_api::completion::system_completion(
         pool,
         virtues_registry::models::ModelSlot::Lite,
         "chat_title",
@@ -1060,9 +1026,26 @@ Conversation:
         // rate limit); only the bucket name changes.
         crate::Error::ExternalApi(m) => crate::Error::ExternalApi(m),
         other => crate::Error::Network(format!("title generation failed: {other}")),
-    })?
-    .trim()
-    .to_string();
+    })?;
+    let (mut title, picked) = split_title_answer(&answer, options.len());
+
+    // Written before the title so a suggestion survives an empty title. Only
+    // onto a chat still in no project, with no open suggestion, and never a
+    // project the person said no to: any of those can change while the model
+    // answers.
+    let suggested_project_id = match picked.map(|i| options[i].id.clone()) {
+        Some(project_id) => sqlx::query_scalar::<_, String>(
+            "UPDATE app_chats SET suggested_project_id = $2 \
+              WHERE id = $1 AND project_id IS NULL AND suggested_project_id IS NULL \
+                AND NOT ($2 = ANY(declined_project_ids)) \
+          RETURNING suggested_project_id",
+        )
+        .bind(&chat_id)
+        .bind(&project_id)
+        .fetch_optional(pool)
+        .await?,
+        None => None,
+    };
 
     // Strip the costume the model put on the title: markdown emphasis, a
     // leading heading marker, quotes. Trimmed as a set and repeatedly, because
@@ -1094,7 +1077,7 @@ Conversation:
     // Writing a placeholder over it would replace the first message's words
     // with "New Chat".
     if title.is_empty() {
-        return Ok(GenerateTitleResponse { chat_id, title: current, done: false });
+        return Ok(GenerateTitleResponse { suggested_project_id, chat_id, title: current, done: false });
     }
 
     // Only if the title is still the one this call read: a rename that
@@ -1110,7 +1093,7 @@ Conversation:
     .fetch_optional(pool)
     .await?;
     match written {
-        Some(title) => Ok(GenerateTitleResponse { chat_id, title, done: next_source == "settled" }),
+        Some(title) => Ok(GenerateTitleResponse { suggested_project_id, chat_id, title, done: next_source == "settled" }),
         None => {
             let (title, source): (String, String) =
                 sqlx::query_as("SELECT title, title_source FROM app_chats WHERE id = $1")
@@ -1118,8 +1101,158 @@ Conversation:
                     .fetch_one(pool)
                     .await?;
             let done = matches!(source.as_str(), "user" | "settled");
-            Ok(GenerateTitleResponse { chat_id, title, done })
+            Ok(GenerateTitleResponse { suggested_project_id, chat_id, title, done })
         }
+    }
+}
+
+/// A project the title call may suggest for a chat.
+struct ProjectOption {
+    id: String,
+    name: String,
+    /// Its instructions: a line that tells the model what the project is
+    /// about when its name alone does not.
+    about: Option<String>,
+}
+
+/// The projects the title call may suggest for this chat, most recently
+/// changed first. Empty when the chat is filed, already has an open
+/// suggestion, or every project is ended or one the person said no to.
+async fn project_options(pool: &PgPool, chat_id: &str) -> Result<Vec<ProjectOption>> {
+    let rows = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "SELECT t.id, t.name, \
+                left(nullif(t.instructions, ''), 140) \
+           FROM app_chats c \
+           JOIN app_projects t \
+             ON t.deleted_at IS NULL AND t.archived_at IS NULL \
+            AND NOT (t.id = ANY(c.declined_project_ids)) \
+          WHERE c.id = $1 AND c.project_id IS NULL AND c.suggested_project_id IS NULL \
+          ORDER BY t.updated_at DESC \
+          LIMIT 40",
+    )
+    .bind(chat_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, about)| ProjectOption { id, name, about })
+        .collect())
+}
+
+/// Splits the title call's answer into the title and the index of the
+/// picked project. With no projects offered the answer is the title alone.
+/// With projects it is two lines, `Title: ...` and `Project: <n or none>`; a
+/// model that drops the labels still yields its first line as the title,
+/// and a number outside the list picks nothing.
+fn split_title_answer(answer: &str, offered: usize) -> (String, Option<usize>) {
+    if offered == 0 {
+        return (answer.trim().to_string(), None);
+    }
+    let mut title: Option<String> = None;
+    let mut picked = None;
+    for line in answer.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let lower = line.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("project:") {
+            let digits: String = rest.chars().filter(|c| c.is_ascii_digit()).collect();
+            picked = digits.parse::<usize>().ok().filter(|n| (1..=offered).contains(n)).map(|n| n - 1);
+        } else if lower.starts_with("title:") {
+            title = Some(line["title:".len()..].trim().to_string());
+        } else if title.is_none() {
+            title = Some(line.to_string());
+        }
+    }
+    (title.unwrap_or_default(), picked)
+}
+
+/// The person said no to the chat's suggested project. It is never suggested
+/// for this chat again, and the chat stays where it is.
+pub async fn decline_project_suggestion(pool: &PgPool, chat_id: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE app_chats \
+            SET declined_project_ids = array_append(declined_project_ids, suggested_project_id), \
+                suggested_project_id = NULL \
+          WHERE id = $1 AND suggested_project_id IS NOT NULL",
+    )
+    .bind(chat_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod title_answer_tests {
+    use super::split_title_answer;
+
+    #[test]
+    fn title_alone_when_no_projects_offered() {
+        assert_eq!(split_title_answer("  Garden Plan  ", 0), ("Garden Plan".into(), None));
+    }
+
+    #[test]
+    fn reads_both_lines() {
+        let a = "Title: Kitchen Tile Choices\nProject: 2";
+        assert_eq!(split_title_answer(a, 5), ("Kitchen Tile Choices".into(), Some(1)));
+    }
+
+    #[test]
+    fn none_and_out_of_range_pick_nothing() {
+        assert_eq!(split_title_answer("Title: A\nProject: none", 3).1, None);
+        assert_eq!(split_title_answer("Title: A\nProject: 9", 3).1, None);
+        assert_eq!(split_title_answer("Title: A\nProject: 0", 3).1, None);
+    }
+
+    #[test]
+    fn unlabeled_first_line_is_the_title() {
+        let a = "Rainy Day Ideas\nProject: 1";
+        assert_eq!(split_title_answer(a, 1), ("Rainy Day Ideas".into(), Some(0)));
+    }
+}
+
+/// The hot chat queries are planned without a sequential scan.
+///
+/// The chat list runs on launch, on focus and after every turn, and the
+/// transcript on every chat open, so a full scan of `app_chat_messages` in
+/// either grows with every message ever written. With sequential scans turned
+/// off, Postgres picks one only when no index can serve a table's part of the
+/// query, so these fail when an index is dropped or the SQL stops matching
+/// one. A full scan of an index still passes: the chat list reads every row
+/// of `app_chats` by its primary key.
+#[cfg(test)]
+mod query_plan_tests {
+    use super::{LIST_CHATS_SQL, TRANSCRIPT_SQL};
+    use sqlx::PgPool;
+
+    /// Every `Seq Scan` in `sql`'s generic plan, by relation.
+    async fn seq_scans(pool: &PgPool, sql: &str) -> Vec<String> {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SET LOCAL enable_seqscan = off").execute(&mut *tx).await.unwrap();
+        // The simple protocol: a prepared statement would count `$1` and want
+        // it bound, and a generic plan is the plan without one.
+        use sqlx::Row;
+        let explain = format!("EXPLAIN (GENERIC_PLAN, FORMAT JSON) {sql}");
+        let plan: serde_json::Value =
+            sqlx::raw_sql(&explain).fetch_one(&mut *tx).await.unwrap().get(0);
+        fn walk(node: &serde_json::Value, out: &mut Vec<String>) {
+            if node["Node Type"] == "Seq Scan" {
+                out.push(node["Relation Name"].as_str().unwrap_or("?").to_string());
+            }
+            for child in node["Plans"].as_array().into_iter().flatten() {
+                walk(child, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&plan[0]["Plan"], &mut out);
+        out
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn chat_list_scans_no_table(pool: PgPool) {
+        assert_eq!(seq_scans(&pool, LIST_CHATS_SQL).await, Vec::<String>::new());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn transcript_scans_no_table(pool: PgPool) {
+        assert_eq!(seq_scans(&pool, TRANSCRIPT_SQL).await, Vec::<String>::new());
     }
 }
 
@@ -1195,6 +1328,61 @@ mod tests {
         assert_eq!(got[1].role, "assistant");
         assert_eq!(got[1].subject.as_deref(), Some("interrupted"));
         assert_eq!(got[1].tool_calls.as_ref().map(|t| t[0].tool_name.as_str()), Some("sql_query"));
+    }
+
+    /// A row with parts goes out as parts alone; a legacy row without them
+    /// still carries its tool calls and reasoning. Sending both moved every
+    /// tool result twice.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn transcript_sends_tool_calls_once(pool: PgPool) {
+        sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_tx', 't', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let call = ToolCall {
+            tool_name: "sql_query".into(),
+            tool_call_id: Some("c1".into()),
+            arguments: serde_json::json!({"q": 1}),
+            result: Some(serde_json::json!({"rows": [1, 2, 3]})),
+            timestamp: "2026-09-28T00:00:00Z".into(),
+        };
+        for id in ["m_parts", "m_legacy"] {
+            let msg = ChatMessage {
+                id: Some(id.into()),
+                role: "assistant".into(),
+                content: "done".into(),
+                timestamp: Timestamp::now(),
+                model: None,
+                provider: None,
+                agent_id: None,
+                tool_calls: Some(vec![call.clone()]),
+                reasoning: Some("thinking".into()),
+                intent: None,
+                subject: None,
+                reasoning_details: Some(serde_json::json!([{"type": "reasoning.text"}])),
+                parts: Some(vec![UIPart::Text { text: "done".into() }]),
+            };
+            append_message(&pool, "chat_tx".into(), msg).await.unwrap();
+        }
+        sqlx::query("UPDATE app_chat_messages SET parts = NULL WHERE id = 'm_legacy'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let detail = get_chat(&pool, "chat_tx".into()).await.unwrap();
+        let wire = serde_json::to_value(&detail.messages).unwrap();
+        let (with_parts, legacy) = (&wire[0], &wire[1]);
+        assert_eq!(with_parts["id"], "m_parts");
+        assert!(with_parts.get("tool_calls").is_none(), "{with_parts}");
+        assert!(with_parts.get("reasoning").is_none(), "{with_parts}");
+        assert!(with_parts["parts"].is_array());
+        assert_eq!(legacy["id"], "m_legacy");
+        assert_eq!(legacy["tool_calls"][0]["tool_name"], "sql_query");
+        assert_eq!(legacy["reasoning"], "thinking");
+        for m in [with_parts, legacy] {
+            assert!(m.get("reasoningDetails").is_none(), "never read by the client: {m}");
+            assert_eq!(m["content"], "done");
+        }
     }
 
     /// A chat whose title the generator must leave alone never reaches the

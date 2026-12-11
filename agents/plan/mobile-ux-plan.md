@@ -8,7 +8,7 @@ menus (`ContextMenuProvider`, with the OS callout suppressed in `app.css`),
 safe-area offsets on every `<Toaster>`, split view blocked on phone
 (`window-shell.svelte.ts`), phone lists defaulting to cards with a scrolling
 table (`UniversalDataGrid`), Return as newline on phone
-(`lib/codemirror/composer.ts`), and an inset-safe focus-mode exit.
+(`lib/document/composer.ts`), and an inset-safe focus-mode exit.
 
 ## Open
 
@@ -25,7 +25,7 @@ table (`UniversalDataGrid`), Return as newline on phone
     drag).
 - **Overlay clamps, unverified on phone:** ContextMenu max-height,
   Modal/SearchModal bottom inset, SelectionPopover and RefPreview viewport
-  clamping. `CitationPanel` already pads both safe areas.
+  clamping.
 - **Pages editor posture on phone** (design decision, then build): reading and
   light edits, not full authoring. Collapse the topbar popovers behind one
   overflow; the references rail becomes a bottom sheet; the slash menu and
@@ -33,11 +33,11 @@ table (`UniversalDataGrid`), Return as newline on phone
   toolbar or the native callout on touch. Slot it into the pages-editor
   roadmap rather than a separate track.
 
-## Decisions still owed
+## Open decisions
 
 - **Pinch-zoom is disabled** on mobile (`hooks.client.ts` sets
   `maximum-scale=1, user-scalable=no`), and 15px inputs rely on that to avoid
-  iOS auto-zoom. Needs a conscious accessibility sign-off; if zoom returns,
+  iOS auto-zoom. This needs an explicit accessibility sign-off; if zoom returns,
   inputs go to 16px first.
 - **iPad gets the phone UI** (`__VIRTUES_MOBILE__` is injected for every iOS
   device, no idiom check). Deferred; the desktop layout (sidebar, split) is

@@ -34,12 +34,11 @@
 	} = $props();
 </script>
 
-{#if dragActive}
-	<div class="drop-hint">
-		<Icon icon="ri:download-2-line" width="15" />
-		<span>Drop to attach &middot; images, PDFs, audio, or text</span>
-	</div>
-{/if}
+<!-- Always mounted, so it can fade out as well as in. -->
+<div class="drop-hint" class:shown={dragActive} aria-hidden={!dragActive}>
+	<Icon icon="mynaui:download" width="15" />
+	<span>Drop to attach &middot; images, PDFs, audio, or text</span>
+</div>
 {#if attachments.length > 0}
 	<div class="attachments">
 		{#each attachments as a (a.id)}
@@ -50,10 +49,10 @@
 					<span class="attachment-icon">
 						<Icon
 							icon={a.kind === "pdf"
-								? "ri:file-pdf-fill"
+								? "mynaui:file-text-solid"
 								: a.kind === "audio"
-									? "ri:music-2-line"
-									: "ri:file-text-line"}
+									? "mynaui:music"
+									: "mynaui:file-text"}
 							width="18"
 						/>
 					</span>
@@ -75,7 +74,7 @@
 					aria-label="Remove attachment"
 					onclick={() => onRemoveAttachment(a.id)}
 				>
-					<Icon icon="ri:close-line" width="13" />
+					<Icon icon="mynaui:x" width="13" />
 				</button>
 			</div>
 		{/each}
@@ -106,7 +105,7 @@
 					aria-label="Remove queued message"
 					onclick={() => onRemoveQueued(i)}
 				>
-					<Icon icon="ri:close-line" width="13" />
+					<Icon icon="mynaui:x" width="13" />
 				</button>
 			</div>
 		{/each}
@@ -127,7 +126,7 @@
 		gap: 0.5rem;
 		padding: 0.375rem 0.625rem;
 		border: 1px solid var(--color-border);
-		border-radius: 0.625rem;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface-elevated);
 		font-size: 0.8125rem;
 		color: var(--color-foreground-muted);
@@ -147,9 +146,9 @@
 		align-items: center;
 		justify-content: center;
 		padding: 0.125rem;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-md);
 		color: var(--color-foreground-muted);
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 
 	.queued-remove:hover {
@@ -169,7 +168,7 @@
 		gap: 0.5rem;
 		padding: 0.375rem 0.5rem 0.375rem 0.375rem;
 		border: 1px solid var(--color-border-subtle);
-		border-radius: 0.625rem;
+		border-radius: var(--radius-xl);
 		background: var(--color-surface-elevated);
 		max-width: 15rem;
 	}
@@ -182,7 +181,7 @@
 	.attachment-thumb {
 		width: 4.5rem;
 		height: 4.5rem;
-		border-radius: 0.4rem;
+		border-radius: var(--radius-md);
 		object-fit: cover;
 		flex-shrink: 0;
 		display: block;
@@ -191,7 +190,7 @@
 	.attachment-icon {
 		width: 2.25rem;
 		height: 2.25rem;
-		border-radius: 0.4rem;
+		border-radius: var(--radius-md);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -226,15 +225,17 @@
 		align-items: center;
 		justify-content: center;
 		padding: 0.125rem;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-md);
 		color: var(--color-foreground-muted);
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 
 	.attachment-remove:hover {
 		background: var(--color-border);
 	}
 
+	/* A small centered pill: the send button is already disabled, so this
+	   only has to name the reason. The full sentence is in the tooltip. */
 	.capability-banner {
 		display: flex;
 		align-items: center;
@@ -243,7 +244,7 @@
 		margin-bottom: 0.5rem;
 		padding: 0.375rem 0.625rem;
 		border: 1px solid var(--color-warning, var(--color-border));
-		border-radius: 0.625rem;
+		border-radius: var(--radius-xl);
 		background: var(--color-warning-subtle, var(--color-surface-elevated));
 		font-size: 0.8125rem;
 		color: var(--color-foreground);
@@ -251,7 +252,7 @@
 
 	.capability-switch {
 		color: var(--color-primary);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.capability-switch:hover {
@@ -276,30 +277,33 @@
 		padding: 0.3rem 0.7rem;
 		border-radius: var(--radius-full);
 		background: var(--color-primary);
-		color: var(--color-on-primary, #fff);
+		color: var(--color-surface);
 		font-size: 0.75rem;
-		font-weight: 500;
+		font-weight: 400;
 		white-space: nowrap;
 		box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--color-primary) 60%, transparent);
 		pointer-events: none;
 		z-index: 11;
-		animation: drop-hint-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+		opacity: 0;
+		transform: translateX(-50%) translateY(0.35rem);
+		/* Hidden only once the fade out has finished. */
+		visibility: hidden;
+		transition:
+			opacity var(--motion-enter) var(--ease-premium),
+			transform var(--motion-enter) var(--ease-premium),
+			visibility 0s linear var(--motion-enter);
 	}
 
-	@keyframes drop-hint-in {
-		from {
-			opacity: 0;
-			transform: translateX(-50%) translateY(0.35rem);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(-50%) translateY(0);
-		}
+	.drop-hint.shown {
+		opacity: 1;
+		transform: translateX(-50%) translateY(0);
+		visibility: visible;
+		transition-delay: 0s;
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.drop-hint {
-			animation: none;
+			transition: none;
 		}
 	}
 </style>

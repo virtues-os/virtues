@@ -8,7 +8,6 @@
 	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import { onMount, tick } from "svelte";
-	import { fade } from "svelte/transition";
 	import { FloatingContent, useClickOutside } from "$lib/floating";
 	import type { VirtualAnchor } from "$lib/floating";
 	import { inComposition } from "$lib/utils/ime";
@@ -83,9 +82,9 @@
 	options={{ placement: "bottom-start", offset: 6, flip: true, shift: true, padding: 8 }}
 	class="ai-prompt-container"
 >
-	<div bind:this={menuEl} class="ai-prompt" transition:fade={{ duration: 100 }}>
+	<div bind:this={menuEl} class="ai-prompt">
 		<div class="ai-prompt-input-row">
-			<Icon icon="ri:sparkling-2-line" width="15" class="ai-prompt-spark" />
+			<Icon icon="mynaui:sparkles" width="15" class="ai-prompt-spark" />
 			<input
 				bind:this={inputEl}
 				bind:value
@@ -108,7 +107,7 @@
 
 <style>
 	:global(.ai-prompt-container) {
-		--z-floating: 103;
+		--z-floating: calc(var(--z-overlay) + 3);
 		padding: 0;
 		background: transparent;
 		border: none;
@@ -119,8 +118,8 @@
 		width: 320px;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle, var(--color-border));
-		border-radius: 10px;
-		box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14);
+		border-radius: var(--card-radius);
+		box-shadow: var(--shadow-float);
 		overflow: hidden;
 	}
 
@@ -168,11 +167,11 @@
 		border: none;
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground-muted);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.ai-prompt-action:hover {
@@ -180,7 +179,7 @@
 		color: var(--color-primary);
 	}
 
-	/* A thumb's 44pt (design-grammar §6): the selection toolbar's Ask AI and
+	/* A thumb's 44pt (design.md, "Primitives"): the selection toolbar's Ask AI and
 	   `/ai` open this on a phone. The row wraps there, as it may. */
 	@media (pointer: coarse) {
 		.ai-prompt-action {

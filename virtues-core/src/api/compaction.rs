@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use crate::api::chat::UIPart;
 use crate::api::chats::ChatMessage;
 use crate::api::turn_recorder::TOOL_UNFINISHED;
-use crate::api::token_estimation::{estimate_session_context, ContextStatus};
+use crate::api::token_estimation::estimate_session_context;
 use crate::types::Timestamp;
 use crate::error::Result;
 
@@ -120,9 +120,8 @@ Output your summary in this EXACT XML structure:
 </errors>
 
 RULES:
-- Keep total summary under 800 tokens
-- Be factual and specific with concrete details (names, paths, values)
-- Include ALL relevant technical details - this is a handoff document
+- Keep total summary under 800 tokens. It is a handoff document: keep the technical details the next turn needs (names, paths, values, decisions) and leave out the rest
+- Be factual and specific
 - Omit empty sections (e.g., if no errors, omit <errors>)
 - Do NOT include pleasantries, meta-commentary, or step-by-step recreation
 - This summary will be injected as prior context for a new conversation instance"#;
@@ -750,6 +749,20 @@ pub fn build_context_for_llm(
                     UIPart::Checkpoint { .. } => {
                         // Skip checkpoint parts - handled above
                     }
+                    UIPart::Voice { request, .. } => {
+                        // The owner's text above is a speech transcription; the
+                        // voice model's wording of the request goes beside it,
+                        // so a misheard name or number can be caught. The
+                        // spoken lines stay in the thread only.
+                        if let Some(request) = request.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+                            parts.push(serde_json::json!({
+                                "type": "text",
+                                "text": format!(
+                                    "(Said out loud in a voice session and transcribed, so names and numbers may be misheard. The voice assistant passed it on as: \"{request}\")"
+                                )
+                            }));
+                        }
+                    }
                     UIPart::Unknown => {}
                 }
             }
@@ -899,56 +912,6 @@ fn find_latest_checkpoint(messages: &[ChatMessage]) -> (Option<String>, usize) {
     (None, 0)
 }
 
-/// Check if a chat needs compaction based on context usage
-pub async fn needs_compaction(
-    pool: &PgPool,
-    chat_id: String,
-    context_window: i64,
-) -> Result<ContextStatus> {
-    let chat_id_str = chat_id.clone();
-
-    // Load chat metadata
-    let chat_row = sqlx::query(
-        r#"
-        SELECT conversation_summary, summary_up_to_index
-        FROM app_chats
-        WHERE id = $1
-        "#,
-    )
-    .bind(&chat_id_str)
-    .fetch_optional(pool)
-    .await?;
-
-    let chat_row =
-        chat_row.ok_or_else(|| crate::Error::NotFound("Chat not found".into()))?;
-
-    use sqlx::Row;
-    let conversation_summary: Option<String> = chat_row.get("conversation_summary");
-    let summary_up_to_index: i32 = chat_row.get::<i64, _>("summary_up_to_index") as i32;
-
-    let messages = crate::api::chats::load_messages(pool, &chat_id_str).await?;
-
-    // Get verbatim messages (after summary)
-    let verbatim_messages = if (summary_up_to_index as usize) < messages.len() {
-        &messages[(summary_up_to_index as usize)..]
-    } else {
-        // The summary covers everything, so what follows it is nothing. This
-        // used to estimate the ENTIRE transcript plus the summary — the largest
-        // number possible, at the moment the answer matters most.
-        &[]
-    };
-
-    // Estimate context with summary + verbatim messages
-    let estimate = estimate_session_context(
-        verbatim_messages,
-        conversation_summary.as_deref(),
-        None,
-        context_window,
-    );
-
-    Ok(estimate.status)
-}
-
 #[cfg(test)]
 mod tests {
     /// The system message is a string when caching is off and an array of text
@@ -1028,6 +991,34 @@ mod tests {
             reasoning_details: None,
             parts: None,
         }
+    }
+
+    /// A spoken request reaches the chat model as the owner's words with the
+    /// voice model's wording beside them; a transcript-only row reaches it not
+    /// at all.
+    #[test]
+    fn a_spoken_turn_carries_the_request_and_a_transcript_row_is_left_out() {
+        use crate::api::chat::{UIPart, VoiceLine};
+        let mut said = text("user", "move the cake thing to friday".into());
+        said.parts = Some(vec![
+            UIPart::Text { text: "move the cake thing to friday".into() },
+            UIPart::Voice {
+                request: Some("Move my task Order the cake to Friday".into()),
+                lines: vec![VoiceLine { who: "assistant".into(), text: "Hi Nick.".into() }],
+            },
+        ]);
+        let mut transcript = text("assistant", String::new());
+        transcript.parts = Some(vec![UIPart::Voice {
+            request: None,
+            lines: vec![VoiceLine { who: "assistant".into(), text: "Bye for now.".into() }],
+        }]);
+        let context = build_context_for_llm(&[said, transcript], None, 0, None, None, None);
+        assert_eq!(context.len(), 1, "the transcript-only row is not sent");
+        let blocks = context[0]["content"].as_array().unwrap();
+        let texts: Vec<&str> = blocks.iter().filter_map(|b| b["text"].as_str()).collect();
+        assert_eq!(texts[0], "move the cake thing to friday");
+        assert!(texts[1].contains("Move my task Order the cake to Friday"));
+        assert!(!texts.iter().any(|t| t.contains("Hi Nick")), "spoken lines stay in the thread");
     }
 
     /// The summarizer used to be handed the whole history in one call: at

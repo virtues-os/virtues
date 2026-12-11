@@ -116,6 +116,13 @@ impl Error {
 
 /// Every handler's error becomes `{status, {"error": "<message>"}}` — the
 /// shape the web client's `request()` reads (`error`, then `message`).
+/// An env file the box could not read or rewrite, with the same message.
+impl From<virtues_helpers::box_env::EnvFileError> for Error {
+    fn from(e: virtues_helpers::box_env::EnvFileError) -> Self {
+        Error::Other(e.to_string())
+    }
+}
+
 impl axum::response::IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
         let status = axum::http::StatusCode::from_u16(self.http_status())
@@ -130,11 +137,14 @@ impl axum::response::IntoResponse for Error {
             tracing::error!(status = status.as_u16(), error = %self, "request failed");
         }
 
-        (
-            status,
-            axum::Json(serde_json::json!({ "error": self.to_string() })),
-        )
-            .into_response()
+        // A 400's message is written for the person who sent the request
+        // ("That change was already undone."), so it goes out without the
+        // "Invalid input:" label the log line carries.
+        let message = match self {
+            Error::InvalidInput(message) => message,
+            other => other.to_string(),
+        };
+        (status, axum::Json(serde_json::json!({ "error": message }))).into_response()
     }
 }
 

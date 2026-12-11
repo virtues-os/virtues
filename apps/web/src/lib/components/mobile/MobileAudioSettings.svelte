@@ -12,6 +12,8 @@
 	    place is a wiki place; this screen and the place's own page on the
 	    desktop are the two doors to the same flag.
 	  - Notify me if recording stops (the gap nudge).
+	  - Listen for "Hey Virtues": the phone's wake phrase, shown only on a
+	    native build that reports it.
 	  - How recording works: the consent text, on its own page.
 
 	Everything here is mute-don't-release: the mic stays armed, chunks stop
@@ -20,7 +22,11 @@
 <script lang="ts">
 	import { invoke } from "@tauri-apps/api/core";
 	import { untrack } from "svelte";
+	import { syncGreetings } from "$lib/voice/wake";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import Segmented from "$lib/components/Segmented.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import MobilePlacePicker from "./MobilePlacePicker.svelte";
 	import {
 		PLACE_RADII,
@@ -69,8 +75,25 @@
 		void call("set_notify", { enabled: !audio.notify });
 	}
 
+	// ── Wake phrase ──────────────────────────────────────────────────────
+	function toggleWakePhrase() {
+		void call("set_wake_phrase", { enabled: !audio.wakePhrase });
+	}
+
+	async function toggleTalkBack() {
+		const on = !audio.wakeTalkBack;
+		await call("set_wake_talk_back", { enabled: on });
+		if (on) void syncGreetings();
+	}
+
 	// ── Recording hours ─────────────────────────────────────────────────
 	type Mode = "always" | "except" | "only";
+	const MODE_OPTIONS: { value: Mode; label: string }[] = [
+		{ value: "always", label: "Always" },
+		{ value: "except", label: "Not during" },
+		{ value: "only", label: "Only during" },
+	];
+	const RADIUS_OPTIONS = PLACE_RADII.map((r) => ({ value: String(r), label: `${r} m` }));
 	const sched = $derived(audio.schedule ?? null);
 	/** A native build that predates the schedule: fall back to the quiet-hours pair. */
 	const legacy = $derived(sched == null);
@@ -222,16 +245,8 @@
 	</div>
 {:else}
 	<div class="card editor">
-		<div class="seg" role="radiogroup" aria-label="Recording hours">
-			{#each [["always", "Always"], ["except", "Not during"], ["only", "Only during"]] as [m, label] (m)}
-				<button
-					type="button"
-					role="radio"
-					aria-checked={mode === m}
-					class:sel={mode === m}
-					onclick={() => setMode(m as Mode)}>{label}</button
-				>
-			{/each}
+		<div class="seg">
+			<Segmented value={mode} options={MODE_OPTIONS} label="Recording hours" onchange={setMode} />
 		</div>
 		{#if mode !== "always"}
 			{#each windows as w, i (`${w.start}-${w.end}-${i}`)}
@@ -270,13 +285,13 @@
 					</div>
 					{#if windows.length > 1}
 						<div class="win-foot">
-							<button class="linkish" type="button" onclick={() => removeWindow(i)}>Remove window</button>
+							<TextAction onclick={() => removeWindow(i)}>Remove window</TextAction>
 						</div>
 					{/if}
 				</div>
 			{/each}
 			<div class="add">
-				<button class="linkish" type="button" onclick={addWindow}>+ Add another window</button>
+				<TextAction onclick={addWindow}>+ Add another window</TextAction>
 			</div>
 		{/if}
 	</div>
@@ -294,34 +309,29 @@
 				aria-expanded={open}
 				onclick={() => (openPlace = open ? null : p.id)}
 			>
-				<div class="r-icon"><Icon icon="ri:map-pin-line" width={16} /></div>
+				<div class="r-icon"><Icon icon="mynaui:map-pin" width={16} /></div>
 				<span class="r-label r-name">{p.name || "Unnamed place"}</span>
 				<span class="r-value">{effectiveRadius(p)} m</span>
-				<Icon icon={open ? "ri:arrow-up-s-line" : "ri:arrow-down-s-line"} width={18} class="chev" />
+				<Icon icon={open ? "mynaui:chevron-up" : "mynaui:chevron-down"} width={18} class="chev" />
 			</button>
 			{#if open}
 				<div class="place-edit">
 					<span class="t-label">Covers</span>
-					{#each PLACE_RADII as r (r)}
-						<button
-							type="button"
-							class="radius"
-							class:on={effectiveRadius(p) === r}
-							aria-pressed={effectiveRadius(p) === r}
-							disabled={placeBusy}
-							onclick={() => setRadius(p, r)}>{r} m</button
-						>
-					{/each}
-					<button class="linkish remove" type="button" onclick={() => unmute(p)} disabled={placeBusy}>
-						Remove
-					</button>
+					<Segmented
+						value={String(effectiveRadius(p))}
+						options={RADIUS_OPTIONS}
+						label="Covers"
+						disabled={placeBusy}
+						onchange={(v) => setRadius(p, Number(v))}
+					/>
+					<TextAction class="remove" onclick={() => unmute(p)} disabled={placeBusy}>Remove</TextAction>
 				</div>
 			{/if}
 		{/each}
 		<button class="row" type="button" onclick={() => (pickerOpen = true)} disabled={placeBusy}>
-			<div class="r-icon"><Icon icon="ri:add-line" width={16} /></div>
+			<div class="r-icon"><Icon icon="mynaui:plus" width={16} /></div>
 			<span class="r-label">{places.length === 0 ? "Add a place" : "Add another place"}</span>
-			<Icon icon="ri:arrow-right-s-line" width={18} class="chev" />
+			<Icon icon="mynaui:chevron-right" width={18} class="chev" />
 		</button>
 	</div>
 	<p class="fine outside">
@@ -330,7 +340,7 @@
 		{:else if places.length === 0}
 			Add a place to stop recording there. While you're inside it, Virtues doesn't record.
 		{:else}
-			While you're inside one of these places, Virtues doesn't record. Your record notes the gap, never the place.
+			While you're inside one of these places, Virtues doesn't record. Your history shows a gap but not where you were.
 		{/if}
 	</p>
 {/if}
@@ -340,10 +350,22 @@
 		<span class="r-label">Notify me if recording stops</span>
 		<span class="switch" class:on={audio.notify} aria-hidden="true"></span>
 	</button>
+	{#if audio.wakePhrase !== undefined}
+		<button class="row" type="button" onclick={toggleWakePhrase}>
+			<span class="r-label">Listen for "Hey Virtues"</span>
+			<span class="switch" class:on={audio.wakePhrase} aria-hidden="true"></span>
+		</button>
+		{#if audio.wakePhrase && audio.wakeTalkBack !== undefined}
+			<button class="row" type="button" onclick={toggleTalkBack}>
+				<span class="r-label">Answer out loud</span>
+				<span class="switch" class:on={audio.wakeTalkBack} aria-hidden="true"></span>
+			</button>
+		{/if}
+	{/if}
 	<button class="row" type="button" onclick={() => (aboutOpen = true)}>
-		<div class="r-icon"><Icon icon="ri:information-line" width={16} /></div>
+		<div class="r-icon"><Icon icon="mynaui:info-circle" width={16} /></div>
 		<span class="r-label">How recording works</span>
-		<Icon icon="ri:arrow-right-s-line" width={18} class="chev" />
+		<Icon icon="mynaui:chevron-right" width={18} class="chev" />
 	</button>
 </div>
 
@@ -354,17 +376,15 @@
 {#if aboutOpen}
 	<div class="about-page">
 		<div class="about-head">
-			<button class="back" type="button" onclick={() => (aboutOpen = false)}>
-				<Icon icon="ri:arrow-left-s-line" width={22} />
-				<span>Audio</span>
-			</button>
+			<Button variant="ghost" icon="mynaui:chevron-left" onclick={() => (aboutOpen = false)}>Audio</Button>
 		</div>
 		<div class="about-body">
 			<h2>How recording works</h2>
 			<div class="label">What it records</div>
 			<p class="about-text">
-				The microphone stays on while your phone is with you. It records the sound of your day,
-				including other people's voices.
+				The microphone stays on while your phone is with you. Virtues keeps a recording when
+				there is sound, and notes quiet time without keeping the audio. Other people's voices
+				are included.
 			</p>
 			<div class="label">Consent</div>
 			<p class="about-text">
@@ -379,7 +399,7 @@
 			<p class="about-text">
 				When your recording hours or a place you've added stop recording, Virtues keeps
 				nothing. The mic stays on, so your iPhone's orange microphone dot stays lit and recording
-				picks up again on its own. Your record notes the gap, never the place.
+				picks up again on its own. Your history shows a gap but not where you were.
 			</p>
 		</div>
 	</div>
@@ -393,7 +413,7 @@
 	}
 	.card {
 		border: 1px solid var(--color-border);
-		border-radius: 12px;
+		border-radius: var(--radius-xl);
 		overflow: hidden;
 	}
 	.row {
@@ -424,31 +444,13 @@
 	.editor {
 		padding: 12px 14px;
 	}
-	.seg {
-		display: flex;
-		gap: 2px;
-		padding: 3px;
-		border: 1px solid var(--color-border);
-		border-radius: 10px;
-		background: color-mix(in srgb, var(--wash-ink) 3%, transparent);
+	/* The three choices share the card's width. */
+	.seg :global(.segmented) {
+		width: 100%;
 	}
-	.seg button {
-		flex: 1;
-		min-height: 40px;
-		padding: 6px 4px;
-		border: 0;
-		border-radius: 8px;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font: inherit;
-		font-size: 13px;
-		line-height: 1.2;
-		cursor: pointer;
-	}
-	.seg button.sel {
-		background: var(--color-surface);
-		color: var(--color-foreground);
-		box-shadow: 0 0 0 1px var(--color-border);
+	.seg :global(.segmented button) {
+		flex: 1 1 0;
+		padding-inline: 0;
 	}
 	.win {
 		margin-top: 14px;
@@ -491,8 +493,7 @@
 		font-size: 13px;
 		cursor: pointer;
 	}
-	.chip.on,
-	.radius.on {
+	.chip.on {
 		border-color: var(--color-primary);
 		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
 		color: var(--color-primary);
@@ -517,20 +518,7 @@
 	.place-edit .t-label {
 		margin-right: 2px;
 	}
-	.radius {
-		padding: 4px 10px;
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font: inherit;
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.radius:disabled {
-		opacity: 0.5;
-	}
-	.linkish.remove {
+	.place-edit :global(.remove) {
 		margin-left: auto;
 	}
 	.r-label {
@@ -559,7 +547,7 @@
 		width: 26px;
 		height: 26px;
 		flex: none;
-		border-radius: 7px;
+		border-radius: var(--radius-md);
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 		color: var(--color-foreground-muted);
 	}
@@ -581,7 +569,7 @@
 		color: var(--color-foreground);
 		background: transparent;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		padding: 4px 7px;
 	}
 	.fine {
@@ -596,7 +584,7 @@
 	.about-page {
 		position: fixed;
 		inset: 0;
-		z-index: 80;
+		z-index: calc(var(--z-page) + 1);
 		display: flex;
 		flex-direction: column;
 		background: var(--color-surface);
@@ -611,17 +599,6 @@
 	}
 	.about-head {
 		padding: max(10px, env(safe-area-inset-top)) 8px 4px;
-	}
-	.back {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font-size: 15px;
-		padding: 6px 8px 6px 2px;
-		cursor: pointer;
 	}
 	.about-body {
 		flex: 1;
@@ -640,30 +617,17 @@
 		color: var(--color-foreground-muted);
 		margin: 0 4px;
 	}
-	.linkish {
-		border: 0;
-		background: transparent;
-		padding: 0;
-		font: inherit;
-		font-size: 13px;
-		color: var(--color-primary);
-		cursor: pointer;
-		white-space: nowrap;
-	}
-	.linkish:disabled {
-		opacity: 0.5;
-	}
 	.switch {
 		flex: none;
 		width: 38px;
 		height: 22px;
-		border-radius: 11px;
+		border-radius: var(--radius-full);
 		background: var(--color-foreground-muted);
 		opacity: 0.4;
 		position: relative;
 		transition:
-			background 0.15s,
-			opacity 0.15s;
+			background var(--motion-state),
+			opacity var(--motion-state);
 	}
 	.switch::after {
 		content: "";
@@ -674,7 +638,7 @@
 		height: 18px;
 		border-radius: 50%;
 		background: #fff;
-		transition: transform 0.15s;
+		transition: transform var(--motion-state);
 	}
 	.switch.on {
 		background: var(--color-success);

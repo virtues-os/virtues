@@ -11,6 +11,9 @@ use sqlx::PgPool;
 
 use crate::error::{Error, Result};
 
+pub mod cluster;
+pub mod restricted;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // DATABASE_URL handling
 // ─────────────────────────────────────────────────────────────────────────────
@@ -50,7 +53,7 @@ impl Database {
 
     /// Create a new database connection with a custom application name.
     pub fn new_named(database_url: &str, app_name: &str) -> Result<Self> {
-        // Default core pool size: 5. Applet subprocesses override via env.
+        // Default core pool size: 5. Skill subprocesses override via env.
         let max_connections = std::env::var("DATABASE_MAX_CONNECTIONS")
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
@@ -315,13 +318,6 @@ impl Database {
         .map_err(|e| Error::Database(format!("reading {table}.{col} type: {e}")))
     }
 
-    /// The declared dimension of a pgvector column, e.g. `vector(256)` → 256.
-    /// `None` if the column has no dimension modifier or isn't found.
-    #[allow(dead_code)]
-    async fn vector_column_dim(&self, table: &str, col: &str) -> Result<Option<usize>> {
-        Ok(self.vector_column_type(table, col).await?.as_deref().and_then(parse_vector_dim))
-    }
-
     /// Poll `SELECT 1` until Postgres responds or we exhaust the budget.
     /// One log line per second so `journalctl -u virtues` shows progress
     /// instead of a wall of silence.
@@ -354,7 +350,8 @@ impl Database {
                         return Err(Error::Database(format!(
                             "Postgres refused the connection: {msg}\n  \
                              hint: on a box install, CLI commands must run as the \
-                             service user — try: sudo -u virtues virtues <command>"
+                             service user. Try: sudo -u {} virtues <command>",
+                            crate::install_manifest::service_user()
                         )));
                     }
                     if start.elapsed() >= budget {
@@ -378,7 +375,7 @@ impl Database {
         let mut migrator = sqlx::migrate!("./migrations");
         // NOTE: `ignore_missing` below means BOOT does not enforce lineage —
         // deliberate (one dev DB serves many branches). The enforcement point
-        // is `virtues migrate --check` (migration_check), which the upgrade
+        // is `virtues migrate --check` (migration_check), which the update
         // path runs BEFORE swapping anything. See agents/record/update-paradigm.md.
         // One dev database serves many branches: a migration applied on a
         // feature branch must not brick `make dev` on branches that don't
@@ -420,7 +417,7 @@ impl Database {
     }
 
     /// Lineage check between the DB's applied migrations and this binary's
-    /// embedded set — **applies nothing**. This is the upgrade preflight: run
+    /// embedded set — **applies nothing**. This is the update preflight: run
     /// under the *staged* binary before any swap, it turns "brick mid-swap on
     /// a migration mismatch" into a clean pre-swap refusal.
     pub async fn migration_check(&self) -> Result<MigrationCheck> {
@@ -558,7 +555,7 @@ mod tests {
             .unwrap()
     }
 
-    /// A 384-d index (every Dragon runs gte-small) over the migrations' 256-d
+    /// A 384-d index (gte-small, say) over the migrations' 256-d
     /// columns, with a centroid left behind at the old width by the magnet.
     async fn box_at_384(pool: &PgPool) -> Database {
         for stmt in [
@@ -705,7 +702,7 @@ mod tests {
 /// checksum boxes recorded for the old file. Each edit touched comments only:
 /// they held examples taken from a real record, and the files are public. The
 /// SQL a box ran is the SQL this build carries, so a box that recorded exactly
-/// the old checksum adopts the new one before migrating, and the upgrade
+/// the old checksum adopts the new one before migrating, and the update
 /// preflight counts it as current. Never add an entry for a change to SQL.
 pub(crate) const AMENDED_MIGRATIONS: &[(i64, &str)] = &[
     (11, "10f073b41d04ef737ff8691e696e20bb14ca0e22f51d15a295bca551232d03f4dd946ba3a8f95ce951c31a9436b1da52"),
@@ -722,7 +719,7 @@ fn is_amended(version: i64, recorded: &[u8]) -> bool {
 
 /// This binary's embedded migration set — the single source of truth for
 /// "which migrations does this build know". Shared by `migration_check` (the
-/// upgrade preflight) and restore's schema-compatibility gate, so neither can
+/// update preflight) and restore's schema-compatibility gate, so neither can
 /// drift from the real set the way the old hand-bumped `KNOWN_MAX_MIGRATION`
 /// constant did.
 pub static EMBEDDED_MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -735,11 +732,11 @@ pub fn embedded_migration_max() -> Option<i64> {
 
 /// Result of [`Database::migration_check`]: how the DB's applied migrations
 /// relate to this binary's embedded set. `missing`/`drifted` are DIVERGENCE
-/// (refuse to upgrade across them); `pending` is the normal forward case.
+/// (refuse to update across them); `pending` is the normal forward case.
 #[derive(Debug, Default)]
 pub struct MigrationCheck {
     /// Applied in the DB but absent from this binary — a branch/edge lineage
-    /// this build does not carry. Upgrading would strand them.
+    /// this build does not carry. Updating would strand them.
     pub missing: Vec<i64>,
     /// Applied with a different checksum than this binary ships — the file
     /// was edited after being applied somewhere.

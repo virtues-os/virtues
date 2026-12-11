@@ -9,10 +9,21 @@ const COMMANDS: &[&str] = &[
   "resume",
   "status",
   "set_notify",
+  "set_wake_phrase",
+  "set_wake_talk_back",
+  "wake_listen",
+  "wake_claim",
+  "set_greetings",
   "set_quiet_hours",
   "set_schedule",
   "set_places",
   "set_override",
+  "start_dictation",
+  "stop_dictation",
+  "voice_open",
+  "voice_tool_result",
+  "voice_tell",
+  "voice_close",
 ];
 
 fn main() {

@@ -49,6 +49,17 @@ pub async fn read_api_key(db: &PgPool) -> Result<Option<String>> {
         .map(|s| s.to_string()))
 }
 
+/// Forget the api_key, which leaves the box unlinked. Called once atlas has
+/// deleted the account the key belonged to.
+pub async fn forget_api_key(db: &PgPool) -> Result<()> {
+    sqlx::query("DELETE FROM credentials WHERE kind = 'source' AND key = $1")
+        .bind(SOURCE_ID)
+        .execute(db)
+        .await
+        .context("forget the api_key")?;
+    Ok(())
+}
+
 /// Whether the box has linked a subscription (an api_key is present).
 pub async fn has_api_key(db: &PgPool) -> Result<bool> {
     Ok(read_api_key(db).await?.is_some())
@@ -199,7 +210,17 @@ pub enum Entitlement {
     KeyUnknown,
 }
 
+/// What Billing shows about the account. Nothing is gated on these.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountLabels {
+    /// The email the account signed in with.
+    pub email: Option<String>,
+    /// When Stripe bills next, as atlas sent it (RFC 3339).
+    pub renews_at: Option<String>,
+}
+
 /// `POST {atlas}/account/entitlement` — read-only, Stripe-free, safe to poll.
+/// Also returns what atlas says about the account, which is for display only.
 ///
 /// Err means we did not get an answer (transport, 5xx, malformed body). The
 /// caller must hold its last known answer rather than render "unsubscribed"
@@ -208,7 +229,7 @@ pub async fn fetch_entitlement(
     http: &reqwest::Client,
     atlas_url: &str,
     api_key: &str,
-) -> Result<Entitlement> {
+) -> Result<(Entitlement, AccountLabels)> {
     let resp = http
         .post(format!(
             "{}/account/entitlement",
@@ -221,7 +242,7 @@ pub async fn fetch_entitlement(
 
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(Entitlement::KeyUnknown);
+        return Ok((Entitlement::KeyUnknown, AccountLabels::default()));
     }
     if !status.is_success() {
         let b = resp.text().await.unwrap_or_default();
@@ -234,11 +255,17 @@ pub async fn fetch_entitlement(
     let subscribed = v["subscribed"]
         .as_bool()
         .ok_or_else(|| anyhow!("entitlement response missing `subscribed`"))?;
-    Ok(if subscribed {
+    let entitlement = if subscribed {
         Entitlement::Subscribed
     } else {
         Entitlement::Free
-    })
+    };
+    // Optional: an atlas older than a field omits it.
+    let label = |key: &str| v[key].as_str().map(str::to_owned);
+    Ok((
+        entitlement,
+        AccountLabels { email: label("email"), renews_at: label("renews_at") },
+    ))
 }
 
 /// What atlas said when this linked box asked to buy a subscription.
@@ -286,9 +313,45 @@ pub async fn fetch_checkout_session(
     })
 }
 
+/// `POST {atlas}/billing/servers` — the servers on this box's account, as
+/// atlas returns them (`{servers: [{id, linked_at, this_server}]}`), or atlas's
+/// error body with its status.
+pub async fn fetch_servers(
+    http: &reqwest::Client,
+    atlas_url: &str,
+    api_key: &str,
+) -> Result<(u16, serde_json::Value)> {
+    let resp = http
+        .post(format!("{}/billing/servers", atlas_url.trim_end_matches('/')))
+        .json(&serde_json::json!({ "api_key": api_key }))
+        .send()
+        .await
+        .context("POST /billing/servers")?;
+    let status = resp.status().as_u16();
+    Ok((status, resp.json().await.unwrap_or_else(|_| serde_json::json!({}))))
+}
+
+/// `POST {atlas}/billing/servers/remove` — stop another server on this
+/// account from using it.
+pub async fn remove_server(
+    http: &reqwest::Client,
+    atlas_url: &str,
+    api_key: &str,
+    id: &str,
+) -> Result<(u16, serde_json::Value)> {
+    let resp = http
+        .post(format!("{}/billing/servers/remove", atlas_url.trim_end_matches('/')))
+        .json(&serde_json::json!({ "api_key": api_key, "id": id }))
+        .send()
+        .await
+        .context("POST /billing/servers/remove")?;
+    let status = resp.status().as_u16();
+    Ok((status, resp.json().await.unwrap_or_else(|_| serde_json::json!({}))))
+}
+
 async fn find_credential_id(db: &PgPool) -> Result<Option<String>> {
     let row: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM credentials WHERE source_id = $1 LIMIT 1")
+        sqlx::query_as("SELECT id FROM credentials WHERE kind = 'source' AND key = $1 LIMIT 1")
             .bind(SOURCE_ID)
             .fetch_optional(db)
             .await?;

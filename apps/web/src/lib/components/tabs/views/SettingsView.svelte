@@ -1,42 +1,43 @@
 <!--
 	SettingsView.svelte
 
-	The one Settings room. A single door in the sidebar opens here; every
-	preference and console lives under it as a route-driven section. Replaces the
-	former two rooms (Account + System) and the flat footer folder
-	(Sources · Tools · Profile · Devices · System · Developers · Sign Out).
+	The one Settings room. Bare /virtues is the landing page
+	(settings/SettingsLanding.svelte): search, what needs you, Changed
+	lately, and a link to each page. Each section of lib/settings is a page
+	(settings/SettingsSection.svelte); the other routes are pages a row
+	opens, for what is a list, a chart, a table or a long form.
 
-	Doctrine: one tab group max. The primary sub-nav (the nouns the user owns) is
-	the only nav for most sections; only Developer carries a secondary sub-nav,
-	and nothing nests a tab group inside a tab group.
-
-	  You          /virtues/you            — profile, theme
-	  Assistant    /virtues/assistant      — name, models (pickers + catalog), style
-	  Billing      /virtues/billing        — subscription, balance, routing, and
-	                                         the AI calls that draw it down
-	  System       /virtues/system         — the machine, measured (read-only)
-	  Search       /virtues/search         — where search runs, and what it covers
-	  Network      /virtues/network        — which network the box is on
-	  Software     /virtues/software       — release, track, update, artifacts
-	  Devices      /virtues/devices        — paired devices (Unpair, Start over)
-	               /virtues/devices/this   — the machine you're on (local panel)
+	  (landing)    /virtues                — search, Changed lately, every page
+	  Profile      /virtues/profile        — you: name, birthday, work, home
+	  How it talks /virtues/assistant      — its name, its manner, what it never raises
+	  Can do       /virtues/assistant/tools — its tools
+	  Spending     /virtues/assistant/spending — models, and what tasks may spend
+	               /virtues/assistant/spending/models — the model list (?role= picks one)
+	               /virtues/assistant/spending/cost   — what AI has cost, and every call
+	               /virtues/assistant/spending/provider — your own AI provider
+	  Appearance   /virtues/appearance     — theme, reading font, motion
+	  Billing      /virtues/billing        — subscription, balance, auto top-up
+	  Your data    /virtues/data           — backup, export, keep recordings, deleting
+	               /virtues/data/shared    — every link shared through the door
+	               /virtues/data/keys      — the named keys skills use
+	               /virtues/data/deleted   — every deletion of records, and one (/:id)
+	               /virtues/data/streams   — every stream your server keeps, and how full each is
+	               /virtues/data/query     — SQL against your own records
+	  Your server  /virtues/system         — whether it is all right, what it runs, the machine
+	  Updates      /virtues/updates        — new releases, and which ones it takes
+	  Backup       /virtues/backup         — the newest backup, the drives, restoring
+	  Search       /virtues/search         — whether search answers, what it covers, where it runs
+	  Devices      /virtues/devices        — paired devices, reaching from away, Start over
+	  This device  /virtues/devices/this   — the device you're using (iOS: its own panel)
 	               /virtues/devices/:id    — another device, as the box knows it
-	  Shared links /virtues/shared         — every link shared through the door
-	  Display      /virtues/display        — the screen on the box, and what it shows
-	  Developer    /virtues/developer      — SQL · Terminal
+	                                         (an iPhone or Mac forwards to Sources)
+	  Server tasks /virtues/server-tasks   — what runs on its own, and how its last runs went
+	  Move         /virtues/move           — moving your server to another computer (coming soon)
+	  Terminal     /virtues/developer/terminal — a shell on your server, from Your server or ⌘K
 
-	"Box" was three of those in one door (2026-08-17). It stacked a Wi-Fi
-	picker, an update installer, an 8-chapter telemetry console and a
-	revoke-every-device button on a single scroll — a reading, two settings and
-	a detonator sharing one scrollbar — and the console's own "Network &
-	Devices" and "About" chapters answered questions the two sections above
-	them had already answered differently. Splitting it by subject is what
-	removes the duplication; it was never really one room.
-
-	There is no "Sign out" — auth is the device's proven iroh key, not a server
-	session. The destructive action is Unpair, and it lives next to the thing it
-	destroys (Devices) — which is also why "Start over", the plural of Unpair,
-	moved there out of Box.
+	There is no "Sign out": auth is the device's proven iroh key, not a server
+	session. The destructive actions are Unpair, on the page of the device it
+	removes, and Start over, at the foot of Devices, which unpairs everything.
 
 	Legacy flat/nested routes (/virtues/account, /virtues/connections/*,
 	/virtues/box/devices, /virtues/developer/console, …) self-heal on mount.
@@ -46,46 +47,59 @@
 	import type { Tab } from '$lib/tabs/types';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { isMacOS, isIOS } from '$lib/utils/platform';
-	import SoftwareView from '$lib/components/tabs/views/SoftwareView.svelte';
 
-	import ProfileView from '$lib/components/tabs/views/ProfileView.svelte';
-	import AssistantView from '$lib/components/tabs/views/AssistantView.svelte';
+	import SettingsLanding from '$lib/components/settings/SettingsLanding.svelte';
+	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
+	import ByoPage from '$lib/components/settings/ByoPage.svelte';
+	import BackupPage from '$lib/components/settings/BackupPage.svelte';
+	import UpdatesPage from '$lib/components/settings/UpdatesPage.svelte';
+	import ModelCatalogView from '$lib/components/tabs/views/ModelCatalogView.svelte';
 	import BillingView from '$lib/components/tabs/views/BillingView.svelte';
 	import SystemInfoView from '$lib/components/tabs/views/SystemInfoView.svelte';
 	import DevicesView from '$lib/components/tabs/views/DevicesView.svelte';
-	import DisplayView from '$lib/components/tabs/views/DisplayView.svelte';
 	import DeviceView from '$lib/components/tabs/views/DeviceView.svelte';
 	import ThisDeviceView from '$lib/components/tabs/views/ThisDeviceView.svelte';
-	import DeveloperSqlView from '$lib/components/tabs/views/DeveloperSqlView.svelte';
 	import DeveloperTerminalView from '$lib/components/tabs/views/DeveloperTerminalView.svelte';
 	import SharedLinksView from '$lib/components/tabs/views/SharedLinksView.svelte';
-	import SearchSettingsView from '$lib/components/tabs/views/SearchSettingsView.svelte';
+	import KeysView from '$lib/components/tabs/views/KeysView.svelte';
+	import StreamsView from '$lib/components/tabs/views/StreamsView.svelte';
+	import DataDashboard from '$lib/components/settings/DataDashboard.svelte';
+	import DeveloperSqlView from '$lib/components/tabs/views/DeveloperSqlView.svelte';
+	import ServerTasksPage from '$lib/components/settings/ServerTasksPage.svelte';
+	import DeletedRecordsPage from '$lib/components/settings/DeletedRecordsPage.svelte';
+	import DeletionPage from '$lib/components/settings/DeletionPage.svelte';
+	import SearchPage from '$lib/components/settings/SearchPage.svelte';
+	import MovePage from '$lib/components/settings/MovePage.svelte';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	// Old routes → their home in the flattened room. Rewritten in place so the
-	// sub-nav underline and the content both land on the canonical section.
+	// Old routes → where each lives now. Rewritten in place, so the tab's
+	// history keeps only the current route.
 	const LEGACY_ROUTES: Record<string, string> = {
-		'/virtues': '/virtues/you',
-		'/virtues/account': '/virtues/you',
-		'/virtues/profile': '/virtues/you',
+		'/virtues/you': '/virtues/profile',
+		'/virtues/account': '/virtues/profile',
 		'/virtues/account/assistant': '/virtues/assistant',
-		// Models was its own section until 2026-09-25. The catalog table is the
-		// bottom of Assistant now, under the slot pickers it serves.
-		'/virtues/models': '/virtues/assistant',
+		// Memory is retired: Virtues learns you from your record, not from notes.
+		'/virtues/assistant/memory': '/virtues/assistant',
+		// The model list and the cost page sit under Models and spending.
+		'/virtues/models': '/virtues/assistant/spending/models',
+		'/virtues/assistant/models': '/virtues/assistant/spending/models',
+		'/virtues/billing/cost': '/virtues/assistant/spending/cost',
 		// Billing and Usage merged into Plan (2026-08-31): one subject seen from
 		// two ends — what you are on, what is left, what drew it down. Both of
 		// their own doors redirect too, because they were live sections with
 		// bookmarks, not just historical paths.
-		'/virtues/usage': '/virtues/billing',
+		'/virtues/usage': '/virtues/assistant/spending/cost',
 		'/virtues/account/billing': '/virtues/billing',
-		'/virtues/byo-key': '/virtues/billing',
+		// Your own AI provider is where it runs, so it sits under Models and spending.
+		'/virtues/byo-key': '/virtues/assistant/spending/provider',
+		'/virtues/billing/byo': '/virtues/assistant/spending/provider',
 		'/virtues/billing/plan': '/virtues/billing',
-		'/virtues/account/usage': '/virtues/billing',
-		'/virtues/billing/usage': '/virtues/billing',
-		// Telemetry was this page under a word for something you send somewhere.
-		'/virtues/telemetry': '/virtues/billing',
-		'/virtues/developer/telemetry': '/virtues/billing',
+		'/virtues/account/usage': '/virtues/assistant/spending/cost',
+		'/virtues/billing/usage': '/virtues/assistant/spending/cost',
+		// Telemetry was the cost page under a word for something you send somewhere.
+		'/virtues/telemetry': '/virtues/assistant/spending/cost',
+		'/virtues/developer/telemetry': '/virtues/assistant/spending/cost',
 		// "Plan" named a choice that does not exist — one subscription, one
 		// price. Short-lived (2026-08-31 → 09-03), but it was a live row with
 		// bookmarks, so its door stays open.
@@ -93,37 +107,25 @@
 		// The 24h readings went back to System (2026-09-03): they are the
 		// machine measured, and had no business under a wallet balance.
 		'/virtues/system/history': '/virtues/system',
-		// Network, Display and Software stopped being top-level sections
-		// (2026-08-31). Network and Display are the machine's own connection and
-		// its own screen, so they live under System; Software described the
-		// release a DEVICE runs, so it became that device's page under Devices.
-		'/virtues/network': '/virtues/system',
-		'/virtues/software': '/virtues/devices/server',
-		// Box split into System · Network · Software (2026-08-17). Its own door
-		// lands on System, the largest of the three and the one that kept the
-		// page's former title.
+		// Updates holds the versions each part runs; reaching the server from
+		// away is on Devices; the machine itself is Your server.
+		'/virtues/server': '/virtues/updates',
+		'/virtues/network': '/virtues/devices',
+		'/virtues/software': '/virtues/updates',
+		'/virtues/devices/server': '/virtues/updates',
 		'/virtues/box': '/virtues/system',
 		'/virtues/box/health': '/virtues/system',
-		'/virtues/box/network': '/virtues/system',
-		'/virtues/box/updates': '/virtues/devices/server',
-		'/virtues/updates': '/virtues/devices/server',
-		'/virtues/version': '/virtues/devices/server',
-		// Devices absorbed both Start over (the split above) and This Mac, which
-		// was a top-level section for one instance of hardware. It is now
-		// `devices/this` — a device page like any other, and a stable word
-		// Sources can link to without knowing a device id.
+		'/virtues/box/network': '/virtues/devices',
+		'/virtues/box/updates': '/virtues/updates',
+		'/virtues/version': '/virtues/updates',
+		// This Mac is `devices/this`, a device page like any other, and a
+		// stable word Sources can link to without knowing a device id.
 		'/virtues/box/devices': '/virtues/devices',
 		'/virtues/system/devices': '/virtues/devices',
 		'/virtues/devices/': '/virtues/devices',
 		'/virtues/this-mac': '/virtues/devices/this',
 		'/virtues/box/this-mac': '/virtues/devices/this',
 		'/virtues/system/this-mac': '/virtues/devices/this',
-		// Developer flattened — Console layer removed
-		'/virtues/developer': '/virtues/developer/sql',
-		'/virtues/developer/console': '/virtues/developer/sql',
-		// The pre-Settings developer doors (/virtues/sql, and the /developers/*
-		// group that used to self-heal them). One room now.
-		'/virtues/sql': '/virtues/developer/sql',
 		'/virtues/terminal': '/virtues/developer/terminal',
 		// The auth-activity log is gone. Its old doors land on Devices, which is
 		// where the thing it reported on — what is paired, and what you can
@@ -131,31 +133,32 @@
 		'/virtues/system/activity': '/virtues/devices',
 		'/virtues/activity': '/virtues/devices',
 		'/virtues/developer/activity': '/virtues/devices',
+		// Shared links and Keys open from Your data.
+		'/virtues/shared': '/virtues/data/shared',
+		'/virtues/keys': '/virtues/data/keys',
+		// Streams and SQL open from Your data, as Streams and Query.
+		'/virtues/lake': '/virtues/data/streams',
+		'/virtues/developer/lake': '/virtues/data/streams',
+		'/virtues/developer': '/virtues/data/query',
+		'/virtues/developer/sql': '/virtues/data/query',
+		'/virtues/developer/console': '/virtues/data/query',
+		'/virtues/sql': '/virtues/data/query',
 	};
 
-	// Sources left Settings for its own door, so these can't be rewritten in
-	// place the way the others are — `/sources` is a different tab type, and
-	// only `navigate` re-resolves that through the registry.
+	// Sources left Settings for its own door. `/sources` is a different tab
+	// type, so these go through `retarget`, which re-resolves the type and
+	// replaces this tab's history slot in place.
 	const SOURCES_ALIASES = [
 		'/virtues/sources',
-		'/virtues/connections',
 		'/virtues/connections/sources',
 		'/virtues/connections/tools',
 		'/virtues/tools',
 	];
 
-	// The Lake console is gone: it listed the archive's streams, which Drive's
-	// Streams page shows. Its doors land there, a different tab type, so they
-	// go through `navigate` like Sources' aliases.
-	const LAKE_ALIASES = ['/virtues/lake', '/virtues/developer/lake'];
-
 	$effect(() => {
-		if (SOURCES_ALIASES.includes(tab.route)) {
-			windowShellStore.navigate('/sources', { label: 'Sources' });
-			return;
-		}
-		if (LAKE_ALIASES.includes(tab.route)) {
-			windowShellStore.navigate('/storage/streams', { label: 'Streams' });
+		// Settings' old Sources and connection pages all land on Sources.
+		if (tab.route === '/virtues/connections' || SOURCES_ALIASES.includes(tab.route)) {
+			windowShellStore.retarget(tab.id, '/sources', 'Sources');
 			return;
 		}
 		const next = LEGACY_ROUTES[tab.route];
@@ -170,81 +173,119 @@
 	});
 
 	type Section =
-		| 'you'
+		| 'page'
+		| 'profile'
+		| 'appearance'
+		| 'updates'
+		| 'data'
+		| 'backup'
 		| 'assistant'
 		| 'billing'
 		| 'system'
 		| 'search'
 		| 'devices'
-		| 'shared'
-		| 'display'
+		| 'server-tasks'
+		| 'move'
 		| 'developer';
 
 	const SECTIONS = [
+		'profile',
+		'appearance',
+		'updates',
+		'data',
+		'backup',
 		'assistant',
 		'billing',
 		'system',
 		'search',
 		'devices',
-		'shared',
-		'display',
+		'server-tasks',
+		'move',
 		'developer',
 	];
 
 	// (section, sub) are a pure function of the route. `raw` is everything after
-	// `/virtues/`; segment 1 = section, segment 2 = sub-section (Developer only).
-	const raw = $derived(tab.route.replace(/^\/virtues\/?/, ''));
+	// `/virtues/`; segment 1 = section, segment 2 = sub-section (Assistant, Devices, Developer).
+	// The query (`?role=` on the model list) is not part of the path.
+	const routePath = $derived(tab.route.split('?')[0]);
+	const routeQuery = $derived(tab.route.split('?')[1] ?? '');
+	const raw = $derived(routePath.replace(/^\/virtues\/?/, ''));
 	const section = $derived<Section>(
-		SECTIONS.includes(raw.split('/')[0]) ? (raw.split('/')[0] as Section) : 'you'
+		SECTIONS.includes(raw.split('/')[0]) ? (raw.split('/')[0] as Section) : 'page'
 	);
-	const sub = $derived(raw.split('/')[1] ?? '');
 
-	// There is no in-page section nav. The rail's Settings panel carries the
-	// rows (SETTINGS_MODE in `lib/sidebar/modes.ts`) and this room renders
-	// whatever the route names — the same move the wiki and sources made, and
-	// the last of the three duplicated navs to go.
-	//
-	// Settings had the worst case of it: a primary strip of eight AND a second
-	// row nested under Developer, beside a sidebar panel listing the same
-	// words. Two stacked rows of underline tabs is the smell `modes.ts` names
-	// as a nav outgrowing its container — and the container was never the
-	// problem, the second copy was.
-	//
-	// `/virtues/developer/*` renders here too: SQL and Terminal are rows under
-	// the panel's Developer heading, beside the preferences rather than mixed
-	// into them.
+	const sub = $derived(raw.split('/')[1] ?? '');
+	const subPage = $derived(raw.split('/')[2] ?? '');
+	const role = $derived(new URLSearchParams(routeQuery).get('role') ?? undefined);
+
+	// No section list sits beside these pages: the landing links to each,
+	// and each page links back to it.
 </script>
 
 <div class="settings-view">
 	<main class="content">
-		{#if section === 'you'}
-			<ProfileView {tab} {active} />
+		{#if section === 'page'}
+			<SettingsLanding />
+		{:else if section === 'profile'}
+			<SettingsSection section="you" />
+		{:else if section === 'appearance'}
+			<SettingsSection section="appearance" />
+		{:else if section === 'updates'}
+			<UpdatesPage />
+		{:else if section === 'data'}
+			{#if sub === 'shared'}
+				<SharedLinksView />
+			{:else if sub === 'keys'}
+				<KeysView />
+			{:else if sub === 'dashboard'}
+				<DataDashboard />
+			{:else if sub === 'streams'}
+				<StreamsView />
+			{:else if sub === 'query'}
+				<DeveloperSqlView {tab} {active} />
+			{:else if sub === 'deleted'}
+				{@const deletionId = raw.split('/')[2]}
+				{#if deletionId}
+					{#key deletionId}<DeletionPage id={deletionId} />{/key}
+				{:else}
+					<DeletedRecordsPage />
+				{/if}
+			{:else}
+				<SettingsSection section="data" />
+			{/if}
+		{:else if section === 'backup'}
+			<BackupPage />
 		{:else if section === 'assistant'}
-			<AssistantView {tab} {active} />
+			{#if sub === 'tools'}
+				<SettingsSection section="tools" />
+			{:else if sub === 'spending' && subPage === 'models'}
+				<ModelCatalogView {role} />
+			{:else if sub === 'spending' && subPage === 'cost'}
+				<BillingView />
+			{:else if sub === 'spending' && subPage === 'provider'}
+				<ByoPage />
+			{:else if sub === 'spending'}
+				<SettingsSection section="spending" />
+			{:else}
+				<SettingsSection section="assistant" />
+			{/if}
 		{:else if section === 'billing'}
-			<BillingView {tab} {active} />
+			<SettingsSection section="billing" />
 		{:else if section === 'system'}
 			<SystemInfoView {tab} {active} />
 		{:else if section === 'search'}
-			<SearchSettingsView />
-		{:else if section === 'display'}
-			<DisplayView />
-		{:else if section === 'shared'}
-			<SharedLinksView />
+			<SearchPage />
+		{:else if section === 'server-tasks'}
+			<ServerTasksPage />
+		{:else if section === 'move'}
+			<MovePage />
 		{:else if section === 'devices'}
 			{#if !sub}
 				<DevicesView {tab} {active} />
-			{:else if sub === 'server'}
-				<!-- The server's own page. It is row zero of Devices, not a
-				     separate subject: "what release does this machine run" is a
-				     fact about a device. -->
-				<SoftwareView />
 			{:else if sub === 'this' && isIOS}
-				<!-- iOS keeps its own instrument panel for now: MobileDeviceScreen
-				     is 900 lines of stream-by-stream local detail that has no
-				     box-side equivalent. iOS FIRST, because an iPad satisfies
-				     `isMacOS` too (it reports a desktop platform string; see
-				     utils/platform.ts) and would otherwise get the Mac panel. -->
+				<!-- The phone's own page reads plugins only the phone has. iOS
+				     first, because an iPad satisfies `isMacOS` too (it reports a
+				     desktop platform string; see utils/platform.ts). -->
 				<ThisDeviceView />
 			{:else}
 				<!-- ONE page for every other device, including this Mac. It used
@@ -256,12 +297,10 @@
 				     standing on the machine it describes. -->
 				<DeviceView deviceId={sub} {tab} {active} />
 			{/if}
-		{:else if section === 'developer'}
-			{#if sub === 'terminal'}
-				<DeveloperTerminalView {tab} {active} />
-			{:else}
-				<DeveloperSqlView {tab} {active} />
-			{/if}
+		{:else if section === 'developer' && sub === 'terminal'}
+			<!-- Terminal, opened from ⌘K. SQL is Sources · Query; the other
+			     developer routes forward there, so they mount nothing here. -->
+			<DeveloperTerminalView {tab} {active} />
 		{/if}
 	</main>
 </div>

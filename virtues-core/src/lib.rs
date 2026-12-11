@@ -2,56 +2,70 @@
 //!
 //! High-performance data pipeline for personal data collection, storage, and analysis.
 
-pub mod applet_git_import;
-pub mod applet_runner;
-pub mod applet_templates;
+pub mod skill_runner;
+pub mod skill_templates;
 pub mod agent;
 pub mod api;
 pub mod api_version;
 pub mod cli;
 pub mod client;
 pub mod codename;
+pub mod console_socket;
 mod version_shape;
 pub mod credentials;
 pub mod crypto;
 pub mod data_disk;
 pub mod database;
 pub mod dayline;
+pub mod downloads;
 pub mod door;
+pub mod egress;
 pub mod entity_resolution;
 pub mod error;
 pub mod extraction;
 pub mod fetch;
 pub mod geo;
 pub mod http_client;
+pub mod image_reading;
 pub mod ids;
 pub mod inference_report;
-pub mod install_manifest;
-pub mod local_model;
+pub use virtues_helpers::install_manifest;
 pub mod maps;
 pub mod maintenance;
 pub mod middleware;
 pub mod bookmark_enrichment;
+pub mod bookmark_facts;
 pub mod bookmark_media;
 pub mod browse;
 pub mod browser;
-pub mod box_env;
-pub mod box_secrets;
+pub mod chromium;
+pub use virtues_helpers::box_env;
+pub mod box_files;
 pub mod net_check;
-pub mod observe;
+// TODO(2026-12-02): migrate the core's callers of `crate::observe`,
+// `crate::transcript`, `crate::box_env` and `crate::install_manifest` to
+// `virtues_helpers::`, then drop these re-exports. Some of those files hold
+// the projects rename's uncommitted edits.
+pub use virtues_helpers::observe;
+pub mod outbox;
+pub mod paths;
 pub mod peer_addr;
+pub mod photo_enrichment;
 pub mod relay;
+pub mod sandbox;
 pub mod scheduler;
 pub mod search;
+pub mod secrets;
 pub mod seeding;
 pub mod sessionize;
 pub mod server;
+pub mod service;
 pub mod setup;
 pub mod storage;
 pub mod timezone;
 pub mod virtues_api;
 pub mod tools;
-pub mod transcript;
+pub use virtues_helpers::transcript;
 pub mod types;
 
 // Re-export main types
@@ -64,16 +78,6 @@ pub use scheduler::Scheduler;
 
 // Re-export tools
 pub use tools::{get_tool_definitions_for_llm, ToolContext, ToolError, ToolExecutor, ToolResult};
-
-// Re-export library API functions
-pub use api::{
-    // Credential management (post-Phase-6: pair flows live in source_auth.rs)
-    check_pairing_status,
-    list_pending_pairings,
-    DeviceInfo,
-    PairingStatus,
-    PendingPairing,
-};
 
 // Version information
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

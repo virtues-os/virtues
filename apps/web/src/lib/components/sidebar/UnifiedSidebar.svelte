@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { onMount } from "svelte";
-	import { fly } from "svelte/transition";
-	import { cubicIn, cubicOut } from "svelte/easing";
+	import { onMount, untrack } from "svelte";
+	import { glide } from "$lib/actions/glide";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import {
@@ -9,14 +8,30 @@
 		SIDEBAR_COLLAPSE_AT,
 		SIDEBAR_MIN_WIDTH,
 		SIDEBAR_MAX_WIDTH,
+		SIDEBAR_INSET,
+		PANE_GAP_PX,
+		RAIL_GLASS_PX,
+		RAIL_WIDTH,
 	} from "$lib/stores/sidebarState.svelte";
 	import { search } from "$lib/stores/search.svelte";
+	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
 	import SidebarFooter from "./SidebarFooter.svelte";
-	import SidebarRail from "./SidebarRail.svelte";
-	import SidebarPanel from "./SidebarPanel.svelte";
-	import { sidebarRoom } from "$lib/stores/sidebarRoom.svelte";
+	import HomePanel from "./panels/HomePanel.svelte";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
+	import { newPage, newTask } from "$lib/utils/newActions";
+	import { newProject } from "$lib/utils/projectActions";
 	import { onSummon, setSummonShortcut, storedSummonChord } from "$lib/tauri/bridge";
+
+	// The rows take one fill that glides to the row under the pointer
+	// (lib/actions/glide). The row you are on keeps its own tint, and so does
+	// a row a drag left under a stale hover. In the closed rail a row is its
+	// glyph alone, and a rounded square behind a lone icon looked boxy, so
+	// the fill there is a circle.
+	const SIDEBAR_GLIDE = {
+		rows: ".panel-row:not(.panel-empty), .group-head",
+		skip: (row: HTMLElement) => row.classList.contains("active") || row.classList.contains("stale-hover"),
+		round: (list: HTMLElement) => !!list.closest(".railed"),
+	};
 
 	// Collapsed state from shared store (also consumed by WindowTabBar)
 	const isCollapsed = $derived(sidebarState.collapsed);
@@ -70,7 +85,8 @@
 		const unregisterShortcuts = shortcuts.register(
 			{
 				id: "chat.new-temporary",
-				keys: "mod+shift+t",
+				// ⌘⇧T is the browsers' reopen-closed-tab, below. I for incognito.
+				keys: "mod+shift+i",
 				label: "New temporary chat",
 				group: "Create",
 				run: handleNewTemporaryChat,
@@ -81,6 +97,29 @@
 				label: "New page",
 				group: "Create",
 				run: handleNewPage,
+			},
+			{
+				// ⌘⇧T reopens a closed tab, so a task takes E.
+				id: "task.new",
+				keys: "mod+shift+e",
+				label: "New task",
+				group: "Create",
+				run: handleNewTask,
+			},
+			{
+				// T reopens a closed tab, so a project takes H.
+				id: "project.new",
+				keys: "mod+shift+h",
+				label: "New project",
+				group: "Create",
+				run: () => newProject((route, label) => windowShellStore.openTabFromRoute(route, { label })),
+			},
+			{
+				id: "tab.reopen",
+				keys: "mod+shift+t",
+				label: "Reopen closed tab",
+				group: "Window",
+				run: () => void windowShellStore.reopenClosedTab(),
 			},
 			{
 				id: "chat.new",
@@ -107,6 +146,13 @@
 				run: toggleSearch,
 			},
 			{
+				id: "settings.open",
+				keys: "mod+,",
+				label: "Open Settings",
+				group: "Go to",
+				run: openSettings,
+			},
+			{
 				id: "wiki.open",
 				keys: "mod+w",
 				label: "Open the wiki",
@@ -126,99 +172,220 @@
 		search.toggle();
 	}
 
+	function openSettings() {
+		void windowShellStore.openTabFromRoute("/virtues", { label: "Settings", focusExisting: true });
+	}
+
 	function handleWikiOverview() {
-		windowShellStore.openTabFromRoute("/wiki", {
-			label: "Wiki",
-			preferEmptyPane: true,
-		});
+		windowShellStore.openTabFromRoute("/wiki", { label: "Wiki", focusExisting: true });
 	}
 
 	// New chat / page navigate the window you are in. Only "+" and "open
 	// beside" make windows — see openTabFromRoute in the window shell store.
 	function handleNewChat() {
-		windowShellStore.openTabFromRoute("/", { label: "New Chat" });
+		windowShellStore.newChat();
 	}
 
 	function handleNewTemporaryChat() {
 		// Ghost chat — never saved to history
-		windowShellStore.openTabFromRoute("/?temporary=1", { label: "Temporary Chat" });
+		windowShellStore.openTabFromRoute("/?temporary=1", { label: "Temporary chat" });
 	}
 
-	async function handleNewPage() {
-		const { pagesStore } = await import("$lib/stores/pages.svelte");
-		const page = await pagesStore.createNewPage();
-		windowShellStore.openTabFromRoute(`/page/${page.id}`, { label: page.title });
+	function handleNewPage() {
+		void newPage((route, label) => windowShellStore.openTabFromRoute(route, { label }));
+	}
+
+	function handleNewTask() {
+		newTask();
 	}
 
 	function toggleCollapse() {
 		sidebarState.toggle();
 	}
 
-	// The panel swaps as one object, not as a cascade of rows. Sequential, not
-	// concurrent: Svelte runs `in:` and `out:` together by default, which shows
-	// two half-transparent copies of a list sliding through each other and reads
-	// as smeared. So the old panel leaves first (110ms, short travel), and the
-	// new one waits for it before arriving (210ms over 18px). The grid cell holds
-	// the height throughout, so nothing collapses in the gap.
-	const swapKey = $derived(sidebarRoom.selectedId);
-
-	// The rail is the desk-ground strip; the panel is a card floating on it, so
-	// the aside itself carries no inset — the rail flushes left on the ground,
-	// the panel supplies its own card margins.
-	// NOT a springy curve. The aside used to open on cubic-bezier(0.34, 1.56,
-	// 0.64, 1) — the 1.56 is an overshoot — and an overshoot is incompatible
-	// with a merged seam: the aside momentarily grew WIDER than rail + gap +
-	// panel, so for a few frames a strip of desk ground opened between the
-	// panel's right edge and the pane it is supposed to be joined to, and the
-	// whole card appeared to rubber-band. A seam can only stay shut if the
-	// thing carrying it decelerates into its final width and stops there.
+	// The sidebar floats on the painting as glass; the aside carries no inset
+	// of its own, and the column supplies its margin (the window's air).
+	// It eases in and out on --ease-sidebar, the curve the header's strips
+	// share, and never springs: an overshoot grows the aside past its final
+	// width for a few frames, so the pane beside it jumps out and back and
+	// the whole window seems to rubber-band.
 	const sidebarClass = $derived.by(() =>
 		[
 			"sidebar-container relative flex h-full bg-transparent",
-			resizing ? "" : "transition-[width] duration-300 ease-[var(--ease-premium)]",
-			// Clips like overflow-hidden (the panel must not spill while the
-			// width animates) but lets the seam's grip, which is centred on the
-			// panel's right border, overhang the edge by its own half-width.
-			// min-w-0 keeps the flex sizing overflow-hidden used to imply; z-[1]
-			// keeps the pane's positioned content from painting over that
-			// overhang, since clip-path makes the aside its own stacking layer.
-			"z-[1] min-w-0 [clip-path:inset(0_-3px_0_0)]",
+			resizing ? "" : "transition-[width] duration-[var(--motion-sidebar)] ease-[var(--ease-sidebar)] motion-reduce:transition-none",
+			// The panel must not spill while the width animates. A clip-path
+			// would also cut the glass off from the painting behind the aside
+			// (it makes the aside a backdrop root), so this is a plain overflow
+			// clip; the seam sits inside the aside, in the gap before the pane.
+			"z-[1] min-w-0 overflow-hidden",
 		].join(" "),
 	);
 
-	// Merged with the pane whenever the panel is open — split included. Then
-	// panel + pane(s) read as one white card split by lines: the panel rounds
-	// only its left corners and its RIGHT border is the first divider; the pane
-	// (in +layout) rounds only right and drops its left border and left margin
-	// so the two abut with no desk gap. In split, the pane resizer draws the
-	// second divider inside that same card.
-	const merged = $derived(!isCollapsed);
-
 	// ── Resizing the seam ─────────────────────────────────────
-	// Only the panel resizes by drag; the rail switches between two widths
-	// (labels on/off). The whole aside is rail + gap + panelWidth.
-	const PANEL_GAP = 12;
-	const railWidth = $derived(sidebarState.railWidth);
-
+	// The aside is the window's air, the glass and the gap to the pane.
+	// Closed, it is the rail; the sidebar glyph at its top (⌘B) opens the
+	// full sidebar again (HeaderMark).
 	const panelWidth = $derived(sidebarState.width);
-	const asideWidth = $derived(isCollapsed ? railWidth : railWidth + PANEL_GAP + panelWidth);
 
+	// Each word's place in the column, so they come back top to bottom.
+	// Set on every open and close: the rows change between them. Capped so a
+	// long Recent list does not drag the last words out.
+	let columnEl = $state<HTMLElement | null>(null);
+	const WORDS = ".panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone";
+	const WORD_STAGGER_CAP = 16;
+	// Only a changed place is written: each write restyles its word, in the
+	// frame the sidebar starts to move.
+	$effect(() => {
+		void isCollapsed;
+		columnEl?.querySelectorAll<HTMLElement>(WORDS).forEach((el, i) => {
+			const place = String(Math.min(i, WORD_STAGGER_CAP));
+			if (el.style.getPropertyValue("--i") !== place) el.style.setProperty("--i", place);
+		});
+	});
+	const asideWidth = $derived(isCollapsed ? RAIL_WIDTH : SIDEBAR_INSET + panelWidth + PANE_GAP_PX);
+
+	// ── The glass ─────────────────────────────────────────────
+	// One pane of glass behind the column, reaching up into the window
+	// header so the ∴ (HeaderMark) sits on it as the sidebar's first line.
+	// It is fixed to the window rather than to the aside, which starts below
+	// the header and clips. Open, it runs to the window's bottom air, as the
+	// panes do. Closed, it narrows to the rail and ends just under its last
+	// glyph (the doors, then the projects), so the rail rests on the painting as
+	// an object rather than a bar. Both sizes ease on the sidebar's clock,
+	// so the glass and the words move together.
+	//
+	// In the Mac app the window's buttons sit in the header row while the
+	// window is not full screen. The rail is too narrow to hold them, so
+	// with the sidebar closed the glass starts below the header and the
+	// sidebar glyph stands beside the buttons on its own glass (HeaderMark).
+	const reachesTop = $derived(!(isCollapsed && trafficLights.shown));
+	const glassTop = $derived(reachesTop ? "var(--chrome-control-top)" : "var(--chrome-row-h)");
+	/** Air below the rail's last glyph: a row's inset. */
+	const RAIL_END_PX = 4;
+	/** Where the rail's rows end (the doors, then the projects), in px from
+	 *  the window's top. The rail's glass ends just under them. */
+	let railContentEnd = $state(0);
+	/** True from a toggle until the sidebar has landed (the longer clock, opening's 240ms, plus air). */
+	let sidebarMoving = false;
+	const SIDEBAR_SETTLE_MS = 320;
+	/** The Feedback icon stands this far under the rail's last row (SidebarFooter). */
+	const RAIL_FEEDBACK_GAP_PX = 8;
+	/** The rail's rows and the Feedback icon's height, measured with them. */
+	let railFeedbackTop = $state(0);
+	let railFeedbackHeight = 0;
+	const railBottom = $derived(
+		railContentEnd > 0 ? railContentEnd + RAIL_FEEDBACK_GAP_PX + railFeedbackHeight + RAIL_END_PX : 0,
+	);
+	/** Where the rail's rows end in its closed layout, from the rows as they are now. */
+	function measureRail() {
+		const column = columnEl;
+		const end = column?.querySelector(".projects-zone") ?? column?.querySelector(".panel-doors");
+		if (!end) return;
+		// In the rail a group's label takes no room (.railed .group-head),
+		// and while the sidebar opens or closes it is partway there, so the
+		// projects below it are moving. Leaving out whatever height it has now
+		// gives the rail's end in its closed layout at every moment, so the
+		// glass's target holds still for the whole close instead of moving on
+		// every frame.
+		const head = end.querySelector(".group-head");
+		const label = head ? head.getBoundingClientRect().height : 0;
+		railContentEnd = Math.round(end.getBoundingClientRect().bottom - label);
+		railFeedbackHeight = Math.round(column?.querySelector(".feedback-row")?.getBoundingClientRect().height ?? 0);
+		railFeedbackTop = railContentEnd - Math.round(column?.getBoundingClientRect().top ?? 0) + RAIL_FEEDBACK_GAP_PX;
+	}
+	// While the sidebar opens or closes, the group heads fold on every frame
+	// and the observers below fire with them. The target is taken as the move
+	// begins, the frames in between are skipped, and one measure follows the
+	// landing.
+	$effect(() => {
+		void isCollapsed;
+		untrack(measureRail);
+		sidebarMoving = true;
+		const settle = setTimeout(() => {
+			sidebarMoving = false;
+			measureRail();
+		}, SIDEBAR_SETTLE_MS);
+		return () => clearTimeout(settle);
+	});
+	$effect(() => {
+		const column = columnEl;
+		if (!column) return;
+		const measure = () => {
+			if (!sidebarMoving) measureRail();
+		};
+		// The doors and the projects change size as they fold, and the projects
+		// mount and unmount with the first and last active project.
+		const sizes = new ResizeObserver(measure);
+		const watch = () => {
+			sizes.disconnect();
+			column.querySelectorAll(".panel-doors, .projects-zone").forEach((el) => sizes.observe(el));
+		};
+		const parts = new MutationObserver(() => {
+			watch();
+			measure();
+		});
+		watch();
+		measureRail();
+		parts.observe(column, { childList: true, subtree: true });
+		return () => {
+			sizes.disconnect();
+			parts.disconnect();
+		};
+	});
+	// The rows load after the window opens, and the projects after them, so
+	// the rail cannot know its height at first. Until it has measured its
+	// rows it is not shown, and until the window has settled it takes each
+	// new size at once, so it never opens full height and then shrinks.
+	const GLASS_SETTLE_MS = 800;
+	let glassSettled = $state(false);
+	onMount(() => {
+		const t = setTimeout(() => (glassSettled = true), GLASS_SETTLE_MS);
+		return () => clearTimeout(t);
+	});
+	const glassWidth = $derived(isCollapsed ? RAIL_GLASS_PX : panelWidth);
+	// Both heights are plain calc() lengths, so the glass eases straight
+	// from one to the other. The window's height caps the rail through
+	// max-height, which does not move.
+	const fullHeight = $derived(`calc(100% - ${glassTop} - var(--window-air))`);
+	const glassHeight = $derived(
+		isCollapsed && railBottom > 0 ? `calc(${railBottom}px - ${glassTop})` : fullHeight,
+	);
+
+	// TODO(2026-11-22): migrate the seam's drag onto PaneDivider, which the
+	// Inbox uses; its click to hide would stay here.
 	let resizing = $state(false);
+	$effect(() => {
+		sidebarState.resizing = resizing;
+	});
 	let dragStartX = 0;
+	let dragStartY = 0;
 	let dragStartWidth = 0;
+	// The farthest the pointer got from where it pressed, in either axis. A
+	// drag out and back ends where it started, so the release point alone
+	// can't tell it from a click.
+	let dragTravel = 0;
 	// The UNCLAMPED width the pointer is asking for. The stored width is clamped
 	// to [MIN, MAX], so it can't tell us the user has dragged well past the
 	// floor — which is exactly the gesture that should close the sidebar.
 	let dragIntent = 0;
+	// The pointer is far enough past the floor that releasing will close the
+	// sidebar. The grip bends into a chevron and the column dims, so you can
+	// see that before you let go.
+	let collapseArmed = $state(false);
 	// Under this much travel, a press on the seam is a click.
 	const CLICK_SLOP_PX = 3;
 
 	function onResizeStart(e: PointerEvent) {
+		// The primary button only: a right-click or a two-finger tap would
+		// otherwise count as a click on release and hide the sidebar.
+		if (e.button !== 0) return;
 		hideTip();
 		resizing = true;
 		dragStartX = e.clientX;
+		dragStartY = e.clientY;
 		dragStartWidth = sidebarState.width;
 		dragIntent = dragStartWidth;
+		dragTravel = 0;
 		try {
 			(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 		} catch {
@@ -230,29 +397,59 @@
 
 	function onResizeMove(e: PointerEvent) {
 		if (!resizing) return;
+		// No button held means the release went somewhere this element never
+		// heard about. End the drag here, or plain hovering would resize.
+		if (e.buttons === 0) {
+			stopDrag();
+			return;
+		}
+		dragTravel = Math.max(dragTravel, Math.abs(e.clientX - dragStartX), Math.abs(e.clientY - dragStartY));
 		dragIntent = dragStartWidth + (e.clientX - dragStartX);
-		// The setter clamps, so the panel stops at the floor while the pointer
-		// keeps going — the drag feels like it hit a wall rather than jittering.
-		sidebarState.width = dragIntent;
+		collapseArmed = dragIntent < SIDEBAR_COLLAPSE_AT;
+		// One width per frame: pointer moves come faster than frames, and each
+		// width relays out the whole window and resizes the glass under it.
+		if (!resizeFrame) {
+			resizeFrame = requestAnimationFrame(() => {
+				resizeFrame = 0;
+				// The setter clamps, so the panel stops at the floor while the
+				// pointer keeps going: the drag hits a wall rather than jittering.
+				if (resizing) sidebarState.width = dragIntent;
+			});
+		}
 	}
+	let resizeFrame = 0;
 
 	function onResizeEnd(e: PointerEvent) {
 		if (!resizing) return;
-		resizing = false;
+		// Decided on release, not mid-drag: collapsing while the pointer is still
+		// down would yank the handle out from under it and drop the capture.
+		// A press that never moved is a click, and the tooltip promises a click
+		// hides the sidebar. Otherwise release does what the grip showed: it
+		// closes only when the grip was armed. Decided before the capture is
+		// released, since losing capture ends the drag.
+		const clicked = Math.max(dragTravel, Math.abs(e.clientX - dragStartX)) < CLICK_SLOP_PX;
+		const close = clicked || collapseArmed;
+		stopDrag();
 		try {
 			(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
 		} catch {
 			// Capture can already be gone if the pointer left the window.
 		}
-		// Decided on release, not mid-drag: collapsing while the pointer is still
-		// down would yank the handle out from under it and drop the capture.
-		// A press that barely moved is a click, and the tooltip promises a click
-		// hides the sidebar.
-		const clicked = Math.abs(e.clientX - dragStartX) < CLICK_SLOP_PX;
-		if (clicked || dragIntent < SIDEBAR_COLLAPSE_AT) {
+		if (close) {
 			sidebarState.width = dragStartWidth;
 			sidebarState.collapsed = true;
 		}
+	}
+
+	/** End the drag where it is, deciding nothing. */
+	function stopDrag() {
+		if (resizeFrame) {
+			cancelAnimationFrame(resizeFrame);
+			resizeFrame = 0;
+			sidebarState.width = dragIntent;
+		}
+		resizing = false;
+		collapseArmed = false;
 	}
 
 	// ── The seam's tooltip ────────────────────────────────────
@@ -276,9 +473,12 @@
 		tipAt = null;
 	}
 
-	// Collapsing unmounts the seam before pointerleave can fire.
+	// Collapsing unmounts the seam before pointerleave or pointerup can fire:
+	// ⌘B or the header button can close the sidebar mid-drag.
 	$effect(() => {
-		if (isCollapsed) hideTip();
+		if (!isCollapsed) return;
+		hideTip();
+		stopDrag();
 	});
 
 	// design.md: any drag affordance needs a keyboard path, because HTML5 drag
@@ -300,51 +500,99 @@
 		}
 	}
 
+	// ── Moving through the column by keyboard ─────────────────────────────
+	// Up and Down step through the rows and group heads, Home and End go to
+	// the first and last. Tab still moves on to the next control as usual.
+	// Alt-arrows move a door or a project, so only bare arrows count.
+	const NAV_ROWS = ".panel-row:not(.panel-empty), .group-toggle";
+
+	function onColumnKey(e: KeyboardEvent) {
+		if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+		if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+		const target = e.target as HTMLElement;
+		if (target.closest('input, textarea, [contenteditable="true"]')) return;
+		const column = e.currentTarget as HTMLElement;
+		const rows = [...column.querySelectorAll<HTMLElement>(NAV_ROWS)].filter((r) => r.offsetParent !== null && !r.closest('[inert]'));
+		if (rows.length === 0) return;
+		const at = rows.findIndex((r) => r === target || r.contains(target));
+		let next = 0;
+		if (e.key === 'Home') next = 0;
+		else if (e.key === 'End') next = rows.length - 1;
+		else if (at < 0) next = 0;
+		else next = Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));
+		e.preventDefault();
+		rows[next].focus();
+		rows[next].scrollIntoView({ block: 'nearest' });
+	}
+
 	const panelColumnClass = $derived.by(() =>
 		[
 			"flex flex-col",
-			"my-3 ml-3 overflow-hidden border border-border bg-surface",
-			merged ? "panel-card-left" : "panel-card",
-			isCollapsed ? "pointer-events-none" : "",
+			// Transparent: the glass behind it is its own element, so it can
+			// narrow and shorten to the rail while the rows stay put.
+			"mb-3 ml-3 overflow-hidden",
+			"sidebar-column",
+			// Dimmed while releasing the seam would close the sidebar.
+			"transition-opacity duration-150 ease-[var(--ease-premium)]",
+			collapseArmed ? "opacity-50" : "",
 		].join(" "),
 	);
 </script>
 
 <aside class={sidebarClass} style="width: {asideWidth}px">
-	<SidebarRail />
-
-	<div class={panelColumnClass} style="width: {panelWidth}px; min-width: {panelWidth}px">
+	<div
+		class="sidebar-glass lq"
+		class:railed={isCollapsed}
+		class:reaches-top={reachesTop}
+		class:unmeasured={isCollapsed && railBottom === 0}
+		class:resizing={resizing || !glassSettled}
+		aria-hidden="true"
+		style:left="{SIDEBAR_INSET}px"
+		style:top={glassTop}
+		style:width="{glassWidth}px"
+		style:height={glassHeight}
+		style:max-height={fullHeight}
+	></div>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<!-- Closed, the column is inert: still in the page while the width
+	     animates, but out of the Tab order, the pointer's reach and the
+	     accessibility tree. -->
+	<!-- Closed, the column keeps its rows and the aside narrows to the
+	     glyphs: the words fade and clip, and nothing in the DOM is swapped,
+	     so the glyphs never move. -->
+	<div bind:this={columnEl} class={panelColumnClass} class:railed={isCollapsed} style="width: {panelWidth}px; min-width: {panelWidth}px" onkeydown={onColumnKey}>
 		<nav class="workspace-nav">
 			{#if !storeReady}
 				<div class="loading-state">
-					<Icon icon="ri:loader-4-line" width="16" class="spinner" />
+					<Icon icon="mynaui:spinner" width="16" class="spinner" />
 					<span>Loading...</span>
 				</div>
 			{:else}
-				<div class="nav-swap">
-					{#key swapKey}
-						<div
-							class="nav-layer"
-							in:fly={{ x: 18, duration: 210, delay: 110, easing: cubicOut, opacity: 0 }}
-							out:fly={{ x: -10, duration: 110, easing: cubicIn, opacity: 0 }}
-						>
-							<SidebarPanel room={sidebarRoom.selected} />
-						</div>
-					{/key}
+				<!-- One list, always: the sidebar never changes. Every door opens
+				     a page, and a page that has sections carries their list
+				     itself (the Wiki's index, Sources' tabs, Setup's
+				     step strip). -->
+				<div class="panel-body" use:glide={SIDEBAR_GLIDE}>
+					<HomePanel />
 				</div>
 			{/if}
 		</nav>
 
-		<SidebarFooter collapsed={isCollapsed} />
+		<SidebarFooter collapsed={isCollapsed} railTop={railContentEnd > 0 ? railFeedbackTop : 0} />
 	</div>
 
 	{#if !isCollapsed}
-		<!-- The seam is the handle. It sits over the panel's right border — the
-		     same line that divides the panel from the pane — so the thing you
-		     grab is the thing you see. Click hides, drag resizes. -->
+		<!-- The seam is the handle: the gap between the sidebar and the
+		     page, with the grip centred in it, the way the gutter works
+		     between two panes in split. Click hides, drag resizes. -->
+		<!-- A focusable separator with a value is a widget (arrow keys resize),
+		     which Svelte's rule doesn't recognise; SplitContainer's gutters
+		     carry the same ignore. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
 			class="sidebar-resizer"
 			class:dragging={resizing}
+			class:armed={collapseArmed}
 			role="separator"
 			aria-orientation="vertical"
 			aria-label="Resize the sidebar"
@@ -358,7 +606,8 @@
 			onpointerdown={onResizeStart}
 			onpointermove={onResizeMove}
 			onpointerup={onResizeEnd}
-			onpointercancel={onResizeEnd}
+			onpointercancel={() => resizing && stopDrag()}
+			onlostpointercapture={() => resizing && stopDrag()}
 			onkeydown={onResizeKey}
 		><span class="sidebar-resizer-grip" aria-hidden="true"></span></div>
 	{/if}
@@ -383,55 +632,72 @@
 	@reference "../../../app.css";
 	@reference "$lib/styles/sidebar.css";
 
-	/* Same --card-radius as the pane, so the sidebar is never rounded
-	   differently from the pages beside it. Merged, it rounds only on the desk
-	   side and stays square at the divider. */
-	:global(.panel-card) { border-radius: var(--card-radius); }
-	:global(.panel-card-left) {
-		border-radius: var(--card-radius) 0 0 var(--card-radius);
-	}
 
-	/* The hit area. Always transparent — it is a target, never a mark.
-	
-	   Inset by 12px top and bottom to sit inside the panel card (`my-3`). It
-	   used to run top:0 to bottom:0 of the full-height aside, so its hover
-	   fill spilled 12px ABOVE the card's rounded top corner and 12px below it:
-	   a grey band standing on the desk ground, next to the card rather than on
-	   it. A seam cannot start above the thing it divides. */
+	/* The hit area. It paints nothing.
+
+	   The page starts at the aside's right edge, and the 10px gap before it
+	   is the seam. The hit area is the whole gap and 1px of the glass, and
+	   runs the column's full height. */
 	.sidebar-resizer {
 		position: absolute;
-		top: 12px;
-		bottom: 12px;
+		top: 0;
+		bottom: var(--window-air);
 		right: 0;
-		width: 8px;
+		width: 11px;
 		z-index: 20;
 		cursor: col-resize;
 		touch-action: none;
 		background: transparent;
 	}
 
-	/* The grip: a pill centred on the panel's right border, hidden until the
-	   pointer finds the seam, so the resting panel is just a clean line. The
-	   border itself never changes; the grip is the one thing that responds.
-	   It fades in and lengthens on approach and takes the accent only while
-	   held. The border's centre is 0.5px in from the right edge; the 4px pill
-	   is centred there, overhanging by 1.5px (the aside's clip allows it). */
+	/* The grip: a pill centred on the line, hidden until the pointer finds
+	   the seam, so at rest there is only the line. It fades in and lengthens
+	   on approach and takes the accent only while held. The line runs 5 to
+	   6px in from the hit area's right edge, so a 4px pill 3.5px in from
+	   that edge is centred on it. Same object as the split gutter's grip.
+
+	   The pill is drawn as two halves so it can bend into a chevron. Each
+	   half runs from one end to 2px past the middle, so their round ends
+	   overlap exactly there and the straight pill reads as one piece. */
 	.sidebar-resizer-grip {
 		position: absolute;
 		top: 50%;
-		right: -1.5px;
+		right: 3.5px;
 		width: 4px;
 		height: 32px;
 		transform: translateY(-50%);
-		border-radius: 999px;
-		background: var(--color-foreground-subtle);
 		opacity: 0;
 		pointer-events: none;
 		z-index: 1;
 		transition:
-			opacity 160ms var(--ease-premium),
-			height 160ms var(--ease-premium),
-			background-color 160ms var(--ease-premium);
+			opacity var(--motion-state) var(--ease-premium),
+			height var(--motion-state) var(--ease-premium),
+			transform var(--motion-state) var(--ease-premium);
+	}
+
+	.sidebar-resizer-grip::before,
+	.sidebar-resizer-grip::after {
+		content: "";
+		position: absolute;
+		left: 0;
+		width: 100%;
+		height: calc(50% + 2px);
+		border-radius: var(--radius-full);
+		background: var(--color-foreground-subtle);
+		transition:
+			transform var(--motion-state) var(--ease-premium),
+			background-color var(--motion-state) var(--ease-premium);
+	}
+
+	/* Each half turns about the centre of its round end at the middle. */
+	.sidebar-resizer-grip::before {
+		top: 0;
+		transform-origin: 50% calc(100% - 2px);
+	}
+
+	.sidebar-resizer-grip::after {
+		bottom: 0;
+		transform-origin: 50% 2px;
 	}
 
 	.sidebar-resizer:hover .sidebar-resizer-grip,
@@ -440,33 +706,53 @@
 		height: 40px;
 	}
 
-	/* Held: the accent says you have it. No easing — it follows the pointer. */
+	/* Held: the accent says you have it, and it changes with no easing. */
 	.sidebar-resizer.dragging .sidebar-resizer-grip {
-		background: var(--color-primary);
 		opacity: 1;
 		height: 40px;
-		transition: none;
+	}
+
+	.sidebar-resizer.dragging .sidebar-resizer-grip::before,
+	.sidebar-resizer.dragging .sidebar-resizer-grip::after {
+		background: var(--color-primary);
+		transition: transform var(--motion-state) var(--ease-premium);
+	}
+
+	/* Armed: releasing now closes the sidebar. The grip shortens and bends
+	   into a chevron pointing the way the sidebar will go. It moves 4px left
+	   so the chevron's open ends stay inside the aside's clip. */
+	.sidebar-resizer.armed .sidebar-resizer-grip {
+		height: 24px;
+		transform: translate(-4px, -50%);
+	}
+
+	.sidebar-resizer.armed .sidebar-resizer-grip::before {
+		transform: rotate(35deg);
+	}
+
+	.sidebar-resizer.armed .sidebar-resizer-grip::after {
+		transform: rotate(-35deg);
 	}
 
 	/* Beside the grip, vertically centred on it. A hairline card on the
 	   surface, like every other card — no shadow. */
 	.seam-tip {
 		position: fixed;
-		z-index: 1000;
+		z-index: var(--z-tooltip);
 		transform: translateY(-50%);
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
 		padding: 8px 12px;
 		border: 1px solid var(--color-border);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground);
 		font-size: 13px;
 		line-height: 1.3;
 		white-space: nowrap;
 		pointer-events: none;
-		animation: seam-tip-in 120ms var(--ease-premium);
+		animation: seam-tip-in var(--motion-exit) var(--ease-premium);
 	}
 
 	.seam-tip-action {
@@ -490,7 +776,9 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.sidebar-resizer-grip {
+		.sidebar-resizer-grip,
+		.sidebar-resizer-grip::before,
+		.sidebar-resizer-grip::after {
 			transition: none;
 		}
 		.seam-tip {
@@ -498,34 +786,164 @@
 		}
 	}
 
+	/* Closed: the same rows, narrowed to their glyphs, and every word
+	   fades. Group heads keep their height, so the glyphs below them stay
+	   where they were.
+
+	   Opening, the words come in beside their glyphs as the panel opens,
+	   not after it: each fades in and slides 4px from the left over 160ms,
+	   a row 8ms after the one above it (--i, set in document order). No
+	   blur: a filter gives each word a layer of its own, dozens of them in
+	   the frame the sidebar starts to move. A panel that lands empty and fills a
+	   beat later reads as slow. Closing, they go in 100ms, before the
+	   sidebar's edge reaches them, so no word is seen clipped. */
+	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
+		--word-delay: calc(var(--i, 0) * 8ms);
+		transition:
+			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
+			transform var(--motion-state) var(--ease-premium) var(--word-delay);
+	}
+
+	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
+		transform: translateX(-4px);
+		transition:
+			opacity 100ms ease-in,
+			transform 100ms ease-in;
+	}
+
+	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .row-actions, .row-unread, .group-head, .recent-zone)) {
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	/* In the rail a project is its glyph: what is in it stays out of the way. */
+	.railed :global(:is(.project-kids, .project-chev)) {
+		display: none;
+	}
+
+	/* A group's label takes no room in the rail, so the projects stand
+	   16px below the doors, the air above a group. Closing,
+	   the label goes first and its space closes after it; opening, the
+	   space opens at once, ready for the label. */
+	.sidebar-column :global(.group-head) {
+		transition:
+			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
+			transform var(--motion-state) var(--ease-premium) var(--word-delay),
+			height var(--motion-sidebar) var(--ease-sidebar);
+	}
+
+	.sidebar-column.railed :global(.group-head) {
+		height: 0;
+		transition:
+			opacity 100ms ease-in,
+			transform 100ms ease-in,
+			height var(--motion-sidebar) var(--ease-sidebar) 100ms;
+	}
+
+	/* The glass (`.lq`, app.css) behind the column: the opened
+	   sidebar's panel, or the rail. It grows from the rail into the panel
+	   and back on the sidebar's clock, width and height together, so it
+	   stops when the pane beside it stops. It has no spring: an overshoot
+	   kept it moving for 200ms after the panel had landed. In the Mac app
+	   the rail starts below the header, so the top edge moves too: up
+	   around the ∴ when opening, back down when closing. It follows the
+	   pointer with no easing while the seam is dragged. */
+	.sidebar-glass {
+		position: fixed;
+		z-index: 0;
+		border-radius: var(--radius-xl);
+		pointer-events: none;
+		transition:
+			width var(--motion-sidebar) var(--ease-sidebar),
+			height var(--motion-sidebar) var(--ease-sidebar),
+			top var(--motion-sidebar) var(--ease-sidebar);
+	}
+
+	.sidebar-glass.resizing {
+		transition: none;
+	}
+
+	.sidebar-glass.unmeasured {
+		opacity: 0;
+	}
+
+	.sidebar-column {
+		position: relative;
+		z-index: 1;
+	}
+
+	/* Rows stand 4px apart, open or closed. */
+	.sidebar-column :global(:is(.panel-doors, .sidebar-expandable-inner)) {
+		gap: 4px;
+	}
+
+	/* Closed, each row stands 4px in from the rail's edges, as it does
+	   from the open panel's, with its glyph in the middle, so its hover
+	   tint sits inside the glass rather than filling it edge to edge. The
+	   glyph is where it was in the open row (10px into the row, both ways),
+	   so it does not move. The rows narrow only once the words are gone, so
+	   the words fade at full width instead of being cut off by the row.
+	   Opening, the rows widen at once, before the words come back. */
+	.sidebar-column :global(.panel-row) {
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium),
+			opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.sidebar-column.railed :global(.panel-row) {
+		width: calc(var(--rail-w) - 8px);
+		padding-right: 0;
+		overflow: hidden;
+		transition:
+			width 0s 100ms,
+			padding-right 0s 100ms,
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.sidebar-glass,
+		.sidebar-glass.railed,
+		.panel-body,
+		.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)),
+		.sidebar-column :global(.group-head),
+		.sidebar-column.railed :global(.group-head),
+		.sidebar-column :global(.panel-row),
+		.sidebar-column.railed :global(.panel-row) {
+			transition: none;
+		}
+	}
+
 	.workspace-nav {
 		flex: 1;
 		min-height: 0;
 		overflow: hidden;
-		/* SidebarPanel owns its own head row and body padding, so the column does
-		   not add a second inset on top of it — two nested paddings are how the
-		   "one left edge" rule quietly breaks. */
+		/* The body below owns the inset, so the column adds none: two nested
+		   paddings are how the "one left edge" rule quietly breaks. */
 		padding: 0;
 	}
 
-	/* Both layers share one grid cell, so the leaving panel doesn't push the
-	   arriving one around while they overlap. */
-	.nav-swap {
-		display: grid;
+	/* Inside the glass: the rows stand 4px in from its sides, then each
+	   row's 8px, so icons start 12px in, open as in the rail, and no
+	   glyph moves sideways as the sidebar opens or closes. The ∴ above
+	   them stands on the same column (HeaderMark), 9px under the glass's
+	   top. The first door stands as close under the ∴'s row as the rows
+	   stand to each other, so the top row reads as the first of them. The
+	   ∴'s row ends a control's height below the header's top air, and this
+	   column starts below the header, which clips it, so where the header
+	   row is taller than that the gap grows instead. */
+	.panel-body {
+		/* The hover fill (glide) is placed in this box and drawn
+		   behind its rows. */
+		position: relative;
+		isolation: isolate;
 		height: 100%;
 		min-height: 0;
-	}
-
-	.nav-layer {
-		grid-area: 1 / 1;
-		min-width: 0;
-		min-height: 0;
+		/* No scrolling: Recent shows only the rows that fit (HomePanel). */
 		overflow: hidden;
-	}
-
-	@keyframes spin {
-		from { transform: rotate(0deg); }
-		to { transform: rotate(360deg); }
+		padding: max(0px, calc(var(--chrome-control-top) + var(--chrome-tab-h) + 4px - var(--chrome-row-h))) 4px 12px;
+		transition: padding var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	.loading-state {
@@ -537,5 +955,5 @@
 		font-size: 13px;
 	}
 
-	.spinner { animation: spin 1s linear infinite; }
+	.spinner { animation: virtues-spin 1s linear infinite; }
 </style>

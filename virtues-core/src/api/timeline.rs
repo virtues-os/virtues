@@ -34,6 +34,9 @@ pub struct TimelineDay {
     /// Nights overlapping the day: the one it woke from and the one it went
     /// to bed in.
     pub nights: Vec<NightSpan>,
+    /// Nights Apple Health didn't record, estimated from the person's usual
+    /// night; the client cuts each where the day's record shows them awake.
+    pub estimated_nights: Vec<EstimatedNight>,
     pub sessions: Vec<AudioSession>,
     pub steps: Vec<StepBin>,
     /// A busy 10 minutes for this person: the 92nd percentile of their step
@@ -41,6 +44,10 @@ pub struct TimelineDay {
     /// than one peak setting its ceiling. 1 when nothing was ever counted.
     pub step_scale: f64,
     pub calendar: Vec<CalendarEvent>,
+    /// Each stay's place by id: its title (the person's name, Home or Work,
+    /// the map's clear match, else its city) and where that came from
+    /// (`place_review::titles`).
+    pub place_titles: std::collections::HashMap<String, super::place_review::PlaceTitle>,
 }
 
 #[derive(Debug, Serialize)]
@@ -65,6 +72,15 @@ pub struct NightSpan {
     pub asleep_minutes: i64,
 }
 
+/// A night estimated from the person's usual night (`dayline::sleep::UsualNight`).
+#[derive(Debug, Serialize)]
+pub struct EstimatedNight {
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    /// How many recorded nights the usual night was taken from.
+    pub from_nights: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct AudioSession {
     pub id: String,
@@ -72,8 +88,10 @@ pub struct AudioSession {
     pub ended_at: DateTime<Utc>,
     /// 0 ambient, 1 one voice, 2 a conversation, 3 a group.
     pub speaker_mode: i16,
-    /// The title the transcriber gave the session's longest stretch of
-    /// speech; none when nothing in it was speech.
+    /// The conversation's own title once the per-conversation read has
+    /// written one (`sessionize::summaries`), otherwise the title the
+    /// transcriber gave its longest stretch of speech; none when nothing in it
+    /// was speech.
     pub title: Option<String>,
     pub content: Option<String>,
 }
@@ -98,11 +116,17 @@ pub struct CalendarEvent {
     pub response_status: Option<String>,
 }
 
-pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
-    let zone = crate::timezone::day_timezone(pool, date).await?;
-    let (start, end) = super::day_summary::day_bounds(date, Some(&zone));
+impl CalendarEvent {
+    /// Still on: not cancelled by its organizer and not declined by you.
+    pub fn is_kept(&self) -> bool {
+        let is = |v: &Option<String>, word: &str| v.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(word));
+        !is(&self.status, "cancelled") && !is(&self.response_status, "declined")
+    }
+}
 
-    let stays = sqlx::query(
+/// Visits overlapping `start..end`, each with the place resolution meant.
+pub async fn stays_between(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<Stay>> {
+    Ok(sqlx::query(
         r#"SELECT v.id, v.started_at, v.ended_at, v.latitude, v.longitude,
                   p.id AS place_id, p.name AS place_name,
                   COALESCE(p.is_named, false) AS place_is_named
@@ -138,7 +162,48 @@ pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
             place_is_named: r.try_get("place_is_named")?,
         })
     })
-    .collect::<std::result::Result<Vec<_>, sqlx::Error>>()?;
+    .collect::<std::result::Result<Vec<_>, sqlx::Error>>()?)
+}
+
+/// Calendar entries overlapping `start..end`, all-day ones included.
+pub async fn calendar_between(
+    pool: &PgPool,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<CalendarEvent>> {
+    Ok(sqlx::query(
+        "SELECT id, title, started_at, ended_at, is_all_day, calendar_name, location_name, status, response_status \
+         FROM data_calendar_event \
+         WHERE started_at < $2 AND ended_at > $1 \
+           AND deleted_at_source IS NULL AND NOT is_archived \
+         ORDER BY started_at",
+    )
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| {
+        Ok(CalendarEvent {
+            id: r.try_get("id")?,
+            title: r.try_get("title")?,
+            started_at: r.try_get("started_at")?,
+            ended_at: r.try_get("ended_at")?,
+            is_all_day: r.try_get("is_all_day")?,
+            calendar_name: r.try_get("calendar_name")?,
+            location_name: r.try_get("location_name")?,
+            status: r.try_get("status")?,
+            response_status: r.try_get("response_status")?,
+        })
+    })
+    .collect::<std::result::Result<Vec<_>, sqlx::Error>>()?)
+}
+
+pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
+    let zone = crate::timezone::day_timezone(pool, date).await?;
+    let (start, end) = super::day_summary::day_bounds(date, Some(&zone));
+
+    let stays = stays_between(pool, start, end).await?;
 
     const POINT_COLUMNS: &str = "latitude, longitude, occurred_at, horizontal_accuracy, speed";
     let points = sqlx::query(&format!(
@@ -171,15 +236,31 @@ pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
         .into_iter()
         .filter(|n| n.start < end)
         .map(|n| NightSpan { started_at: n.start, ended_at: n.end, asleep_minutes: n.asleep_minutes })
-        .collect();
+        .collect::<Vec<_>>();
+
+    // The night this day woke from and the one it went to bed into, where
+    // Apple Health recorded neither: the usual night, never in the future.
+    let tz: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let now = Utc::now();
+    let estimated_nights = match crate::dayline::sleep::usual_night_before(pool, start, tz).await? {
+        Some(u) => [Some(date), date.succ_opt()]
+            .into_iter()
+            .flatten()
+            .filter_map(|d| u.ending_on(d, tz))
+            .filter(|(s, e)| *e <= now && *s < end && *e > start)
+            .filter(|(s, e)| !nights.iter().any(|n| n.started_at < *e && n.ended_at > *s))
+            .map(|(s, e)| EstimatedNight { started_at: s, ended_at: e, from_nights: u.nights })
+            .collect(),
+        None => Vec::new(),
+    };
 
     let sessions = sqlx::query(
-        "SELECT s.id, s.started_at, s.ended_at, s.speaker_mode, s.content, t.title \
+        "SELECT s.id, s.started_at, s.ended_at, s.speaker_mode, s.content, COALESCE(s.title, t.title) AS title \
          FROM data_audio_session s \
          LEFT JOIN LATERAL ( \
              SELECT title FROM data_communication_transcription \
              WHERE started_at >= s.started_at AND started_at < s.ended_at \
-               AND text <> '' AND title IS NOT NULL \
+               AND text <> '' AND title IS NOT NULL AND source_table <> 'meeting' \
                AND deleted_at_source IS NULL AND NOT is_archived \
              ORDER BY length(text) DESC LIMIT 1 \
          ) t ON TRUE \
@@ -232,32 +313,12 @@ pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
     .fetch_one(pool)
     .await?;
 
-    let calendar = sqlx::query(
-        "SELECT id, title, started_at, ended_at, is_all_day, calendar_name, location_name, status, response_status \
-         FROM data_calendar_event \
-         WHERE started_at < $2 AND ended_at > $1 \
-           AND deleted_at_source IS NULL AND NOT is_archived \
-         ORDER BY started_at",
-    )
-    .bind(start)
-    .bind(end)
-    .fetch_all(pool)
-    .await?
-    .iter()
-    .map(|r| {
-        Ok(CalendarEvent {
-            id: r.try_get("id")?,
-            title: r.try_get("title")?,
-            started_at: r.try_get("started_at")?,
-            ended_at: r.try_get("ended_at")?,
-            is_all_day: r.try_get("is_all_day")?,
-            calendar_name: r.try_get("calendar_name")?,
-            location_name: r.try_get("location_name")?,
-            status: r.try_get("status")?,
-            response_status: r.try_get("response_status")?,
-        })
-    })
-    .collect::<std::result::Result<Vec<_>, sqlx::Error>>()?;
+    let calendar = calendar_between(pool, start, end).await?;
+
+    let mut place_ids: Vec<String> = stays.iter().filter_map(|s| s.place_id.clone()).collect();
+    place_ids.sort();
+    place_ids.dedup();
+    let place_titles = super::place_review::titles(pool, &place_ids).await?;
 
     Ok(TimelineDay {
         date,
@@ -268,36 +329,13 @@ pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
         points,
         last_point_before,
         nights,
+        estimated_nights,
         sessions,
         steps,
         // absent-ok: no step was ever counted, so any scale draws nothing.
         step_scale: step_scale.unwrap_or(1.0).max(1.0),
         calendar,
+        place_titles,
     })
 }
 
-/// The days in `from..=to` with a stay, a fix or a recorded conversation, each
-/// read over its own local day. Step readings alone don't count: the phone's
-/// step history runs years past its location and audio, and those days would
-/// open on an empty map.
-pub async fn recorded_days(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<NaiveDate>> {
-    let mut days = Vec::new();
-    for date in from.iter_days().take_while(|d| *d <= to) {
-        let (start, end) = crate::timezone::day_window(pool, date).await?;
-        let recorded: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM data_location_point \
-                            WHERE occurred_at >= $1 AND occurred_at < $2 \
-                              AND deleted_at_source IS NULL AND NOT is_archived) \
-                 OR EXISTS (SELECT 1 FROM data_audio_session \
-                            WHERE started_at >= $1 AND started_at < $2)",
-        )
-        .bind(start)
-        .bind(end)
-        .fetch_one(pool)
-        .await?;
-        if recorded {
-            days.push(date);
-        }
-    }
-    Ok(days)
-}

@@ -52,10 +52,21 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
       commands::resume,
       commands::status,
       commands::set_notify,
+      commands::set_wake_phrase,
+      commands::set_wake_talk_back,
+      commands::wake_listen,
+      commands::wake_claim,
+      commands::set_greetings,
       commands::set_quiet_hours,
       commands::set_schedule,
       commands::set_places,
-      commands::set_override
+      commands::set_override,
+      commands::start_dictation,
+      commands::stop_dictation,
+      commands::voice_open,
+      commands::voice_tool_result,
+      commands::voice_tell,
+      commands::voice_close
     ])
     .setup(|app, api| {
       #[cfg(mobile)]

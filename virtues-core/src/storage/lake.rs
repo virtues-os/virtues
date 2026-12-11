@@ -80,16 +80,6 @@ pub fn storage_from_env() -> Result<Storage> {
     Storage::file(lake_root().to_string_lossy().into_owned())
 }
 
-/// Well-known lake location on an installed box, alongside `models/` and
-/// `applets/` under the service's data dir. Kept in sync with the installer,
-/// which writes `STORAGE_PATH=<data_dir>/lake` into the env file
-/// (`tools/virtues-installer/src/install.rs`).
-const WELL_KNOWN_LAKE_DIR: &str = "/var/lib/virtues/lake";
-
-/// Dev-only lake, relative to virtues-core. Resolved against
-/// `CARGO_MANIFEST_DIR`, never the cwd — see `lake_root`.
-const DEV_LAKE_DIR_FROM_CORE: &str = "../data/lake";
-
 /// The one place the lake's location is decided.
 ///
 /// **Every reader and every writer must resolve this identically, default
@@ -106,39 +96,75 @@ const DEV_LAKE_DIR_FROM_CORE: &str = "../data/lake";
 /// Both are the same bug: two path expressions that agree on one machine and
 /// diverge on another. One function is the fix.
 ///
-/// Precedence:
-/// 1. `STORAGE_PATH` — what the installer writes and systemd hands every
-///    process, server and applet subprocess alike.
-/// 2. The well-known box path, chosen when `/var/lib/virtues` exists. Keying on
-///    the **parent** matters: the lake legitimately does not exist yet on a box
-///    that has never ingested anything, and falling back to a source path there
-///    would write data somewhere production never reads. (Same reasoning as
-///    `applet_templates::state_root`.)
-/// 3. A dev path fixed relative to this crate. Manifest-relative rather than
-///    cwd-relative so that `cargo run`, a `cargo test` with its own working
-///    directory, and an applet binary invoked from anywhere all name the same
-///    directory — which is precisely what the cwd-relative default did not do.
+/// `STORAGE_PATH` first, which the installer writes as `<data_dir>/lake` and
+/// systemd hands every process, server and skill subprocess alike. Then
+/// `lake` under the state root, with a dev folder in a debug build that has
+/// none (`paths::state_path`).
 pub fn lake_root() -> std::path::PathBuf {
-    let on_a_box = std::path::Path::new(WELL_KNOWN_LAKE_DIR)
-        .parent()
-        .is_some_and(|p| p.is_dir());
-    resolve_lake_root(std::env::var("STORAGE_PATH").ok().as_deref(), on_a_box)
+    crate::paths::state_path("STORAGE_PATH", "lake")
 }
 
-/// The decision itself, with both inputs passed in so it can be tested. Reading
-/// the environment and stat-ing the disk stay in `lake_root`; a resolver whose
-/// only coverage is the machine it happens to run on is how the two historical
-/// divergences went unnoticed in the first place.
-fn resolve_lake_root(configured: Option<&str>, on_a_box: bool) -> std::path::PathBuf {
-    if let Some(dir) = configured {
-        if !dir.is_empty() {
-            return std::path::PathBuf::from(dir);
+/// The lake folder that holds each skill's own folder, `skills/<name>/`,
+/// which its sandboxed code writes and the runner indexes as `kind = 'skill'`.
+pub const SKILLS_FOLDER: &str = "skills";
+
+/// What that folder was called before the rename to skills.
+const FORMER_SKILLS_FOLDER: &str = "applets";
+
+/// Move `applets/` in the lake to `skills/`, with the `storage_key`s of the
+/// files indexed under it, once (agents/record/skill-rename.md, slice 7,
+/// piece 2). The folder and the rows move together so no row names a file
+/// that is not there. Runs before reconcile at startup, so before any skill
+/// runs; afterwards there is no `applets/` and it does nothing.
+///
+/// When both folders exist, which only a failed earlier move leaves, each
+/// skill's folder that `skills/` lacks is moved and the rest stay, logged.
+pub async fn move_skill_folder(db: &sqlx::PgPool) -> crate::Result<()> {
+    move_skill_folder_in(db, &lake_root()).await
+}
+
+async fn move_skill_folder_in(db: &sqlx::PgPool, root: &std::path::Path) -> crate::Result<()> {
+    let old = root.join(FORMER_SKILLS_FOLDER);
+    if !old.is_dir() {
+        return Ok(());
+    }
+    let new = root.join(SKILLS_FOLDER);
+    if !new.exists() {
+        std::fs::rename(&old, &new)
+            .map_err(|e| crate::Error::Other(format!("could not move {} to {}: {e}", old.display(), new.display())))?;
+    } else {
+        for entry in std::fs::read_dir(&old).map_err(|e| crate::Error::Other(format!("reading {}: {e}", old.display())))?.flatten() {
+            let to = new.join(entry.file_name());
+            if to.exists() {
+                tracing::warn!(from = %entry.path().display(), "a skill's lake folder is in both applets/ and skills/; left in applets/");
+                continue;
+            }
+            std::fs::rename(entry.path(), &to)
+                .map_err(|e| crate::Error::Other(format!("could not move {}: {e}", entry.path().display())))?;
+        }
+        // Gone only when it emptied; a folder left behind keeps its rows.
+        let _ = std::fs::remove_dir(&old);
+    }
+    // Rows whose file moved: every row when the folder moved whole, otherwise
+    // the ones whose file is now under skills/.
+    let rows: Vec<String> = sqlx::query_scalar("SELECT storage_key FROM lake_objects WHERE starts_with(storage_key, $1)")
+        .bind(format!("{FORMER_SKILLS_FOLDER}/"))
+        .fetch_all(db)
+        .await?;
+    let mut moved = 0usize;
+    for key in rows {
+        let rest = &key[FORMER_SKILLS_FOLDER.len() + 1..];
+        if root.join(SKILLS_FOLDER).join(rest).exists() && !root.join(FORMER_SKILLS_FOLDER).join(rest).exists() {
+            sqlx::query("UPDATE lake_objects SET storage_key = $1 WHERE storage_key = $2")
+                .bind(format!("{SKILLS_FOLDER}/{rest}"))
+                .bind(&key)
+                .execute(db)
+                .await?;
+            moved += 1;
         }
     }
-    if on_a_box {
-        return std::path::PathBuf::from(WELL_KNOWN_LAKE_DIR);
-    }
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_LAKE_DIR_FROM_CORE)
+    tracing::info!(files = moved, "moved the skills' lake folder from applets/ to skills/");
+    Ok(())
 }
 
 /// Below this much free disk, the lake stops accepting new raw-stream archives.
@@ -152,7 +178,7 @@ fn resolve_lake_root(configured: Option<&str>, on_a_box: bool) -> std::path::Pat
 ///
 /// Under pressure we therefore degrade instead of dying: skip the archive, say so
 /// loudly, and let the transform run. Those batches lose replayability — genuinely
-/// bad, and precisely what the retention sweeper exists to prevent — but the ontology
+/// bad, and precisely what the retention sweeper exists to prevent — but the record type
 /// data still lands, which is far less bad than collecting nothing at all.
 ///
 /// 2 GiB, not zero, because the floor has to be crossed *before* the disk is actually
@@ -169,7 +195,7 @@ pub(crate) fn free_bytes() -> Option<u64> {
     free_bytes_at(&std::fs::canonicalize(lake_root()).ok()?)
 }
 
-/// Shared rather than reimplemented: `upgrade`'s pre-migration dump needs the
+/// Shared rather than reimplemented: `update`'s pre-migration dump needs the
 /// same "which mount actually holds this path" answer, and a second copy of the
 /// longest-prefix logic would be a third one in this tree.
 pub(crate) fn free_bytes_at(root: &std::path::Path) -> Option<u64> {
@@ -203,6 +229,15 @@ pub async fn archive(
     }
 
     let stream = envelope.stream_name();
+
+    // Leave out what the owner deleted. The trigger on each `data_*` table
+    // refuses the row; this keeps the record's raw copy from landing back on
+    // disk when its source sends it again (`raw_copies`).
+    let records = super::raw_copies::without_tombstoned(pool, provider, stream, records).await?;
+    let records: &[Value] = &records;
+    if records.is_empty() {
+        return Ok(None);
+    }
 
     // Degrade, don't die. See MIN_FREE_BYTES: skipping the archive costs us the ability
     // to replay these records; failing here would cost us the records themselves, and
@@ -489,6 +524,30 @@ fn time_window(records: &[Value]) -> (Option<DateTime<Utc>>, Option<DateTime<Utc
 mod tests {
     use super::*;
 
+    /// The folder moves with its rows, once; a second run does nothing.
+    #[sqlx::test]
+    async fn the_skills_folder_moves_with_its_rows(pool: sqlx::PgPool) {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("applets/tea_log")).unwrap();
+        std::fs::write(root.path().join("applets/tea_log/cups.csv"), "1\n").unwrap();
+        sqlx::query(
+            "INSERT INTO lake_objects (id, kind, storage_key, provider, stream_name, size_bytes, sha256, metadata) \
+             VALUES ('obj_t', 'skill', 'applets/tea_log/cups.csv', 'skill', 'tea-log', 2, 'x', '{}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        move_skill_folder_in(&pool, root.path()).await.unwrap();
+        assert!(root.path().join("skills/tea_log/cups.csv").is_file());
+        assert!(!root.path().join("applets").exists());
+        let key: String = sqlx::query_scalar("SELECT storage_key FROM lake_objects WHERE id = 'obj_t'").fetch_one(&pool).await.unwrap();
+        assert_eq!(key, "skills/tea_log/cups.csv");
+
+        move_skill_folder_in(&pool, root.path()).await.unwrap();
+        assert!(root.path().join("skills/tea_log/cups.csv").is_file(), "a second run does nothing");
+    }
+
     /// The guard is only worth having if it can actually read the disk. If mount
     /// matching silently fails, `free_bytes` returns None, the guard never fires, and
     /// we ship a no-op that looks like protection — the worst possible outcome for a
@@ -524,49 +583,5 @@ mod tests {
                 "a nested mount resolved to the root filesystem's free space"
             );
         }
-    }
-
-    #[test]
-    fn configured_path_wins_everywhere() {
-        for on_a_box in [true, false] {
-            assert_eq!(
-                resolve_lake_root(Some("/mnt/archive/lake"), on_a_box),
-                std::path::Path::new("/mnt/archive/lake"),
-                "STORAGE_PATH must win regardless of what is on disk"
-            );
-        }
-    }
-
-    #[test]
-    fn empty_configured_value_falls_through() {
-        // systemd hands down `STORAGE_PATH=` as an empty string, not an absent
-        // var. Treating that as a configured path would resolve the lake to the
-        // process's working directory.
-        assert_eq!(
-            resolve_lake_root(Some(""), true),
-            std::path::Path::new(WELL_KNOWN_LAKE_DIR)
-        );
-    }
-
-    #[test]
-    fn box_uses_the_well_known_path() {
-        assert_eq!(
-            resolve_lake_root(None, true),
-            std::path::Path::new(WELL_KNOWN_LAKE_DIR)
-        );
-    }
-
-    #[test]
-    fn dev_fallback_is_absolute_and_cwd_independent() {
-        let root = resolve_lake_root(None, false);
-        // The property that matters. A cwd-relative default is what parked
-        // ~763 MB outside the lake and what made a reader and a writer disagree
-        // about where audio lived.
-        assert!(
-            root.is_absolute(),
-            "dev fallback must not depend on the working directory, got {}",
-            root.display()
-        );
-        assert!(root.ends_with("data/lake"), "unexpected dev path: {root:?}");
     }
 }

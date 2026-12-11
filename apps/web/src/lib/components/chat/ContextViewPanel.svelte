@@ -1,5 +1,15 @@
+<!--
+	A chat's About page, opened beside the chat (`?view=context`): what the
+	conversation named, cited and made, what left your server for it, and,
+	folded at the foot, how it ran: model, tokens, cost and what the next
+	message will carry.
+-->
 <script lang="ts">
 	import { untitled } from '$lib/refs/identity.svelte';
+	import Page from '$lib/components/Page.svelte';
+	import Button from '$lib/components/Button.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
+	import InThisChat from './about/InThisChat.svelte';
 	import { getChatUsage, getChat, compactChat, getNextTurnContext, type NextTurnContext, type NextTurnPart } from '$lib/api/client';
 	import { chatUsage } from '$lib/stores/chatUsage.svelte';
 	import { chatInstances } from '$lib/stores/chatInstances.svelte';
@@ -41,6 +51,7 @@
 			model?: string;
 			provider?: string;
 		};
+		messages?: unknown[];
 	}
 
 	interface Props {
@@ -65,7 +76,9 @@
 			return;
 		}
 
-		contextViewLoading = true;
+		// Read again after every turn: only the first read shows "Loading", so
+		// the page does not blank out each time the chat saves a message.
+		contextViewLoading = !sessionDetail;
 		contextViewError = null;
 
 		try {
@@ -162,8 +175,7 @@
 		skill: 'Skill',
 		active_context: 'Open page',
 		rules: 'Rules',
-		interview: 'Interview',
-		getting_started: 'Getting started'
+		interview: 'Interview'
 	};
 
 	const ROLE_NAMES: Record<string, string> = { user: 'You', assistant: 'Assistant', tool: 'Tool result' };
@@ -181,19 +193,30 @@
 	});
 </script>
 
-<div class="context-view">
+<Page
+	title={sessionDetail?.conversation.title || untitled('chat')}
+	description={sessionDetail ? `Started ${formatDate(sessionDetail.conversation.first_message_at)}` : undefined}
+	maxWidth="reading"
+>
 	{#if contextViewLoading}
 		<div class="cv-loading">Loading...</div>
 	{:else if contextViewError}
 		<div class="cv-error">
 			<span>{contextViewError}</span>
-			<button type="button" onclick={fetchContextViewData}>Retry</button>
+			<Button variant="secondary" onclick={fetchContextViewData}>Retry</Button>
 		</div>
-	{:else if sessionUsage && sessionDetail}
-		<dl class="info-grid">
-			<dt>Session</dt>
-			<dd class="title">{sessionDetail.conversation.title || untitled('chat')}</dd>
+	{:else if sessionUsage && sessionDetail && conversationId}
+		<InThisChat chatId={conversationId} messages={sessionDetail.messages ?? []} {under} />
+	{:else}
+		<div class="cv-loading">Loading…</div>
+	{/if}
+</Page>
 
+<!-- How the chat ran, for whoever wants the machinery: folded by default. -->
+{#snippet under()}
+	{#if sessionUsage && sessionDetail}
+	<div class="cv-under">
+		<dl class="info-grid">
 			<dt>Messages</dt>
 			<dd>{sessionDetail.conversation.message_count}</dd>
 
@@ -243,7 +266,7 @@
 		<section class="cv-next">
 			<div class="cv-next-head">
 				<div class="cv-section-label">What the next message carries</div>
-				<button type="button" class="cv-refresh" onclick={fetchNextTurn}>Refresh</button>
+				<TextAction quiet onclick={fetchNextTurn}>Refresh</TextAction>
 			</div>
 			{#if nextTurnError}
 				<div class="cv-empty-note">{nextTurnError}</div>
@@ -350,21 +373,17 @@
 		</section>
 
 		{#if sessionUsage.usage_percentage > 20}
-			<button class="cv-compact-btn" onclick={handleCompact} disabled={compacting}>
-				{compacting ? 'Compacting...' : 'Compact Session'}
-			</button>
+			<Button variant="secondary" class="cv-compact-btn" onclick={handleCompact} loading={compacting}>
+				Compact this chat
+			</Button>
 		{/if}
-	{:else}
-		<div class="cv-loading">Loading session data...</div>
+	</div>
 	{/if}
-</div>
+{/snippet}
 
 <style>
-	.context-view {
-		height: 100%;
-		overflow-y: auto;
-		padding: 1.5rem;
-		max-width: 600px;
+	.cv-under {
+		padding: 4px 12px 0;
 	}
 
 	.cv-loading,
@@ -379,14 +398,6 @@
 
 	.cv-error {
 		color: var(--color-error);
-	}
-
-	.cv-error button {
-		padding: 0.5rem 1rem;
-		border: 1px solid var(--color-border);
-		background: var(--color-surface);
-		border-radius: 6px;
-		cursor: pointer;
 	}
 
 	.info-grid {
@@ -407,10 +418,6 @@
 		color: var(--color-foreground);
 	}
 
-	.info-grid dd.title {
-		font-weight: 500;
-	}
-
 	.info-grid dd.mono {
 		font-family: var(--font-mono);
 	}
@@ -423,19 +430,6 @@
 		display: flex;
 		align-items: baseline;
 		justify-content: space-between;
-	}
-
-	.cv-refresh {
-		background: none;
-		border: none;
-		padding: 0;
-		font-size: 0.75rem;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-
-	.cv-refresh:hover {
-		color: var(--color-foreground);
 	}
 
 	.cv-next-summary {
@@ -458,7 +452,7 @@
 	.cv-bar {
 		display: flex;
 		height: 8px;
-		border-radius: 4px;
+		border-radius: var(--radius-sm);
 		overflow: hidden;
 		background: var(--color-surface-elevated);
 	}
@@ -572,7 +566,7 @@
 		margin: 0 0 0.75rem;
 		padding: 0.75rem;
 		background: var(--color-surface-elevated);
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		font-family: inherit;
 		font-size: 0.75rem;
 		white-space: pre-wrap;
@@ -597,24 +591,7 @@
 		color: var(--color-foreground-muted);
 	}
 
-	.cv-compact-btn {
+	:global(.v-btn.cv-compact-btn) {
 		margin-top: 2rem;
-		padding: 0.5rem 1rem;
-		background: transparent;
-		border: 1px solid var(--color-border);
-		border-radius: 6px;
-		font-size: 0.875rem;
-		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color 0.15s ease;
-	}
-
-	.cv-compact-btn:hover:not(:disabled) {
-		background: var(--color-surface-hover);
-	}
-
-	.cv-compact-btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
 	}
 </style>

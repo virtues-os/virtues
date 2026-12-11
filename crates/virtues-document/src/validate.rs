@@ -648,7 +648,7 @@ mod tests {
         let nodes = tree(
             "<h6>t</h6><p>a <a href=\"/x\"><strong>b</strong></a> <virtues-mention to=\"/p/1\" label=\"N\"></virtues-mention></p>\
              <table><tr><th align=\"center\">A</th></tr></table><pre><code class=\"language-rust\">x</code></pre>\
-             <virtues-applet ref=\"r\"></virtues-applet>",
+             <virtues-site ref=\"r\"></virtues-site>",
         );
         assert_eq!(validate(&c, &nodes, "doc"), []);
     }

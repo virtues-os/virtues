@@ -1,128 +1,96 @@
 <script lang="ts">
-	import type { Tab } from "$lib/tabs/types";
-	import { Page } from "$lib";
-	import Icon from "$lib/components/Icon.svelte";
-	import NetworkSection from "$lib/components/settings/NetworkSection.svelte";
-	import { apiGet } from "$lib/api/client";
-	import { onMount, onDestroy } from "svelte";
-	import { getBackupStatus } from "$lib/api/client";
+	/**
+	 * Settings · Your server (/virtues/system): whether your server is all
+	 * right, what it runs, and the machine itself.
+	 *
+	 * It opens with one sentence for the first thing that needs you
+	 * (`serverLead` in lib/settings/serverStatus.ts). Below it: the disk and
+	 * the backup, a row each for Updates, Search and Skills with where each
+	 * stands, the last 24 hours from the server's stored samples
+	 * (`/system/history`), and the machine's name, system and uptime, with a
+	 * row for moving your server to another computer (coming soon). For
+	 * developers, at the foot: Terminal, and Query and Streams in Sources.
+	 *
+	 * Nothing outside the troubleshooting fold changes while you read: the
+	 * samples and the rows refresh once a minute, except Updates, which loads
+	 * once when the view opens. The fold holds the operator
+	 * detail, and only while it is open does the page poll telemetry every
+	 * 3 seconds, with the process table (the heaviest sample) included.
+	 */
+	import type { Tab } from '$lib/tabs/types';
+	import { onMount } from 'svelte';
+	import SettingsPage from '$lib/components/settings/SettingsPage.svelte';
+	import LinkRow from '$lib/components/settings/LinkRow.svelte';
+	import Fold from '$lib/components/settings/Fold.svelte';
+	import Button from '$lib/components/Button.svelte';
+	import {
+		apiGet,
+		getBackupStatus,
+		getSearchStatus,
+		getUpdateStatus,
+		listSkills,
+		type BackupStatus,
+		type SearchStatus,
+		type UpdateStatus,
+	} from '$lib/api/client';
+	import { DEFAULT_ASSISTANT_NAME } from '$lib/settings';
+	import { backupSummary } from '$lib/settings/backup';
+	import { openSettingsPage } from '$lib/settings/focus';
+	import {
+		DISK_FULL_PCT,
+		skillsValue,
+		dataDisk,
+		diskUsedPct,
+		formatBytes,
+		searchValue,
+		serverLead,
+		updatesValue,
+		upFor,
+		type Health,
+	} from '$lib/settings/serverStatus';
+	import { needsYou } from '$lib/skills/standing';
+	import { formatTemperature } from '$lib/utils/units';
+	import { units } from '$lib/stores/units.svelte';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	// The three version lines — box, UI bundle, native shell — used to be read
-	// here, in the About chapter. They are Settings → Software's now: this page
-	// measures the machine, and a version number is not a measurement.
+	// ─── What the page reads ────────────────────────────────────────────────
+	// Each read fails on its own: a value that didn't load leaves its row
+	// without a value, and the opening sentence uses only what loaded.
 
-	// Detail lives ON the page, not in the pane toolbar. The toolbar is shared
-	// chrome — the same strip whatever tab you are in — so a control that only
-	// means something on this one screen reads there as an app-wide mode. It
-	// also sat far from the thing it changes: the extra rows appear inside the
-	// sections below, and the switch for them was in a different region of the
-	// window entirely (2026-08-13).
-	function toggleDetail() {
-		detail = !detail;
-		loadTelemetry();
-	}
-
-	let loading = $state(true);
-	let detail = $state(false); // dev-mode "Detail" layer
-	let live = $state(false); // a successful poll happened recently
-
-	// ─── /health (service liveness) ─────────────────────────────────────────
-	let serverStatus = $state("unknown");
-	let database = $state("unknown");
-
-	// ─── /api/system/telemetry (live) ───────────────────────────────────────
-	type Telemetry = any;
-	let t = $state<Telemetry | null>(null);
-	let rawOpen = $state(false);
-
-	// Small rolling histories for the sparklines (newest last).
-	const HIST = 48;
-	let cpuHist = $state<number[]>([]);
-	let memHist = $state<number[]>([]);
-	let gpuHist = $state<number[]>([]);
-	let netHist = $state<number[]>([]);
-
-	let pollTimer: ReturnType<typeof setInterval> | null = null;
-
-	function push(arr: number[], v: number): number[] {
-		const next = arr.length >= HIST ? arr.slice(1) : arr.slice();
-		next.push(v);
-		return next;
-	}
-
-	// ─── Unit typesetting ───────────────────────────────────────────────────
-	function splitBytes(n: number): { value: string; unit: string } {
-		if (!n || n < 0) return { value: "0", unit: "B" };
-		const units = ["B", "KB", "MB", "GB", "TB", "PB"];
-		let i = 0;
-		let v = n;
-		while (v >= 1024 && i < units.length - 1) {
-			v /= 1024;
-			i++;
-		}
-		const value = v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1);
-		return { value, unit: units[i] };
-	}
-	function bytesStr(n: number): string {
-		const { value, unit } = splitBytes(n);
-		return `${value} ${unit}`;
-	}
-	function rateStr(bytesPerSec: number): string {
-		const { value, unit } = splitBytes(bytesPerSec);
-		return `${value} ${unit}/s`;
-	}
-	function uptimeStr(secs: number): string {
-		const d = Math.floor(secs / 86400);
-		const h = Math.floor((secs % 86400) / 3600);
-		const m = Math.floor((secs % 3600) / 60);
-		if (d > 0) return `${d}d ${h}h ${m}m`;
-		if (h > 0) return `${h}h ${m}m`;
-		return `${m}m`;
-	}
-	function ghz(mhz: number): string {
-		if (!mhz) return "—";
-		return (mhz / 1000).toFixed(2) + " GHz";
-	}
-
-	// Pressure → semantic class (calm neutral → warning → error). We never
-	// assign arbitrary colors; utilization is genuinely semantic.
-	function pressure(pct: number): "ok" | "warn" | "crit" {
-		if (pct >= 90) return "crit";
-		if (pct >= 70) return "warn";
-		return "ok";
-	}
-
-	// ─── Derived vitals ─────────────────────────────────────────────────────
-	const cpuPct = $derived(t ? Math.round(t.cpu?.usage_pct ?? 0) : 0);
-	const memPct = $derived(
-		t && t.memory?.total ? Math.round((t.memory.used / t.memory.total) * 100) : 0,
-	);
-	const gpuPct = $derived(t?.gpu?.usage_pct != null ? Math.round(t.gpu.usage_pct) : null);
-
-	// Sparkline path from a history array, normalized to a 100×28 viewbox.
-	function sparkPath(hist: number[], max = 100): string {
-		if (hist.length < 2) return "";
-		const w = 100;
-		const h = 28;
-		const m = Math.max(max, ...hist, 1);
-		const step = w / (HIST - 1);
-		return hist
-			.map((v, i) => {
-				const x = (i + (HIST - hist.length)) * step;
-				const y = h - (Math.min(v, m) / m) * (h - 2) - 1;
-				return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-			})
-			.join(" ");
-	}
-
-	// ─── Persisted history (last 24h) ───────────────────────────────────────
-	// The live sparklines above are a rolling 48-sample window — about two and a
-	// half minutes. This is the same four readings off the box's own stored
-	// samples, which is the only thing on the page that can answer "was it like
-	// this overnight?". It lived on the billing page until 2026-09-03, where a
-	// temperature chart sat under a wallet balance.
+	type Disk = { name: string; mount: string; fs: string; total: number; available: number; removable: boolean };
+	type Telemetry = {
+		host?: { hostname: string | null; os: string | null; kernel: string | null; arch: string; uptime_secs: number };
+		cpu?: {
+			brand: string;
+			logical_cores: number;
+			usage_pct: number;
+			per_core: number[];
+			frequency_mhz: number;
+			load_avg: { one: number; five: number; fifteen: number };
+		};
+		memory?: { total: number; used: number; available: number };
+		gpu?: {
+			usage_pct: number | null;
+			offload_active: boolean;
+			temp_c: number | null;
+			power_mw: number | null;
+			mem_used: number | null;
+			mem_total: number | null;
+		} | null;
+		disks?: Disk[];
+		network?: { rx_per_sec: number; tx_per_sec: number; interfaces: { name: string; rx_total: number; tx_total: number }[] };
+		thermal?: { label: string; temp_c: number }[];
+		pool?: { size: number; idle: number };
+		processes?: { name: string; pid: number; cpu_pct: number; mem: number }[];
+		inference?: {
+			accelerator: string;
+			precision: string;
+			models_baked: boolean;
+			models: { name: string; source: string }[];
+		};
+		services?: { name: string; up: boolean }[];
+	};
 	type Sample = {
 		sampled_at: string;
 		cpu_pct: number | null;
@@ -131,796 +99,760 @@
 		gpu_pct: number | null;
 		temp_c: number | null;
 	};
+
+	let loaded = $state(false);
+	let health = $state<Health | null>(null);
+	let t = $state<Telemetry | null>(null);
 	let history = $state<Sample[]>([]);
-
-	async function loadHistory() {
-		// Absent is fine here and only here: a box that booted minutes ago has
-		// no stored samples yet, and the chapter says so rather than erroring.
-		try {
-			const h = await apiGet<Sample[]>("/system/history", { since_secs: 86400 });
-			if (Array.isArray(h)) history = h;
-		} catch (e) {
-			console.error("system history failed", e);
-		}
-	}
-
-	// Full-width path over an arbitrary-length series (the vitals' sparkPath is
-	// pinned to the HIST window and would draw this squeezed into a corner).
-	function historyPath(values: (number | null)[], max?: number): string {
-		const v = values.map((x) => x ?? 0);
-		if (v.length < 2) return "";
-		const hi = max ?? Math.max(1, ...v);
-		const w = 240;
-		const h = 36;
-		const step = w / (v.length - 1);
-		return v
-			.map((y, i) => {
-				const px = (i * step).toFixed(1);
-				const py = (h - (Math.min(y, hi) / hi) * h).toFixed(1);
-				return `${i === 0 ? "M" : "L"}${px},${py}`;
-			})
-			.join(" ");
-	}
-
-	const cpuSeries = $derived(history.map((s) => s.cpu_pct));
-	const memSeries = $derived(
-		history.map((s) =>
-			s.mem_total_bytes ? ((s.mem_used_bytes ?? 0) / s.mem_total_bytes) * 100 : 0,
-		),
-	);
-	const gpuSeries = $derived(history.map((s) => s.gpu_pct));
-	const tempSeries = $derived(history.map((s) => s.temp_c));
-	const hasGpuHistory = $derived(history.some((s) => s.gpu_pct != null));
-	const hasTempHistory = $derived(history.some((s) => s.temp_c != null));
-
-	// Backup freshness. Polled once on mount, not on the 3s telemetry cadence —
-	// it changes nightly, and a number that only moves once a day has no business
-	// on a live ticker.
-	let backup = $state<import("$lib/api/client").BackupStatus | null>(null);
-
-	async function loadBackup() {
-		try {
-			backup = await getBackupStatus();
-		} catch {
-			backup = null;
-		}
-	}
-
-	/** "4 hours", "9 days" — the only figure this surface really carries. */
-	function backupAge(secs: number | null): string {
-		if (secs === null) return "never";
-		const h = Math.floor(secs / 3600);
-		if (h < 1) return "under an hour ago";
-		if (h < 48) return `${h} hour${h === 1 ? "" : "s"} ago`;
-		return `${Math.floor(h / 24)} days ago`;
-	}
+	let backup = $state<BackupStatus | null>(null);
+	let update = $state<UpdateStatus | null>(null);
+	let search = $state<SearchStatus | null>(null);
+	/** Names of the skills that need you; null until the list loads. */
+	let skillsNeedingYou = $state<string[] | null>(null);
+	/** Whether the troubleshooting fold is open, set by the fold's contents. */
+	let troubleOpen = $state(false);
+	let rawOpen = $state(false);
 
 	async function loadHealth() {
 		try {
-			const r = await fetch("/health");
-			if (r.ok) {
-				const d = await r.json();
-				serverStatus = d.status || "unknown";
-				database = d.database || "unknown";
-			}
-		} catch (e) {
-			console.error("health failed", e);
+			const r = await fetch('/health', { cache: 'no-store' });
+			const d = await r.json();
+			health = { status: d.status ?? 'unknown', database: d.database ?? 'unknown' };
+		} catch {
+			// absent-ok: the page itself loaded from this server, so a failed
+			// probe says nothing about the database; the sentence skips it.
+			health = null;
 		}
 	}
 
 	async function loadTelemetry() {
 		try {
-			// Ask for the process table only while the Detail panel is open —
-			// process enumeration is the heaviest sample, so the default poll skips it.
-			const d = await apiGet<Telemetry>(
-				"/system/telemetry",
-				detail ? { processes: 1 } : undefined,
-			);
-			t = d;
-			live = true;
-			cpuHist = push(cpuHist, Math.round(d.cpu?.usage_pct ?? 0));
-			memHist = push(
-				memHist,
-				d.memory?.total ? Math.round((d.memory.used / d.memory.total) * 100) : 0,
-			);
-			if (d.gpu?.usage_pct != null) gpuHist = push(gpuHist, Math.round(d.gpu.usage_pct));
-			netHist = push(netHist, (d.network?.rx_per_sec ?? 0) + (d.network?.tx_per_sec ?? 0));
-		} catch (e) {
-			live = false;
-			console.error("telemetry failed", e);
+			t = await apiGet<Telemetry>('/system/telemetry', troubleOpen ? { processes: 1 } : undefined);
+		} catch {
+			// absent-ok: rows that need telemetry show no value.
 		}
 	}
 
-	onMount(async () => {
-		await Promise.all([loadHealth(), loadTelemetry(), loadBackup(), loadHistory()]);
-		loading = false;
-		// Calm cadence — the machine breathes, it doesn't twitch.
-		pollTimer = setInterval(loadTelemetry, 3000);
+	async function loadHistory() {
+		try {
+			const h = await apiGet<Sample[]>('/system/history', { since_secs: 86400 });
+			if (Array.isArray(h)) history = h;
+		} catch {
+			// absent-ok: a server that booted minutes ago has no samples yet,
+			// and the chapter says so.
+		}
+	}
+
+	// Updates stays out of the once-a-minute refresh. Asking the server asks
+	// GitHub, which allows 60 requests an hour from your network, and the
+	// answer only changes when a release ships. It loads when the view opens.
+	async function loadUpdate() {
+		try {
+			update = await getUpdateStatus();
+		} catch {
+			// absent-ok: the Updates row says it couldn't check.
+			update = null;
+		}
+	}
+
+	async function loadRows() {
+		const [b, s, a] = await Promise.allSettled([getBackupStatus(), getSearchStatus(), listSkills()]);
+		backup = b.status === 'fulfilled' ? b.value : null;
+		search = s.status === 'fulfilled' ? s.value : null;
+		skillsNeedingYou = a.status === 'fulfilled' ? a.value.filter((skill) => needsYou(skill)).map((skill) => skill.name) : null;
+	}
+
+	onMount(() => {
+		void Promise.all([loadHealth(), loadTelemetry(), loadHistory(), loadRows(), loadUpdate()]).then(() => (loaded = true));
 	});
 
-	onDestroy(() => {
-		if (pollTimer) clearInterval(pollTimer);
+	// Once a minute while this tab is on screen: the samples and the rows.
+	// Started here rather than after an await, so a view closed during the
+	// first load doesn't keep fetching.
+	$effect(() => {
+		if (!active) return;
+		const timer = setInterval(() => {
+			if (document.visibilityState !== 'visible') return;
+			void loadHealth();
+			void loadHistory();
+			void loadRows();
+			if (!troubleOpen) void loadTelemetry();
+		}, 60_000);
+		return () => clearInterval(timer);
 	});
+
+	// Every 3 seconds, only while the troubleshooting fold is open.
+	$effect(() => {
+		if (!active || !troubleOpen) return;
+		const timer = setInterval(() => {
+			if (document.visibilityState === 'visible') void loadTelemetry();
+		}, 3000);
+		return () => clearInterval(timer);
+	});
+
+	/** On the fold's contents, which exist only while it is open. */
+	function whileOpen(_node: HTMLElement) {
+		troubleOpen = true;
+		void loadTelemetry();
+		return {
+			destroy() {
+				troubleOpen = false;
+				rawOpen = false;
+			},
+		};
+	}
+
+	// ─── The opening sentence and the rows ──────────────────────────────────
+
+	const disk = $derived(dataDisk(t?.disks ?? []));
+	const lead = $derived(serverLead({ health, disk, backup, skillsNeedingYou }));
+	const diskPct = $derived(disk ? diskUsedPct(disk) : 0);
+
+	// ─── Last 24 hours ──────────────────────────────────────────────────────
+
+	const W = 300;
+	const H = 36;
+	const times = $derived(history.map((s) => new Date(s.sampled_at).getTime()));
+	const t0 = $derived(times[0] ?? 0);
+	const t1 = $derived(times.at(-1) ?? 0);
+
+	/** The line and its faint area for one reading, x by time so a gap in the
+	 *  samples stays a gap. A missing value breaks the line. */
+	function chart(values: (number | null)[], lo: number, hi: number): { line: string; area: string } {
+		const span = t1 - t0 || 1;
+		const x = (i: number) => (((times[i] - t0) / span) * W).toFixed(1);
+		const y = (v: number) => (H - 1 - ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo || 1)) * (H - 2)).toFixed(1);
+		let line = '';
+		let area = '';
+		let run: number[] = [];
+		const flush = () => {
+			if (run.length > 1) {
+				line += run.map((i, k) => `${k === 0 ? 'M' : 'L'}${x(i)},${y(values[i]!)}`).join(' ') + ' ';
+				area += `M${x(run[0])},${H} ` + run.map((i) => `L${x(i)},${y(values[i]!)}`).join(' ') + ` L${x(run.at(-1)!)},${H} Z `;
+			}
+			run = [];
+		};
+		values.forEach((v, i) => (v == null ? flush() : run.push(i)));
+		flush();
+		return { line, area };
+	}
+
+	const cpuSeries = $derived(history.map((s) => s.cpu_pct));
+	const memSeries = $derived(history.map((s) => (s.mem_total_bytes ? ((s.mem_used_bytes ?? 0) / s.mem_total_bytes) * 100 : null)));
+	const gpuSeries = $derived(history.map((s) => s.gpu_pct));
+	const tempSeries = $derived(history.map((s) => s.temp_c));
+	const hasGpu = $derived(!!t?.gpu || gpuSeries.some((v) => v != null));
+	const hasTemp = $derived(tempSeries.some((v) => v != null));
+
+	/** Temperatures swing over a few degrees, so their scale is their own range. */
+	const tempRange = $derived.by(() => {
+		const v = tempSeries.filter((x): x is number => x != null);
+		if (!v.length) return { lo: 0, hi: 100 };
+		const lo = Math.min(...v);
+		const hi = Math.max(...v);
+		const pad = Math.max(5, (20 - (hi - lo)) / 2);
+		return { lo: lo - pad, hi: hi + pad };
+	});
+
+	/** Times under the charts: where the samples start, midnight, 7 AM, and now. */
+	const axis = $derived.by(() => {
+		if (times.length < 2) return [];
+		const span = t1 - t0;
+		const hour = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric' });
+		const marks: { label: string; pct: number }[] = [{ label: hour(t0), pct: 0 }];
+		const midnight = new Date(t1);
+		midnight.setHours(0, 0, 0, 0);
+		const morning = new Date(midnight);
+		morning.setHours(7);
+		for (const [ms, label] of [
+			[midnight.getTime(), 'Midnight'],
+			[morning.getTime(), hour(morning.getTime())],
+		] as const) {
+			const pct = ((ms - t0) / span) * 100;
+			if (pct > 12 && pct < 88 && marks.every((m) => Math.abs(m.pct - pct) >= 12)) marks.push({ label, pct });
+		}
+		marks.push({ label: 'Now', pct: 100 });
+		return marks;
+	});
+
+	const cpuNow = $derived(t?.cpu ? `${Math.round(t.cpu.usage_pct)}%` : '');
+	const memNow = $derived(t?.memory ? `${formatBytes(t.memory.used)} of ${formatBytes(t.memory.total)}` : '');
+	const memPct = $derived(t?.memory?.total ? Math.round((t.memory.used / t.memory.total) * 100) : null);
+	const gpuNow = $derived(t?.gpu?.usage_pct != null ? `${Math.round(t.gpu.usage_pct)}%` : '');
+	const hottest = $derived.by(() => {
+		const sensors = (t?.thermal ?? []).map((s) => s.temp_c);
+		if (sensors.length) return Math.max(...sensors);
+		if (t?.gpu?.temp_c != null) return t.gpu.temp_c;
+		return tempSeries.findLast((v) => v != null) ?? null;
+	});
+	const temp = (c: number) => formatTemperature(c, units.current, { scale: true });
+
+	// ─── Troubleshooting ────────────────────────────────────────────────────
+
+	/** The interfaces that have carried anything, most first. A Mac lists two
+	 *  dozen, most of them idle; the raw readings keep every one. */
+	const busiest = $derived(
+		(t?.network?.interfaces ?? [])
+			.filter((i) => i.rx_total + i.tx_total > 0)
+			.sort((a, b) => b.rx_total + b.tx_total - (a.rx_total + a.tx_total))
+			.slice(0, 6),
+	);
+
+	function rate(bytesPerSec: number): string {
+		return `${formatBytes(bytesPerSec)}/s`;
+	}
+
+	/** Calm, warning, error: a reading this high is genuinely worth a color. */
+	function pressure(pct: number): 'ok' | 'warn' | 'crit' {
+		if (pct >= 90) return 'crit';
+		if (pct >= 70) return 'warn';
+		return 'ok';
+	}
+
+	// A processor that doesn't report its clock reads as its cores alone. Some
+	// report a few MHz instead of nothing, so under 100 MHz counts as unreported.
+	function clock(cpu: NonNullable<Telemetry['cpu']>): string {
+		return cpu.frequency_mhz >= 100 ? `${(cpu.frequency_mhz / 1000).toFixed(2)} GHz` : '';
+	}
 </script>
 
-{#snippet vital(name: string, pct: number | null, big: string, unit: string, hist: number[], sub: string)}
-	<div class="vital">
-		<div class="vital-head">
-			<span class="vital-name">{name}</span>
-			{#if pct != null}
-				<span class="vital-pct mono {pressure(pct)}">{pct}<span class="pct-sign">%</span></span>
-			{/if}
-		</div>
-		<div class="vital-figure">
-			<span class="vital-big mono">{big}</span>
-			<span class="vital-unit">{unit}</span>
-		</div>
-		<svg class="spark {pct != null ? pressure(pct) : 'ok'}" viewBox="0 0 100 28" preserveAspectRatio="none">
-			<path d={sparkPath(hist)} fill="none" vector-effect="non-scaling-stroke" />
+{#snippet fact(label: string, value: string, tone: '' | 'ok' | 'warn' | 'crit' = '')}
+	<div class="fact">
+		<span class="fact-label">{label}</span>
+		<span class="fact-value {tone}">{value}</span>
+	</div>
+{/snippet}
+
+{#snippet reading(label: string, sub: string, values: (number | null)[], lo: number, hi: number, now: string)}
+	{@const c = chart(values, lo, hi)}
+	<div class="reading">
+		<span class="reading-name">
+			<span class="name">{label}</span>
+			{#if sub}<span class="sub-line">{sub}</span>{/if}
+		</span>
+		<svg class="spark" viewBox="0 0 {W} {H}" preserveAspectRatio="none" aria-hidden="true">
+			<path class="area" d={c.area} />
+			<path class="line" d={c.line} vector-effect="non-scaling-stroke" />
 		</svg>
-		{#if pct != null}
-			<div class="meter"><div class="meter-fill {pressure(pct)}" style="width:{Math.min(pct, 100)}%"></div></div>
-		{/if}
-		<div class="vital-sub">{sub}</div>
+		<span class="now">{now}</span>
 	</div>
 {/snippet}
 
-{#snippet ledger(label: string, value: string, mono = false, status: "" | "ok" | "warn" | "crit" = "")}
-	<div class="ledger-row">
-		<span class="ledger-label">{label}</span>
-		<span class="leader"></span>
-		<span class="ledger-value {mono ? 'mono' : ''} {status}">{value}</span>
-	</div>
-{/snippet}
-
-<Page title="System" description="Your server, examined." maxWidth="wide">
-	<!-- Two different kinds of thing, kept visibly different. The pill REPORTS
-	     (no border, no hover, nothing to press); Detail ACTS. A status light
-	     styled like a button invites clicks that do nothing, which is why the
-	     pill keeps its own shape rather than joining the row. -->
-	{#snippet actions()}
-		<div class="head-actions">
-			<span class="live" class:on={live}><span class="dot"></span>{live ? "live" : "—"}</span>
-			<button
-				class="detail-btn"
-				class:on={detail}
-				onclick={toggleDetail}
-				aria-pressed={detail}
-			>
-				<Icon icon="ri:terminal-line" width="14" />
-				<span>Detail</span>
-			</button>
-		</div>
-	{/snippet}
-
-	{#if loading}
-		<div class="flex items-center justify-center h-64">
-			<Icon icon="ri:loader-4-line" width="20" class="spin" />
-		</div>
+<SettingsPage title="Your server" lede="Whether your server is all right, what it runs, and the machine itself.">
+	{#if !loaded}
+		<p class="quiet">Asking your server how it’s doing…</p>
 	{:else}
-		<!--
-		  ORDER IS THE NARRATIVE. Four questions, asked the way an operator asks
-		  them: is it healthy (vitals, thermal, service) · what is it doing
-		  (processes, inference) · what is it holding (storage, backup) · what is
-		  it (host, least consulted, so last).
-		
-		  It used to run vitals, inference, backup, storage, host, processes,
-		  thermal, service — which is not an order, and left thermal and service
-		  (both health) separated from vitals by five unrelated chapters.
-		-->
-		<!-- ─── VITALS ─────────────────────────────────────────────────── -->
-		<section class="chapter">
-			<h2 class="settings-label">Vitals</h2>
-			<div class="vitals-grid">
-				{@render vital(
-					"Processor",
-					cpuPct,
-					String(cpuPct),
-					"%",
-					cpuHist,
-					t?.cpu ? `${t.cpu.logical_cores} cores · ${ghz(t.cpu.frequency_mhz)}` : "",
-				)}
-				{@render vital(
-					"Memory",
-					memPct,
-					splitBytes(t?.memory?.used ?? 0).value,
-					splitBytes(t?.memory?.used ?? 0).unit,
-					memHist,
-					t?.memory ? `of ${bytesStr(t.memory.total)} · ${bytesStr(t.memory.available)} free` : "",
-				)}
-				{#if t?.gpu}
-					{@render vital(
-						"Graphics",
-						gpuPct,
-						gpuPct != null ? String(gpuPct) : "—",
-						"%",
-						gpuHist,
-						gpuPct == null
-							? "warming…"
-							: t.gpu.offload_active
-								? "GPU offload active"
-								: "⚠ CPU fallback",
-					)}
-				{:else}
-					<div class="vital muted-vital">
-						<div class="vital-head"><span class="vital-name">Graphics</span></div>
-						<div class="vital-figure"><span class="vital-big mono dim">CPU</span></div>
-						<div class="vital-sub">No discrete GPU detected</div>
-					</div>
-				{/if}
-				{@render vital(
-					"Network",
-					null,
-					rateStr((t?.network?.rx_per_sec ?? 0) + (t?.network?.tx_per_sec ?? 0)).split(" ")[0],
-					rateStr((t?.network?.rx_per_sec ?? 0) + (t?.network?.tx_per_sec ?? 0)).split(" ").slice(1).join(" "),
-					netHist,
-					t?.network ? `↓ ${rateStr(t.network.rx_per_sec)}  ↑ ${rateStr(t.network.tx_per_sec)}` : "",
-				)}
+		<p class="settings-lead">{lead.sentence}</p>
+		<p class="settings-sub">
+			{lead.sub}
+			{#if lead.guide}
+				The manual’s <a href={lead.guide.href} target="_blank" rel="noopener noreferrer">{lead.guide.label}</a> page covers what to check.
+			{/if}
+		</p>
+		{#if lead.action}
+			{@const action = lead.action}
+			<div class="lead-action">
+				<Button variant="secondary" onclick={() => openSettingsPage(action.route, DEFAULT_ASSISTANT_NAME)}>{action.label}</Button>
 			</div>
+		{/if}
 
-			{#if detail && t?.cpu?.per_core?.length}
-				<div class="cores">
-					{#each t.cpu.per_core as c, i}
-						<div class="core" title={`core ${i}: ${Math.round(c)}%`}>
-							<div class="core-fill {pressure(c)}" style="height:{Math.max(c, 2)}%"></div>
+		<section class="group">
+			<h2 class="settings-label">Storage and backup</h2>
+			{#if disk}
+				<div class="disk">
+					<span class="name">Disk</span>
+					<div>
+						<div class="bar" role="img" aria-label="{diskPct}% of the disk is in use">
+							<div class="bar-fill" class:full={diskPct >= DISK_FULL_PCT} style:width="{diskPct}%"></div>
 						</div>
-					{/each}
-				</div>
-				<div class="core-legend mono">
-					load {t.cpu.load_avg.one.toFixed(2)} · {t.cpu.load_avg.five.toFixed(2)} · {t.cpu.load_avg.fifteen.toFixed(2)}
-					&nbsp;·&nbsp; {t.cpu.brand}
+						<p class="help">{formatBytes(disk.available)} free of {formatBytes(disk.total)}.</p>
+					</div>
 				</div>
 			{/if}
+			<LinkRow
+				id="backup"
+				label="Backup"
+				help="Encrypted, every night, to the drives you plug into your server."
+				href="/virtues/backup"
+				value={backup ? backupSummary(backup) : undefined}
+			/>
 		</section>
 
-		<!-- ─── THERMAL (detail) ───────────────────────────────────────── -->
-		{#if detail && t?.thermal?.length}
-			<section class="chapter">
-				<h2 class="settings-label">Thermal</h2>
-				<div class="cols">
-					<div class="col">
-						{#each t.thermal as s}
-							{@render ledger(s.label, `${s.temp_c.toFixed(1)} °C`, true, pressure(s.temp_c))}
-						{/each}
-					</div>
-					<div class="col">
-						{#if t.gpu?.temp_c != null}{@render ledger("GPU temp", `${t.gpu.temp_c.toFixed(1)} °C`, true)}{/if}
-						{#if t.gpu?.power_mw != null}{@render ledger("GPU power", `${(t.gpu.power_mw / 1000).toFixed(2)} W`, true)}{/if}
-						{#if t.gpu?.mem_total}{@render ledger("GPU memory", `${bytesStr(t.gpu.mem_used ?? 0)} / ${bytesStr(t.gpu.mem_total)}`, true)}{/if}
-					</div>
-				</div>
-			</section>
-		{/if}
+		<section class="group">
+			<h2 class="settings-label">What it runs</h2>
+			<LinkRow id="updates" label="Updates" help="New releases, and which ones your server takes." href="/virtues/updates" value={updatesValue(update)} />
+			<LinkRow
+				id="search-runs-on"
+				label="Search"
+				help="Where search runs, and how much of your record it covers."
+				href="/virtues/search"
+				value={searchValue(search)}
+			/>
+			<LinkRow
+				id="server-tasks"
+				label="Server tasks"
+				help="What runs on its own, and how its last runs went."
+				href="/virtues/server-tasks"
+				value={skillsValue(skillsNeedingYou)}
+			/>
+		</section>
 
-		<!-- ─── LAST 24 HOURS ──────────────────────────────────────────── -->
-		<!-- Directly under the live vitals, because it is those same four
-		     readings with a memory. -->
-		<section class="chapter">
+		<section class="group">
 			<h2 class="settings-label">Last 24 hours</h2>
 			{#if history.length < 2}
-				<p class="history-empty">
-					Collecting samples. History appears once your server has run a few minutes.
-				</p>
+				<p class="quiet">Collecting samples. The charts appear once your server has run a few minutes.</p>
 			{:else}
-				<div class="history-grid">
-					{#each [{ label: "Processor", series: cpuSeries, max: 100, pct: true, show: true }, { label: "Memory", series: memSeries, max: 100, pct: true, show: true }, { label: "Graphics", series: gpuSeries, max: 100, pct: true, show: hasGpuHistory }, { label: "Temperature", series: tempSeries, max: undefined, pct: false, show: hasTempHistory }] as chart (chart.label)}
-						{#if chart.show}
-							<div class="history-cell">
-								<div class="history-head">
-									<span class="vital-name">{chart.label}</span>
-									<span class="vital-pct mono"
-										>{(chart.series.at(-1) ?? 0).toFixed(0)}{chart.pct ? "%" : " °C"}</span
-									>
-								</div>
-								<svg class="spark tall" viewBox="0 0 240 36" preserveAspectRatio="none">
-									<path
-										d={historyPath(chart.series, chart.max)}
-										fill="none"
-										vector-effect="non-scaling-stroke"
-									/>
-								</svg>
-							</div>
-						{/if}
-					{/each}
-				</div>
-			{/if}
-		</section>
-
-		<!-- ─── SERVICE ────────────────────────────────────────────────── -->
-		<!-- Was "About", and it carried the three version lines. Those moved to
-		     Settings → Software, which is now the one place that answers "what
-		     am I running" — they were being told here *and* by the update
-		     panel that used to sit at the top of this same scroll. What stays
-		     is live: is the service healthy, is the database there, how much
-		     of the pool is in use. `Package` goes too — Software says it, with
-		     the channel and the build counter beside it, which is the version
-		     sentence that is actually true. -->
-		<section class="chapter">
-			<h2 class="settings-label">Service</h2>
-			<!-- Three facts, so ONE column rather than the two-column grid the
-			     other chapters use: three splits 2/1 whichever way you cut it,
-			     and a lone ledger row across from a pair reads as something
-			     failed to load. The half-width measure is unchanged, so the
-			     chapter still lines up with its neighbours. -->
-			<div class="cols">
-				<div class="col">
-					{@render ledger("Status", serverStatus, false, serverStatus === "healthy" ? "ok" : "crit")}
-					{@render ledger("Database", database, false, database === "connected" ? "ok" : "crit")}
-					{@render ledger("Pool", t?.pool ? `${t.pool.idle} idle / ${t.pool.size} total` : "—", true)}
-				</div>
-			</div>
-
-			{#if detail}
-				<button class="raw-toggle mono" onclick={() => (rawOpen = !rawOpen)}>
-					<Icon icon={rawOpen ? "ri:arrow-down-s-line" : "ri:arrow-right-s-line"} width="14" />
-					raw telemetry
-				</button>
-				{#if rawOpen}
-					<pre class="raw mono">{JSON.stringify(t, null, 2)}</pre>
+				{@render reading('Processor', t?.cpu ? `${t.cpu.logical_cores} cores` : '', cpuSeries, 0, 100, cpuNow)}
+				{@render reading('Memory', memPct != null ? `${memPct}% in use` : '', memSeries, 0, 100, memNow)}
+				{#if hasGpu}
+					{@render reading(
+						'Graphics',
+						t?.gpu ? (t.gpu.offload_active ? 'Search runs on it' : 'Search runs on the processor instead') : '',
+						gpuSeries,
+						0,
+						100,
+						gpuNow,
+					)}
 				{/if}
-			{/if}
-		</section>
-		<NetworkSection />
-
-		<!-- ─── PROCESSES (detail) ─────────────────────────────────────── -->
-		{#if detail && t?.processes?.length}
-			<section class="chapter">
-				<h2 class="settings-label">Processes</h2>
-				<table class="data-table proc mono">
-					<thead>
-						<tr>
-							<th class="rank">#</th>
-							<th>process</th>
-							<th class="num">pid</th>
-							<th class="num">cpu</th>
-							<th class="num">memory</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each t.processes as p, i}
-							<tr>
-								<td class="rank">{i + 1}</td>
-								<td class="pname">{p.name}</td>
-								<td class="num dim">{p.pid}</td>
-								<td class="num {pressure(p.cpu_pct)}">{p.cpu_pct.toFixed(1)}%</td>
-								<td class="num">{bytesStr(p.mem)}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-				<div class="table-caption">top {t.processes.length} by memory</div>
-			</section>
-		{/if}
-
-		<!-- ─── INFERENCE ──────────────────────────────────────────────── -->
-		{#if t?.inference}
-			<section class="chapter">
-				<h2 class="settings-label">Inference</h2>
-				<div class="cols">
-					<div class="col">
-						{@render ledger("Accelerator", t.inference.accelerator, true)}
-						{@render ledger("Precision", t.inference.precision, true)}
-						{@render ledger(
-							"Models",
-							t.inference.models_baked ? "all baked" : "incomplete",
-							false,
-							t.inference.models_baked ? "ok" : "warn",
-						)}
-						{#if t.gpu}
-							{@render ledger(
-								"Offload",
-								t.gpu.offload_active ? "GPU active" : "CPU fallback",
-								false,
-								t.gpu.offload_active ? "ok" : "crit",
-							)}
-						{/if}
-					</div>
-					<div class="col">
-						{#each t.inference.models as m}
-							{@render ledger(m.name, m.source === "baked" ? "● on disk" : "○ missing", true, m.source === "baked" ? "ok" : "warn")}
-						{/each}
-						{#each t.services as s}
-							{@render ledger(`${s.name} sidecar`, s.up ? "listening" : "down", true, s.up ? "ok" : "crit")}
-						{/each}
-					</div>
-				</div>
-			</section>
-		{/if}
-
-		<!-- ─── STORAGE ────────────────────────────────────────────────── -->
-		{#if t?.disks?.length}
-			<section class="chapter">
-				<h2 class="settings-label">Storage</h2>
-				<div class="drives">
-					{#each t.disks as d}
-						{@const usedPct = d.total ? Math.round(((d.total - d.available) / d.total) * 100) : 0}
-						<div class="drive">
-							<div class="drive-head">
-								<span class="drive-mount mono">{d.mount}</span>
-								<span class="drive-meta">{d.fs}{d.removable ? " · removable" : ""}</span>
-							</div>
-							<div class="meter tall"><div class="meter-fill {pressure(usedPct)}" style="width:{usedPct}%"></div></div>
-							<div class="drive-foot">
-								<span class="mono">{bytesStr(d.total - d.available)}</span> used
-								<span class="leader"></span>
-								<span class="mono">{bytesStr(d.available)}</span> free of <span class="mono">{bytesStr(d.total)}</span>
-							</div>
-						</div>
-					{/each}
-				</div>
-			</section>
-		{/if}
-
-		<!-- ─── BACKUP ─────────────────────────────────────────────────── -->
-		<!--
-			Deliberately above Storage: "how much would I lose" is a more urgent
-			question than "how full is it", and this is the only place the answer
-			appears. There is no restore button — restore needs the service
-			stopped, so the box cannot do it to itself, and a button would imply
-			a capability that cannot exist.
-		-->
-		{#if backup}
-			<section class="chapter">
-				<h2 class="settings-label">Backup</h2>
-				<div class="cols">
-					<div class="col">
-						{#if backup.state === "none"}
-							{@render ledger("Off-server copies", "none", false, "crit")}
-						{:else}
-							{@render ledger(
-								"Last backup",
-								backupAge(backup.age_seconds),
-								false,
-								backup.state === "ok" ? "ok" : backup.state === "never" ? "crit" : "warn",
-							)}
-						{/if}
-					</div>
-					<div class="col">
-						{#each backup.volumes as v}
-							{@render ledger(
-								v.name,
-								v.last_error ? "failing" : v.attached ? "attached" : "not attached",
-								false,
-								v.last_error ? "crit" : v.attached ? "ok" : "warn",
-							)}
-						{/each}
-					</div>
-				</div>
-				{#if backup.state === "none"}
-					<p class="note">
-						This server holds one copy of its data. Register a drive with
-						<code>virtues volumes add &lt;path&gt;</code>.
-					</p>
-				{:else if backup.volumes.some((v) => v.last_error)}
-					<p class="note">
-						{backup.volumes.find((v) => v.last_error)?.last_error}
-					</p>
+				{#if hasTemp}
+					{@render reading('Temperature', 'The warmest sensor', tempSeries, tempRange.lo, tempRange.hi, hottest != null ? temp(hottest) : '')}
 				{/if}
-			</section>
-		{/if}
-
-		<!-- ─── HOST ───────────────────────────────────────────────────── -->
-		<!-- Was "Network & Devices", which claimed two subjects this page no
-		     longer owns: which Wi-Fi the box is on is Settings → Network, and
-		     how many devices are paired is Settings → Devices, where you can
-		     also do something about it. What is left is the machine's own
-		     identity and the traffic crossing it — measurements, not settings. -->
-		<section class="chapter">
-			<h2 class="settings-label">Host</h2>
-			<div class="cols">
-				<div class="col">
-					{@render ledger("Hostname", t?.host?.hostname ?? "—", true)}
-					{@render ledger("Uptime", t?.host ? uptimeStr(t.host.uptime_secs) : "—", true)}
-					{@render ledger("Throughput", t?.network ? `↓ ${rateStr(t.network.rx_per_sec)}  ↑ ${rateStr(t.network.tx_per_sec)}` : "—", true)}
-				</div>
-				<div class="col">
-					{@render ledger("OS", t?.host?.os ?? "—")}
-					{@render ledger("Kernel", t?.host?.kernel ?? "—", true)}
-				</div>
-			</div>
-
-			{#if detail && t?.network?.interfaces?.length}
-				<table class="data-table mono">
-					<thead><tr><th>interface</th><th class="num">rx total</th><th class="num">tx total</th></tr></thead>
-					<tbody>
-						{#each t.network.interfaces as iface}
-							<tr><td>{iface.name}</td><td class="num">{bytesStr(iface.rx_total)}</td><td class="num">{bytesStr(iface.tx_total)}</td></tr>
+				<div class="axis" aria-hidden="true">
+					<span></span>
+					<span class="axis-times">
+						{#each axis as mark (mark.label)}
+							<span class="mark" class:first={mark.pct === 0} class:last={mark.pct === 100} style:left="{mark.pct}%">{mark.label}</span>
 						{/each}
-					</tbody>
-				</table>
+					</span>
+					<span></span>
+				</div>
 			{/if}
 		</section>
 
+		<section class="group">
+			<h2 class="settings-label">The machine</h2>
+			{#if t?.host}
+				{#if t.host.hostname}{@render fact('Name', t.host.hostname)}{/if}
+				{#if t.host.os}{@render fact('System', t.host.os)}{/if}
+				{#if t.cpu?.brand}{@render fact('Processor', t.cpu.brand)}{/if}
+				{@render fact('Up for', upFor(t.host.uptime_secs))}
+			{/if}
+			<LinkRow
+				id="move-server"
+				label="Move your server"
+				help="Copy your server to another computer, and your devices follow it there."
+				href="/virtues/move"
+				value="Coming soon"
+			/>
+		</section>
+
+		<div class="trouble">
+			<Fold
+				label="For troubleshooting"
+				sub="Network traffic now, each processor core and temperature sensor, the processes using the most memory, the database pool, and the raw readings."
+			>
+				<div use:whileOpen>
+					{#if t?.network}
+						<h3>Network now</h3>
+						{@render fact('Coming in', rate(t.network.rx_per_sec))}
+						{@render fact('Going out', rate(t.network.tx_per_sec))}
+						{#each busiest as iface (iface.name)}
+							{@render fact(iface.name, `${formatBytes(iface.rx_total)} in, ${formatBytes(iface.tx_total)} out since it started`)}
+						{/each}
+					{/if}
+
+					{#if t?.cpu}
+						<h3>Processor</h3>
+						{@render fact('Load', `${t.cpu.load_avg.one.toFixed(2)}, ${t.cpu.load_avg.five.toFixed(2)}, ${t.cpu.load_avg.fifteen.toFixed(2)}`)}
+						{#if clock(t.cpu)}{@render fact('Clock', clock(t.cpu))}{/if}
+						{#if t.cpu.per_core?.length}
+							<div class="cores" aria-label="Each core’s use">
+								{#each t.cpu.per_core as c, i (i)}
+									<div class="core" title={`Core ${i + 1}: ${Math.round(c)}%`}>
+										<div class="core-fill {pressure(c)}" style:height="{Math.max(c, 2)}%"></div>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					{/if}
+
+					{#if t?.thermal?.length || t?.gpu}
+						<h3>Temperatures</h3>
+						{#each t?.thermal ?? [] as s (s.label)}
+							{@render fact(s.label, temp(s.temp_c))}
+						{/each}
+						{#if t?.gpu?.temp_c != null}{@render fact('Graphics', temp(t.gpu.temp_c))}{/if}
+						{#if t?.gpu?.power_mw != null}{@render fact('Graphics power', `${(t.gpu.power_mw / 1000).toFixed(2)} W`)}{/if}
+						{#if t?.gpu?.mem_total}{@render fact('Graphics memory', `${formatBytes(t.gpu.mem_used ?? 0)} of ${formatBytes(t.gpu.mem_total)}`)}{/if}
+					{/if}
+
+					<h3>Service</h3>
+					{@render fact('Status', health?.status ?? 'No answer', health?.status === 'healthy' ? 'ok' : 'crit')}
+					{@render fact('Database', health?.database ?? 'No answer', health?.database === 'connected' ? 'ok' : 'crit')}
+					{#if t?.pool}{@render fact('Database pool', `${t.pool.idle} idle of ${t.pool.size}`)}{/if}
+					{#each t?.services ?? [] as s (s.name)}
+						{@render fact(`The ${s.name} service`, s.up ? 'Running' : 'Stopped', s.up ? 'ok' : 'crit')}
+					{/each}
+					{#if t?.host?.kernel}{@render fact('Kernel', t.host.kernel)}{/if}
+
+					{#if t?.inference}
+						<h3>Search models</h3>
+						{@render fact('Accelerator', t.inference.accelerator)}
+						{@render fact('Precision', t.inference.precision)}
+						{#each t.inference.models as m (m.name)}
+							{@render fact(m.name, m.source === 'baked' ? 'Downloaded' : 'Missing', m.source === 'baked' ? 'ok' : 'warn')}
+						{/each}
+					{/if}
+
+					{#if t?.processes?.length}
+						<h3>Processes using the most memory</h3>
+						<table class="procs">
+							<thead>
+								<tr><th>Process</th><th class="num">ID</th><th class="num">Processor</th><th class="num">Memory</th></tr>
+							</thead>
+							<tbody>
+								{#each t.processes as p (p.pid)}
+									<tr>
+										<td class="pname">{p.name}</td>
+										<td class="num">{p.pid}</td>
+										<td class="num {pressure(p.cpu_pct)}">{p.cpu_pct.toFixed(1)}%</td>
+										<td class="num">{formatBytes(p.mem)}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					{/if}
+
+					<div class="raw-head">
+						<Button variant="secondary" onclick={() => (rawOpen = !rawOpen)}>{rawOpen ? 'Hide the raw readings' : 'Show the raw readings'}</Button>
+					</div>
+					{#if rawOpen}
+						<pre class="raw">{JSON.stringify(t, null, 2)}</pre>
+					{/if}
+				</div>
+			</Fold>
+		</div>
+
+		<section class="group">
+			<h2 class="settings-label">For developers</h2>
+			<LinkRow
+				id="terminal"
+				label="Terminal"
+				help="A shell on your server. Every Terminal tab shows the same session."
+				href="/virtues/developer/terminal"
+				tabLabel="Terminal"
+			/>
+			<LinkRow
+				id="query"
+				label="Query"
+				help="Read any table with SQL, and delete rows from your own records."
+				href="/virtues/data/query"
+				tabLabel="Settings · Query"
+			/>
+			<LinkRow
+				id="streams"
+				label="Streams"
+				help="Everything your devices and accounts sent, exactly as it arrived."
+				href="/virtues/data/streams"
+				tabLabel="Settings · Streams"
+			/>
+		</section>
 	{/if}
-</Page>
+</SettingsPage>
 
 <style>
-	/* ─── Head actions ─────────────────────────────────────────────────── */
-	.head-actions {
-		display: flex;
-		align-items: center;
-		gap: 14px;
+	.quiet {
+		margin: 24px 0 0;
+		font-size: 14px;
+		line-height: 1.5;
+		color: var(--color-foreground-muted);
 	}
-	.detail-btn {
-		display: inline-flex;
+
+	.lead-action {
+		margin-top: 16px;
+	}
+
+	.group {
+		padding: 24px 0 8px;
+	}
+
+	.name {
+		display: block;
+		font-size: 15px;
+		color: var(--color-foreground);
+	}
+
+	.help,
+	.sub-line {
+		display: block;
+		margin: 4px 0 0;
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--color-foreground-muted);
+	}
+
+	/* ─── Disk ─────────────────────────────────────────────────────────── */
+
+	.disk {
+		display: grid;
+		grid-template-columns: 180px minmax(0, 1fr);
+		align-items: start;
+		gap: 16px;
+		min-height: 56px;
+		padding-top: 8px;
+	}
+
+	.bar {
+		height: 6px;
+		margin-top: 8px;
+		border-radius: var(--radius-xs);
+		background: var(--color-surface-elevated, var(--color-border));
+		overflow: hidden;
+	}
+
+	.bar-fill {
+		height: 100%;
+		background: var(--color-foreground-muted);
+	}
+
+	.bar-fill.full {
+		background: var(--color-warning);
+	}
+
+	/* ─── Last 24 hours ────────────────────────────────────────────────── */
+
+	.reading,
+	.axis {
+		display: grid;
+		grid-template-columns: 180px minmax(0, 1fr) 132px;
 		align-items: center;
-		gap: 5px;
-		padding: 3px 9px;
-		border: 1px solid var(--color-border);
-		border-radius: 6px;
-		background: none;
-		cursor: pointer;
+		gap: 16px;
+	}
+
+	.reading {
+		min-height: 60px;
+	}
+
+	.spark {
+		display: block;
+		width: 100%;
+		height: 36px;
+	}
+
+	.spark .area {
+		fill: var(--color-surface-elevated, var(--color-border));
+		stroke: none;
+	}
+
+	.spark .line {
+		fill: none;
+		stroke: var(--color-foreground-muted);
+		stroke-width: 1.25;
+	}
+
+	.now {
+		white-space: nowrap;
+		text-align: right;
+		font-size: 15px;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-foreground);
+	}
+
+	.axis {
+		margin-top: 4px;
 		font-size: 12px;
 		color: var(--color-foreground-muted);
 	}
 
-	.detail-btn:hover {
-		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
-		color: var(--color-foreground);
+	.axis-times {
+		position: relative;
+		height: 16px;
 	}
 
-	/* Held down, not merely hovered — this is a mode you are in. */
-	.detail-btn.on {
-		border-color: var(--color-primary);
-		background: var(--primary-subtle);
-		color: var(--color-foreground);
+	.mark {
+		position: absolute;
+		top: 0;
+		transform: translateX(-50%);
+		white-space: nowrap;
 	}
 
-	.live {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-family: var(--font-mono);
-		font-size: 11px;
-		color: var(--foreground-subtle);
-	}
-	.live .dot {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--foreground-disabled, var(--foreground-subtle));
-	}
-	.live.on .dot {
-		background: var(--success);
-		animation: breathe 3s var(--ease-in-out-quad, ease-in-out) infinite;
-	}
-	@keyframes breathe {
-		0%, 100% { opacity: 0.35; }
-		50% { opacity: 1; }
-	}
-	.toggle {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		font-size: 12px;
-		color: var(--foreground-muted);
-		padding: 4px 9px;
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		transition: all var(--duration-fast) ease;
-	}
-	.toggle:hover { color: var(--foreground); border-color: var(--border-strong, var(--foreground-subtle)); }
-	.toggle.active {
-		color: var(--foreground);
-		border-color: var(--foreground-subtle);
-		background: var(--surface-elevated);
+	.mark.first {
+		transform: none;
 	}
 
-	/* ─── Chapters ─────────────────────────────────────────────────────── */
-
-	.chapter {
-		padding-top: 28px;
-		margin-top: 28px;
-		border-top: 1px solid var(--border-subtle, var(--border));
+	.mark.last {
+		transform: translateX(-100%);
 	}
-	.chapter:first-of-type { border-top: none; margin-top: 8px; padding-top: 8px; }
 
-	/* ─── Vitals grid ──────────────────────────────────────────────────── */
-	.vitals-grid {
+	/* ─── Facts ────────────────────────────────────────────────────────── */
+
+	.fact {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: 14px;
+		grid-template-columns: 180px minmax(0, 1fr);
+		gap: 16px;
+		padding: 8px 0;
+		font-size: 15px;
+		line-height: 1.4;
 	}
-	@media (max-width: 880px) { .vitals-grid { grid-template-columns: repeat(2, 1fr); } }
-	.vital {
-		border: 1px solid var(--border-subtle, var(--border));
-		border-radius: 10px;
-		padding: 16px;
-		background: var(--surface-elevated);
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-	.vital-head { display: flex; align-items: baseline; justify-content: space-between; }
-	.vital-name {
-		font-size: 11px;
-		color: var(--foreground-subtle);
-	}
-	.vital-pct { font-size: 12px; }
-	.pct-sign { font-size: 9px; opacity: 0.6; margin-left: 1px; }
-	.vital-figure { display: flex; align-items: baseline; gap: 5px; }
-	.vital-big {
-		font-size: 30px;
-		line-height: 1;
-		font-weight: 500;
-		color: var(--foreground);
-		font-feature-settings: "tnum";
-	}
-	.vital-big.dim { color: var(--foreground-muted); font-size: 22px; }
-	.vital-unit { font-size: 12px; color: var(--foreground-subtle); }
-	.vital-sub {
-		font-size: 11px;
-		color: var(--foreground-muted);
-		min-height: 14px;
-	}
-	.muted-vital .vital-sub { padding-top: 4px; }
 
-	.spark { width: 100%; height: 24px; display: block; }
-	.spark.tall { height: 36px; }
+	.fact-label {
+		color: var(--color-foreground);
+		overflow-wrap: anywhere;
+	}
 
-	/* ─── Last 24 hours ────────────────────────────────────────────────── */
-	.history-grid {
-		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: 14px;
+	.fact-value {
+		color: var(--color-foreground-muted);
+		overflow-wrap: anywhere;
+		font-variant-numeric: tabular-nums;
 	}
-	@media (max-width: 880px) { .history-grid { grid-template-columns: 1fr; } }
-	.history-cell {
-		border: 1px solid var(--border-subtle, var(--border));
-		border-radius: 10px;
-		padding: 16px;
-		background: var(--surface-elevated);
-	}
-	.history-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		margin-bottom: 8px;
-	}
-	.history-empty { font-size: 12px; color: var(--foreground-subtle); }
-	.spark path { stroke: var(--foreground-subtle); stroke-width: 1.25; opacity: 0.7; transition: stroke 600ms ease; }
-	.spark.warn path { stroke: var(--warning); }
-	.spark.crit path { stroke: var(--error); }
 
-	/* ─── Meters (hairline) ────────────────────────────────────────────── */
-	.meter {
-		height: 3px;
-		border-radius: 2px;
-		background: var(--border);
-		overflow: hidden;
+	.fact-value.ok {
+		color: var(--color-success);
 	}
-	.meter.tall { height: 5px; }
-	.meter-fill {
-		height: 100%;
-		border-radius: 2px;
-		background: var(--foreground);
-		opacity: 0.55;
-		transition: width 600ms var(--ease-premium, ease), background 400ms ease;
+
+	.fact-value.warn {
+		color: var(--color-warning);
 	}
-	.meter-fill.warn { background: var(--warning); opacity: 0.85; }
-	.meter-fill.crit { background: var(--error); opacity: 0.9; }
 
-	.vital-pct.ok { color: var(--foreground-muted); }
-	.vital-pct.warn { color: var(--warning); }
-	.vital-pct.crit { color: var(--error); }
+	.fact-value.crit {
+		color: var(--color-error);
+	}
 
-	/* ─── Per-core strip (detail) ──────────────────────────────────────── */
+	/* ─── Troubleshooting ──────────────────────────────────────────────── */
+
+	.trouble {
+		margin-top: 24px;
+	}
+
+	h3 {
+		margin: 24px 0 4px;
+		font-family: inherit;
+		font-size: 13px;
+		font-weight: 400;
+		color: var(--color-foreground-muted);
+	}
+
+	h3:first-child {
+		margin-top: 8px;
+	}
+
 	.cores {
 		display: flex;
-		gap: 3px;
 		align-items: flex-end;
+		gap: 4px;
 		height: 36px;
-		margin-top: 16px;
+		margin-top: 8px;
 	}
+
 	.core {
 		flex: 1;
+		min-width: 4px;
 		height: 100%;
-		background: var(--border);
-		border-radius: 2px;
 		display: flex;
 		align-items: flex-end;
+		border-radius: var(--radius-xs);
+		background: var(--color-border);
 		overflow: hidden;
-		min-width: 4px;
-	}
-	.core-fill { width: 100%; background: var(--foreground); opacity: 0.5; transition: height 500ms ease; border-radius: 2px; }
-	.core-fill.warn { background: var(--warning); opacity: 0.85; }
-	.core-fill.crit { background: var(--error); opacity: 0.9; }
-	.core-legend { font-size: 11px; color: var(--foreground-subtle); margin-top: 8px; }
-
-	/* ─── Ledger rows (dot leaders) ────────────────────────────────────── */
-	.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 48px; }
-	@media (max-width: 720px) { .cols { grid-template-columns: 1fr; } }
-	.col { display: flex; flex-direction: column; gap: 11px; }
-	/* Wraps rather than overflows. Label and value both refuse to shrink (a
-	   truncated reading is a wrong reading), so a long pair — "Accelerator"
-	   against "llama-server (GPU or CPU per sidecar build)" — needs 397px and
-	   had been scrolling the whole page sideways on a phone. Wrapped, the
-	   leader runs out to the end of the first line and the value takes the
-	   second, right-aligned by the auto margin; on a wide window nothing
-	   changes, because nothing wraps. */
-	.ledger-row { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
-	.ledger-label { font-size: 13px; color: var(--foreground); flex-shrink: 0; }
-	.leader {
-		flex: 1;
-		border-bottom: 1px dotted var(--border);
-		transform: translateY(-3px);
-		min-width: 12px;
-	}
-	.ledger-value { font-size: 13px; color: var(--foreground-muted); flex-shrink: 0; user-select: text; margin-left: auto; }
-	.ledger-value.mono { font-family: var(--font-mono); font-size: 12px; }
-	.ledger-value.ok { color: var(--success); }
-	.ledger-value.warn { color: var(--warning); }
-	.ledger-value.crit { color: var(--error); }
-
-	/* Prose under a chapter — the sentence a reading needs when the number
-	   alone does not tell you what to do about it. */
-	.note {
-		font-size: 12px;
-		color: var(--foreground-muted);
-		margin: 10px 0 0;
-		max-width: 60ch;
-	}
-	.note code {
-		font-family: var(--font-mono);
-		font-size: 11px;
-		color: var(--foreground);
 	}
 
-	/* ─── Drives ───────────────────────────────────────────────────────── */
-	.drives { display: flex; flex-direction: column; gap: 18px; }
-	.drive { display: flex; flex-direction: column; gap: 7px; }
-	.drive-head { display: flex; align-items: baseline; justify-content: space-between; }
-	.drive-mount { font-size: 13px; color: var(--foreground); }
-	.drive-meta { font-size: 11px; color: var(--foreground-subtle); }
-	.drive-foot { display: flex; align-items: baseline; gap: 4px; font-size: 12px; color: var(--foreground-muted); }
-	.drive-foot .mono { font-family: var(--font-mono); color: var(--foreground); }
+	.core-fill {
+		width: 100%;
+		background: var(--color-foreground-muted);
+	}
 
-	/* ─── Data table (detail) ──────────────────────────────────────────── */
-	.data-table { width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 12px; }
-	.data-table th {
-		text-align: left;
+	.core-fill.warn {
+		background: var(--color-warning);
+	}
+
+	.core-fill.crit {
+		background: var(--color-error);
+	}
+
+	.procs {
+		width: 100%;
+		margin-top: 8px;
+		border-collapse: collapse;
+		font-size: 13px;
+	}
+
+	.procs th {
+		padding: 4px 8px 4px 0;
+		border-bottom: 1px solid var(--color-border);
 		font-weight: 400;
-		color: var(--foreground-subtle);
-		font-size: 10px;
-		padding: 4px 8px;
-		border-bottom: 1px solid var(--border);
+		font-size: 12px;
+		text-align: left;
+		color: var(--color-foreground-muted);
 	}
-	.data-table td { padding: 5px 8px; color: var(--foreground-muted); border-bottom: 1px solid var(--border-subtle, var(--border)); }
-	.data-table .num { text-align: right; font-feature-settings: "tnum"; }
 
-	/* Process table specifics */
-	.proc .rank { width: 28px; text-align: right; color: var(--foreground-subtle); padding-right: 12px; }
-	.proc th.rank { text-align: right; }
-	.proc .pname { color: var(--foreground); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.proc td.dim { color: var(--foreground-subtle); }
-	.proc td.num.ok { color: var(--foreground-muted); }
-	.proc td.num.warn { color: var(--warning); }
-	.proc td.num.crit { color: var(--error); }
-	.table-caption { font-size: 11px; color: var(--foreground-subtle); margin-top: 8px; text-align: right; }
-
-	/* ─── Raw JSON ─────────────────────────────────────────────────────── */
-	.raw-toggle {
-		display: inline-flex;
-		align-items: center;
-		gap: 3px;
-		font-size: 11px;
-		color: var(--foreground-subtle);
-		margin-top: 18px;
+	.procs td {
+		padding: 4px 8px 4px 0;
+		border-bottom: 1px solid var(--color-border);
+		color: var(--color-foreground-muted);
 	}
-	.raw-toggle:hover { color: var(--foreground-muted); }
+
+	.procs .num {
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.procs .pname {
+		max-width: 240px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-foreground);
+	}
+
+	.procs .warn {
+		color: var(--color-warning);
+	}
+
+	.procs .crit {
+		color: var(--color-error);
+	}
+
+	.raw-head {
+		margin-top: 24px;
+	}
+
 	.raw {
-		margin-top: 10px;
-		padding: 14px;
-		background: var(--surface-elevated);
-		border: 1px solid var(--border-subtle, var(--border));
-		border-radius: 8px;
-		font-size: 11px;
-		line-height: 1.5;
-		color: var(--foreground-muted);
+		margin: 12px 0 0;
+		padding: 12px;
 		max-height: 360px;
 		overflow: auto;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		font-size: 12px;
+		line-height: 1.5;
 		white-space: pre;
+		color: var(--color-foreground-muted);
 	}
 
-	.mono { font-family: var(--font-mono); }
+	@media (max-width: 560px) {
+		.disk,
+		.fact {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 4px;
+		}
+
+		.reading,
+		.axis {
+			grid-template-columns: minmax(0, 1fr) auto;
+			row-gap: 4px;
+		}
+
+		.reading {
+			padding-bottom: 12px;
+		}
+
+		.reading .spark,
+		.axis-times {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+
+		.axis > span:empty {
+			display: none;
+		}
+	}
 </style>

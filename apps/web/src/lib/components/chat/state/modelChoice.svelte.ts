@@ -21,7 +21,7 @@ import {
 import type { Attachment } from "./attachments.svelte";
 
 export class ModelChoiceController {
-	/** Model selection state - bindable for the ChatInput toolbar */
+	/** The model the next turn of a new chat uses, picked in the composer's + menu. */
 	selected = $state<ModelOption | undefined>(undefined);
 	/** The id we put in the picker ourselves, so `idForWire` can tell a
 	 *  prefill apart from a choice. Picking this exact model back is the same
@@ -31,9 +31,7 @@ export class ModelChoiceController {
 	// The catalog, read from the one store that loads it. This used to be a
 	// SECOND fetch of /api/models with a `.catch(() => {})`, so the list the
 	// attachment gate judged against and the list everything else used were
-	// different objects that could disagree about what models exist. There is
-	// no picker in the composer, so the only readers left are the capability
-	// gate and the two recovery buttons below.
+	// different objects that could disagree about what models exist.
 	readonly available = $derived(getModels());
 
 	#attachments: () => Attachment[];
@@ -50,6 +48,14 @@ export class ModelChoiceController {
 	idForWire(): string | undefined {
 		const id = this.selected?.id;
 		return id && id !== this.prefilledId ? id : undefined;
+	}
+
+	/** Drop a pick, so the next turn uses your default again. */
+	backToDefault() {
+		const id = this.prefilledId;
+		if (!id || this.selected?.id === id) return;
+		const model = this.available.find((m) => m.id === id);
+		if (model) this.selected = model;
 	}
 
 	/** Show what the next turn will use: the owner's pin, else the Virtues

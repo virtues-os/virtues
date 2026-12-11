@@ -19,7 +19,6 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
 	import Markdown from '$lib/components/Markdown.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -49,12 +48,6 @@
 		if (pageId) windowShellStore.openRouteBeside(`/page/${pageId}`);
 	}
 
-	/** The interview runs in Setup now; the old getting-started room this
-	 *  opened is retired. */
-	function openInterview() {
-		void goto('/setup/interview');
-	}
-
 	const updatedLabel = $derived(
 		updatedAt
 			? new Date(updatedAt).toLocaleDateString('en-US', {
@@ -68,10 +61,10 @@
 
 <div class="identity">
 	<header class="mast">
-		<h1>{me?.name ?? 'You'}</h1>
+		<h1 data-page-heading>{me?.name ?? 'You'}</h1>
 		<p class="standfirst">
-			Your own page. Everything else here is written from the record; this is
-			written by you, in your own words, and the record never edits it.
+			Your own page. Your server writes everything else here from your data.
+			You write this page in your own words, and only you can edit it.
 		</p>
 	</header>
 
@@ -86,19 +79,13 @@
 				<span>Last revised {updatedLabel}</span>
 			{/if}
 			<button class="btn" onclick={editDocument} disabled={!pageId}>
-				<Icon icon="ri:quill-pen-line" width="13" />
+				<Icon icon="mynaui:pen" width="13" />
 				Edit the page
 			</button>
 		</footer>
 	{:else}
 		<div class="empty">
 			<p class="empty-lead">Nothing written yet.</p>
-			<p class="empty-body">
-				Your document is written from the interview - a conversation, not a
-				form. When you close it there, it lands here and on its own page,
-				in your words and in the first person.
-			</p>
-			<button class="btn primary" onclick={openInterview}>Open the interview</button>
 		</div>
 	{/if}
 
@@ -137,7 +124,7 @@
 				{:else}
 					<!-- Not a settings field: the year partition starts at the birth
 					     date, so a life with none begins at its first record. -->
-					No birth date yet — your years begin where the record does.
+					No birth date yet, so your years start at your earliest data.
 				{/if}
 			</p>
 		</section>
@@ -215,7 +202,7 @@
 	}
 
 	/* 400: the serif ships one cut, so the 500 this carried resolved back to the
-	   regular and said nothing (agents/build/typography.md). Size and full ink
+	   regular and said nothing (agents/build/design.md, "Type"). Size and full ink
 	   already outrank the standfirst — same as the wiki overview's mast. */
 	.mast h1 {
 		font-family: var(--font-serif, Georgia, serif);
@@ -272,29 +259,22 @@
 		font: inherit;
 		font-size: 0.8125rem;
 		padding: 0.375rem 0.875rem;
-		border-radius: 6px;
+		border-radius: var(--radius-md);
 		border: 1px solid var(--color-border);
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground);
 		cursor: pointer;
 	}
 
+	/* It rests on the stone surface, so its hover is a wash over that stone.
+	   The ramp's own hover is lighter than the surface. */
 	.btn:hover:not(:disabled) {
-		background: var(--color-surface-hover);
+		background: color-mix(in srgb, var(--wash-ink) 8%, var(--color-surface-elevated));
 	}
 
 	.btn:disabled {
 		opacity: 0.6;
 		cursor: default;
-	}
-
-	.btn.primary {
-		background: var(--color-primary);
-		border-color: var(--color-primary);
-		/* --color-background, not a hardcoded white: on dark themes the
-		   primary is light and white-on-light would vanish. (There is no
-		   --color-primary-foreground token; it silently fell back.) */
-		color: var(--color-background);
 	}
 
 	.empty {
@@ -308,10 +288,4 @@
 		margin: 0 0 0.5rem;
 	}
 
-	.empty-body {
-		font-size: 0.9375rem;
-		line-height: 1.55;
-		color: var(--color-foreground-muted);
-		margin: 0 0 1.25rem;
-	}
 </style>

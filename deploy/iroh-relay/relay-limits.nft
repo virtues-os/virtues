@@ -1,0 +1,54 @@
+#!/usr/sbin/nft -f
+# Per-IP limits for the iroh relay (relay.virtues.ch). Installed at
+# /etc/iroh-relay/relay-limits.nft and loaded by relay-limits.service.
+#
+# Why: config.toml caps each client at 1 MB/s, but a client is an EndpointId and
+# EndpointIds cost nothing to create. One address opening 500 clients would get
+# 500 MB/s. These rules bound what one address can open, so the per-client cap
+# also bounds a single address.
+#
+# This table sits beside ufw's tables and only touches TCP 80 and 443. SSH and
+# QUIC address discovery (UDP 7842) are not affected. Loading it replaces only
+# this table, never the whole ruleset: do not add `flush ruleset` here, it would
+# delete ufw's rules.
+#
+# Limits, per IPv4 address or IPv6 /64:
+#   - at most 64 open relay connections at once
+#   - at most 60 new connections a minute, with a burst of 120, so a reconnect
+#     storm after a relay restart still gets through
+# Several homes behind one carrier-grade NAT share an address, so raise these
+# before lowering them if relay_clients grows into the thousands.
+
+table inet relay_limits
+delete table inet relay_limits
+
+table inet relay_limits {
+	set new_v4 {
+		type ipv4_addr
+		flags dynamic
+		timeout 5m
+	}
+	set new_v6 {
+		type ipv6_addr
+		flags dynamic
+		timeout 5m
+	}
+	set open_v4 {
+		type ipv4_addr
+		flags dynamic
+	}
+	set open_v6 {
+		type ipv6_addr
+		flags dynamic
+	}
+
+	chain input {
+		type filter hook input priority filter - 10; policy accept;
+
+		tcp dport { 80, 443 } ct state new add @open_v4 { ip saddr ct count over 64 } counter reject with tcp reset
+		tcp dport { 80, 443 } ct state new add @open_v6 { ip6 saddr and ffff:ffff:ffff:ffff:: ct count over 64 } counter reject with tcp reset
+
+		tcp dport { 80, 443 } ct state new update @new_v4 { ip saddr limit rate over 60/minute burst 120 packets } counter drop
+		tcp dport { 80, 443 } ct state new update @new_v6 { ip6 saddr and ffff:ffff:ffff:ffff:: limit rate over 60/minute burst 120 packets } counter drop
+	}
+}

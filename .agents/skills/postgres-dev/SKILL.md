@@ -1,0 +1,1 @@
+../../../.claude/skills/postgres-dev/SKILL.md

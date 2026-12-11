@@ -46,7 +46,7 @@ export interface Connection {
 	statusReason: string | null;
 	lastSeenAt: string | null;
 	/** Fan-out size. Devices don't report one (the list endpoint has no count). */
-	appletCount: number | null;
+	skillCount: number | null;
 	/** True when the provider has locked us out and only the user can fix it. */
 	broken: boolean;
 	/**
@@ -63,8 +63,6 @@ export interface Connection {
 	 * permission failure before it trusts this list.
 	 */
 	denied: string[];
-	/** Where clicking it goes, or null when the row has no detail surface. */
-	route: string | null;
 	/** Devices only: this is the device you're reading this on. */
 	isCurrent: boolean;
 }
@@ -79,7 +77,23 @@ function credentialStatusLabel(c: Credential): string {
 	return c.status;
 }
 
-function fromCredential(c: Credential): Connection {
+/**
+ * The reason line under a credential. Servers write a sentence, but earlier
+ * releases wrote the bare code `token_rejected_by_provider` when a provider
+ * refused a sign-in, and rows marked then still hold it. Any other bare code
+ * gives the reader nothing to act on, so it is dropped, and the overview shows
+ * its default sentence instead.
+ */
+function credentialReason(c: Credential, sourceName: string | undefined): string | null {
+	const reason = c.status_reason ?? null;
+	if (reason === 'token_rejected_by_provider') {
+		return `${sourceName ?? 'The service'} stopped accepting this sign-in. Reconnect to sync again.`;
+	}
+	if (reason !== null && /^[a-z_]+$/.test(reason)) return null;
+	return reason;
+}
+
+function fromCredential(c: Credential, sourceName: string | undefined): Connection {
 	return {
 		kind: 'credential',
 		id: c.id,
@@ -87,12 +101,11 @@ function fromCredential(c: Credential): Connection {
 		name: c.name,
 		status: c.status,
 		statusLabel: credentialStatusLabel(c),
-		statusReason: c.status_reason ?? null,
+		statusReason: credentialReason(c, sourceName),
 		lastSeenAt: c.last_seen_at,
-		appletCount: c.applet_count,
+		skillCount: c.skill_count,
 		broken: isBrokenStatus(c.status),
 		denied: [],
-		route: `/sources/${c.id}`,
 		isCurrent: false
 	};
 }
@@ -163,10 +176,9 @@ function fromDevice(d: DeviceRow): Connection {
 				? `Last reported ${agoLabel(checkedAt)}; what it can read now is unknown.`
 				: 'This device has never reported what it can read.',
 			lastSeenAt: d.last_seen_at,
-			appletCount: null,
+			skillCount: null,
 			broken: false,
 			denied,
-			route: null,
 			isCurrent: d.is_current
 		};
 	}
@@ -186,12 +198,9 @@ function fromDevice(d: DeviceRow): Connection {
 				? `${deniedLabels.join(' and ')} ${denied.length === 1 ? 'is' : 'are'} off — grant it in System Settings → Privacy & Security on that machine.`
 				: null,
 		lastSeenAt: d.last_seen_at,
-		appletCount: null,
+		skillCount: null,
 		broken: denied.length > 0,
 		denied,
-		// Devices have no per-connection page in this room yet; the current one
-		// has "This Mac" / "This device", the rest live under Settings → Devices.
-		route: null,
 		isCurrent: d.is_current
 	};
 }
@@ -199,6 +208,10 @@ function fromDevice(d: DeviceRow): Connection {
 class SourcesStore {
 	catalog = $state<SourceCatalogItem[]>([]);
 	connections = $state<Connection[]>([]);
+	/** Sources whose connections the server released when its subscription
+	 *  lapsed (`status_reason` `subscription_ended`) and that have no live
+	 *  connection now. The Sources page says so once. */
+	released = $state<string[]>([]);
 	loading = $state(true);
 	error = $state<string | null>(null);
 
@@ -238,10 +251,21 @@ class SourcesStore {
 				listDevices<{ devices: DeviceRow[] }>()
 			]);
 			this.catalog = catalog;
+			const catalogById = this.catalogById;
+			const live = new Set(creds.filter((c) => c.status === 'active').map((c) => c.provider));
+			this.released = [
+				...new Set(
+					creds
+						.filter((c) => c.status === 'revoked' && c.status_reason === 'subscription_ended' && !live.has(c.provider))
+						.map((c) => c.provider)
+				)
+			];
 			this.connections = [
 				// `pending` credentials are a transient pre-pairing state the server
 				// hard-deletes on cancel; they should never reach a list.
-				...creds.filter((c) => c.status !== 'pending' && c.status !== 'revoked').map(fromCredential),
+				...creds
+					.filter((c) => c.status !== 'pending' && c.status !== 'revoked')
+					.map((c) => fromCredential(c, catalogById.get(c.provider)?.name)),
 				// A device that only views — it collects nothing — belongs in
 				// Settings → Devices, not under a source here. `__device__` is the
 				// server's sentinel for exactly that (pair.rs `resolve_source_id`),

@@ -5,8 +5,28 @@
 	import { loadView, peekView, reloadForStaleChunk, type View, type ViewLoader } from "$lib/tabs/lazy";
 	import { reloadApp } from "$lib/reload";
 	import Button from "$lib/components/Button.svelte";
+	import ActionToolbar from "./ActionToolbar.svelte";
+	import { provideTabId } from "$lib/stores/paneActions.svelte";
+	import { providePageKind, kindOf, pageWidth } from "$lib/stores/pageWidth.svelte";
+	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
+
+	provideTabId(() => tab.id);
+	providePageKind({ tabId: () => tab.id, kind: () => kindOf(tab, isOne) });
+
+	// A tab shows one thing ('/person/person_abc') or a list ('/wiki').
+	// "/" is a new chat, which counts as one.
+	const isOne = $derived(tab.route === '/' || !!routeToEntityId(tab.route));
+
+	// A page that fits its content draws its own card, as wide as the
+	// content, and the pane behind it lets the background through
+	// (SplitContainer). The phone always fills.
+	const fitWidth = $derived(mobileLayout.isMobile ? undefined : pageWidth.fitWidthFor(tab.id));
+	// A page with a column always carries its own paper, the same as the
+	// pane's beneath it. Switching to Fit then only clears the pane's, so
+	// the page never shows the background through itself on the way.
+	const column = $derived(!mobileLayout.isMobile && !!pageWidth.declaredFor(tab.id));
 
 	// Which view this tab wants, as a loader (see $lib/tabs/lazy.ts). Handles
 	// detail variants for entity namespaces.
@@ -23,10 +43,7 @@
 		}
 
 		// For all other types, use getComponent which handles list vs detail view
-		// Derive hasEntityId from route (e.g., '/person/person_abc' has entity, '/wiki' does not)
-		// Special case: "/" is a new chat (entityId: 'new' in registry), treat as having entity
-		const hasEntityId = tab.route === '/' || !!routeToEntityId(tab.route);
-		return getComponent(tab.type, hasEntityId);
+		return getComponent(tab.type, isOne);
 	});
 
 	// The resolved view. Eager views (chat, home) and any chunk that has
@@ -67,33 +84,92 @@
 	});
 </script>
 
-<div class="tab-content" class:active style:display={active ? "flex" : "none"}>
-	{#if ViewComponent}
-		<ViewComponent {tab} {active} />
-	{:else if loadFailed}
-		<div class="placeholder" role="alert">
-			<Icon icon="ri:refresh-line" />
-			<span class="title">This view didn't load</span>
-			<span class="subtitle">Your server may have just updated. Reload the app to get its latest version.</span>
-			<div class="actions">
-				<Button variant="secondary" size="sm" onclick={() => (attempt += 1)}>Try again</Button>
-				<Button size="sm" onclick={() => reloadApp()}>Reload the app</Button>
-			</div>
-		</div>
-	{:else if !tabRegistry[tab.type]}
-		<!-- Placeholder for unknown tab types -->
-		<div class="placeholder">
-			<Icon icon="ri:file-line" />
-			<span class="title">Unknown View</span>
-			<span class="subtitle">Tab type: {tab.type}</span>
-		</div>
+<!-- On the desktop every page has the action toolbar on top (ActionToolbar).
+     The phone has no toolbar row. -->
+<div
+	class="tab-content"
+	class:active
+	class:column
+	class:fit={!!fitWidth}
+	inert={!active}
+	style:--fit-width={fitWidth}
+>
+	{#if !mobileLayout.isMobile}
+		<ActionToolbar {tab} />
 	{/if}
+	<div class="tab-body">
+		{#if ViewComponent}
+			<ViewComponent {tab} {active} />
+		{:else if loadFailed}
+			<div class="placeholder" role="alert">
+				<Icon icon="mynaui:refresh" />
+				<span class="title">This view didn't load</span>
+				<span class="subtitle">Your server may have just updated. Reload the app to get its latest version.</span>
+				<div class="actions">
+					<Button variant="secondary" onclick={() => (attempt += 1)}>Try again</Button>
+					<Button onclick={() => reloadApp()}>Reload the app</Button>
+				</div>
+			</div>
+		{:else if !tabRegistry[tab.type]}
+			<!-- Placeholder for unknown tab types -->
+			<div class="placeholder">
+				<Icon icon="mynaui:file" />
+				<span class="title">Unknown View</span>
+				<span class="subtitle">Tab type: {tab.type}</span>
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
 	.tab-content {
 		position: absolute;
+		display: flex;
 		inset: 0;
+		margin-inline: auto;
+		flex-direction: column;
+		overflow: hidden;
+		max-width: 100%;
+		border-radius: calc(var(--radius-xl) - 1px);
+		transition: max-width var(--motion-layout) var(--ease-premium);
+	}
+
+	/* Not the pane's tab: hidden with its layout kept, so showing it again
+	   costs a paint, not a rebuild (SplitContainer's `.tab-slot[data-kept]`
+	   says why). */
+	.tab-content:not(.active) {
+		visibility: hidden;
+		content-visibility: hidden;
+		pointer-events: none;
+	}
+
+	.tab-content.column {
+		background-color: var(--color-page);
+	}
+
+	/* Fit: the page's paper, toolbar and all, centered in a pane that
+	   shows the background (SplitContainer clears the pane's paper). When
+	   less than 1.5rem of background would show either side, the page
+	   fills the pane instead: the last term is 0 while there is room and
+	   huge once there is not. */
+	.tab-content.fit {
+		max-width: calc(var(--fit-width) + max(0px, (3rem - (100% - var(--fit-width))) * 1000));
+		border: 1px solid var(--card-edge);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.tab-content {
+			transition: none;
+		}
+	}
+
+	/* Under the toolbar, the view gets the column layout and containment it
+	   expects from the tab itself. */
+	.tab-body {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		display: flex;
 		flex-direction: column;
 		overflow: hidden;
 	}
@@ -116,7 +192,7 @@
 
 	.placeholder .title {
 		font-size: 18px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 
