@@ -13,7 +13,8 @@ unfinished.
 Order of precedence: the owner's instructions, then this file, then taste.
 Check every claim here against the code before you build on it. When this
 file and the CSS disagree, the CSS is what ships and this file is the bug.
-Every number below was read off the tree on 2026-11-17.
+Every number below was read off the tree on 2026-11-17, and those in
+[Motion](#motion) on 2026-12-11.
 
 ### How /design works
 
@@ -48,7 +49,7 @@ Every visual decision is made for the five personas in
 | Narrative seeker (primary) | Reading text in the serif at a comfortable measure. Words lead, chrome recedes. |
 | Quantified self (primary) | Charts and tables in the reply and on the page, in the same tokens as everything else, with tabular figures. |
 | Tech prosumer | Craft at the last few pixels: motion, glass, alignment, nothing a pixel off. |
-| Recovery | No streaks, counts, overdue alarms or game mechanics, anywhere. |
+| Recovery | No streak you can break, no nag about a lapse, no overdue alarm, anywhere. Counts are fine. |
 | Data sovereign | Nothing on screen marks work as on or off the server. Where data goes is written down in the manual and [privacy-boundary.md](privacy-boundary.md). |
 
 When you report or review a design, say what each persona gets from it,
@@ -472,6 +473,29 @@ has no step for them.
 
 ### Motion
 
+Motion is how the app feels in the hand. The bar is a control that answers
+on the frame you press it, nothing you have to wait for, and anything moving
+that you can catch halfway. The owner named Linear, Vercel and Family as the
+feel to match (2026-12-10).
+
+#### Should it move at all
+
+Decide this before choosing a curve. Most motion that feels wrong should not
+be there.
+
+| How often you see it | Motion |
+|---|---|
+| Many times an hour: a shortcut, switching side tabs, typing, ⌘K | None, or an instant change. Switching tabs is one frame. |
+| Several times a session: hover, press, a menu opening | Short, on the tokens below. |
+| Rarely: a page opened from search, a first run | May carry more weight. |
+
+**Motion needs a purpose.** It shows where a thing came from or went,
+confirms a press, keeps your place while the layout changes, or says work is
+running. Motion with none of these is removed, not tuned. An action you take
+from the keyboard never waits on an animation.
+
+#### Timing
+
 The shell's tokens, always on `--ease-premium`:
 
 | Token | For |
@@ -488,15 +512,84 @@ The shell's tokens, always on `--ease-premium`:
 ```specimen Motion
 ```
 
+Springs, for a control that moves to a new place:
+
+| Spring | Where it is | For |
+|---|---|---|
+| `SNAPPY` (stiffness 450, damping 32) | `lib/utils/springEasing.ts`, also as `SNAPPY_CURVE` for Svelte and `SNAPPY_STYLE` for CSS | a fill gliding between choices, the sidebar's rows re-sorting. It reaches its mark quickly and passes it by a hair before it settles. |
+| `--ease-glass` | `themes.css` | a pressed glass control coming back up. The one overshoot in the shell, for scale only, never for a size that moves its neighbors. |
+| `--ease-sidebar` | `themes.css` | the sidebar opening and closing (below). |
+
+- **Interface motion finishes within `--motion-layout`.** A spring is judged
+  by when it reaches its mark, not by its settling tail.
+- **Nothing arriving or answering eases in.** A curve that starts slow
+  delays the moment you are watching. `--ease-exit` is the one curve that
+  accelerates, and it is only for leaving. A few shell fades still write
+  `ease-in` as a literal (`WindowHeader`, `HeaderMark`, `UnifiedSidebar`,
+  the fold in `HomePanel` and `InThisChat`); they should name a token.
+- **Leaving is quicker than arriving.** What you dismissed is out of the
+  way before you look for what is under it.
+- **A new timing is a token.** Curves from an outside guide are not ours. A
+  new one goes in `themes.css` in the change that first uses it, beside the
+  ones above.
+
 The sidebar opens in 240ms and closes in 200ms (`data-sidebar-motion` on
-the root). Leaving is quicker than arriving. Its glass moves on the same clock with no spring, and the row
+the root). Its glass moves on the same clock with no spring, and the row
 labels fade in as the panel opens, 8ms apart. A panel that lands empty and
 fills in later reads as slow.
+
+#### Press and hover
 
 A pressed control sinks a little, always to `--press-scale` (97%, as on
 the website): an IconButton, the ∴, the header's corner buttons, a tab, a
 pill. A row takes the press fill and keeps its size, because a wide row that
-shrinks reads as a wobble; its glyph sinks instead and springs back.
+shrinks reads as a wobble; its glyph sinks instead and springs back. No
+press goes below 95%: past that it reads as a bounce.
+
+**A chosen thing is one fill that glides.** In a list, a menu, a selector
+or a pill group, one fill moves to the row or option you are on, so a run
+down a list reads as one motion (`lib/actions/glide.ts`, `PillTabs`,
+`Segmented`). Coming from nothing lit, it fades up where it lands. See
+[Interaction](#interaction).
+
+**Hover is for a pointer that can hover.** Put a hover effect under
+`@media (hover: hover) and (pointer: fine)`, or a tap on a phone leaves it
+stuck on. Two files do this today; the rest is open work.
+
+#### Things that appear
+
+- **A popover grows from what opened it.** `FloatingContent` and the
+  context menu set `transform-origin` from their placement, so a menu under
+  a button grows down from the button. A dialog has no anchor and grows from
+  its center.
+- **Nothing appears from `scale(0)`.** Start a little smaller, about 96%,
+  with the opacity at zero. A thing that grows from a point looks like it
+  came from nowhere.
+- **A tooltip waits once.** `TooltipLayer` waits 800ms for the first one,
+  then for 1500ms after one closes the next shows at once, so reading along
+  a row of icons is not a wait per icon.
+
+#### Interruptible
+
+**Anything moving can be caught.** Click it again, press Escape while it
+opens, point at another row: it turns around from where it is. A CSS
+transition and a spring both do this; an `@keyframes` animation restarts
+from its first frame. Use keyframes only for things that run on their own
+to the end, such as the `Bone` highlight and the working pulse.
+
+**A drag follows the pointer one to one**, and on release its speed decides
+where it goes, not only its distance. A sheet flung down closes even when
+it moved a short way.
+
+#### Performance
+
+**Animate `transform` and `opacity`.** They move on the compositor and
+leave the page's layout alone. A width, a height, a top or a padding moves
+every neighbor on every frame. The exceptions are where the layout itself
+is what changes: the sidebar narrowing, a pane resizing, a fold opening,
+and `clip-path` for a reveal.
+
+#### Pages
 
 **A page arrives rather than cutting** (`lib/tabs/arrive.ts`): when a tab's
 page changes it rises a few pixels as it fades up, quickly enough that
@@ -512,9 +605,23 @@ the height of anything whose contents swap. Don't start in a state you are
 about to leave.
 
 **Under `prefers-reduced-motion`, keep the information and drop the
-travel.** A CSS media block cannot reach Svelte's JS transitions, so those
-zero their own duration. `design-lint.sh` counts animating files with no
-answer (`no-reduced-motion`).
+travel.** A fade can stay; a slide becomes a fade. A CSS media block cannot
+reach Svelte's JS transitions, so those zero their own duration.
+`design-lint.sh` counts animating files with no answer (`no-reduced-motion`).
+
+#### Checking motion
+
+- Play it at a tenth of its speed (the Animations panel in the browser's
+  developer tools). Look for a jump at the start or end, and for two things
+  meant to move together that finish at different moments.
+- Interrupt it halfway, every way it can be interrupted.
+- Try it on a phone for anything you touch. A simulator does not show a
+  stuck hover or a laggy tap.
+
+Where an outside guide on feel disagrees with this file, this file wins.
+The ones that have come up: a focus ring ([Interaction](#interaction)), a
+medium or semibold label ([Type](#type)), a layered or second shadow
+([Elevation](#elevation)), and its own easing curves.
 
 ---
 
@@ -1119,8 +1226,8 @@ Each of these shipped and had to be undone.
 7. **No color without a meaning.** A compacted tab does not get the accent.
 8. **No mark of where work runs**: no cloud marks, no "off your server"
    labels, no lanes. They worried people and nobody used them.
-9. **No streaks, counts, overdue alarms or game mechanics.** Someone in
-   recovery sees every page.
+9. **No streak you can break, no nag about a lapse, no overdue alarm.**
+   Someone in recovery sees every page, and these land as guilt.
 10. **No wrapper fade** around a page that already staggers its blocks in.
     It doubled the ghosting.
 
