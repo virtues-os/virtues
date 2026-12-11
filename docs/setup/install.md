@@ -69,8 +69,7 @@ The installer doesn't change four of your system's settings: automatic
 updates, the firewall, the system locale and the machine's name. Instead, for
 each one that isn't already set for a server, it prints the command to change
 it yourself, such as `sudo hostnamectl set-hostname virtues` to name the
-machine `virtues`. To have the installer change them for you, install with
-[`--appliance`](#alternate-ways-to-install).
+machine `virtues`.
 
 ## Next steps
 
@@ -122,15 +121,6 @@ To install differently, run one of these instead of the recommended command:
   ```bash
   curl -sSL https://virtues.com/sh | sudo DATA_DIR=/path/to/disk sh
   ```
-
-- **On a machine dedicated to Virtues.** `--appliance` also sets what
-  a dedicated server needs. It turns on automatic security updates, which
-  apply security fixes only, never feature updates, and never restart the
-  server on their own. If the ufw firewall is on, it opens what your devices
-  need to find and reach the server on your network: TCP port 8000, mDNS, and
-  UDP port 51820. It names the machine `virtues`, so it answers at
-  `virtues.local`. It sets the system locale to `C.UTF-8` when it isn't UTF-8
-  already. Installing again without `--appliance` keeps these settings.
 
 - **Unattended.** To answer **How should search run?** ahead of time, add
   `VIRTUES_INFERENCE=bundled` for **On this computer's CPU (recommended)**,
