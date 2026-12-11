@@ -15,6 +15,7 @@
  */
 
 import { SETTINGS_MODE, STORAGE_MODE, WIKI_MODE, rowForRoute, type ModeRow } from '$lib/sidebar/modes';
+import { SKILLS_ROUTE } from '$lib/skills/routes';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 
 export interface Crumb {
@@ -52,7 +53,8 @@ const DOORS: { prefixes: string[]; root: Crumb; glyph: string }[] = [
 	// A task's page sits under the Inbox.
 	{ prefixes: ['/task/'], root: { label: 'Inbox', route: '/inbox' }, glyph: 'tasks' },
 	{ prefixes: ['/projects', '/project', '/insight'], root: projectsCrumb(), glyph: 'projects' },
-	{ prefixes: ['/sites', '/site'], root: { label: 'Sites', route: '/sites' }, glyph: 'skills' },
+	// A site's and a skill's page sit under Skills. A server task's sits under Settings.
+	{ prefixes: [SKILLS_ROUTE, '/site', '/skill'], root: { label: 'Skills', route: SKILLS_ROUTE }, glyph: 'skills' },
 ];
 
 /** Wiki entity routes that are not under their row's href. */

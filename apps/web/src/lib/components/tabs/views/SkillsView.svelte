@@ -1,91 +1,121 @@
 <script lang="ts">
 	/**
-	 * The Sites door: everything you set up, as cards that each show a preview
-	 * of the site, or as a list. The ones that need you come first.
+	 * The Skills page, which the sidebar's Skills door opens. One switch at
+	 * the top chooses whose skills it shows, and both sides are cards
+	 * (`SkillCard`).
 	 *
-	 * A card or row opens the site: its view when it has one, and otherwise
-	 * the page that says how it runs. A site with a conversation carries a
-	 * chat button in the list, which opens it beside the door.
+	 * Yours is everything you set up: sites, skills and tasks. The first
+	 * place in the grid makes a new one, and the ones that need you come
+	 * first. A card opens the skill's page.
 	 *
-	 * Built-in skills, with their days and runs, are in Settings
-	 * (`settings/ServerTasksPage.svelte`).
+	 * Virtues is the skills that came with your server. Each card carries a
+	 * switch, and turning one off asks first (`mayTurnOff`), because your
+	 * assistant and other pages use them. The server's own tasks are on the
+	 * Server tasks page in Settings, which the last row opens.
 	 */
 	import type { Tab } from '$lib/tabs/types';
 	import { Page } from '$lib';
+	import Button from '$lib/components/Button.svelte';
 	import Icon from '$lib/components/Icon.svelte';
-	import IconButton from '$lib/components/IconButton.svelte';
-	import TextAction from '$lib/components/TextAction.svelte';
-	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
-	import ListRow from '$lib/components/datagrid/ListRow.svelte';
-	import UniversalDataGrid, { type Column } from '$lib/components/datagrid/UniversalDataGrid.svelte';
+	import PillTabs from '$lib/components/PillTabs.svelte';
+	import SearchField from '$lib/components/SearchField.svelte';
+	import LoadError from '$lib/components/settings/LoadError.svelte';
+	import Switch from '$lib/components/settings/Switch.svelte';
 	import NewSkillSheet from '$lib/components/skills/NewSkillSheet.svelte';
-	import SiteCard from '$lib/components/skills/SiteCard.svelte';
-	import { isPlainSite, pageOf } from '$lib/skills/kind';
-	import { runSkill, type Skill } from '$lib/api/client';
+	import SkillCard from '$lib/components/skills/SkillCard.svelte';
+	import { KIND_WORD, isPlainSite, neverRuns, pageOf, startsItself } from '$lib/skills/kind';
+	import { patchSkill, runSkill, type Skill } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { skillsStore } from '$lib/stores/skills.svelte';
+	import { skills as menu } from '$lib/stores/skillMenu.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { skillGlyph, describeTriggers } from '$lib/skills/palette';
-	import { actionOf, canRun, needsYou, problemOf, type SkillAction } from '$lib/skills/standing';
-	import { formatRelativeTimestamp } from '$lib/utils/dateUtils';
+	import { describeTriggers } from '$lib/skills/palette';
+	import { SERVER_TASKS_ROUTE } from '$lib/skills/routes';
+	import { actionOf, canRun, problemOf, sentence, skillLine, type SkillAction } from '$lib/skills/standing';
+	import { mayTurnOff } from '$lib/skills/turnOff';
+	import { DEFAULT_ASSISTANT_NAME } from '$lib/settings';
+	import { openSettingsPage } from '$lib/settings/focus';
+	import { whenInWords } from '$lib/utils/dateUtils';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
+	type Whose = 'yours' | 'virtues';
+	let whose = $state<Whose>('yours');
+	let query = $state('');
 	let newSheetOpen = $state(false);
-	let retrying = $state<string | null>(null);
+	/** The skill a run or a switch is waiting on. */
+	let busy = $state<string | null>(null);
 	let err = $state<string | null>(null);
 
+	function load() {
+		return Promise.all([skillsStore.load(), menu.load()]);
+	}
+
 	$effect(() => {
-		void skillsStore.load();
+		void load();
 	});
 
-	// Yours, the ones that need you first, then the ones that are on. A site
-	// that only shows something has nothing to turn off, so it counts as on.
-	// A built-in skill that needs you marks Settings instead.
-	const skills = $derived(
-		[...skillsStore.sites].sort(
-			(a, b) =>
-				Number(needsYou(b)) - Number(needsYou(a)) ||
-				Number(isOff(a)) - Number(isOff(b)) ||
-				a.name.localeCompare(b.name)
-		)
-	);
+	// What `/` types to start each one, from the menu in a chat.
+	const slashName = $derived(new Map(menu.items.flatMap((s) => (s.skill_id ? [[s.skill_id, s.name] as const] : []))));
 
-	// The first place in the grid makes a new one. A site is made by asking in
-	// a chat, so this opens the sheet that starts that chat. It sits with the
-	// sites, where the next one will appear, and not in the tab's toolbar.
-	const NEW = 'new';
-	const newSite = { id: NEW, name: 'New site', description: 'Ask for one in a chat', enabled: true, config: {}, triggers: [] } as unknown as Skill;
-	const items = $derived(skillsStore.loaded ? [newSite, ...skills] : skills);
+	/** Turned off, for one that has something to run. */
+	const isOff = (a: Skill) => !a.enabled && !isPlainSite(a);
+
+	function matches(a: Skill): boolean {
+		const q = query.trim().toLowerCase();
+		if (!q) return true;
+		return [a.name, a.description ?? '', slashName.get(a.id) ?? ''].some((text) => text.toLowerCase().includes(q));
+	}
+
+	// Yours: the ones that need you first (the store's order), then the ones
+	// that are on. A site that only shows something has nothing to turn off,
+	// so it counts as on.
+	const yours = $derived([...skillsStore.mine].sort((a, b) => Number(isOff(a)) - Number(isOff(b))));
+	const shipped = $derived(skillsStore.shipped);
+	const shown = $derived((whose === 'yours' ? yours : shipped).filter(matches));
+	// One of yours that needs you, with the button that fixes it.
+	const fixes = $derived(yours.flatMap((a) => {
+		const action = actionOf(a);
+		const trouble = problemOf(a);
+		return action && trouble ? [{ a, action, trouble }] : [];
+	}));
+
+	const options = $derived([
+		{ value: 'yours' as const, label: 'Yours', count: yours.length },
+		{ value: 'virtues' as const, label: 'Virtues', count: shipped.length },
+	]);
+
+	/** The line under one of yours: what it needs, that it is off, or when it runs and how the last run went. */
+	function yoursLine(a: Skill): string {
+		const trouble = problemOf(a);
+		if (trouble) return `Needs you - ${trouble}`;
+		if (isOff(a)) return 'Off';
+		if (a.kind === 'site') {
+			const ran = a.last_run?.status === 'success' ? a.last_run.started_at : null;
+			return ran ? `Refreshed ${whenInWords(ran)}` : `Made ${whenInWords(a.created_at)}`;
+		}
+		if (startsItself(a) || a.last_run) return skillLine(a);
+		const slash = slashName.get(a.id);
+		return slash ? `/${slash} in a chat` : 'Runs when you ask';
+	}
+
+	/** The line under one that came with your server: off, what `/` starts it by, or when it runs. */
+	function shippedLine(a: Skill): string {
+		const trouble = problemOf(a);
+		if (trouble) return `Needs you - ${trouble}`;
+		if (neverRuns(a)) return 'Your server reads it';
+		if (!a.enabled) return 'Off';
+		const slash = slashName.get(a.id);
+		if (slash) return `/${slash}`;
+		return startsItself(a) ? describeTriggers(a) : 'Your assistant picks it up';
+	}
 
 	function chatOf(a: Skill): string | null {
 		const id = a.config?.chat_id;
 		return typeof id === 'string' && id ? id : null;
 	}
 
-	/** Turned off, for one that has something to run. */
-	const isOff = (a: Skill) => !a.enabled && !isPlainSite(a);
-
-	/** The row's one date: when it last ran, or that it is off. A site with nothing to run says when it was made. */
-	function when(a: Skill): string {
-		if (isOff(a)) return 'Off';
-		if (isPlainSite(a)) return `Made ${formatRelativeTimestamp(a.created_at)}`;
-		const last = a.last_run?.started_at;
-		return last ? formatRelativeTimestamp(last) : 'Not run yet';
-	}
-
-
-	// The columns are what search reads. Cards and rows draw themselves.
-	const columns: Column<Skill>[] = [
-		{ key: 'name', label: 'Name' },
-		{ key: 'description', label: 'What it does', hidden: true },
-	];
-
-	function openHome(a: Skill) {
-		if (a.id === NEW) {
-			newSheetOpen = true;
-			return;
-		}
+	function open(a: Skill) {
 		windowShellStore.openTabFromRoute(pageOf(a), { label: a.name, focusExisting: true });
 	}
 
@@ -97,119 +127,175 @@
 
 	function act(a: Skill, action: SkillAction) {
 		if (action.kind === 'fix') windowShellStore.openTabFromRoute(action.href, { focusExisting: true });
-		else void retry(a);
+		else void run(a);
 	}
 
-	async function retry(a: Skill) {
-		retrying = a.id;
+	async function run(a: Skill) {
+		busy = a.id;
 		err = null;
 		try {
 			await runSkill(a.id);
 			await skillsStore.load();
 		} catch (e) {
-			err = e instanceof Error ? e.message : String(e);
+			err = `${a.name} didn't start: ${e instanceof Error ? e.message : String(e)}. Try again.`;
 		} finally {
-			retrying = null;
+			busy = null;
 		}
 	}
 
-	function rowMenu(a: Skill, e: MouseEvent) {
+	async function setEnabled(a: Skill, on: boolean) {
+		if (!on && !(await mayTurnOff(a, slashName.get(a.id)))) return;
+		busy = a.id;
+		err = null;
+		try {
+			await patchSkill(a.id, { enabled: on });
+			// The menu in a chat drops a skill that is off.
+			await load();
+		} catch (e) {
+			err = `Your server didn't save that: ${e instanceof Error ? e.message : String(e)}. Try again.`;
+		} finally {
+			busy = null;
+		}
+	}
+
+	function cardMenu(a: Skill, e: MouseEvent) {
 		e.preventDefault();
-		if (a.id === NEW) return;
 		const items: ContextMenuItem[] = [
-			{ id: 'home', label: 'Open site', icon: 'atlas:skills', action: () => openHome(a) },
+			{ id: 'open', label: `Open ${KIND_WORD[a.kind].toLowerCase()}`, icon: 'atlas:skills', action: () => open(a) },
 		];
 		if (chatOf(a)) {
 			items.push({ id: 'chat', label: 'Open conversation', icon: 'mynaui:message', action: () => openConversation(a) });
 		}
 		if (canRun(a)) {
-			items.push({ id: 'run', label: 'Run now', icon: 'mynaui:play', action: () => void retry(a) });
+			items.push({ id: 'run', label: 'Run now', icon: 'mynaui:play', action: () => void run(a) });
 		}
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
+
+	const failed = $derived(!!skillsStore.error && skillsStore.list.length === 0);
 </script>
 
-<Page title="Sites" maxWidth="full">
+<Page title="Skills" maxWidth="full">
+	<div class="top">
+		<PillTabs value={whose} {options} label="Whose skills" onchange={(next) => (whose = next)} />
+		<div class="search"><SearchField bind:value={query} placeholder="Search skills" size="sm" /></div>
+	</div>
+
 	{#if err}
-		<p class="error-msg">{err}</p>
+		<p class="error-msg" role="alert">{err}</p>
 	{/if}
 
-	<UniversalDataGrid
-		{items}
-		{columns}
-		entityType="sites"
-		viewModes={['grid', 'list']}
-		defaultViewMode="grid"
-		gridMinWidth="264px"
-		showCounts={false}
-		pageSize={100000}
-		loading={!skillsStore.loaded && !skillsStore.error}
-		error={skillsStore.error && skills.length === 0 ? "Your server couldn't send your sites." : null}
-		emptyIcon="atlas:skills"
-		emptyMessage={'No sites yet. Ask in chat for something to look at or keep track of, and it appears here.'}
-		loadingMessage="Loading sites…"
-		searchPlaceholder="Search sites"
-		onItemClick={openHome}
-		onItemContextMenu={rowMenu}
-		onRetry={() => void skillsStore.load()}
-	>
-		{#snippet card(a: Skill)}
-			{#if a.id === NEW}
-				<div class="new-site">
-					<div class="plus" aria-hidden="true"><Icon icon="mynaui:plus" width="20" /></div>
-					<span class="new-name">New site</span>
-					<span class="new-line">Ask for something to look at or keep track of</span>
-				</div>
-			{:else}
-				<SiteCard site={a} />
-			{/if}
-		{/snippet}
+	{#if failed}
+		<LoadError message="Your server couldn’t send your skills." onretry={() => void load()} />
+	{:else if !skillsStore.loaded}
+		<p class="quiet">Asking your server about your skills…</p>
+	{:else}
+		{#if whose === 'yours' && fixes.length}
+			<ul class="fixes" role="list">
+				{#each fixes as { a, action, trouble } (a.id)}
+					<li>
+						<span class="fix-words">{a.name} needs you. {sentence(trouble)}</span>
+						<Button variant="primary" disabled={action.kind === 'run' && busy === a.id} onclick={() => act(a, action)}>
+							{action.kind === 'run' && busy === a.id ? 'Starting…' : action.label}
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
 
-		{#snippet listRow(a: Skill)}
-			{@const trouble = problemOf(a)}
-			<ListRow
-				title={a.name}
-				line={trouble ?? a.description ?? describeTriggers(a)}
-				problem={!!trouble}
-				note={a.id === NEW ? '' : when(a)}
-			>
-				{#snippet lead()}
-					{#if a.id === NEW}<Icon icon="mynaui:plus" width="16" />{:else}<AtlasIcon name={skillGlyph(a)} size={16} bare />{/if}
-				{/snippet}
-			</ListRow>
-		{/snippet}
-
-		{#snippet rowActions(a: Skill)}
-			<!-- The fix as a word: Reconnect when the sign-in lapsed, Retry when
-			     another try can work, Run now when a run didn't start. -->
-			{@const action = actionOf(a)}
-			{#if action}
-				<TextAction disabled={action.kind === 'run' && retrying === a.id} onclick={() => act(a, action)}>
-					{action.kind === 'run' && retrying === a.id ? 'Starting…' : action.label}
-				</TextAction>
+		<div class="grid">
+			{#if whose === 'yours' && !query.trim()}
+				<button type="button" class="new" onclick={() => (newSheetOpen = true)}>
+					<span class="plus" aria-hidden="true"><Icon icon="mynaui:plus" width="20" /></span>
+					<span class="new-name">New skill</span>
+					<span class="new-line">Ask for something to run, look at or keep track of</span>
+				</button>
 			{/if}
-			{#if chatOf(a)}
-				<IconButton
-					icon="mynaui:message"
-					label={`Conversation with ${a.name}: ask it something or change it`}
-					onclick={() => openConversation(a)}
-				/>
-			{/if}
-		{/snippet}
-	</UniversalDataGrid>
+			{#each shown as a (a.id)}
+				{#if whose === 'yours'}
+					<SkillCard skill={a} line={yoursLine(a)} needs={!!problemOf(a)} onopen={() => open(a)} onmenu={(e) => cardMenu(a, e)} />
+				{:else}
+					<SkillCard skill={a} line={shippedLine(a)} needs={!!problemOf(a)} onopen={() => open(a)} onmenu={(e) => cardMenu(a, e)}>
+						{#snippet end()}
+							{#if !neverRuns(a)}
+								<Switch small checked={a.enabled} label={`Use ${a.name}`} disabled={busy === a.id} onchange={(on) => void setEnabled(a, on)} />
+							{/if}
+						{/snippet}
+					</SkillCard>
+				{/if}
+			{/each}
+		</div>
 
+		{#if shown.length === 0 && query.trim()}
+			<p class="quiet">No skill here matches “{query.trim()}”.</p>
+		{/if}
+
+		{#if whose === 'virtues'}
+			<button type="button" class="more" onclick={() => openSettingsPage(SERVER_TASKS_ROUTE, DEFAULT_ASSISTANT_NAME)}>
+				<span class="more-name">Server tasks</span>
+				<span class="more-line">Account syncs, backups and search, which your server runs on its own</span>
+				<Icon icon="mynaui:chevron-right" width="15" />
+			</button>
+		{/if}
+	{/if}
 </Page>
 
 <NewSkillSheet open={newSheetOpen} onClose={() => (newSheetOpen = false)} />
 
 <style>
-	/* The same shape as a site's card, so it reads as the next place in the grid. */
-	.new-site {
+	.top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 24px;
+	}
+	.search {
+		display: flex;
+		width: 240px;
+		max-width: 100%;
+	}
+	.grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+		column-gap: 16px;
+		row-gap: 28px;
+		align-items: start;
+	}
+	/* One of yours that needs you, with the button that fixes it. */
+	.fixes {
+		list-style: none;
+		margin: 0 0 24px;
+		padding: 0;
+	}
+	.fixes li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 12px 0;
+		border-bottom: 1px solid var(--color-border);
+	}
+	.fix-words {
+		min-width: 0;
+		font-size: var(--text-label);
+		line-height: 1.45;
+		color: var(--color-foreground);
+	}
+	/* The same shape as a skill's card, so it reads as the next place in the grid. */
+	.new {
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
-		width: 100%;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		color: inherit;
 		text-align: left;
+		cursor: pointer;
 	}
 	.plus {
 		display: grid;
@@ -217,22 +303,68 @@
 		width: 100%;
 		aspect-ratio: 8 / 5;
 		margin-bottom: 4px;
-		border: 1px solid var(--color-border);
+		border: 1px dashed var(--color-border-strong);
 		border-radius: var(--radius-lg);
 		color: var(--color-foreground-subtle);
+		transition:
+			transform var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
+	}
+	.new:hover .plus {
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+	.new:active .plus {
+		transform: scale(0.985);
 	}
 	.new-name {
 		font-size: var(--text-label);
-		font-weight: 400;
 		color: var(--color-foreground);
 	}
 	.new-line {
 		font-size: var(--text-small);
 		color: var(--color-foreground-subtle);
 	}
+	.more {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 12px;
+		width: 100%;
+		min-height: 48px;
+		margin-top: 32px;
+		padding: 8px 0;
+		border: 0;
+		border-top: 1px solid var(--color-border);
+		background: none;
+		font: inherit;
+		color: var(--color-foreground-muted);
+		text-align: left;
+		cursor: pointer;
+	}
+	.more-name {
+		font-size: var(--text-label);
+		color: var(--color-foreground);
+	}
+	.more-line {
+		font-size: var(--text-small);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.quiet {
+		margin: 24px 0 0;
+		font-size: var(--text-label);
+		color: var(--color-foreground-muted);
+	}
 	.error-msg {
-		margin: 0 0 1rem;
-		font-size: 0.875rem;
+		margin: 0 0 16px;
+		font-size: var(--text-label);
 		color: var(--color-error);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.new:active .plus {
+			transform: none;
+		}
 	}
 </style>

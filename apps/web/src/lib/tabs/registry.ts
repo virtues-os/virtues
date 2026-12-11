@@ -21,7 +21,7 @@ export function browserLabel(url: string | null): string {
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
 import { PROJECT_ICON } from '$lib/utils/iconHelpers';
-import { SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
+import { SKILLS_ROUTE, homeRoute, opensSkillsPage, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
 // tab of that kind opens. Chat and home stay eager — a session opens on them.
@@ -787,20 +787,21 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// SITES: /sites, the door for what you set up.
+	// SKILLS: /skills, the door for what you set up and what came with your
+	// server. It also answers the addresses it replaced (`opensSkillsPage`).
 	// ========================================================================
 	skills: {
-		match: (path) => path === SITES_ROUTE,
+		match: opensSkillsPage,
 		parse: () => ({
 			type: 'skills',
-			label: 'Sites',
+			label: 'Skills',
 			icon: 'atlas:skills',
-			normalizedRoute: SITES_ROUTE,
+			normalizedRoute: SKILLS_ROUTE,
 		}),
 		serialize: () => 'skills',
-		deserialize: () => SITES_ROUTE,
+		deserialize: () => SKILLS_ROUTE,
 		icon: 'atlas:skills',
-		defaultLabel: 'Sites',
+		defaultLabel: 'Skills',
 		component: SkillsView,
 	},
 
@@ -825,7 +826,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		serialize: (id) => (id ? `skill_${id}` : 'skill'),
 		deserialize: (serialized) => {
 			const id = serialized.startsWith('skill_') ? serialized.slice('skill_'.length) : '';
-			return id ? homeRoute(id) : SITES_ROUTE;
+			return id ? homeRoute(id) : SKILLS_ROUTE;
 		},
 		icon: 'atlas:skills',
 		defaultLabel: 'Site',
@@ -1128,7 +1129,7 @@ export function parseRoute(route: string): ParsedRoute {
 		// Specific patterns first
 		'browser', // /browser?url=…
 		'source', // Source list and detail views
-		'skills', // The Sites door
+		'skills', // The Skills page; before 'virtues', which holds one of its earlier addresses
 		'skill', // A site's, a skill's or a server task's page
 		'record', // /record/<record_type>/<id> — single raw record
 		'query', // /chat/<chat>/tool/<call> — must precede 'chat'

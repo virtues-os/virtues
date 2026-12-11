@@ -1,7 +1,7 @@
 /**
  * The sidebar's doors, as the owner arranged them.
  *
- * The doors are New, Inbox and Wiki. Search is an icon in the sidebar's top
+ * The doors are New, Inbox, Wiki and Skills. Search is an icon in the sidebar's top
  * row (WindowHeader), beside the one that hides it. Tasks, Pages and Bookmarks have
  * no door: Tasks' views are in the Inbox, the Recents row opens every chat
  * and page, and the Wiki lists Bookmarks. Projects have no door either: the
@@ -20,7 +20,7 @@
  */
 import { getProfile, updateProfile, type Profile } from '$lib/api/client';
 
-export type DoorId = 'new-chat' | 'threads' | 'wiki';
+export type DoorId = 'new-chat' | 'threads' | 'wiki' | 'skills';
 
 export interface Door {
 	id: DoorId;
@@ -34,8 +34,8 @@ export const DOORS: readonly Door[] = [
 	{ id: 'new-chat', label: 'New', glyph: 'plus' },
 	// Its id predates the Inbox: saved arrangements name it 'threads'.
 	{ id: 'threads', label: 'Inbox', glyph: 'inbox' },
-	// Sites has no door for now; /sites still opens from ⌘K and links.
 	{ id: 'wiki', label: 'Wiki', glyph: 'wiki' },
+	{ id: 'skills', label: 'Skills', glyph: 'skills' },
 ];
 
 const byId = new Map(DOORS.map((d) => [d.id, d]));

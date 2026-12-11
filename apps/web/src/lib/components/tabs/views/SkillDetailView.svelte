@@ -33,6 +33,8 @@
 	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
 	import { readAddress } from '$lib/skills/routes';
 	import { isPlainSite, neverRuns, optionsOf, pageOf } from '$lib/skills/kind';
+	import { mayTurnOff } from '$lib/skills/turnOff';
+	import { skills as slashMenu } from '$lib/stores/skillMenu.svelte';
 	import { isLate, problemOf, sentence } from '$lib/skills/standing';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -344,6 +346,12 @@
 	let saving = $state(false);
 	async function setEnabled(enabled: boolean) {
 		if (!action) return;
+		if (!enabled) {
+			// One that came with your server asks first, naming what `/` starts it by.
+			if (!slashMenu.loaded) await slashMenu.load();
+			const slash = slashMenu.items.find((s) => s.skill_id === action?.id)?.name;
+			if (!(await mayTurnOff(action, slash))) return;
+		}
 		saving = true;
 		err = null;
 		try {

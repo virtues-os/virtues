@@ -33,8 +33,10 @@
 		label?: string;
 		/** The input element, for a consumer that moves focus into it. */
 		input?: HTMLInputElement | null;
-		/** `md` for a list's toolbar, `lg` for a page whose field is the page. */
-		size?: 'md' | 'lg';
+		/** `md` for a list's toolbar, `lg` for a page whose field is the
+		    page, `sm` for a field in a row of pill tabs: as tall as a tab
+		    and fully rounded, as the tabs are. */
+		size?: 'sm' | 'md' | 'lg';
 		/** Runs before the field's own keys. Call preventDefault to keep Esc. */
 		onkeydown?: (e: KeyboardEvent) => void;
 		/** Shown at the field's end in place of the clear button, such as a
@@ -128,8 +130,8 @@
 	const showBar = $derived(focused && collapsed && !composing);
 </script>
 
-<div class="search-field doc-caret-host" class:lg={size === 'lg'}>
-	<Icon icon="mynaui:search" width={size === 'lg' ? '18' : '16'} class="search-field-icon" />
+<div class="search-field doc-caret-host" class:lg={size === 'lg'} class:sm={size === 'sm'}>
+	<Icon icon="mynaui:search" width={size === 'lg' ? '18' : size === 'sm' ? '14' : '16'} class="search-field-icon" />
 	<input
 		{...rest}
 		type="text"
@@ -270,6 +272,28 @@
 	}
 	.search-field.lg .search-field-mirror {
 		font-size: 0.9375rem;
+	}
+	/* The small size: beside a row of pill tabs (PillTabs), which are 28px
+	   tall and fully rounded. */
+	.search-field.sm {
+		height: 28px;
+		border-radius: var(--radius-full);
+	}
+	.search-field.sm :global(.search-field-icon) {
+		left: 0.625rem;
+	}
+	.search-field.sm .search-field-input {
+		padding: 0 1.75rem 0 1.875rem;
+		font-size: var(--text-small);
+	}
+	.search-field.sm .search-field-mirror {
+		font-size: var(--text-small);
+	}
+	.search-field.sm .search-field-clear {
+		right: 0.25rem;
+		width: 1.25rem;
+		height: 1.25rem;
+		border-radius: var(--radius-full);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.search-field {

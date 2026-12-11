@@ -14,6 +14,7 @@
 	import { onMount } from "svelte";
 	import type { SkillSummary } from "$lib/api/client";
 	import { skills } from "$lib/stores/skillMenu.svelte";
+	import { SKILLS_ROUTE } from "$lib/skills/routes";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { inComposition } from "$lib/utils/ime";
 
@@ -57,11 +58,11 @@
 			return;
 		}
 		onClose();
-		// In a tab of its own beside the chat, or in Settings if it is open,
-		// so the chat keeps its place and whatever is typed in it.
-		const route = "/virtues/assistant/skills";
-		if (windowShellStore.findTab((t) => t.type === "virtues")) windowShellStore.openTabFromRoute(route, { focusExisting: true });
-		else windowShellStore.openTabFromRoute(route, { forceNew: true, adjacent: true });
+		// On the Skills page, in a tab of its own beside the chat or in the
+		// one already open, so the chat keeps its place and whatever is
+		// typed in it.
+		if (windowShellStore.findTab((t) => t.type === "skills")) windowShellStore.openTabFromRoute(SKILLS_ROUTE, { focusExisting: true });
+		else windowShellStore.openTabFromRoute(SKILLS_ROUTE, { label: "Skills", forceNew: true, adjacent: true });
 	}
 
 	$effect(() => {

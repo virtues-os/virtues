@@ -35,7 +35,7 @@ export type TabType =
 	| 'year' // Wiki years: /year, /year/{year}
 	| 'narrative-identity' // Wiki narrative identity: /narrative-identity
 	| 'source' // Data sources: /source, /source/source_{id}
-	| 'skills' // The Sites door: /sites
+	| 'skills' // The Skills page: /skills
 	| 'skill' // A site's, a skill's or a server task's page: /site/{name}, /skill/{name}, /server-task/{name}
 	| 'record' // Single raw record viewer: /record/{record_type}/{id}
 	| 'query' // The rows a chat answer's figure cites: /chat/{chat}/tool/{call}

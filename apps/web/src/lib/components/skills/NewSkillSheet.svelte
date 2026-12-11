@@ -5,13 +5,13 @@
 	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 
 	/**
-	 * Making a site starts as a chat: you say what you want to see or keep
-	 * track of, and Virtues builds it in the conversation. The examples fill
-	 * the box and do not send, so each one is a starting point you can
+	 * Making a skill starts as a chat: you say what you want to run, see or
+	 * keep track of, and Virtues builds it in the conversation. The examples
+	 * fill the box and do not send, so each one is a starting point you can
 	 * change before you ask.
 	 *
-	 * Every example is a site: a page you look at. A task for the assistant
-	 * that repeats is asked for in a chat and shows in Tasks.
+	 * Every example is a site: a page you look at, which shows what the
+	 * conversation can build.
 	 */
 	let {
 		open,
@@ -55,9 +55,9 @@
 	}
 </script>
 
-<Modal {open} {onClose} title="New site" width="md">
+<Modal {open} {onClose} title="New skill" width="md">
 	<div class="sheet">
-		<p class="lede">Describe what you want to see or keep track of. Virtues builds it in a new chat.</p>
+		<p class="lede">Describe what you want to run, look at or keep track of. Virtues builds it in a new chat.</p>
 		<form
 			class="ask"
 			onsubmit={(e) => {
@@ -69,7 +69,7 @@
 				type="text"
 				bind:value={draft}
 				placeholder="A page that charts how long I slept each night"
-				aria-label="What the site should show"
+				aria-label="What the skill should do"
 			/>
 			<IconButton
 				icon="mynaui:arrow-up"

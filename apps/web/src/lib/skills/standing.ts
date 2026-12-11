@@ -1,7 +1,7 @@
 /**
  * Where a skill stands, in words: whether it needs you and why, what fixes
  * it, and the line the Server tasks page writes under its name. A site's
- * Options and the Sites door use the same words, so the pages agree.
+ * Options and the Skills page use the same words, so the pages agree.
  *
  * A skill needs you when it's on and its last run failed, or a due run is
  * more than an hour late (`needsYou`). A late run is said as what happened
@@ -9,7 +9,7 @@
  */
 import type { Skill } from '$lib/api/client';
 import { whenInWords } from '$lib/utils/dateUtils';
-import { inSitesDoor, startsItself } from './kind';
+import { inYours, startsItself } from './kind';
 import { describeTriggers, failureReason, runFix } from './palette';
 
 /** How far past its due time a run can be before the skill needs you. */
@@ -142,13 +142,13 @@ export interface ServerTaskGroups {
 	whenAsked: Skill[];
 	/** One-time ones that already ran, yours included. */
 	finished: Skill[];
-	/** Sites of yours that need you. */
+	/** Sites and skills of yours that need you. Your own tasks are in the groups above. */
 	yoursNeedingYou: Skill[];
 }
 
 /**
  * The server's tasks that still run: what the Server tasks page lists. A
- * skill that starts on a schedule is under Skills in Settings.
+ * skill that starts on a schedule is on the Skills page.
  */
 export function serverTasks(skills: Skill[]): Skill[] {
 	return skills.filter((a) => !a.archived_at && a.kind === 'server_task');
@@ -179,7 +179,7 @@ export function groupServerTasks(skills: Skill[], now = Date.now()): ServerTaskG
 		server: own.filter(startsItself),
 		whenAsked: own.filter((a) => !startsItself(a)),
 		finished: byName(skills.filter((a) => a.archived_at)),
-		yoursNeedingYou: byName(skills.filter((a) => inSitesDoor(a) && needsYou(a, now))),
+		yoursNeedingYou: byName(skills.filter((a) => inYours(a) && a.kind !== 'server_task' && needsYou(a, now))),
 	};
 }
 

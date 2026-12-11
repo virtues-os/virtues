@@ -70,7 +70,6 @@ export interface SidebarMode {
 const SETTINGS_ICONS: Record<string, { icon: string; glyph?: string }> = {
 	'/virtues/assistant': { icon: 'mynaui:sparkles', glyph: 'assistant' },
 	'/virtues/assistant/tools': { icon: 'mynaui:tag' },
-	'/virtues/assistant/skills': { icon: 'mynaui:zap' },
 	'/virtues/assistant/spending': { icon: 'mynaui:dollar-circle' },
 	'/virtues/assistant/spending/cost': { icon: 'mynaui:chart-bar' },
 	'/virtues/data': { icon: 'mynaui:database' },
@@ -118,12 +117,10 @@ function settingsRows(): ModeRow[] {
 			rows.push(settingsRow(route, plain?.l.label ?? group.title, group.title));
 		}
 	}
-	// Pages another page links to rather than the site map: Skills (from
-	// Tools), and Search, Server tasks, Move your server and Terminal (from
-	// Server). This device's line appears only on a device with a page of
+	// Pages another page links to rather than the site map: Search, Server
+	// tasks, Move your server and Terminal (from Server). This device's line appears only on a device with a page of
 	// its own, so its row is here rather than in LANDING.
 	rows.push(
-		settingsRow('/virtues/assistant/skills', 'Skills', 'Assistant'),
 		settingsRow('/virtues/search', 'Search', 'Server'),
 		settingsRow('/virtues/server-tasks', 'Server tasks', 'Server'),
 		settingsRow('/virtues/move', 'Move your server', 'Server'),

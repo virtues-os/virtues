@@ -1,7 +1,7 @@
 // Where a skill opens and where it is listed, from the kind the server
 // gives it. Every name is invented.
 import { describe, expect, it } from 'vitest';
-import { inSitesDoor, isPlainSite, neverRuns, optionsOf, pageOf } from './kind';
+import { cameWithServer, inYours, isPlainSite, neverRuns, optionsOf, pageOf } from './kind';
 
 const parts = (over: Record<string, unknown> = {}) =>
 	({ kind: 'skill', schedule: null, watch: null, triggers: ['manual', 'message'], command: null, agent: null, ...over }) as Parameters<typeof isPlainSite>[0];
@@ -16,15 +16,21 @@ describe('the kind of a skill', () => {
 		);
 	});
 
-	it('lists only your sites in the Sites door', () => {
-		const yours = (over: Record<string, unknown>) => ({ ...parts(over), origin: 'ai', archived_at: null }) as Parameters<typeof inSitesDoor>[0];
-		expect(inSitesDoor(yours({ kind: 'site' }))).toBe(true);
-		// A skill is under Skills, one that starts on a schedule too.
-		expect(inSitesDoor(yours({ kind: 'skill' }))).toBe(false);
-		expect(inSitesDoor(yours({ kind: 'skill', schedule: '0 0 18 * * 0' }))).toBe(false);
-		// What came with the server, and what has finished, are not listed.
-		expect(inSitesDoor({ ...yours({ kind: 'site' }), origin: 'system' })).toBe(false);
-		expect(inSitesDoor({ ...yours({ kind: 'site' }), archived_at: '2026-11-01T09:00:00Z' })).toBe(false);
+	it('lists what you set up under Yours, and the skills that came with your server under Virtues', () => {
+		const yours = (over: Record<string, unknown>) => ({ ...parts(over), origin: 'ai', archived_at: null }) as Parameters<typeof cameWithServer>[0];
+		// Yours holds every kind you set up.
+		expect(inYours(yours({ kind: 'site' }))).toBe(true);
+		expect(inYours(yours({ kind: 'skill', schedule: '0 0 18 * * 0' }))).toBe(true);
+		expect(inYours(yours({ kind: 'server_task' }))).toBe(true);
+		expect(cameWithServer(yours({ kind: 'skill' }))).toBe(false);
+		// What came with the server is under Virtues when it is a skill. Its tasks are in Settings.
+		const shipped = (kind: string) => ({ ...yours({ kind }), origin: 'system' }) as Parameters<typeof cameWithServer>[0];
+		expect(inYours(shipped('skill'))).toBe(false);
+		expect(cameWithServer(shipped('skill'))).toBe(true);
+		expect(cameWithServer(shipped('server_task'))).toBe(false);
+		// What has finished is in neither list.
+		expect(inYours({ ...yours({ kind: 'site' }), archived_at: '2026-11-01T09:00:00Z' })).toBe(false);
+		expect(cameWithServer({ ...shipped('skill'), archived_at: '2026-11-01T09:00:00Z' })).toBe(false);
 	});
 
 	it('opens a skill that starts on a schedule on its own page', () => {
