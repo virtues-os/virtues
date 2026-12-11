@@ -668,8 +668,9 @@ the desk shows either side.
 
 Glass is for the few things that float: the selected side tab, the corner
 buttons, the home tiles, and on the phone its bars. The sidebar is not
-glass. It is one recipe, `.lq` in `app.css` with its `--lq-` tokens in
-`themes.css`. Do not add a second glass.
+glass, and neither is the ∴ at its top. It is one recipe, `.lq` in
+`app.css` with its `--lq-` tokens in `themes.css`. Do not add a second
+glass.
 
 - **One density and one lift.** Every glass is the same. It is dense
   enough that a label stays readable over the picture, and a flat fill,
@@ -1303,6 +1304,12 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   sidebar now leaves nothing, and the main header's first icon shows it
   again. A new user's sidebar no longer starts hidden: open, it shows more
   at once than the rail did.
+- **Glass on the ∴** (2026-12-11). The ∴ had a glass square of its own
+  while it stood alone beside the Mac app's window buttons, and it went
+  with the rail. In the sidebar's first row the ∴ and the name are one
+  button shaped like the rows under it, and the owner kept it flat. A
+  glass chip there would look like a second selected item beside the
+  selected side tab, and over the plain desk it has nothing to blur.
 - **A status capsule** in the header for the server's state. Beside the ∴ it
   read as a second mark.
 - **A pointer-following glow in the sidebar, and a hover fill in the rail.**
@@ -1317,8 +1324,8 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
 - **"Virtues" in the serif on the top row, and the ∴ at the top of the
   rail** (2026-12-03). The row named the app while its menu was about your
   server, and the rail's ∴ showed the sidebar, which the panel icon also
-  did. The row now names your assistant in the sans. "Nick's server" was
-  tried first and read as cold.
+  did. The row now names your assistant, in the heading font. "Nick's
+  server" was tried first and read as cold.
 - **The home page** (`/home`, 2026-10-06). Home and chat had become one
   place, and the page was a second front door. A day's account is the
   wiki's day article.

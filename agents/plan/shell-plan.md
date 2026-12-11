@@ -2,9 +2,8 @@
 
 **Status:** the shell was built on `wave` on 2026-12-11 in six slices, and
 [design.md](../build/design.md) describes it under The shell. This page
-keeps only what is not settled: one place where the code differs from the
-owner's decisions, the Round 5 frames the owner has not confirmed, and what
-is not drawn. The
+keeps only what is not settled: the Round 5 frames the owner has not
+confirmed, and what is not drawn. The
 design is the "Shell, Linear style" canvas:
 <https://claude.ai/artifact/94s53B3ng2UNfYdyaFGAYM#play-R5-NewChat>. The
 canvas is private to the owner. Delete this page when the owner has settled
@@ -18,15 +17,6 @@ these.
   will mention before you let go.
 - **Tech prosumer:** the sidebar steps back while the New menu is open.
 - **Recovery** and **Data sovereign:** no change.
-
-## Where the code differs from the decisions
-
-- The decisions leave glass on the ∴. The ∴ had glass of its own only when
-  it stood alone beside the Mac app's window buttons with the sidebar
-  hidden. A hidden sidebar now leaves no rail, so that ∴ is gone, and the ∴
-  in the sidebar's top row stands on the flat desk with no glass. Glass is
-  on the selected side tab, which the decisions do not mention. Whether the
-  ∴ in the top row should get glass is the owner's call.
 
 ## Drawn in Round 5, not yet confirmed
 
