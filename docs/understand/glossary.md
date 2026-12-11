@@ -115,8 +115,9 @@ shared.
 ## What you can build
 
 **Site** - a page the assistant makes with you from your own data: a chart, a
-tracker, a reading list. Ask for one in chat. It opens as a tab, and the
-Skills page lists every one you have made under Yours. A site can keep records
+tracker, a reading list. Ask for one in chat. On a computer it opens in the
+side pane beside the chat when your assistant makes or changes it, and the Skills page
+lists every one you have made under Yours. A site can keep records
 of its own and can refresh on a schedule. Its Options say when it runs, what it may
 spend and how its last runs went. A site is private until you share it.
 
