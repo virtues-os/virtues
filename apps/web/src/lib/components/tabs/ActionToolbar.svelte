@@ -61,6 +61,11 @@
 	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
 	import { identityOf, ownedRef, renameRef } from "$lib/refs/identity.svelte";
 	import type { Tab } from "$lib/tabs/types";
+	import { tabGlyph } from "$lib/tabs/tabGlyph";
+	import { isEmoji } from "$lib/utils/iconHelpers";
+	import { portal } from "$lib/actions/portal";
+	import { dndManager } from "$lib/stores/dndManager.svelte";
+	import { mentionableUrl, targetForTab } from "$lib/utils/projectActions";
 
 	let { tab }: { tab: Tab } = $props();
 
@@ -205,6 +210,68 @@
 
 	/** Whether the name's menu is open. */
 	let menuOpen = $state(false);
+
+	// ── Dragging the name ─────────────────────────────────────────────────
+	// The main header's name drags as a side tab does: onto a project row to
+	// file the item, or onto a composer to mention it (dndManager.liftName).
+	// It dims while it is in the air, and a pill with the item's icon and
+	// name follows the pointer. A press that moves less than this is a
+	// click, which opens the name's menu as before.
+
+	const LIFT_PX = 4;
+	const liftable = $derived(!inSide && (!!targetForTab(tab) || !!mentionableUrl(tab.route)));
+	const liftedHere = $derived(dndManager.lifted?.tab.id === tab.id);
+
+	/** Ends a press on the name; `land` false cancels a drag in the air. */
+	let endPress: ((land: boolean) => void) | null = null;
+
+	function pressName(e: PointerEvent) {
+		if (e.button !== 0 || !liftable || draft !== null) return;
+		endPress?.(false);
+		const x0 = e.clientX;
+		const y0 = e.clientY;
+		let lifted = false;
+		const move = (m: PointerEvent) => {
+			if (!lifted) {
+				if (Math.hypot(m.clientX - x0, m.clientY - y0) < LIFT_PX) return;
+				lifted = true;
+				contextMenu.hide();
+				dndManager.liftName(tab, m.clientX, m.clientY);
+			}
+			dndManager.moveName(m);
+		};
+		const up = () => endPress?.(true);
+		const cancel = () => endPress?.(false);
+		const escape = (k: KeyboardEvent) => {
+			if (k.key !== "Escape" || !lifted) return;
+			k.preventDefault();
+			k.stopPropagation();
+			cancel();
+		};
+		endPress = (land) => {
+			endPress = null;
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", up);
+			window.removeEventListener("pointercancel", cancel);
+			window.removeEventListener("keydown", escape, { capture: true });
+			if (!lifted) return;
+			dndManager.dropName(land);
+			// The click that ends a drag does not open the name's menu.
+			const swallow = (c: MouseEvent) => {
+				c.stopPropagation();
+				c.preventDefault();
+			};
+			window.addEventListener("click", swallow, { capture: true, once: true });
+			setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+		};
+		window.addEventListener("pointermove", move);
+		window.addEventListener("pointerup", up);
+		window.addEventListener("pointercancel", cancel);
+		window.addEventListener("keydown", escape, { capture: true });
+	}
+
+	// A drag never outlives its header: unmounted mid-drag, it is cancelled.
+	$effect(() => () => endPress?.(false));
 
 	function showMenu(e: MouseEvent) {
 		const items = choices
@@ -511,9 +578,11 @@
 				<button
 					class="name choices"
 					class:open={menuOpen}
+					class:lifted={liftedHere}
 					aria-haspopup="menu"
 					aria-expanded={menuOpen}
 					use:fadeWhenClipped={name}
+					onpointerdown={pressName}
 					onclick={showMenu}
 					ondblclick={renameFromMenu}
 					oncontextmenu={showPageMenu}>{#if over}<AtlasIcon name={path.glyph} size={14} bare />{/if}<span class="name-text">{name}</span><Icon icon="mynaui:chevron-down" width="12" class="name-chev" /></button
@@ -523,8 +592,10 @@
 				<span
 					class="name"
 					class:renamable
+					class:lifted={liftedHere}
 					aria-current="page"
 					use:fadeWhenClipped={name}
+					onpointerdown={pressName}
 					ondblclick={startRename}
 					oncontextmenu={showPageMenu}><span class="name-text">{name}</span></span
 				>
@@ -600,6 +671,16 @@
 		</div>
 	{/if}
 </div>
+
+<!-- The name in the air: its item's icon and name on a small pill under
+     the pointer. -->
+{#if liftedHere && dndManager.lifted}
+	{@const glyph = tabGlyph(tab)}
+	<div class="name-pill" use:portal style:left="{dndManager.lifted.x}px" style:top="{dndManager.lifted.y}px" aria-hidden="true">
+		{#if isEmoji(glyph)}<span class="name-pill-emoji">{glyph}</span>{:else}<Icon icon={glyph} width="14" />{/if}
+		<span class="name-pill-text">{name}</span>
+	</div>
+{/if}
 
 <style>
 	/* The main header is the window's top row, as tall as the sidebar's
@@ -759,6 +840,53 @@
 
 	.name.renamable {
 		cursor: text;
+	}
+
+	/* A press on the name may become a drag, so it selects no text. */
+	.page-name .name {
+		-webkit-user-select: none;
+		user-select: none;
+	}
+
+	/* Lifted, the name dims in place while its pill follows the pointer
+	   (design.md, Drag and drop). */
+	.page-name .name:not(.crumb) {
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.name.lifted {
+		opacity: var(--drag-source-opacity);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	/* The pill a dragged name leaves the header as: lifted off the window
+	   as a dragged side tab is (WindowTabBar's .tab-lifted), small, and
+	   just below and right of the pointer so the pointer still sees what
+	   it is over. */
+	.name-pill {
+		position: fixed;
+		z-index: var(--z-tooltip);
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 240px;
+		height: 28px;
+		padding: 0 12px;
+		border-radius: var(--radius-lg);
+		background: var(--color-page);
+		/* design-ok: a dragged name floats above the window; the shadow is its lift */
+		box-shadow: inset 0 0 0 1px var(--card-edge), 0 10px 24px -8px rgb(0 0 0 / 0.28), 0 2px 6px -2px rgb(0 0 0 / 0.12);
+		color: var(--color-foreground);
+		font-size: 13px;
+		white-space: nowrap;
+		pointer-events: none;
+		transform: translate(10px, 10px) rotate(-2deg);
+	}
+
+	.name-pill-text {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	/* The project before the name is a way there, in a quieter ink. */

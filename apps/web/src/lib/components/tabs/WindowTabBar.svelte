@@ -27,7 +27,8 @@
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { identityOf, ownedRef, renameRef } from "$lib/refs/identity.svelte";
 	import { accentCss } from "$lib/sidebar/pin-colors";
-	import { isEmoji, kindIcon } from "$lib/utils/iconHelpers";
+	import { isEmoji } from "$lib/utils/iconHelpers";
+	import { tabGlyph } from "$lib/tabs/tabGlyph";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { newTabMenuItems } from "$lib/utils/newActions";
 	import { search } from "$lib/stores/search.svelte";
@@ -529,34 +530,6 @@
 	function liftDraggedTab(el: HTMLElement | undefined) {
 		el?.classList.add("tab-lifted");
 	}
-
-	// Get icon for tab type
-	function getDefaultIcon(type: string): string {
-		switch (type) {
-			case "chat":
-				return "atlas:chats";
-			case "history":
-				return "mynaui:clock-circle";
-			case "wiki":
-				return "mynaui:book";
-			case "wiki-list":
-				return "mynaui:list-check";
-			case "data-sources":
-				return "mynaui:database";
-			case "data-sources-add":
-				return "mynaui:plus-circle";
-			case "data-jobs":
-				return "mynaui:refresh";
-			case "storage":
-				return "mynaui:hard-drive";
-			case "usage":
-				return "mynaui:chart-bar";
-			case "profile":
-				return "mynaui:user-settings";
-			default:
-				return "mynaui:file";
-		}
-	}
 </script>
 
 <div
@@ -595,7 +568,7 @@
 		{#each dndItems as item, tabIndex (item.id)}
 			{@const tab = item.tab}
 			{@const identity = tabLook(tab)}
-			{@const glyph = identity.icon || (ownedRef(tab.route) ? kindIcon(tab.route) : item.icon) || getDefaultIcon(tab.type)}
+			{@const glyph = tabGlyph(tab)}
 			{@const chatId = chatOf(tab)}
 			<div
 				class="tab"

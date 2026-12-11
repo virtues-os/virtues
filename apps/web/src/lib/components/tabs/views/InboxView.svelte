@@ -41,7 +41,6 @@
 	import PillTabs from '$lib/components/PillTabs.svelte';
 	import { usePageActions, usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { crumbsForRoute } from '$lib/tabs/crumbs';
-	import Background from '$lib/components/Background.svelte';
 	import { fade, slide } from '$lib/utils/transitions';
 	import { readCapture } from '$lib/tasks/capture';
 	import { inComposition } from '$lib/utils/ime';
@@ -1234,9 +1233,9 @@
 	);
 	/**
 	 * The List is empty: nothing of yours is waiting at all, today or later.
-	 * Then the whole Inbox shows your background, with the capture line over
-	 * it. What your server needs to keep running is not yours to sort, so it
-	 * does not count; a quiet button on the picture opens it. The other
+	 * Then the Inbox says so in one line on its paper, over the capture line.
+	 * What your server needs to keep running is not yours to sort, so it
+	 * does not count; a quiet button under the line opens it. The other
 	 * filters say so in their list instead.
 	 */
 	const upkeepRows = $derived(sections.find((s) => s.key === 'upkeep')?.rows ?? []);
@@ -1424,9 +1423,9 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- The add box: one typed line becomes a task. It is a field at the
-     bottom of the view, on glass over the empty Inbox's picture. -->
+     bottom of the view. -->
 {#snippet captureLine()}
-	<div class="capture docked" class:lq={atEmpty}>
+	<div class="capture docked">
 		<span class="capture-ring" aria-hidden="true"></span>
 		<input
 			bind:value={captureText}
@@ -1568,13 +1567,12 @@
 <div class="door" class:empty-door={atEmpty} class:phone bind:clientWidth={doorWidth} onclickcapture={noteClick}>
 	{#if atEmpty}
 		<div class="empty-scene" transition:fade>
-			<Background position="70% 100%" />
 			<div class="zero-words">
-				<p class="zero-line lq">Nothing is waiting on you.</p>
+				<p class="zero-line">Nothing is waiting on you.</p>
 				{#if upkeepRows.length > 0}
-					<button type="button" class="zero-note lq" onclick={() => pick(upkeepRows[0].key)}>Your server needs a look</button>
+					<button type="button" class="zero-note" onclick={() => pick(upkeepRows[0].key)}>Your server needs a look</button>
 				{:else if anyReminded}
-					<button type="button" class="zero-note lq" onclick={() => setFilter('later')}>What you set for later is under Later.</button>
+					<button type="button" class="zero-note" onclick={() => setFilter('later')}>What you set for later is under Later.</button>
 				{/if}
 			</div>
 		</div>
@@ -1650,7 +1648,7 @@
 					{#each [0, 1, 2, 3] as i (i)}<div class="placeholder"></div>{/each}
 				</div>
 			{:else if atEmpty}
-				<!-- The background fills the Inbox (below the bar); the filter
+				<!-- The line stands in the Inbox (below the bar); the filter
 				     and the capture line stay, so there is always a way to the
 				     rest and a way to add one. -->
 				<div class="body">{#if phone}{@render listHead()}{/if}</div>
@@ -2075,20 +2073,17 @@
 		margin: 0;
 		padding: 0 16px 0 14px;
 		box-sizing: border-box;
+		border: 1px solid var(--color-border);
 		border-radius: var(--radius-full);
+		background: var(--color-surface);
 		gap: 12px;
 		transition: border-color var(--motion-hover-out) var(--ease-premium);
 	}
 	.door.phone .capture.docked {
 		height: 48px;
 	}
-	/* Over the empty Inbox's picture the field is glass, which has its own edge. */
-	.capture.docked:not(.lq) {
-		border: 1px solid var(--color-border);
-		background: var(--color-surface);
-	}
-	.capture.docked:not(.lq):hover,
-	.capture.docked:not(.lq):focus-within {
+	.capture.docked:hover,
+	.capture.docked:focus-within {
 		border-color: var(--color-border-strong);
 		background: var(--color-surface);
 	}
@@ -2149,24 +2144,21 @@
 	}
 
 	/* The right side: the chosen thing, whole. */
-	/* Nothing needs you today: your background fills the right side, and
-	   one line stands on it in glass, which reads over any picture. */
-	/* The List is empty: the picture fills the Inbox under its bar, and the
-	   list's side gives up its width. */
+	/* The List is empty: the Inbox is plain paper, its line stands in the
+	   middle under the bar, and the list's side gives up its width. The
+	   picture shows on a new chat only. */
 	.empty-scene {
 		position: absolute;
 		inset: 48px 0 0;
 		z-index: 0;
-		--strip-height: 40%;
-		--strip-mask: var(--window-scene-mask);
 		pointer-events: none;
 	}
 	.empty-door :global(.main) {
 		position: relative;
 		z-index: 1;
 		background: none;
-		/* The page lies over the picture; only its controls take clicks, so
-		   the buttons on the picture are reachable. */
+		/* The page lies over the line; only its controls take clicks, so
+		   the button under the line is reachable. */
 		pointer-events: none;
 	}
 	.empty-door :global(.main .bar),
@@ -2192,11 +2184,20 @@
 		padding: 6px 16px;
 		border: 0;
 		border-radius: var(--radius-full);
+		background: none;
 		font: inherit;
 		font-size: var(--text-label);
-		color: var(--color-foreground);
+		color: var(--color-foreground-muted);
 		cursor: pointer;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
 		animation: zero-rise-plain 900ms var(--ease-premium) 400ms backwards;
+	}
+	.zero-note:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
 	}
 	@keyframes zero-rise-plain {
 		from {
