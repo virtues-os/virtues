@@ -1,7 +1,7 @@
 # Mac browser plan
 
 **Status:** proposed 2026-12-11 and audited against the code the same day,
-nothing built. Four decisions are made and six are open.
+nothing built. Five decisions are made and five are open.
 
 The Mac app's browser today is one `WKWebView`. It holds one page, has no
 tabs, no history of its own, no find, no downloads, no extensions and no
@@ -65,6 +65,14 @@ history beyond a local file.
    there is no sensor. It needs no entitlement.
 4. **The Mac browser is the person's.** The assistant never drives it (box
    browser decision 2).
+5. **Web pages are main items in Recents.** The owner on 2026-12-11:
+   "Pages in Recents." Each open web page is a row in the sidebar's
+   Recents, and picking it shows the page in the main view, as a chat or a
+   page does. A page that goes quiet moves to Earlier and is suspended, so
+   it releases its memory and comes back where it was left. The side pane
+   can still show one web page beside a chat, for a citation or a link
+   opened from it. This replaces the shell's one Browser tab in the side
+   pane ([design.md](../build/design.md), under Tabs).
 
 ## The shape
 
@@ -105,8 +113,8 @@ history beyond a local file.
   columns once its shape settles. The project it belongs to is a link through
   `wiki_refs`, made by the person or proposed by `semantic-resolution` as
   for any record. The exact shape waits on decision 3.
-- **Quiet tabs release their memory.** A tab not looked at for a while is
-  suspended with `interactionState` and restored when picked. The person
+- **Quiet pages release their memory.** A web page that moves to Earlier
+  in Recents is suspended with `interactionState` and restored when picked. The person
   does not see this, apart from a short reload.
 
 ## What each persona gets
@@ -140,8 +148,9 @@ history beyond a local file.
 
 ## Slices
 
-1. **The Swift core and tabs.** The package, its link into `virtues-app`,
-   tabs, back and forward, find, downloads, permission prompts and popups.
+1. **The Swift core and pages in Recents.** The package, its link into
+   `virtues-app`, a web page as a main item in Recents, back and forward,
+   find, downloads, permission prompts and popups.
    Replaces the single view for the person's own browsing. Done when the
    spike's 23 checks pass in the app.
 2. **History.** The history file, the collector reading it as one more
@@ -154,7 +163,7 @@ history beyond a local file.
    sign-in checks and 5 Touch ID checks pass against a dev server.
 4. **Clips.** ⌘D over any page: the piece, the sentence, the project. Waits
    on decision 3.
-5. **Suspending quiet tabs.**
+5. **Suspending quiet pages** as they move to Earlier.
 6. **Extensions.** DuckDuckGo's `WebExtensions` package with the Chrome Web
    Store, behind a setting first. DuckDuckGo's privacy blocklists are under
    a non-commercial license and are not used.
@@ -164,27 +173,22 @@ history beyond a local file.
 
 Open:
 
-1. **Where the browser sits in the window.** The shell
-   ([design.md](../build/design.md), under Tabs) has one Browser tab in the side pane,
-   which holds one page. A browser with tabs and history may need its pages
-   as main items in the sidebar's Recents instead, with the side pane
-   keeping one page beside a chat. This is the owner's call.
-2. **Where the fill offer appears.** The spike put "Sign in as …" in the
+1. **Where the fill offer appears.** The spike put "Sign in as …" in the
    header row. For a popup window that is far from the form. A small native
    popover pointing at the username field, as Safari does, is the other
    option.
-3. **What a clip holds.** Piece, why and where were discussed on 2026-12-11
+2. **What a clip holds.** Piece, why and where were discussed on 2026-12-11
    and not decided: whether the sentence is required, whether a project is
    asked for every time or proposed, and what the clip shows in the day page.
-4. **Whether to file for Apple's web browser entitlement now.** It is
+3. **Whether to file for Apple's web browser entitlement now.** It is
    needed for passkeys on websites in this browser, and box browser
    decision 5 already relies on a real browser in the Mac app for passkey
    forwarding. Apple also expects a browser to be offered as a default
    browser (it must be able to open web links as the default browser).
-5. **Extensions in the first release, or later.** They work in the spike.
+4. **Extensions in the first release, or later.** They work in the spike.
    They add a review step for each extension's permissions and a dependency
    on DuckDuckGo's package.
-6. **The word for a kept piece.** "Clip" is the working word in this plan
+5. **The word for a kept piece.** "Clip" is the working word in this plan
    and is not in [ontology.md](../build/ontology.md). The app calls saved
    links Bookmarks. A clip could be a kind of bookmark, or its own word.
    The owner names it before any UI copy is written.

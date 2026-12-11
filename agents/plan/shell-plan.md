@@ -16,9 +16,7 @@ these.
   name in the header is built.
 - **Quantified self:** a chart's page dragged onto the composer says what it
   will mention before you let go.
-- **Tech prosumer:** the browser reads as the window's own tab, set apart
-  from the item's tabs, and the sidebar steps back while the New menu is
-  open.
+- **Tech prosumer:** the sidebar steps back while the New menu is open.
 - **Recovery** and **Data sovereign:** no change.
 
 ## Where the code differs from the decisions
@@ -45,12 +43,14 @@ from the frame.
   under the strip with Back and Forward, the status, and Pin and More, and
   no name.
 - **The browser in the side pane** (`R5-Browser`, `R5-Browser-Garden`):
-  built: the window's one browser tab stands first in the strip under every
-  item. Not built: the short divider before the item's tabs, the item's
-  tabs shrinking to icons while the browser tab is active (today they
-  shrink only when the strip is crowded), and the browser's address row in
-  place of the side toolbar (today the browser view draws its own toolbar
-  under the side toolbar).
+  replaced by the owner on 2026-12-11 ("Pages in Recents"). Each open web
+  page becomes a main item in Recents, picked like a chat, and one that
+  goes quiet moves to Earlier. The side pane keeps showing one web page
+  beside a chat, for a citation or a link opened from it. Today's code
+  puts the window's one browser tab first in the strip under every item
+  (`browser` in `window-shell.svelte.ts`); that changes in the first slice
+  of [mac-browser-plan.md](mac-browser-plan.md). The frame's divider,
+  shrinking item tabs and address row will not be built.
 - **Dragging the header's name onto a project** (`R5-Drag-Project`): built
   as drawn. The name dims while it is lifted, a small pill with the item's
   icon and name follows the pointer, and the project row under it takes
