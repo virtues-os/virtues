@@ -31,8 +31,8 @@ pub struct InstallConfig {
     pub app_login: Option<String>,
     /// `--appliance`: this machine is a dedicated server, so the install also
     /// sets the operating system's policy for one: automatic security
-    /// updates on Linux, the application firewall on a Mac, and a UTF-8
-    /// system locale on Linux. Without it each of those is
+    /// updates and firewall rules on Linux, the application firewall on a
+    /// Mac, and a UTF-8 system locale on Linux. Without it each of those is
     /// one line of advice, and a re-run changes none that is already set.
     pub appliance: bool,
     pub github_owner: String,

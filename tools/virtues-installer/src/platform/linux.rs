@@ -1,5 +1,5 @@
 //! The Linux backend: apt or dnf, systemd, useradd and sudoers, and with
-//! `--appliance` unattended-upgrades and the system locale.
+//! `--appliance` unattended-upgrades, the firewall and the system locale.
 //!
 //! Most steps live in `install.rs`, `preflight.rs`, `storage.rs` and
 //! `download.rs`, and the bundled Postgres in `platform::postgres`. This
@@ -174,6 +174,7 @@ impl Platform for Linux {
             format!("  • Inference sidecar (CPU only, llama-server): {}", cfg.embed_gguf),
             appliance(cfg, "Hostname → virtues"),
             "  • The server advertises _http._tcp on :8000 itself, under the machine's name".to_string(),
+            appliance(cfg, "Firewall, when firewalld or ufw is on: 8000/tcp and mDNS"),
             "  • System user 'virtues' + data dir + Postgres role/db/pgvector".to_string(),
             format!("  • Virtues binary → {}", cfg.binary_path().display()),
             format!("  • Env file at {}", cfg.env_file_path().display()),
@@ -233,12 +234,10 @@ impl Platform for Linux {
 
     /// No Avahi: the server advertises itself. A box installed with Avahi
     /// keeps it and its service file, and the server leaves the
-    /// advertisement to Avahi there (`server::presence` in core). A running
-    /// firewall is left closed (`install::note_firewall`).
-    async fn configure_network(&self, cfg: &InstallConfig) -> Result<()> {
+    /// advertisement to Avahi there (`server::presence` in core).
+    async fn configure_network(&self, cfg: &InstallConfig) -> Result<Vec<String>> {
         install::configure_hostname(cfg.appliance).await?;
-        install::note_firewall();
-        Ok(())
+        install::open_firewall(cfg.appliance).await
     }
 
     async fn create_service_user(&self, cfg: &InstallConfig) -> Result<()> {
@@ -303,8 +302,9 @@ impl Platform for Linux {
         cfg: &InstallConfig,
         inference: &InferenceMode,
         validation: Option<&ValidationReport>,
+        firewall: &[String],
     ) -> Result<()> {
-        install::write_install_manifest(cfg, inference, &[], &install::systemd_units(cfg, inference))?;
+        install::write_install_manifest(cfg, inference, firewall, &install::systemd_units(cfg, inference))?;
         install::write_env_file(cfg, inference, validation).await?;
         install::run_bringup(cfg).await
     }

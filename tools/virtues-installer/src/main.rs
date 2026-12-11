@@ -58,8 +58,8 @@ struct Cli {
     #[allow(dead_code)]
     no_init: bool,
     /// This machine is a dedicated server: also turn on automatic security
-    /// updates, let the server through the macOS firewall, and set a UTF-8
-    /// system locale (Linux). Without it the install prints each as
+    /// updates, open the firewall for devices on the network, and set a
+    /// UTF-8 system locale (Linux). Without it the install prints each as
     /// advice and leaves the system's settings as they are.
     #[arg(long)]
     appliance: bool,

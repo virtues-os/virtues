@@ -137,14 +137,14 @@ pub async fn run<P: Platform>(cli: Config) -> Result<()> {
     ui::section("System packages");
     platform.install_packages(&mut cfg).await?;
     platform.enable_updates(&cfg).await?;
-    platform.configure_network(&cfg).await?;
+    let firewall = platform.configure_network(&cfg).await?;
     platform.create_service_user(&cfg).await?;
     platform.provision_database(&cfg).await?;
 
     // ─── Virtues ────────────────────────────────────────────────────────
     ui::section("Virtues");
     platform.install_release(&mut cfg, &inference).await?;
-    platform.configure_server(&cfg, &inference, validation.as_ref()).await?;
+    platform.configure_server(&cfg, &inference, validation.as_ref(), &firewall).await?;
     follow_early_builds(&cfg).await;
     platform.register_services(&cfg, &inference).await?;
 
@@ -177,8 +177,8 @@ pub async fn run<P: Platform>(cli: Config) -> Result<()> {
     }
     println!();
     println!("  Open the Virtues app and enter this code, or scan the QR code with it.");
-    // A firewall that is on stops the app's search and a typed code, so the
-    // note about it is the last thing on the screen.
+    // A firewall the install left closed stops the app's search and a typed
+    // code, so the line about it is the last thing on the screen.
     for advice in ui::kept_advice() {
         ui::warn(&advice);
     }

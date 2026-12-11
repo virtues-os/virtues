@@ -65,16 +65,16 @@ After you answer, the install takes about ten minutes. It ends by printing a
 six-digit pairing code, your server's addresses and a QR code. Open the Virtues app and enter the code, or scan
 the QR code with it.
 
-The installer doesn't change three of your system's settings: automatic
-updates, the system locale and the machine's name. Instead, for each one that
-isn't already set for a server, it prints the command to change it yourself,
-such as `sudo hostnamectl set-hostname virtues` to name the machine
-`virtues`.
+The installer doesn't change four of your system's settings: automatic
+updates, the firewall, the system locale and the machine's name. Instead, for
+each one that isn't already set for a server, it prints the command to change
+it yourself, such as `sudo hostnamectl set-hostname virtues` to name the
+machine `virtues`.
 
-The installer doesn't open any ports in your firewall, and the app doesn't
-need any. If your firewall is on, the app can't find your server by searching
-or take a typed code. Paste the line that starts with `http://` into the app
-instead, or scan the QR code with your iPhone.
+You don't need to open your firewall to pair. With the firewall on, the app
+can't find your server by searching or take a typed code, so paste the line
+that starts with `http://` into the app instead, or scan the QR code with your
+iPhone.
 
 ## Next steps
 
