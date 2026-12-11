@@ -1,8 +1,8 @@
 /**
  * The sidebar's doors, as the owner arranged them.
  *
- * The doors are New, Inbox, Wiki and Skills. Search is an icon in the sidebar's top
- * row (WindowHeader), beside the one that hides it. Tasks, Pages and Bookmarks have
+ * The doors are Inbox, Wiki and Skills. Search and New are icons in the sidebar's
+ * top row (WindowHeader), before the one that hides it. Tasks, Pages and Bookmarks have
  * no door: Tasks' views are in the Inbox, the Recents row opens every chat
  * and page, and the Wiki lists Bookmarks. Projects have no door either: the
  * sidebar lists them under their own row, which opens the Projects page.
@@ -20,7 +20,7 @@
  */
 import { getProfile, updateProfile, type Profile } from '$lib/api/client';
 
-export type DoorId = 'new-chat' | 'threads' | 'wiki' | 'skills';
+export type DoorId = 'threads' | 'wiki' | 'skills';
 
 export interface Door {
 	id: DoorId;
@@ -29,9 +29,9 @@ export interface Door {
 	glyph: string;
 }
 
+// A saved arrangement can still name 'new-chat', the New door before New
+// moved to the top row. `arrange` skips it like any id it does not know.
 export const DOORS: readonly Door[] = [
-	// Its id predates the menu: saved arrangements name it 'new-chat'.
-	{ id: 'new-chat', label: 'New', glyph: 'plus' },
 	// Its id predates the Inbox: saved arrangements name it 'threads'.
 	{ id: 'threads', label: 'Inbox', glyph: 'inbox' },
 	{ id: 'wiki', label: 'Wiki', glyph: 'wiki' },

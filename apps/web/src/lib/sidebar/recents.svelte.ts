@@ -10,7 +10,9 @@
  *
  * In the sidebar, chats filed in a project and active projects are left out:
  * the Projects section shows them, and the same row twice costs two of
- * Recent's ten places. Ended projects are left out because they are put away.
+ * Recent's ten places. The chats of the main item's project stay in, since
+ * Recents sorts for that project (`sidebar/earlier`). Ended projects are
+ * left out because they are put away.
  */
 import { chatSessions, type ChatSession } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
@@ -70,15 +72,15 @@ export function loadRecentSources() {
 
 /**
  * Every recent thing, newest first. Not capped. The sidebar's Recent
- * (`sidebar`) lists chats that are in no project and pages, and leaves out
- * projects, which have their own section, and anything pinned, which shows
- * under Pinned. Search and the menus want them all.
+ * (`sidebar`) lists chats that are in no project or in `project`, and pages.
+ * It leaves out projects, which have their own section, and anything
+ * pinned, which shows under Pinned. Search and the menus want them all.
  */
-export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): RecentRow[] {
+export function recentRows({ sidebar = false, project = null }: { sidebar?: boolean; project?: string | null } = {}): RecentRow[] {
 	const rows: RecentRow[] = [];
 
 	for (const session of chatSessions.sessions) {
-		if (sidebar && session.project_id) continue;
+		if (sidebar && session.project_id && session.project_id !== project) continue;
 		const id = session.conversation_id;
 		rows.push({
 			kind: 'chat',

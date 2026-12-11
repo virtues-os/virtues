@@ -48,15 +48,15 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { sidebarState, SIDEBAR_INSET } from "$lib/stores/sidebarState.svelte";
 	import { homeShown } from "$lib/stores/homeShown.svelte";
-	import { projectStore } from "$lib/stores/project.svelte";
 	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { canPin, pinMenuItem } from "$lib/pins/pinAction";
 	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
 	import { onScene } from "$lib/backgrounds/onScene.svelte";
 	import { crumbsForRoute, hasParentPages, pathMenuItems } from "$lib/tabs/crumbs";
+	import { projectOf } from "$lib/tabs/itemProject";
 	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
 	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
-	import { identityOf, ownedRef, renameRef, untitled } from "$lib/refs/identity.svelte";
+	import { identityOf, ownedRef, renameRef } from "$lib/refs/identity.svelte";
 	import type { Tab } from "$lib/tabs/types";
 
 	let { tab }: { tab: Tab } = $props();
@@ -85,19 +85,10 @@
 	const name = $derived((choices ? path.crumbs.at(-2)?.label : page?.label) ?? title);
 
 	/**
-	 * The project the page is filed in, named before it: the path's project
-	 * segment (a chat's or a task's, which their views publish), or the
-	 * first project holding the page, once something has asked
-	 * (`projectStore.loadHolders`, which a page's project chips do).
+	 * The project the page is filed in, named before it (`tabs/itemProject`).
+	 * A project's own page names only itself.
 	 */
-	const project = $derived.by((): { label: string; route: string } | null => {
-		const own = tab.route.split("?")[0];
-		const segment = path.crumbs.findLast((c) => c.route?.startsWith("/project/") && c.route !== own);
-		if (segment?.route) return { label: segment.label, route: segment.route };
-		if (own.startsWith("/project/")) return null;
-		const holder = projectStore.holding(own)[0];
-		return holder ? { label: holder.name || untitled("project"), route: `/project/${holder.id}` } : null;
-	});
+	const project = $derived(tab.route.startsWith("/project/") ? null : projectOf(tab.route, path.crumbs));
 
 	// Only a thing with a name of its own renames here, through the same
 	// path as the tab and the sidebar (`renameRef`), so they all move together.

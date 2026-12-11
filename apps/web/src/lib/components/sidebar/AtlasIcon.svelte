@@ -33,6 +33,8 @@
 		forward: 'mynaui:arrow-right',
 		sidebar: 'mynaui:sidebar',
 		plus: 'mynaui:plus',
+		// New, in the sidebar's top row: a pen over a line, for making something.
+		new: 'mynaui:edit',
 		close: 'mynaui:x',
 
 		// The sidebar rows' hover controls.
@@ -69,6 +71,9 @@
 		organizations: 'mynaui:building',
 		things: 'mynaui:box',
 		history: 'mynaui:clock-circle',
+
+		// Recents' own rows.
+		earlier: 'mynaui:clock-circle',
 	};
 
 	/**

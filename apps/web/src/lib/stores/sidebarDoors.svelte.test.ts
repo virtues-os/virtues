@@ -16,11 +16,11 @@ const ids = (doors: { id: string }[]) => doors.map((d) => d.id);
 describe('arranging the doors', () => {
 	it('keeps the saved order, skips ids this build does not know, and puts a missing door at its shipped place', () => {
 		// 'tasks', 'projects' and 'pages' are ids this build does not know, so
-		// they are skipped, and so is 'search', a door that became an icon.
-		// Inbox and Skills are missing from that save, so each lands after
-		// the door before it in the shipped order: Inbox after New, Skills
-		// after Wiki.
-		expect(ids(arrange(['wiki', 'tasks', 'search', 'new-chat', 'pages', 'wiki']))).toEqual(['wiki', 'skills', 'new-chat', 'threads']);
+		// they are skipped, and so are 'search' and 'new-chat', doors that
+		// became icons in the top row. Inbox and Skills are missing from that
+		// save, so each lands after the door before it in the shipped order:
+		// Inbox first, since no door comes before it, and Skills after Wiki.
+		expect(ids(arrange(['wiki', 'tasks', 'search', 'new-chat', 'pages', 'wiki']))).toEqual(['threads', 'wiki', 'skills']);
 	});
 
 	it('is the shipped arrangement when nothing was saved', () => {
@@ -30,14 +30,14 @@ describe('arranging the doors', () => {
 	it('moves among the shown doors and leaves a hidden door where it was', async () => {
 		await sidebarDoors.reset();
 		await sidebarDoors.setHidden('threads', true);
-		// Shown: new-chat, wiki, skills. Wiki to the top.
+		// Shown: wiki, skills. Skills to the top.
 		await sidebarDoors.move(1, 0);
-		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'new-chat', 'skills']);
-		expect(ids(sidebarDoors.all)).toEqual(['wiki', 'threads', 'new-chat', 'skills']);
+		expect(ids(sidebarDoors.visible)).toEqual(['skills', 'wiki']);
+		expect(ids(sidebarDoors.all)).toEqual(['threads', 'skills', 'wiki']);
 		await sidebarDoors.setHidden('threads', false);
-		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'threads', 'new-chat', 'skills']);
+		expect(ids(sidebarDoors.visible)).toEqual(['threads', 'skills', 'wiki']);
 		expect(saved.at(-1)).toEqual({
-			sidebar_doors: { order: ['wiki', 'threads', 'new-chat', 'skills'], hidden: [] },
+			sidebar_doors: { order: ['threads', 'skills', 'wiki'], hidden: [] },
 		});
 	});
 });

@@ -3,8 +3,9 @@
 	 * The start of the sidebar's first row: the ∴ on the column the rows'
 	 * icons stand on, and your assistant's name where their labels start. It
 	 * opens the server menu (serverMenu.ts). The icons at the row's end
-	 * search and hide the sidebar (WindowHeader). It goes with the sidebar:
-	 * a hidden sidebar leaves no rail, and the main header shows it again.
+	 * search, open the New menu and hide the sidebar (WindowHeader). It goes
+	 * with the sidebar: a hidden sidebar leaves no rail, and the main header
+	 * shows it again.
 	 *
 	 * In the Mac app, where the window's buttons take the start of the row,
 	 * the ∴ stands alone as a square before the row's icons, opening the
@@ -45,7 +46,7 @@
 		if (!contextMenu.visible) menuOpen = false;
 	});
 	// The sidebar's list steps back while the menu is up, as it does behind
-	// the New menu (HomePanel).
+	// the New menu (WindowHeader).
 	$effect(() => {
 		sidebarState.headMenuOpen = menuOpen;
 		return () => (sidebarState.headMenuOpen = false);
