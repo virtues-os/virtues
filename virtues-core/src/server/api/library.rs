@@ -76,6 +76,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/visits/frecency", get(frecency_handler))
         .route("/api/visits/recent", get(recent_visits_handler))
         .route("/api/visits/picks", get(picks_handler).post(record_pick_handler))
+        // The chats and pages related to the main item, which Recents lists
+        // first (`api::related`).
+        .route("/api/related", get(related_handler))
         // What the owner has shared through the door (`api::publications`).
         .route(
             "/api/publications",
@@ -776,6 +779,17 @@ pub async fn record_visit_handler(
 /// GET /api/visits/recent — each record's last visit, newest first.
 pub async fn recent_visits_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::visits::recent(state.db.pool()).await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RelatedQuery {
+    /// The main item's route, such as `/chat/<id>`.
+    pub route: String,
+}
+
+/// GET /api/related?route=… — the chats and pages related to one item.
+pub async fn related_handler(State(state): State<AppState>, Query(q): Query<RelatedQuery>) -> Response {
+    api_response(crate::api::related::related(state.db.pool(), &q.route).await)
 }
 
 /// GET /api/visits/frecency — every visited record's score, highest first.

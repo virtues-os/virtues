@@ -111,6 +111,7 @@ pub mod projects;
 pub mod project_suggestions;
 pub mod records;
 pub mod refs;
+pub mod related;
 pub mod source_auth;
 pub mod subscription;
 pub mod stream_health;

@@ -326,11 +326,9 @@ pub async fn set_maintenance(
 /// days on a real box), so an FK would not merely be inconvenient, it would be
 /// wrong.
 ///
-/// Derived at READ time, like `get_page_backlinks`, rather than maintained in
-/// an edge table. The corpus is small and the query is a single indexed-ish
-/// scan; an on-save table is an optimization that should be justified by a
-/// measurement rather than assumed. If one is ever built, the only correct hook
-/// is `save_and_materialize` — the sole place `content` is written.
+/// Read from `app_text_refs`, which triggers on `app_pages.content` keep, like
+/// `get_page_backlinks`, so the cost follows how many pages link here rather
+/// than how many pages there are.
 pub async fn get_subject_backlinks(
     pool: &PgPool,
     subject_type: &str,
@@ -347,26 +345,29 @@ pub async fn get_subject_backlinks(
         return Ok(Vec::new());
     };
 
-    // Trailing `)` pins the match to a real markdown link and to the exact id,
-    // so `person_ab` cannot match `person_abc` — same reasoning as
-    // `get_page_backlinks`.
-    let needle = format!("/{prefix}/{subject_id})");
-    let like = format!("%{needle}%");
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        id: String,
+        title: String,
+        kind: String,
+        // From the LEFT JOIN: a page that is no article has neither.
+        subject_type: Option<String>,
+        subject_id: Option<String>,
+    }
 
-    let rows = sqlx::query!(
+    // A ref is kept whole, so `person_ab` cannot match `person_abc`.
+    let rows = sqlx::query_as::<_, Row>(
         r#"
-        -- `?` marks the LEFT JOIN columns nullable; sqlx assumes NOT NULL
-        -- otherwise and would hand back a String that is sometimes absent.
-        SELECT p.id, p.title, p.kind,
-               a.subject_type AS "subject_type?", a.subject_id AS "subject_id?"
-        FROM app_pages p
+        SELECT p.id, p.title, p.kind, a.subject_type, a.subject_id
+        FROM app_text_refs r
+        JOIN app_pages p ON p.id = r.page_id
         LEFT JOIN wiki_articles a ON a.page_id = p.id
-        WHERE p.content LIKE $1 AND p.deleted_at IS NULL
+        WHERE r.to_url = $1 AND r.page_id IS NOT NULL AND p.deleted_at IS NULL
         ORDER BY p.updated_at DESC
         LIMIT 100
         "#,
-        &like
     )
+    .bind(format!("/{prefix}/{subject_id}"))
     .fetch_all(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to get subject backlinks: {}", e)))?;

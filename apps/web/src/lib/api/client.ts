@@ -2154,6 +2154,21 @@ export function getRecentVisits(): Promise<RecentVisit[]> {
 	return apiGet<RecentVisit[]>('/visits/recent', undefined, { priority: 'low' });
 }
 
+/** The chats and pages related to one item (virtues-core/src/api/related.rs). */
+export interface Related {
+	/** `/chat/<id>` and `/page/<id>` routes: linked first, then the item's projects, then a shared person. */
+	routes: string[];
+}
+
+/**
+ * GET /api/related — the chats and pages related to the item at `route`,
+ * which Recents lists first while that item is in the main view. A route
+ * that names no item, such as `/inbox`, has none.
+ */
+export function getRelated(route: string, signal?: AbortSignal): Promise<Related> {
+	return request<Related>('/related', { query: { route }, priority: 'low', signal });
+}
+
 /** GET /api/visits/frecency — every visited record's score, highest first. */
 export function getFrecency(): Promise<Frecency[]> {
 	return apiGet<Frecency[]>('/visits/frecency');
