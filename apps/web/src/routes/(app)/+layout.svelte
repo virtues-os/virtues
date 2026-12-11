@@ -10,7 +10,6 @@
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { ContextMenuProvider } from "$lib/components/contextMenu";
 	import { listenForWebLinks } from "$lib/utils/webLinks";
-	import { listenForWake } from "$lib/voice/wake";
 	import { voice } from "$lib/voice/voice.svelte";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
 	import { search } from "$lib/stores/search.svelte";
@@ -198,7 +197,18 @@
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks());
-	onMount(() => listenForWake());
+	// "Hey Virtues" is the iPhone app's, so its listener loads after the first paint.
+	onMount(() => {
+		let stop: (() => void) | undefined;
+		let gone = false;
+		void import("$lib/voice/wake").then(({ listenForWake }) => {
+			if (!gone) stop = listenForWake();
+		});
+		return () => {
+			gone = true;
+			stop?.();
+		};
+	});
 
 	// Time spent on a project's tabs, for its week (`lib/projects/timeTracker`).
 	onMount(() => startProjectTime());

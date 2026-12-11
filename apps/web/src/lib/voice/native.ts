@@ -10,8 +10,7 @@
 import { ApiError } from '$lib/api/client';
 import { isIOS, isTauri } from '$lib/utils/platform';
 import { shellSupports } from '$lib/tauri/bridge';
-import { VoiceError } from './session';
-import type { TransportEvent, VoiceSession, VoiceTransport } from './transport';
+import { VoiceError, type TransportEvent, type VoiceSession, type VoiceTransport } from './transport';
 
 /** The surface that added `plugin:audio|voice_open` and its siblings. */
 export const PHONE_VOICE_SURFACE = 27;

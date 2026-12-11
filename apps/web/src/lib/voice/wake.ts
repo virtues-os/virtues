@@ -64,6 +64,8 @@ export function listenForWake(): () => void {
 	let stopped = false;
 	void (async () => {
 		if (!(await canTalkBack()) || stopped) return;
+		// A wake leaves a few seconds to open a session, so its rules load now.
+		voice.warm();
 		const { Channel } = await import('@tauri-apps/api/core');
 		const onEvent = new Channel<WakeEvent>();
 		onEvent.onmessage = (event) => {

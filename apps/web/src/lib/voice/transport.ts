@@ -19,6 +19,11 @@
  * `agents/plan/voice-agent-plan.md`.
  */
 
+/** A failure with a sentence to show as it is. */
+export class VoiceError extends Error {}
+
+export const NOT_STARTED = "Voice didn't start. Try again in a moment.";
+
 /** What `POST /api/voice/session` answers. */
 export interface VoiceSession {
 	token: string;

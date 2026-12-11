@@ -5,9 +5,7 @@ import {
 	CHECK_IN_MS,
 	IDLE_MS,
 	LONGEST_MS,
-	NOT_STARTED,
 	STEPS_MS,
-	VoiceError,
 	addCaption,
 	createVoiceController,
 	finishCaption,
@@ -17,6 +15,7 @@ import {
 	type VoiceReply,
 	type VoiceState,
 } from './session';
+import { NOT_STARTED, VoiceError } from './transport';
 import { tellInstructions } from './wire';
 import type { TransportEvent, VoiceSession, VoiceTransport } from './transport';
 

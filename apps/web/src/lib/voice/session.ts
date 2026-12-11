@@ -19,7 +19,7 @@
  * runs and its state for live mode.
  */
 
-import type { TransportEvent, VoicePhase, VoiceSession, VoiceTransport } from './transport';
+import { NOT_STARTED, VoiceError, type TransportEvent, type VoicePhase, type VoiceSession, type VoiceTransport } from './transport';
 import { tellInstructions } from './wire';
 
 /** What `/api/voice/ask` and `/api/voice/wait` answer. */
@@ -143,9 +143,6 @@ export interface VoiceState {
 	error: string | null;
 }
 
-/** A failure with a sentence to show as it is. */
-export class VoiceError extends Error {}
-
 /**
  * After this long without speech from either side, the assistant asks
  * whether you are still there (decision 7). A session follows you around the
@@ -183,7 +180,6 @@ export const STEPS_MS = 600;
 /** How many caption lines are kept. Live mode shows the last three or so. */
 const CAPTION_LINES = 6;
 
-export const NOT_STARTED = "Voice didn't start. Try again in a moment.";
 const OLD_SERVER = 'Update your server to talk to your assistant here.';
 const STOPPED = 'Voice stopped. Start it again to keep talking.';
 const TOO_LONG = 'Voice ends after 10 minutes. Start it again to keep talking.';
