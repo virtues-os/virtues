@@ -151,6 +151,11 @@ async fn authenticate(parts: &mut Parts, pool: &PgPool, dev: bool) -> Result<Aut
             if let Some(cb) = parse_client_header(&parts.headers) {
                 record_client_build(pool, &user.device_id, &cb).await;
             }
+            // What the phone says each of its streams is doing, sent with
+            // every upload. Best-effort in the same way.
+            if let Some(states) = crate::api::attention::streams::parse(&parts.headers) {
+                crate::api::attention::streams::record(pool, &user.device_id, &states).await;
+            }
             return Ok(user);
         }
     }
@@ -444,6 +449,47 @@ mod tests {
 
         let mut mac = ask(8, "/api/pages");
         assert_eq!(AuthUser::from_request_parts(&mut mac, &pool).await.unwrap().device_id, "dev_mac");
+    }
+
+    /// A phone's upload says what its streams are doing, in the form the
+    /// reach plugin writes (`stream_state::header_value`). The report lands
+    /// on that phone's row, and a header that does not parse changes nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_proven_phone_s_stream_report_is_stored(pool: PgPool) {
+        let key = virtues_iroh::SecretKey::from_bytes(&[11; 32]).public();
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) VALUES ('dev_phone', $1, 'mobile_app', 'test', $2)",
+        )
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .bind(key.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let upload = |streams: Option<&str>| {
+            let mut req = axum::http::Request::builder().method("POST").uri("/webhook/ios_ingest");
+            if let Some(v) = streams {
+                req = req.header("X-Virtues-Streams", v);
+            }
+            let (mut parts, _) = req.body(()).unwrap().into_parts();
+            parts.extensions.insert(virtues_iroh::ProvenPeer(key));
+            parts
+        };
+        async fn stored(pool: &PgPool) -> serde_json::Value {
+            sqlx::query_scalar("SELECT device_info->'streams'->'states' FROM app_device WHERE id = 'dev_phone'")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        }
+
+        AuthUser::from_request_parts(&mut upload(Some("location=on; microphone=paused:carplay")), &pool).await.unwrap();
+        let first = stored(&pool).await;
+        assert_eq!(first["microphone"]["state"], "paused:carplay");
+        assert_eq!(first["location"]["state"], "on");
+
+        for unchanged in [None, Some("microphone=two words"), Some("microphone")] {
+            AuthUser::from_request_parts(&mut upload(unchanged), &pool).await.unwrap();
+            assert_eq!(stored(&pool).await, first, "{unchanged:?}");
+        }
     }
 
     /// A request from `peer` (none for one that came over iroh), with an

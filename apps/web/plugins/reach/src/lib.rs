@@ -24,6 +24,7 @@ mod models;
 mod notices;
 mod stats;
 mod store;
+mod stream_state;
 mod upload;
 mod widget;
 

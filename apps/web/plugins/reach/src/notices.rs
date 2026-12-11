@@ -35,14 +35,23 @@ fn handler() -> Option<Handler> {
   HANDLER.lock().ok().and_then(|g| *g)
 }
 
-const REQUEST: &[u8] = b"GET /api/inbox/notices HTTP/1.1\r\nHost: virtues\r\nConnection: close\r\n\r\n";
+/// The request for the list. It says what each collector is doing, as every
+/// upload does (`crate::stream_state`): this one also goes out as the app
+/// leaves the foreground, which is the first word the server gets from a
+/// recorder that opening the app just restarted.
+fn request() -> Vec<u8> {
+  let streams = crate::stream_state::header_value()
+    .map(|v| format!("{}: {v}\r\n", crate::stream_state::HEADER))
+    .unwrap_or_default();
+  format!("GET /api/inbox/notices HTTP/1.1\r\nHost: virtues\r\n{streams}Connection: close\r\n\r\n").into_bytes()
+}
 
 /// Ask for the list on `client` and hand it over, with whether the app is in
 /// the background. Bounded, so a slow box never holds the endpoint awake; a
 /// failure only means no notices this time.
 pub(crate) async fn hand_off(client: &VirtuesIrohClient, backgrounded: bool) {
   let Some(handler) = handler() else { return };
-  let resp = match tokio::time::timeout(std::time::Duration::from_secs(8), client.request(REQUEST)).await {
+  let resp = match tokio::time::timeout(std::time::Duration::from_secs(8), client.request(&request())).await {
     Ok(Ok(resp)) => resp,
     Ok(Err(e)) => {
       tracing::debug!(error = %format!("{e:#}"), "notices fetch failed");
@@ -76,7 +85,8 @@ mod tests {
 
   #[test]
   fn the_request_asks_for_the_notices_route() {
-    let s = String::from_utf8_lossy(REQUEST);
+    let raw = request();
+    let s = String::from_utf8_lossy(&raw);
     assert!(s.starts_with("GET /api/inbox/notices HTTP/1.1\r\n"));
     assert!(s.ends_with("\r\n\r\n"));
   }
