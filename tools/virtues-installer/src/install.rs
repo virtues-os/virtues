@@ -538,113 +538,40 @@ pub async fn ensure_utf8_locale(persist: bool) -> Result<()> {
 }
 
 // ────────────────────────────────────────────────────────────────────────
-// Firewall — the ports pairing and the app need
+// Firewall
 // ────────────────────────────────────────────────────────────────────────
 
-/// The server's iroh UDP port, which the apps use to reach it directly on
-/// the same network. Must match `virtues_iroh::DEFAULT_IROH_PORT`, which
-/// this crate does not depend on.
-const IROH_PORT: u16 = 51820;
-
-/// Open what a device on the same network needs when a firewall is on:
-/// TCP 8000 (pairing, the app's address), mDNS on UDP 5353 (the server's own
-/// advertisement, `server::presence` in core, answers there) and the iroh UDP
-/// port. Fedora Server and RHEL turn firewalld on by default, and with it
-/// closed, pairing fails while the install reports success.
+/// What the install says when firewalld or ufw is running. It opens nothing.
 ///
-/// Only firewalld or ufw that is already running is looked at. With `apply`
-/// (`--appliance`) it adds what is missing; without it, it changes nothing
-/// and prints the command that would. A rule that is already open is left
-/// alone and not claimed, so uninstall (which closes exactly the returned
-/// rules, through the manifest) never closes something the owner opened, and
-/// the manifest keeps the rules an earlier run claimed
-/// (`write_install_manifest`). A failure warns and names the command, because
-/// the server still runs and a device away from home reaches it through the
-/// relay.
-///
-/// Returns what was added, as `firewalld:port:8000/tcp`,
-/// `firewalld:service:mdns` or `ufw:8000/tcp`.
-pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
-    let quiet_ok = |prog: &str, args: &[&str]| {
-        let mut c = std::process::Command::new(prog);
-        c.args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        c.status().is_ok_and(|s| s.success())
-    };
-    let iroh = format!("{IROH_PORT}/udp");
-    let mut added = Vec::new();
-
-    if quiet_ok("firewall-cmd", &["--state"]) {
-        let wanted = [("port", "8000/tcp".to_string()), ("service", "mdns".to_string()), ("port", iroh.clone())];
-        let missing: Vec<&(&str, String)> = wanted
-            .iter()
-            .filter(|(kind, what)| !quiet_ok("firewall-cmd", &["--permanent", &format!("--query-{kind}={what}")]))
-            .collect();
-        let command = format!(
-            "sudo firewall-cmd --permanent{} && sudo firewall-cmd --reload",
-            missing.iter().map(|(kind, what)| format!(" --add-{kind}={what}")).collect::<String>()
-        );
-        if missing.is_empty() {
-            ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
-        } else if !apply {
-            ui::skip_and_keep(&firewall_advice(&command));
-        } else {
-            let mut ok = true;
-            for (kind, what) in missing {
-                let add = format!("--add-{kind}={what}");
-                let done = quiet_ok("firewall-cmd", &["--permanent", &add]) && quiet_ok("firewall-cmd", &[&add]);
-                if done {
-                    added.push(format!("firewalld:{kind}:{what}"));
-                }
-                ok &= done;
-            }
-            if ok {
-                ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
-            } else {
-                ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
-            }
-        }
-        return Ok(added);
+/// A device that has the server's id, from the QR code or a pasted pairing
+/// line, pairs through the relay and then connects directly by hole
+/// punching, which a firewall that lets replies in doesn't stop
+/// (agents/plan/relay-pairing-plan.md, measured 2026-12-11). What a closed
+/// firewall does stop is anything that starts on the network: the app's
+/// search for servers and a typed code, both on TCP 8000. So the install
+/// says that, and the line comes back under the pairing code.
+pub fn note_firewall() {
+    if firewall_running() {
+        ui::skip_and_keep(FIREWALL_NOTE);
     }
-
-    let status = std::process::Command::new("ufw").arg("status").output().ok();
-    let status = status
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .filter(|s| s.contains("Status: active"));
-    if let Some(status) = status {
-        let open_already = |rule: &str| status.lines().any(|l| l.split_whitespace().next() == Some(rule));
-        let missing: Vec<&str> = ["8000/tcp", "5353/udp", iroh.as_str()].into_iter().filter(|r| !open_already(r)).collect();
-        let command = missing.iter().map(|r| format!("sudo ufw allow {r}")).collect::<Vec<_>>().join(" && ");
-        if missing.is_empty() {
-            ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
-        } else if !apply {
-            ui::skip_and_keep(&firewall_advice(&command));
-        } else {
-            let mut ok = true;
-            for rule in missing {
-                if quiet_ok("ufw", &["allow", rule]) {
-                    added.push(format!("ufw:{rule}"));
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
-            } else {
-                ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
-            }
-        }
-    }
-    Ok(added)
 }
 
-/// The line an install without `--appliance` prints for a running firewall
-/// that keeps devices on the network from the server.
-fn firewall_advice(command: &str) -> String {
-    format!(
-        "Firewall: left as it is, so devices on your network can't find or reach this server yet. \
-         To open what they need, run {command}, or install again with --appliance."
-    )
+const FIREWALL_NOTE: &str =
+    "Your firewall is on, so the app can't find this server or take a typed code. Paste a pairing line, or scan the QR code.";
+
+/// firewalld or ufw is on.
+fn firewall_running() -> bool {
+    let firewalld = std::process::Command::new("firewall-cmd")
+        .arg("--state")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    firewalld
+        || std::process::Command::new("ufw")
+            .arg("status")
+            .output()
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("Status: active"))
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -1628,9 +1555,9 @@ pub fn write_install_manifest(
 
     let path = cfg.share_virtues_dir().join("install.json");
     let earlier = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-    // Firewall rules this installer opened, across reinstalls: a reinstall
-    // finds its own earlier rules already open and adds nothing, so what the
-    // last manifest claimed is kept.
+    // Firewall rules an earlier install claimed are kept, so uninstall still
+    // closes them. A reinstall finds its own earlier rules already in place
+    // and adds nothing.
     let mut firewall: Vec<String> = firewall.to_vec();
     if let Some(earlier) = earlier
         .as_ref()

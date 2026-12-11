@@ -87,12 +87,10 @@ pub(crate) trait Platform: Sized {
     /// release does not carry. With `--appliance` only.
     async fn enable_updates(&self, cfg: &InstallConfig) -> Result<()>;
 
-    /// The hostname and, with `--appliance`, the firewall. Returns the
-    /// firewall rules it opened, which the install manifest records so that
-    /// uninstall closes exactly those. A firewall that allows programs
-    /// rather than ports (macOS) is set in `configure_server` instead, once
-    /// the server binary is on disk.
-    async fn configure_network(&self, cfg: &InstallConfig) -> Result<Vec<String>>;
+    /// The hostname, and a note when a firewall is on. No ports are opened.
+    /// A firewall that allows programs rather than ports (macOS) is set in
+    /// `configure_server` instead, once the server binary is on disk.
+    async fn configure_network(&self, cfg: &InstallConfig) -> Result<()>;
 
     /// The service account, and the state root it owns.
     async fn create_service_user(&self, cfg: &InstallConfig) -> Result<()>;
@@ -112,7 +110,6 @@ pub(crate) trait Platform: Sized {
         cfg: &InstallConfig,
         inference: &InferenceMode,
         validation: Option<&ValidationReport>,
-        firewall: &[String],
     ) -> Result<()>;
 
     /// Register the server with the service manager and start it on the

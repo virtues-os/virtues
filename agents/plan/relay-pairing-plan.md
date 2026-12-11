@@ -151,9 +151,10 @@ What follows:
 - Pairing and every later connection work with the firewall closed, as long as
   the device has the server id: a scanned QR code or a pasted line. Only a
   typed address and code needs port 8000 open.
-- The installer doesn't need to open 51820 or 8000 for the app. It can leave
-  the firewall alone outside `--appliance`, and stop opening 5353, which
-  nothing reads.
+- The installer doesn't need to open 51820 or 8000 for the app. As of
+  2026-12-11 it opens no ports on Linux, `--appliance` or not, and says when a
+  running firewall stops the app's search and a typed code. Uninstall still
+  closes the rules earlier installs opened.
 
 Not tested: a device on another network, such as a phone on cellular. The host
 firewall behaves the same way there, but NAT between the two can still force

@@ -101,7 +101,7 @@ clash, and owner access next to the billing service.
 |---|---|
 | Machine | VPS, 2 vCPU / 4 GB / 40 GB, x86_64 |
 | Address | a fixed IPv4 with two hostnames on it: a review hostname with a random label, and a stable one. Both are in the private ops note |
-| Firewall | ufw: 22, 80, 443 only. iroh's UDP port stays closed, so reach always goes through the relay |
+| Firewall | ufw: 22, 80, 443 only. iroh's UDP port stays closed. A device still connects directly when hole punching gets through its own network, and otherwise through the relay |
 | Access | SSH, key only, no root login |
 | Monitoring | `virtues-health` every ten minutes with the demo check file, which is kept with the demo tooling off this repo. The placement and reset units email on failure. The cloud server also probes the review hostname, because a dead server cannot report itself |
 

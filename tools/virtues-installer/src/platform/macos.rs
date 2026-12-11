@@ -271,10 +271,10 @@ impl Platform for MacOs {
     /// core). The application firewall allows programs, not ports, so it
     /// waits for the server binary ([`allow_through_firewall`], from
     /// `configure_server`).
-    async fn configure_network(&self, _cfg: &InstallConfig) -> Result<Vec<String>> {
+    async fn configure_network(&self, _cfg: &InstallConfig) -> Result<()> {
         ui::ok("Bonjour: the server advertises _http._tcp on port 8000 under this Mac's name");
         ui::skip("This Mac keeps its name");
-        Ok(Vec::new())
+        Ok(())
     }
 
     async fn create_service_user(&self, cfg: &InstallConfig) -> Result<()> {
@@ -373,10 +373,8 @@ impl Platform for MacOs {
         cfg: &InstallConfig,
         inference: &InferenceMode,
         validation: Option<&ValidationReport>,
-        firewall: &[String],
     ) -> Result<()> {
-        let mut firewall = firewall.to_vec();
-        firewall.extend(allow_through_firewall(cfg).await);
+        let firewall = allow_through_firewall(cfg).await;
         install::write_install_manifest(cfg, inference, &firewall, &launchd_services(cfg, inference))?;
         install::write_env_file(cfg, inference, validation).await?;
 
