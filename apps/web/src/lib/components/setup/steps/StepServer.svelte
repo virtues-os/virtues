@@ -208,8 +208,10 @@
 	 *  words for the person (`pairError` with `paired: true`). Setup waits
 	 *  on the paired page for it rather than moving on. */
 	let pairedNote = $state<string | null>(null);
-	/** The server id the pasted QR line carried, if any (`splitPasted`). */
+	/** The server id the pasted QR line carried, if any (`splitPasted`). It
+	 *  pins the address it came with, `pinnedAddress`, and nothing else. */
 	let serverId = $state<string | undefined>(undefined);
+	let pinnedAddress = "";
 	/** The fingerprint of the server a typed code paired with, shown for the
 	 *  person to compare with the one `virtues pair` printed. Setup waits on
 	 *  the paired page while it shows. Null after a QR (the id was checked),
@@ -468,6 +470,7 @@
 		gen++;
 		error = null;
 		address = origin;
+		serverId = undefined;
 		phase = "address";
 		await tick();
 		(origin ? codeEl : addressEl)?.focus();
@@ -480,7 +483,17 @@
 		address = line.address;
 		code = line.code;
 		serverId = line.serverId;
+		pinnedAddress = line.address;
 		return true;
+	}
+
+	/** Typing in the address field: a whole line fills both fields, and an
+	 *  address edited away from the pasted one loses that line's server id,
+	 *  which would otherwise refuse the server now named. */
+	function onAddressInput() {
+		error = null;
+		if (takeLine(address)) return;
+		if (serverId && address.trim() !== pinnedAddress) serverId = undefined;
 	}
 
 	function onPaste(e: ClipboardEvent) {
@@ -825,7 +838,7 @@
 					bind:this={addressEl}
 					bind:value={address}
 					disabled={phase === "pairing"}
-					oninput={() => ((error = null), takeLine(address))}
+					oninput={onAddressInput}
 					onpaste={onPaste}
 				/>
 			</label>

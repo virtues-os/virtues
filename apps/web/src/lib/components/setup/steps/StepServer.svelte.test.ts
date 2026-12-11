@@ -713,6 +713,22 @@ describe('Pairing by address', () => {
 		expect(onpaired).toHaveBeenCalledOnce();
 	});
 
+	it('drops a pasted line\'s server id once the address is changed to another server', async () => {
+		const id = 'ab'.repeat(32);
+		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(0);
+		findMyServerFromWhere();
+		await vi.advanceTimersByTimeAsync(0);
+		button('Enter address and code')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+
+		type(fields()[0], `http://${id}@192.168.1.20:8000   123 456`);
+		type(fields()[0], 'http://192.168.1.30:8000');
+		submit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(prePair.pairByAddress).toHaveBeenCalledWith('http://192.168.1.30:8000', '123456', undefined);
+	});
+
 	it('shows a port clash after the server took the code as paired, with what to do, and waits', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		prePair.pairByAddress.mockRejectedValue(new Error('bind 127.0.0.1:7117: Address already in use (os error 48)'));

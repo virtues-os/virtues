@@ -76,10 +76,10 @@ being asked to take the picks as written).
 - **The server id is public.** It is in the QR code, on every paired device
   and visible to the relay, and any key that knows it can now make pair code
   guesses over the relay.
-- **Fall back only on a reachability error,** and only when the QR code
-  carried a server id. A 401, a 429 or a pin mismatch is an answer from a
-  server and is shown as before. A typed address and code carry no server id
-  and stay direct-only.
+- **Fall back only on a reachability error,** and only when the line carried
+  a server id: a scanned QR code, or a line pasted from `virtues pair`. A 401,
+  a 429 or a pin mismatch is an answer from a server and is shown as before.
+  A typed address and code carry no server id and stay direct-only.
 - **The phone leaves its send half open until the reply is in.** A FIN before
   reading makes the server's hyper abort.
 - **Audit rows** record `"via": "relay"` for a pairing that came over the
@@ -104,6 +104,29 @@ After the run the relay limit went from 20 s to 10 s and the phone's endpoint
 now closes in the background, so a server that is off should be reported in
 about 15 s. That figure is worked out from the limits and not measured again.
 The iOS app itself was not covered: the simulator shares the Mac's network.
+
+## Pasted lines carry the id (2026-12-11)
+
+The Mac app can't scan, so until this change it could only pair by a typed
+address and code, which needs the server's port 8000 on the same network. A
+host firewall or Wi-Fi that keeps devices apart stopped it, and the installer
+had to open the firewall for that reason alone.
+
+- `virtues pair` prints every pasteable line in the QR's form,
+  `http://<id>@<address>:8000   <code>` (`cli::link::pair_line`). Setup in the
+  app already read the id from that form (`splitPasted`), so a pasted line now
+  pairs through the relay when the address can't be reached.
+- `virtues pair --json` adds `server_id` beside the plain addresses.
+- `connect.html`'s address form keeps the id from a pasted line and sends it.
+  It used to drop it. The id is dropped again if the address is edited.
+- Setup drops a pasted line's id when the address changes to another server
+  or a found server is picked. Before, the old id stayed and refused the
+  right server.
+- The 90-second hint in `virtues pair` points at the pasted line and the QR
+  code, instead of a phone hotspot and an SSH port forward.
+
+Still open: whether the direct path between paired devices gets through a host
+firewall by hole punching. If it does, the installer can stop opening ports.
 
 ## What is left at release
 
