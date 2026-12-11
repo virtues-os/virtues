@@ -1,27 +1,27 @@
 ---
 title: Backgrounds
-description: Choose the picture behind home in Virtues - a style that changes each day, one collection, one picture, one of your sites, or none - and what your server downloads when you pick a style.
-updated: 2026-12-08
+description: Choose the picture on a new chat in Virtues - a style that changes each day, one collection, one picture, one of your sites, or none - and what your server downloads when you pick a style.
+updated: 2026-12-11
 ---
 
-The picture behind home is a setting. It follows you to every device, and
+The picture a new chat shows is a setting. It follows you to every device, and
 each picture has a version for Light and one for Dark.
 
 1. Open **Settings › Appearance › Background**.
-2. Pick **Plain** for no picture, or a style. Until you pick one, home shows
-   Watercolors, a different painting each day.
+2. Pick **Plain** for no picture, or a style. Until you pick one, a new chat
+   shows Watercolors, a different painting each day.
 3. Under the style, pick **Each day** or one collection. When a collection
    has more than one picture, pick **Each day** or one picture under it.
 
-Under **Plain**, **No tint** leaves the window bare. **Dawn**, **Sage**,
-**Slate** and **Dusk** put a soft tint along the bottom of the window.
+Under **Plain**, **No tint** leaves a new chat bare. **Dawn**, **Sage**,
+**Slate** and **Dusk** put a soft tint along its bottom.
 
 A choice that stops above one picture shows a different picture each day.
 It changes at midnight and does not repeat until every picture in it has
 shown.
 
 **Dots** and **ASCII** are drawn by the app itself, so they need no
-download. Each draws a scene along the bottom of the window. ASCII draws
+download. Each draws a scene along the bottom of a new chat. ASCII draws
 it in characters and has five scenes: Mountains, Sea, Fields, Dunes and
 City. Dots draws it as dots of different sizes and has twelve: those five,
 Pines, Lake, Moonrise, Tree in a meadow, Ringed planet, Planetary system
@@ -31,7 +31,7 @@ city's windows light up. Both use the color of your text and stay still
 when Reduce motion is on.
 
 **Gradients** are drawn by the app too. Each is soft color with a fine
-grain that fills the window with no fade, and none of them moves. There are
+grain that fills a new chat with no fade, and none of them moves. There are
 eight: Ember, Tide, Apricot, Meadow, Orchid, Glacier, Twilight and Sand.
 Each has its own colors for Light and for Dark.
 
@@ -43,7 +43,7 @@ ends, or the next time you open Virtues or the backgrounds. Your choice then
 covers every painting.
 
 The button in the bottom right corner of a new chat does the same things
-from home. On a phone, open the chat's menu and choose **Change
+from there. On a phone, open the chat's menu and choose **Change
 background**. When your background changes daily, the arrows show the picture
 before or after for the rest of the day, and **Keep this picture** makes
 today's picture your setting. When you chose one picture, the arrows choose
@@ -53,8 +53,9 @@ between them. The button also sets the theme: **Light**, **Dark**,
 **System** (Match system) or **Daylight** (Follow the day, which is Light
 from sunrise to sunset).
 
-Home always shows the picture in full. **On pages**, in **Settings ›
-Appearance**, sets how strongly it shows around a page or a chat.
+The picture shows only on a new chat, and behind the Inbox when nothing is
+waiting on you. Chats and other pages are plain. On a computer, a new chat
+you open in the side pane is plain too, with no button in its corner.
 
 ## Use one of your sites as the background
 
@@ -81,7 +82,7 @@ laptop load these pictures from your server.
 ## What your server downloads
 
 Dots, ASCII, Gradients, the tints under Plain and the first picture of each Watercolors
-collection are part of Virtues. Until you pick a style, home uses only those, so your server
+collection are part of Virtues. Until you pick a style, a new chat uses only those, so your server
 asks Virtues for nothing to show it. Every other style is downloaded by your
 server the first time you pick it, and the card shows its size before you do.
 

@@ -406,8 +406,8 @@ them, so a row lands every 34px.
 | `--radius-xs` | a drop line's end |
 | `--radius-sm` | a box inside a box, such as a tab's × |
 | `--radius-md` | a labeled button, a menu, a popover, a menu's rows, a sidebar row and its hover fill (`--card-radius`, `--sidebar-interactive-radius`), a side tab |
-| `--radius-lg` | the header's glass controls, a text field, the search field |
-| `--radius-xl` | a pane, the sidebar's glass, a card in the pane, a home tile |
+| `--radius-lg` | the main and side cards, the header's glass controls, a text field, the search field |
+| `--radius-xl` | a card in the pane, a home tile |
 | `--radius-full` | a pill: a badge, a chip, a toggle's track, the page bar's actions, home's row of places; and a circle for an `IconButton` |
 
 The composer is the one exception today: `ChatInput.svelte` gives it its own
@@ -527,37 +527,41 @@ The window has three materials: the desk, paper and glass.
 
 ### Desk
 
-`--desk` is the ground. The sidebar and the cards stand on it. Behind
-everything is the picture (`routes/(app)/+layout.svelte`), which fills the
-window, or stands along its bottom edge when it is painted to fade up into
-the desk ([backgrounds.md](backgrounds.md), "Where a picture goes"). It is in full color in Light; Dark dims it
-through `--window-scene-filter`. The cards cover most of it.
+`--desk` is the ground: #0A0A0B in Dark and #F2F2F0 in Light. The sidebar
+stands on it with no panel of its own, and the cards stand on it. The cards
+are the only raised surfaces.
+
+The picture is not on the desk. It shows in the main card while the main
+view is a new chat (`SplitContainer`), and behind the Inbox when nothing is
+waiting on you ([backgrounds.md](backgrounds.md), "Where a picture goes"). It is in full color in Light; Dark dims it through
+`--window-scene-filter`.
 
 ### Paper
 
 The main view and the side pane are each a card, a sheet of paper
-(`--page`) at `--radius-xl`, standing `--window-air` in from the window's
-edges and 10px from the sidebar and from each other (`PANE_GAP_PX`,
-`SPLIT_GUTTER_PX`). A card separates from the
-desk by tone, not a line: the desk is a step darker than the page in both
-themes. Home has no paper: its tiles stand on the desk.
+(`--page`) at `--radius-lg` (10px), standing `--window-air` in from the
+window's edges and 10px from the sidebar and from each other
+(`PANE_GAP_PX`, `SPLIT_GUTTER_PX`). The paper is #141415 in Dark and
+#FFFFFF in Light, a step lighter than the desk, and a hairline
+(`--card-edge`) draws the card's edge where the step is too small to show
+it. A new chat keeps its paper, and the picture is drawn on it. A page that
+fits its content draws its own narrower paper, and the card goes clear so
+the desk shows either side.
 
 **Reading text is always on paper, never on glass.**
 
 ### Glass
 
-Glass is for what floats over the desk and the painting: the sidebar, the
-selected side tab, the header's corner buttons, the home tiles. It is
-one recipe, `.lq` in `app.css` with its `--lq-` tokens in `themes.css`. Do
-not add a second glass.
+Glass is for the few things that float: the selected side tab, the corner
+buttons, the home tiles, and on the phone its bars. The sidebar is not
+glass. It is one recipe, `.lq` in `app.css` with its `--lq-` tokens in
+`themes.css`. Do not add a second glass.
 
-- **One density and one lift.** The sidebar, the selected tab, the corner
-  buttons and the home tiles are the same glass. It is dense enough
-  that a label stays readable over the painting, and a flat fill, because a
-  gradient as tall as the sidebar shows bands in Chrome. Dark's is denser
-  than Light's.
-- **Selected inside glass** is a flat tint, never a second pane of glass. No
-  card on a card, no shadow on a shadow.
+- **One density and one lift.** Every glass is the same. It is dense
+  enough that a label stays readable over the picture, and a flat fill,
+  because a gradient down a tall surface shows bands in Chrome. Dark's is
+  denser than Light's. Most glass sits over plain paper, and in Light it
+  keeps the paper's tone, a shade lighter, and shows its edge.
 - The rim (`--lq-rim`) and the lift (`--lq-lift`) are set per theme in
   `themes.css`; Dark's are plainer than Light's.
 
@@ -596,7 +600,7 @@ in the Mac app.
 From left to right:
 
 - **The sidebar's first row** (`WindowHeader`, `HeaderMark`), in the
-  sidebar's grey, on the sidebar's glass. The ∴ stands on the column of the
+  sidebar's grey, on the desk. The ∴ stands on the column of the
   rows' icons, and your assistant's name (the one set in Settings, Virtues
   by default) in the sans where their labels start, with no chevron. That
   row opens the server menu (`serverMenu.ts`): your server's name ("Nick's
@@ -621,14 +625,19 @@ From left to right:
 
 ### Sidebar
 
-The sidebar is a full-height panel of regular glass, from the window's top
-air to its bottom air, as the cards beside it stand. It is open by default,
-for a new user too. Hidden (⌘B, Hide in its first row, or a click on its
-edge), it leaves nothing behind: there is no rail, and the main header
-starts with the icon that shows it again. Hiding narrows the glass to
-nothing on `--motion-sidebar`, and the words fade out before the edge
-reaches them. Every row stands 4px in from the glass with 8px of padding,
-so the icons and the ∴ stand on one column.
+The sidebar stands flat on the desk, with no panel of its own. It is open
+by default, for a new user too. Hidden (⌘B, Hide in its first row, or a
+click on its edge), it leaves nothing behind: there is no rail, and the
+main header starts with the icon that shows it again. Hiding narrows it on
+`--motion-sidebar`, and the words fade out before its edge reaches them.
+Every row stands 4px in from the column's sides with 8px of padding, so
+the icons and the ∴ stand on one column.
+
+**Only the selected row is bright.** Rows rest in the sidebar's mid grey
+(`--sidebar-ink`). The row of the main item takes `--active-bg` and the
+full ink (`--sidebar-ink-strong`). A door is the selected row while the
+main view is its front page, and the Inbox stays selected on any of its
+tabs and views.
 
 Rows are `--sidebar-interactive-height`, 4px apart. The column starts under
 the sidebar's first row: the first door stands 4px under the ∴'s control
@@ -746,8 +755,9 @@ them, or on a new chat when the set is empty (`toggleSidePane`).
   come the item's tabs, then +, and the pane's close at the right end. +
   starts a chat beside. When the set already has an empty chat, + offers
   every kind of new tab instead, and a right-click on it always does. On a
-  clear card (a new chat beside, or a page that fits its content) the strip
-  stands on the picture, draws no rule and takes the picture's ink.
+  clear card (a page that fits its content) the strip stands on the desk
+  and draws no rule. The side pane never shows the picture: a new chat
+  there is plain paper.
 - **A side tab's menu** has Open here, Copy link, Pin and Close. Open here
   makes the tab the main item, as dragging it onto the main view does.
   Pointing at a tab opens its hover card (`TabHoverCard`) with the full
@@ -759,8 +769,8 @@ them, or on a new chat when the set is empty (`toggleSidePane`).
 
 Every tab is the same width whatever its title, 28px tall at
 `--radius-md`, so the strip reads as a row of equal slots and a tab does not
-jump when its chat names itself. The selected tab is on the sidebar's glass
-(`.lq`). Tabs you are not on have no fill until you point at them. While the
+jump when its chat names itself. The selected tab is on glass (`.lq`).
+Tabs you are not on have no fill until you point at them. While the
 main view has focus, the selected side tab dims its ink.
 
 - **Switching tabs is instant.** Fill and ink change in one frame; only the
@@ -812,7 +822,7 @@ The main header, from left to right:
   last the side pane's toggle (⌘\).
 
 On a new chat the main header keeps only Back and Forward and draws no rule,
-so the picture meets the window's edge.
+so the new chat's card is one surface under its picture.
 
 The side pane's toolbar is 36px tall and shows no name, because the tab
 above it names the page. It holds Back and Forward for that tab, the status
@@ -1021,8 +1031,8 @@ lines above and below.
   use the same fill, which follows the menu's focus from the pointer or
   the keyboard; their rows draw no hover fill of their own there.
   `Segmented` does the same for its choice: the picked option sits on one
-  thumb that slides to the new one. The top row takes the same fill, drawn at the height of Search
-  and Hide so it clears the glass's top edge.
+  thumb that slides to the new one. The top row takes the same fill,
+  drawn at the height of Search, New and Hide beside it.
 - **A control's glyph previews its action under the pointer.** The panel
   glyph's divider slides the way the panel is about to go (`PanelGlyph`):
   on Hide the sidebar, Show the sidebar and the side pane's toggle, which
@@ -1148,6 +1158,13 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   The main view shows what the sidebar picks, the main header names it,
   and tabs are only in the side pane, where they belong to the main item.
   Its toolbar row under the tabs went with it into the main header.
+- **The floating glass sidebar, and the picture behind the whole window**
+  (2026-12-11). The sidebar was a panel of glass over a picture that
+  filled the window, and a new chat had no paper, so its words stood on the
+  picture. The owner chose a sidebar that stands flat on the desk, with the
+  paper as the only raised surface, as in Linear. The picture shows on a
+  new chat, inside the main card, and behind an empty Inbox. Other pages
+  and the side pane are plain.
 - **The rail** (2026-12-11). The hidden sidebar left a strip of glass with
   the door and project icons, the sidebar glyph at its top and Feedback
   under the last project. It split navigation into two places. A hidden
