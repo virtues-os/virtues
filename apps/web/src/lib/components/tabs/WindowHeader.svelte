@@ -16,8 +16,8 @@
 	 * the sidebar's first row, as in a browser.
 	 *
 	 * The row goes with the sidebar: a hidden sidebar leaves no rail, and the
-	 * main header then starts with the lights and the icon that shows the
-	 * sidebar again.
+	 * main header then starts with the lights, the icon that shows the
+	 * sidebar again, and Search and New beside it (ActionToolbar).
 	 *
 	 * The window's top air, above the cards, is part of the header too, so
 	 * it moves the window in the Mac app.
@@ -29,7 +29,7 @@
 	import { trafficLights } from '$lib/tauri/trafficLights.svelte';
 	import { search } from '$lib/stores/search.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
-	import { createMenuItems } from '$lib/utils/newActions';
+	import { showNewMenu } from '$lib/utils/newActions';
 	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
 	import AtlasIcon, { SHELL_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
 
@@ -78,24 +78,11 @@
 		return () => (sidebarState.headMenuOpen = false);
 	});
 
-	/**
-	 * Chat, Page, Task and Project, each with its shortcut, under the row and
-	 * as wide as the sidebar's rows. Each opens in the main view, as the
-	 * shortcuts do, and Chat has the focus, so Enter makes one.
-	 */
+	/** The New menu (`showNewMenu`), under the row and as wide as the sidebar's rows. */
 	function openNewMenu(button: HTMLElement) {
 		const r = button.getBoundingClientRect();
 		const left = SIDEBAR_INSET + ROW_INSET_PX;
-		contextMenu.show(
-			{ x: left, y: r.bottom },
-			createMenuItems((route, label) => windowShellStore.openTabFromRoute(route, { label }), undefined, { nouns: true }),
-			{
-				anchor: { x: left, y: r.top, width: sidebarState.width - 2 * ROW_INSET_PX, height: r.height },
-				placement: 'bottom-start',
-				fitAnchor: true,
-				focusFirst: true,
-			},
-		);
+		showNewMenu({ x: left, y: r.top, width: sidebarState.width - 2 * ROW_INSET_PX, height: r.height }, true);
 		newMenuOpen = true;
 	}
 </script>

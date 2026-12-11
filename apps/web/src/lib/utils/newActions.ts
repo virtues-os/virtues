@@ -5,7 +5,7 @@
  * open it in the tab you are on, the phone's drawer opens it and closes
  * itself, and the + menu opens it in a new tab beside the one you are on.
  */
-import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { shortcuts } from '$lib/shortcuts/registry.svelte';
 import { newProject } from '$lib/utils/projectActions';
@@ -98,6 +98,21 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: {
 		},
 	];
 	return items;
+}
+
+/**
+ * The New menu: Chat, Page, Task and Project, each opening in the main view
+ * as its shortcut does, with Chat focused so Enter makes one. It opens
+ * under `anchor`, the New icon or the row it stands in. `fit` makes it as
+ * wide as the anchor: the sidebar's rows, when New is in the sidebar's top
+ * row. New is in the main header instead while the sidebar is hidden.
+ */
+export function showNewMenu(anchor: { x: number; y: number; width: number; height: number }, fit = false): void {
+	contextMenu.show(
+		{ x: anchor.x, y: anchor.y + anchor.height },
+		createMenuItems((route, label) => windowShellStore.openTabFromRoute(route, { label }), undefined, { nouns: true }),
+		{ anchor, placement: 'bottom-start', fitAnchor: fit, focusFirst: true },
+	);
 }
 
 /**

@@ -114,11 +114,13 @@ export const SIDE_PANE_MIN_PX = 320;
 const MAIN_VIEW_MIN_PX = 360;
 
 /**
- * The gap between the main view and the side pane, where the painting shows
- * between two cards. SplitContainer lays the cards out with it and the window
- * header lines the side strip up with it.
+ * The gap between the main view and the side pane. There is none: the two
+ * cards meet at one hairline, the side card's left edge.
+ * TODO(2026-12-11): migrate SplitContainer's gutter plumbing (`Frame.gutter`,
+ * `--gutter-width`) off this constant and delete it, once the slice 6 rename
+ * of that file has landed.
  */
-export const SPLIT_GUTTER_PX = 10;
+export const SPLIT_GUTTER_PX = 0;
 
 /**
  * The side pane's width as drawn in a window `totalPx` wide (the main view and

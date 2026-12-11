@@ -166,15 +166,17 @@
 		place-items: center;
 	}
 
-	/* Your assistant's name, set as a row's label (HomePanel .panel-row). It
-	   comes and goes with the sidebar's words
-	   (UnifiedSidebar): in after the sidebar is partly open, out before its
-	   edge reaches it. */
+	/* Your assistant's name, where a row's label starts (HomePanel
+	   .panel-row). It is a title, so it takes the heading font from
+	   Settings · Appearance (`--font-serif-ui`, which pageDisplay sets to
+	   your heading face): serif when headings are serif. It comes and goes
+	   with the sidebar's words (UnifiedSidebar): in after the sidebar is
+	   partly open, out before its edge reaches it. */
 	.mark-label {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font-family: var(--font-sans);
+		font-family: var(--font-serif-ui);
 		font-size: var(--chrome-label-font-size);
 		line-height: 18px;
 		opacity: 0;

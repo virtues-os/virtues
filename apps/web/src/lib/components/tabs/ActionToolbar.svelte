@@ -40,7 +40,10 @@
 	 * the sidebar's first row (WindowHeader) and on ⌘K.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
-	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
+	import AtlasIcon, { SHELL_GLYPH_PX } from "$lib/components/sidebar/AtlasIcon.svelte";
+	import { search } from "$lib/stores/search.svelte";
+	import { showNewMenu } from "$lib/utils/newActions";
+	import { isNewChat, isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
 	import PanelGlyph from "./PanelGlyph.svelte";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
 	import { pageWidth, PAGE_WIDTHS } from "$lib/stores/pageWidth.svelte";
@@ -160,7 +163,8 @@
 	// ── The left end ──────────────────────────────────────────────────────
 	// With the sidebar hidden the main header starts at the window's air,
 	// under the Mac app's traffic lights, so it leaves them their room
-	// before the icon that shows the sidebar.
+	// before the icon that shows the sidebar. Search and New, which stand
+	// in the sidebar's top row while it shows, come with that icon.
 
 	/** Between the zoom button and the first icon. */
 	const LIGHTS_GAP_PX = 12;
@@ -172,6 +176,21 @@
 			? Math.max(0, trafficLights.end + LIGHTS_GAP_PX - (SIDEBAR_INSET + 1) - BAR_PAD_PX)
 			: 0,
 	);
+
+	/** The main view is a new chat, empty and not temporary: New stands for it. */
+	const onNewChat = $derived(isNewChat(tab.route) && !isTemporaryRoute(tab.route));
+
+	let newMenuOpen = $state(false);
+	$effect(() => {
+		if (!contextMenu.visible) newMenuOpen = false;
+	});
+
+	/** The New menu (`showNewMenu`), under the New icon. */
+	function openNewMenu(button: HTMLElement) {
+		const r = button.getBoundingClientRect();
+		showNewMenu({ x: r.left, y: r.top, width: r.width, height: r.height });
+		newMenuOpen = true;
+	}
 
 	/** Whether the side pane shows, for the toggle at the right end. */
 	const paneOpen = $derived(windowShellStore.isSplit);
@@ -358,7 +377,7 @@
 	{#snippet start()}
 		{#if sidebarHidden}
 			<!-- No rail: the icon that shows the sidebar again starts the row,
-			     after the Mac app's lights. -->
+			     after the Mac app's lights, with Search and New beside it. -->
 			<div class="lead" data-tauri-drag-region style:padding-left="{lightsRoom}px">
 				<button
 					class="action"
@@ -368,6 +387,26 @@
 					data-tip-key="mod+b"
 				>
 					<PanelGlyph dir="show" />
+				</button>
+				<button
+					class="action"
+					onclick={() => search.show()}
+					aria-label="Search"
+					data-tip="Search"
+					data-tip-key="mod+k"
+				>
+					<AtlasIcon name="search" size={SHELL_GLYPH_PX} bare />
+				</button>
+				<button
+					class="action"
+					class:toggled={newMenuOpen || onNewChat}
+					onclick={(e) => openNewMenu(e.currentTarget)}
+					aria-label="New"
+					aria-haspopup="menu"
+					aria-expanded={newMenuOpen}
+					data-tip={newMenuOpen ? undefined : "New"}
+				>
+					<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
 				</button>
 			</div>
 		{/if}

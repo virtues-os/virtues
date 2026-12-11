@@ -49,8 +49,8 @@
 
 	/** Within this many pixels of the side pane's usual width, the divider settles on it. */
 	const SNAP_PX = 12;
-	// The main view and the side pane are two cards with a gap between them.
-	// The resize handle fills the gap and its hit area reaches a few px into each.
+	// The main view and the side pane are two cards that meet at one hairline.
+	// The resize handle sits on it and its hit area reaches a few px into each.
 	const GUTTER_PX = SPLIT_GUTTER_PX;
 
 	// Whether the side pane shows
@@ -636,6 +636,30 @@
 			width var(--motion-layout) var(--ease-premium),
 			background-color var(--motion-layout) var(--ease-premium),
 			border-color var(--motion-layout) var(--ease-premium);
+	}
+
+	/* With the side pane open the two cards meet with no gap: the side
+	   card's left edge is the one hairline between them, and the corners
+	   at the seam are square, the main card's and its views' included. */
+	.split-enabled .left-pane {
+		border-right-width: 0;
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+
+	.split-enabled .right-pane {
+		border-top-left-radius: 0;
+		border-bottom-left-radius: 0;
+	}
+
+	.split-enabled .tab-slot[data-side="left"] {
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+
+	.split-enabled .tab-slot[data-side="right"] {
+		border-top-left-radius: 0;
+		border-bottom-left-radius: 0;
 	}
 
 	/* The picture on a new chat: along the card's bottom, fading up into
