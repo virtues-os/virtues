@@ -707,8 +707,8 @@ The sidebar is one list (`HomePanel`):
      focus.
 3. **Projects**: every active project, in the owner's order. A project is a
    tile tinted 16% in its own color, holding its glyph. One opens at a time
-   to show what is in it, newest first. A project row takes a dropped row or
-   tab, which files it there. Projects move by drag or by Alt and an arrow.
+   to show what is in it, newest first. A project row takes a dropped row,
+   tab or the main header's name, which files it there. Projects move by drag or by Alt and an arrow.
    The row opens the Projects page.
 
 Every group folds from its label and the fold is remembered. A group with
@@ -822,7 +822,11 @@ The main header, from left to right:
   parents top down, each opening its page, then the page itself, checked,
   then Rename (`pathMenuItems`). Double-click the name to rename it in
   place, right-click for its actions. A view that gives its page choices
-  (the Inbox's views) makes the name their menu instead.
+  (the Inbox's views) makes the name their menu instead. Drag the name, as
+  a side tab drags, onto a project row to file the page there or onto a
+  composer to mention it (`dndManager.liftName`). It dims while it is in
+  the air and a small pill with the page's icon and name follows the
+  pointer. A press that moves less than 4px is a click. Escape cancels.
 - **Above the heading**: the line above a page's heading (`PageParent`)
   names the nearest parent and opens the same menu. Wiki pages draw it
   through `WikiCrumbs`, and a task's own page draws it above its title.
@@ -1179,8 +1183,8 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   filled the window, and a new chat had no paper, so its words stood on the
   picture. The owner chose a sidebar that stands flat on the desk, with the
   paper as the only raised surface, as in Linear. The picture shows on a
-  new chat, inside the main card, and behind an empty Inbox. Other pages
-  and the side pane are plain.
+  new chat, inside the main card. Other pages, the Inbox and the side pane
+  are plain.
 - **The rail** (2026-12-11). The hidden sidebar left a strip of glass with
   the door and project icons, the sidebar glyph at its top and Feedback
   under the last project. It split navigation into two places. A hidden

@@ -2,9 +2,9 @@
 
 **Status:** the shell was built on `wave` on 2026-12-11 in six slices, and
 [design.md](../build/design.md) describes it under The shell. This page
-keeps only what is not settled: two choices the plan made that were not
-built, two places where the code differs from the owner's decisions, the
-Round 5 frames the owner has not confirmed, and what is not drawn. The
+keeps only what is not settled: one place where the code differs from the
+owner's decisions, the Round 5 frames the owner has not confirmed, and what
+is not drawn. The
 design is the "Shell, Linear style" canvas:
 <https://claude.ai/artifact/94s53B3ng2UNfYdyaFGAYM#play-R5-NewChat>. The
 canvas is private to the owner. Delete this page when the owner has settled
@@ -12,8 +12,8 @@ these.
 
 ## What each persona gets
 
-- **Narrative seeker:** a chat or a page can be filed in a project from its
-  name in the header, now that the main view has no tab to drag.
+- **Narrative seeker:** nothing left here. Filing a chat or a page from its
+  name in the header is built.
 - **Quantified self:** a chart's page dragged onto the composer says what it
   will mention before you let go.
 - **Tech prosumer:** the browser reads as the window's own tab, set apart
@@ -21,28 +21,14 @@ these.
   open.
 - **Recovery** and **Data sovereign:** no change.
 
-## Not built
-
-The plan made these choices without asking the owner, and the six slices
-did not build them.
-
-- **A temporary chat asks before you leave it.** Today it stays in the main
-  view's history and stays mounted (`mustStayMounted` in `keepAlive.ts`), so
-  Back returns to it, and nothing asks when you leave it.
-- **The main header's name can be dragged**, as a tab could, to file the
-  item in a project or mention it in a composer. Round 5 draws it
-  (`R5-Drag-Project`): the name dims while it is lifted, a small pill with
-  the item's icon and name follows the pointer, and the project row under
-  it takes the accent tint and an accent outline. A side tab can already be
-  dragged onto a project row or a composer (`dndManager.svelte.ts`).
-
 ## Where the code differs from the decisions
 
-- The decisions leave glass on the ∴. The ∴ never had glass of its own: it
-  stood on the sidebar's glass, which is gone, so it has none. Glass is on
-  the selected side tab, which the decisions do not mention.
-- The decisions make the Inbox plain. The Inbox still draws the picture
-  behind its empty list (`InboxView`).
+- The decisions leave glass on the ∴. The ∴ had glass of its own only when
+  it stood alone beside the Mac app's window buttons with the sidebar
+  hidden. A hidden sidebar now leaves no rail, so that ∴ is gone, and the ∴
+  in the sidebar's top row stands on the flat desk with no glass. Glass is
+  on the selected side tab, which the decisions do not mention. Whether the
+  ∴ in the top row should get glass is the owner's call.
 
 ## Drawn in Round 5, not yet confirmed
 
@@ -52,9 +38,9 @@ from the frame.
 
 - **The new chat with the picture** (`R5-NewChat`, `R5-NewChat-Light`):
   built as drawn.
-- **The New menu** (`R5-NewMenu`): built under the New icon, as wide as the
-  sidebar's rows, with Chat, Page, Task and Project. Not built: the rest of
-  the sidebar dims while it is open.
+- **The New menu** (`R5-NewMenu`): built as drawn, under the New icon, as
+  wide as the sidebar's rows, with Chat, Page, Task and Project, and the
+  rest of the sidebar steps back while it is open.
 - **The side pane's toolbar** (`R5-PaneToolbar`): built as drawn, a row
   under the strip with Back and Forward, the status, and Pin and More, and
   no name.
@@ -65,8 +51,10 @@ from the frame.
   shrink only when the strip is crowded), and the browser's address row in
   place of the side toolbar (today the browser view draws its own toolbar
   under the side toolbar).
-- **Dragging the header's name onto a project** (`R5-Drag-Project`): not
-  built, as above.
+- **Dragging the header's name onto a project** (`R5-Drag-Project`): built
+  as drawn. The name dims while it is lifted, a small pill with the item's
+  icon and name follows the pointer, and the project row under it takes
+  the drop tint. The same drag onto a composer mentions the item.
 - **Dragging a side tab onto the composer** (`R5-Drag-Composer`): built:
   the drop adds an @-mention, and the composer's edge takes the accent color
   while the tab is over it. Not built: the placeholder that names the item,
