@@ -824,8 +824,10 @@
 		/* design-ok: the shell's corners are the card's plus the frame, so the two curves stay concentric. */
 		border-radius: var(--shell-radius);
 		background: color-mix(in srgb, var(--color-foreground) 3%, var(--color-surface));
-		/* design-ok: the composer floats over the page (§6 elevation), so it takes a soft lift. */
-		box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--color-foreground) 10%, transparent);
+		/* design-ok: the composer floats over the page (§6 elevation), so it takes a soft lift.
+		   Black, not the ink: on Dark the ink is light and the lift came out as a white haze.
+		   TODO(2026-12-11): migrate this color to a per-theme shadow token in themes.css. */
+		box-shadow: 0 6px 18px -6px color-mix(in srgb, black 10%, transparent);
 		/* Out at hover-out. A state that comes on (ChatView's drop ring) sets
 		   its own hover-in duration. */
 		transition:
