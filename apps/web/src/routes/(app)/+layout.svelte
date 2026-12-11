@@ -13,7 +13,6 @@
 	import { voice } from "$lib/voice/voice.svelte";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
 	import { search } from "$lib/stores/search.svelte";
-	import Background from "$lib/components/Background.svelte";
 	import DialogHost from "$lib/components/DialogHost.svelte";
 	import { newTaskDialog } from "$lib/stores/newTask.svelte";
 	import { newProjectDialog } from "$lib/stores/newProject.svelte";
@@ -24,7 +23,6 @@
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
 	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
-	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
@@ -587,18 +585,8 @@
 	class:desk={!mobileLayout.isMobile}
 	class:mobile-shell={mobileLayout.isMobile}
 	class:opening
-	data-home={homeShown.any ? "" : undefined}
 	style:--main-header-h="{MAIN_HEADER_PX}px"
 >
-	<!-- The picture behind the whole window, the sidebar and the panes
-	     alike. It does not move between pages: the
-	     glass floats over it and the paper covers it. -->
-	{#if !mobileLayout.isMobile}
-		<div class="window-scene" aria-hidden="true">
-			<Background position="70% 100%" />
-		</div>
-	{/if}
-
 	<!-- The sidebar's first row and the window's top air. The rest of the
 	     window's top row is the main header and the side pane's strip, which
 	     the cards draw (SplitContainer). -->
@@ -726,8 +714,8 @@
 <style>
 	/* Named only while the app opens from Setup, so the opening can leave
 	   it unanimated (app.css). A named element cuts off what glass inside
-	   it can see behind it, and the home cards are glass over the window's
-	   painting, so the name is never left on. */
+	   it can see behind it, and the home cards are glass over the new
+	   chat's picture, so the name is never left on. */
 	:global(html.app-opening) main {
 		view-transition-name: main-content;
 	}
@@ -833,51 +821,15 @@
 	   normal flow (height comes from the insets, overriding h-screen's 100vh), so
 	   the document has nothing to scroll; only the view's own inner scroller
 	   moves. Bars stay put. overflow-x:hidden also kills sideways rubber-banding. */
-	/* The desk: the window's ground, with the painting along its bottom.
-	   Its own stacking context, so the painting can sit under everything in
-	   the shell without going under the desk. The phone keeps its own
-	   ground. */
+	/* The desk: the window's ground. The sidebar stands on it with no
+	   panel of its own, and the cards are the only raised surfaces. The
+	   picture is the main card's, on a new chat only (SplitContainer). Its
+	   own stacking context, so nothing in the shell goes under the desk.
+	   The phone keeps its own ground. */
 	.app-shell.desk {
 		position: relative;
 		isolation: isolate;
 		background-color: var(--desk);
-	}
-
-	.window-scene {
-		--strip-height: 44%;
-		--strip-mask: var(--window-scene-mask);
-		position: absolute;
-		inset: 0;
-		z-index: -1;
-		pointer-events: none;
-		user-select: none;
-		/* When the window opens the painting settles into place out of a
-		   slight zoom and haze, once. The fill is backwards only, so once it
-		   settles the opacity below can transition. */
-		transform-origin: 70% 100%;
-		animation: scene-settle 1100ms var(--ease-premium) backwards;
-		/* Behind a page or a chat the painting fades to half, and comes back
-		   in full when a pane shows home. */
-		opacity: 0.5;
-		transition: opacity 700ms var(--ease-premium);
-	}
-
-	.app-shell[data-home] .window-scene {
-		opacity: 1;
-	}
-
-	@keyframes scene-settle {
-		from {
-			opacity: 0;
-			transform: scale(1.03);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.window-scene {
-			animation: none;
-			transition: none;
-		}
 	}
 
 	/* Each pane draws its own paper (SplitContainer), so `main` is only the

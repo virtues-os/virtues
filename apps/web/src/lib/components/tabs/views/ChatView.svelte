@@ -1239,6 +1239,9 @@
 	const SHOW_HOME_WIDGETS: boolean = false;
 	/** Home is showing: the day's headline and the composer, on the painting. */
 	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
+	/** The picture is the main view's: a new chat in the side pane is plain
+	 *  paper, so it draws no site and no picture label. */
+	const pictured = $derived(windowShellStore.findTabPane(tab.id) !== "right");
 	// The shell reads this instead of looking for `.home` with `:has()`.
 	$effect(() => {
 		const id = tab.id;
@@ -2531,9 +2534,9 @@
 					{:else if isEmpty && !isGhost && attachments.count === 0}
 						<!-- Home: the day as a headline and the composer, on the painting
 						     (the tiles and notes line are hidden, SHOW_HOME_WIDGETS). On a
-						     computer the painting is the window's and the pane draws no
-						     paper while home shows; the phone has no window behind the
-						     page, so home draws it here. It yields to staged
+						     computer the main card draws the painting under the view while
+						     home shows there (SplitContainer); the phone has no card behind
+						     the page, so home draws it here. It yields to staged
 						     attachments, whose chips grow upward from the composer. -->
 						{#if mobileLayout.isMobile}
 							<div class="home-scene" aria-hidden="true" transition:fade={{ duration: 500 }}>
@@ -2557,7 +2560,7 @@
 						     home and takes clicks wherever home has nothing of its
 						     own. It loads once home shows, and again with the theme,
 						     which the site reads when it opens. -->
-						{#if background.shown.kind === "site"}
+						{#if pictured && background.shown.kind === "site"}
 							{@const site = background.shown}
 							<div class="home-site" transition:fade={{ duration: 500 }}>
 								{#await import("$lib/components/skills/FaceFrame.svelte") then { default: FaceFrame }}
@@ -2586,9 +2589,11 @@
 						{/if}
 						<!-- Loaded once home shows, so the control and its popover
 						     stay out of the chat home's first paint. -->
-						{#await import("$lib/components/backgrounds/BackgroundControl.svelte") then { default: BackgroundControl }}
-							<BackgroundControl />
-						{/await}
+						{#if pictured}
+							{#await import("$lib/components/backgrounds/BackgroundControl.svelte") then { default: BackgroundControl }}
+								<BackgroundControl />
+							{/await}
+						{/if}
 					{/if}
 
 					{#if isEmpty && isGhost}

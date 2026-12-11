@@ -1,8 +1,8 @@
 /**
- * Which visible tabs are showing home: a new chat's headline and composer on
- * the painting. ChatView reports it; the shell reads it to clear the pane's
- * paper, hide the page toolbar, bring the painting back to full strength and
- * give the tab strip the ink for the picture.
+ * Which visible tabs are showing home: a new chat's headline and composer.
+ * ChatView reports it; the shell reads it to show the picture in the main
+ * card (SplitContainer) and to keep the main header to Back and Forward
+ * (ActionToolbar).
  *
  * It replaces `:has(.tab-slot[data-active] .page-container.home)` rules on
  * the shell. Those re-matched across the whole window whenever a tab
@@ -22,11 +22,6 @@ class HomeShown {
 	/** Whether tab `tabId` is visible and showing home. */
 	has(tabId: string | null | undefined): boolean {
 		return !!tabId && this.#ids.has(tabId);
-	}
-
-	/** Whether any visible tab shows home. */
-	get any(): boolean {
-		return this.#ids.size > 0;
 	}
 }
 

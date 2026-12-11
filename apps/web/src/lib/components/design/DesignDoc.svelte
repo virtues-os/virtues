@@ -5,7 +5,7 @@
 	 *
 	 * - every heading gets GitHub's slug as its id, so the file's own
 	 *   `#section` links work here as they do on GitHub;
-	 * - every inline token (`--chrome-row-h`) gets its current value beside
+	 * - every inline token (`--window-air`) gets its current value beside
 	 *   it, read from the cascade and read again when the theme changes. A
 	 *   number the text claims sits next to the number the app draws, so a
 	 *   stale line shows.

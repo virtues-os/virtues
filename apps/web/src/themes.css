@@ -136,31 +136,31 @@
 	   for scale, never for a size that moves its neighbours. */
 	--ease-glass: cubic-bezier(0.34, 1.56, 0.64, 1);
 
-	/* Liquid glass, for what floats over the painting: the ∴, the rail and
-	   the opened sidebar, the selected tab, the corner buttons and the home
-	   cards (`.lq` in app.css). A thin layer of the surface that lets the
-	   picture through, frosted, with a lit rim that is strongest along the
-	   top edge, a sheen across the top, and a soft lift. All of it is one
-	   material, at one density and one lift: the sidebar, the selected tab,
-	   the corner buttons and the ∴ are the same glass. Pages sit on paper,
-	   never on glass.
+	/* Liquid glass, for the few things that float: the selected side tab,
+	   the corner buttons and the home cards (`.lq` in app.css). The sidebar
+	   is not glass: it stands flat on the desk. A thin layer of the surface
+	   that lets the picture through, frosted, with a lit rim that is
+	   strongest along the top edge, a sheen across the top, and a soft
+	   lift. All of it is one material, at one density and one lift. Pages
+	   sit on paper, never on glass.
 
 	   Glass can be turned off (Settings · Appearance · Glass). When it is
 	   on, each fill thins the surface by its share times `--lq-see`, 2.1
 	   (app.css). max() keeps a fill from going below clear. Off replaces
 	   the fills with the plain surface (app.css).
 
-	   Every picture stands along the bottom of the window, so most of the
-	   glass sits over the plain desk and has to read as glass there. It
-	   keeps the desk's tone, a shade lighter, and shows its edge: a bright
-	   line along the top, a faint ring, a sheen brightest at the top left,
-	   and a hairline. White glass with a shadow looks like a card, so the
-	   filter never pushes the desk to pure white (see --lq-filter). */
+	   The picture shows only on a new chat, along the bottom of the main
+	   card, so most glass sits over plain paper and has to read as glass
+	   there. It keeps the ground's tone, a shade lighter, and shows its
+	   edge: a bright line along the top, a faint ring, a sheen brightest at
+	   the top left, and a hairline. White glass with a shadow looks like a
+	   card, so the filter never pushes the ground to pure white (see
+	   --lq-filter). */
 	--lq-see: 1;
 	/* Dense enough that a label stays readable where the picture is behind
-	   it: about 60% white. One flat layer: a fade down a surface as tall as the sidebar
+	   it: about 60% white. One flat layer: a fade down a tall surface
 	   draws as visible bands, because the browser does not dither
-	   gradients. The sheen lights the top instead. Over the plain desk the
+	   gradients. The sheen lights the top instead. Over plain paper the
 	   fill hardly shows. */
 	--lq-fill: linear-gradient(
 		color-mix(in srgb, var(--color-surface) max(0%, 100% - 19% * var(--lq-see)), transparent),
@@ -194,19 +194,15 @@
 	   whole pane, and a glint of light where the pointer is (app.css). */
 	--lq-hover-wash: inset 0 0 0 100vmax rgb(255 255 255 / 0.16);
 	--lq-glint: rgb(255 255 255 / 0.55);
-	/* Where you are inside glass: a flat tint, never a second pane of
-	   glass with its own rim and shadow. */
-	--lq-row-selected: color-mix(in srgb, var(--color-foreground) 6%, transparent);
-	/* The sidebar's ink (UnifiedSidebar, HomePanel): one grey for every
-	   glyph and word at rest and a stronger one under the pointer and where
-	   you are. In Light it is a neutral grey rather than the page's navy,
-	   so the rail carries no color. The short rules between the rail's
-	   groups are the same ink, faint. */
+	/* The sidebar's ink (UnifiedSidebar, HomePanel): a mid grey for every
+	   glyph and word at rest, and the full ink under the pointer and on the
+	   row you are on, which is the only bright row. In Light it is a neutral
+	   grey rather than the page's navy, so the sidebar carries no color. */
 	--sidebar-ink: #474747;
 	--sidebar-ink-strong: #1B1B1B;
-	--sidebar-rule: rgb(27 27 27 / 0.12);
-	/* The picture behind the window. The mask is for the ones that stand
-	   along the bottom and fade up into the desk (Background.svelte). */
+	/* The picture on a new chat, in the main card (SplitContainer). The
+	   mask is for the ones that stand along the bottom and fade up into
+	   the paper (Background.svelte). */
 	--window-scene-filter: none;
 	/* The fade is the top third of the strip and the rest is the picture
 	   in full, so most of a painting shows. */
@@ -424,16 +420,11 @@
 	   floats over a page or the shell carries this and no other, at
 	   --card-radius. The chrome and the pane never carry one. */
 	--shadow-float: 0 4px 16px rgba(0, 0, 0, 0.15);
-	/* The window header: 34px glass controls with 10px of air above and
-	   below, so the panes start 54px down. The ∴ is as tall as a
-	   control; the sidebar's rows are 2px shorter (--sidebar-interactive-height),
-	   so a row lands every 34px. The rail is 40px (RAIL_GLASS_PX in
-	   sidebarState): 32px rows 4px in from its edges. */
-	--chrome-row-h: 54px;
+	/* The ∴ in the sidebar's first row is as tall as a control; the
+	   sidebar's rows are 2px shorter (--sidebar-interactive-height), so a
+	   row lands every 34px. The row itself is the main header's height
+	   (--main-header-h, set on the app shell). */
 	--chrome-tab-h: var(--control-h);
-	--rail-w: 40px;
-	/* Where the header's controls start: the air above a control. */
-	--chrome-control-top: calc((var(--chrome-row-h) - var(--chrome-tab-h)) / 2);
 	/* Air between the window's edge and what floats on it. Mirrored in
 	   sidebarState (DESK_GAP_PX). The gap between two floating things (the
 	   sidebar and a pane, two panes) is set in script: PANE_GAP_PX in
@@ -519,17 +510,16 @@
 
 	/* Surface colors: neutral grays with no hue of their own, so every
 	   ground, line and wash in Light is one family of gray and the only
-	   color on a page is its ink and its accent. --surface-elevated is what
-	   the sidebar sits on, so it is the largest field of color in the
-	   window, where any tint reads as a wash over the whole panel. */
+	   color on a page is its ink and its accent. */
 	--background: #FCFCFC;
 	--surface: #FFFFFF;
 	--surface-elevated: #F3F3F3;
-	/* White sheets on a near-white gray desk. The step is only about 4%,
-	   too little to draw an edge on its own, so a light hairline does. */
-	--desk: #F4F4F4;
+	/* White paper on a light gray desk, a hair warm. The step is only
+	   about 5%, too little to draw an edge on its own, so a light hairline
+	   does. The sidebar stands on the desk with no panel of its own. */
+	--desk: #F2F2F0;
 	/* The washes (lib/backgrounds/builtin.ts): a tint that rises from the
-	   bottom of the window. Pale in Light, deep in Dark, and never strong
+	   bottom of a new chat. Pale in Light, deep in Dark, and never strong
 	   enough to color the words over it. They are set here and not in the
 	   `@theme` block, which emits only the variables it finds used by
 	   name; these are named at runtime (`--wash-<tint>`). */
@@ -610,11 +600,12 @@
 
 	/* Surface Colors - near-black and near neutral (owner, 2026-11-17:
 	   darker, toward Linear's dark mode, but not all the way). The desk is
-	   the ground; a card is a few steps lighter, so it reads as a sheet
-	   lying on it. A larger step made the pane look like a lighter slab. */
-	--background: #0E0E0F;
-	--desk: #0E0E0F;
-	--page: #141416;
+	   the ground, and the sidebar stands on it with no panel of its own.
+	   The paper is ten steps lighter (owner, 2026-12-11), so the main card
+	   and the side card are the only raised surfaces. */
+	--background: #0A0A0B;
+	--desk: #0A0A0B;
+	--page: #141415;
 	--surface: #151517;
 	--surface-elevated: #1B1C1F;
 	--surface-overlay: #202125;
@@ -711,8 +702,8 @@
 
 	/* Glass on a dark ground is nearly flat: the elevated surface, barely
 	   thinned, with one hairline and no sheen or edge light. Behind most
-	   glass in Dark is the near-black desk, where a blur shows nothing and
-	   a lit edge only reads as decoration. */
+	   glass in Dark is near-black paper, where a blur shows nothing and a
+	   lit edge only reads as decoration. */
 	--lq-fill: linear-gradient(
 		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 8% * var(--lq-see)), transparent),
 		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 8% * var(--lq-see)), transparent));
@@ -724,13 +715,11 @@
 	--lq-rim: inset 0 0 0 1px var(--color-border);
 	--lq-specular: none;
 	--lq-lift: 0 1px 2px rgb(0 0 0 / 0.3);
-	--lq-row-selected: color-mix(in srgb, var(--color-foreground) 8%, transparent);
 	--lq-hover-wash: inset 0 0 0 100vmax rgb(255 255 255 / 0.04);
 	--lq-glint: rgb(255 255 255 / 0.1);
-	/* Dark keeps the app's glass on the sidebar; only its ink moves. */
-	--sidebar-ink: color-mix(in srgb, var(--color-foreground) 84%, transparent);
+	/* The sidebar's mid grey is the page's muted ink. */
+	--sidebar-ink: var(--color-foreground-muted);
 	--sidebar-ink-strong: var(--color-foreground);
-	--sidebar-rule: rgb(255 255 255 / 0.12);
 	--window-scene-filter: brightness(0.55) saturate(0.8);
 	--wash-dawn: #3B2A22;
 	--wash-sage: #1E2B23;
@@ -861,22 +850,15 @@
 	--page-fit-gutter: 3rem;
 }
 
-/* Words straight on a picture that fills the window
+/* Words straight on a picture that fills the new chat's card
    (lib/backgrounds/onScene.svelte.ts): an ink for the part of the picture
-   behind them, over a soft shade of the other tone. The tab strip takes it
-   only while home shows the picture in full; over a page the picture is faint
-   and its labels take the theme's full ink. */
-.tab-bar[data-on-scene] {
-	--on-scene-muted: var(--color-foreground);
-}
-.page-container.home [data-on-scene="light"],
-.app-shell[data-home] .tab-bar[data-on-scene="light"] {
+   behind them, over a soft shade of the other tone. */
+.page-container.home [data-on-scene="light"] {
 	--on-scene: #ffffff;
 	--on-scene-muted: rgb(255 255 255 / 0.86);
 	--on-scene-shade: 0 0 2px rgb(0 0 0 / 0.35), 0 1px 14px rgb(0 0 0 / 0.5);
 }
-.page-container.home [data-on-scene="dark"],
-.app-shell[data-home] .tab-bar[data-on-scene="dark"] {
+.page-container.home [data-on-scene="dark"] {
 	--on-scene: #1a2030;
 	--on-scene-muted: rgb(26 32 48 / 0.82);
 	--on-scene-shade: 0 0 14px rgb(255 255 255 / 0.5);

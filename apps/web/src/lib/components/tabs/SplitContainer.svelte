@@ -22,6 +22,7 @@
 	import { onMount, untrack } from "svelte";
 	import { listenForBrowserOpen } from "./browserPaneListener";
 	import ChatView from "./views/ChatView.svelte";
+	import Background from "$lib/components/Background.svelte";
 	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { pageWidth } from "$lib/stores/pageWidth.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
@@ -33,6 +34,10 @@
 	 * item's side set while the set is open. Each is a card on the desk. The
 	 * side card's first row is its strip (WindowTabBar), level with the main
 	 * header, and its view starts under it.
+	 *
+	 * The picture (the background setting, Background.svelte) shows only
+	 * while the main view is a new chat. It is drawn in the main card, under
+	 * the view, so the sidebar and the side card stay on the plain desk.
 	 */
 	let isResizing = $state(false);
 	let containerRef = $state<HTMLElement | null>(null);
@@ -453,12 +458,11 @@
 		></div>
 	</div>
 
-	<!-- The main view's card and a click zone. No content is rendered here:
-	     the views are the slots below. -->
+	<!-- The main view's card and a click zone. The views are the slots
+	     below; the card draws only the picture under a new chat. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell left-pane"
-		class:home={homeShown.has(leftShownId)}
 		class:fit={fits(leftShownId)}
 		class:active={!isSplitEnabled || windowShellStore.focus === "main"}
 		class:collapsed={frame.right === "100%"}
@@ -468,7 +472,15 @@
 		role="region"
 		tabindex="0"
 		aria-label="Main view"
-	></div>
+	>
+		<!-- Kept mounted, so a new chat does not load the picture again: it
+		     fades in when the main view becomes a new chat and out when the
+		     chat begins or another item takes its place. onScene measures
+		     words on it by this class. -->
+		<div class="window-scene" class:shown={homeShown.has(leftShownId)} aria-hidden="true">
+			<Background position="70% 100%" />
+		</div>
+	</div>
 
 	<!-- Resize Handle (only interactive in split mode) -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
@@ -497,7 +509,6 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell right-pane"
-		class:home={homeShown.has(rightPaneActiveTabId)}
 		class:fit={fits(rightPaneActiveTabId)}
 		class:active={isSplitEnabled && windowShellStore.focus === "side"}
 		class:collapsed={frame.right === "0px"}
@@ -514,9 +525,7 @@
 		     opens and covers it as the pane closes. It stays for the close. -->
 		{#if isSplitEnabled || motion}
 			<div class="side-strip" style:width="{sidePx - 2}px">
-				<WindowTabBar
-					clear={homeShown.has(rightPaneActiveTabId) || fits(rightPaneActiveTabId)}
-				/>
+				<WindowTabBar clear={fits(rightPaneActiveTabId)} />
 			</div>
 		{/if}
 	</div>
@@ -607,10 +616,10 @@
 		user-select: none;
 	}
 
-	/* Pane shells: each is a sheet of paper standing on the painting
-	   (`main` is only the window in the app layout), rounded and edged by a
-	   hairline, with the gap between two of them showing the picture. The
-	   focused pane is told by its active tab, not by its surface.
+	/* Pane shells: each is a sheet of paper standing on the desk (`main`
+	   is only the window in the app layout), with a 10px corner and a
+	   hairline. The focused pane is told by its active tab, not by its
+	   surface.
 	   With one pane the right pane is zero wide and faded out, so opening
 	   a side is that pane growing in from the window's edge. */
 	.pane-shell {
@@ -622,28 +631,58 @@
 		overflow: hidden;
 		background-color: var(--color-page);
 		border: 1px solid var(--card-edge);
-		border-radius: var(--radius-xl);
+		border-radius: var(--radius-lg);
 		transition:
 			width var(--motion-layout) var(--ease-premium),
 			background-color var(--motion-layout) var(--ease-premium),
 			border-color var(--motion-layout) var(--ease-premium);
 	}
 
-	/* Home has no paper: its headline, composer and cards stand straight on
-	   the painting. The paper goes at once, so a window that opens on home
-	   never shows a sheet dissolving while the view loads, and comes back
-	   with a fade when the chat begins (the transition above). */
-	.pane-shell.home {
-		background-color: transparent;
-		background-image: none;
-		border-color: transparent;
-		transition: width var(--motion-layout) var(--ease-premium);
+	/* The picture on a new chat: along the card's bottom, fading up into
+	   the paper, or filling the card (Background.svelte). Its headline,
+	   composer and cards stand on it. When the window opens the picture
+	   settles into place out of a slight zoom, once. Hidden, it stops
+	   painting once it has faded. */
+	.window-scene {
+		--strip-height: 44%;
+		--strip-mask: var(--window-scene-mask);
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		user-select: none;
+		transform-origin: 70% 100%;
+		animation: scene-settle 1100ms var(--ease-premium) backwards;
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity 700ms var(--ease-premium),
+			visibility 0s linear 700ms;
+	}
+
+	.window-scene.shown {
+		opacity: 1;
+		visibility: visible;
+		transition: opacity 700ms var(--ease-premium);
+	}
+
+	@keyframes scene-settle {
+		from {
+			transform: scale(1.03);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.window-scene,
+		.window-scene.shown {
+			animation: none;
+			transition: none;
+		}
 	}
 
 	/* A page that fits its content draws its own, narrower paper
-	   (TabContent), so the pane's paper goes clear and the background
-	   shows either side. */
-	.pane-shell.fit:not(.home) {
+	   (TabContent), so the pane's paper goes clear and the desk shows
+	   either side. */
+	.pane-shell.fit {
 		background-color: transparent;
 		background-image: none;
 		border-color: transparent;
@@ -676,7 +715,7 @@
 		position: absolute;
 		display: flex;
 		bottom: 1px;
-		border-radius: calc(var(--radius-xl) - 1px);
+		border-radius: calc(var(--radius-lg) - 1px);
 		flex-direction: column;
 		overflow: hidden;
 		transition:
@@ -708,8 +747,9 @@
 	}
 
 	/* While a side opens or closes, the views that stay are opaque and sit
-	   over the ones going, which fade and clip away beneath them. */
-	.in-motion .tab-slot:not([data-motion="leave"]) {
+	   over the ones going, which fade and clip away beneath them. A new
+	   chat stays clear, so the picture under it does not blink out. */
+	.in-motion .tab-slot:not([data-motion="leave"], .home) {
 		z-index: 1;
 		background-color: var(--color-page);
 	}

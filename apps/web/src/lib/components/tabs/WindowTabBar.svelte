@@ -5,9 +5,8 @@
 	 * main item's own side tabs, then +, and the pane's close at the right
 	 * end. The main view has no tabs (window-shell).
 	 *
-	 * The strip stands on the card's paper. When the card is clear (a new
-	 * chat beside, or a page that fits its content), it stands on the
-	 * picture and takes the picture's ink (`onScene`) instead.
+	 * The strip stands on the card's paper. When the card is clear (a page
+	 * that fits its content), it stands on the desk and draws no rule.
 	 */
 	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
 	import { flip } from "$lib/utils/transitions";
@@ -17,7 +16,6 @@
 	import type { DndEvent } from "svelte-dnd-action";
 	import Icon from "$lib/components/Icon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
-	import { onScene } from "$lib/backgrounds/onScene.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import type { Tab } from "$lib/stores/window-shell.svelte";
 	import {
@@ -43,7 +41,7 @@
 	import { shareableHref } from "$lib/document/share";
 	import { toast } from "svelte-sonner";
 
-	/** Whether the side card shows the picture rather than paper. */
+	/** Whether the side card's paper is clear, so the strip stands on the desk. */
 	let { clear = false }: { clear?: boolean } = $props();
 
 	const FLIP_DURATION_MS = 150;
@@ -572,7 +570,6 @@
 	data-tauri-drag-region
 	class="tab-bar"
 	class:clear
-	use:onScene
 	class:compact={tabsCompact}
 	bind:clientWidth={barWidth}
 	role="toolbar"
@@ -751,15 +748,7 @@
 		z-index: var(--z-overlay); /* Above global drag overlays */
 	}
 
-	/* On paper the strip takes the theme's ink, whatever the picture
-	   behind the card is. */
-	.tab-bar:not(.clear) {
-		--on-scene: initial;
-		--on-scene-muted: initial;
-		--on-scene-shade: initial;
-	}
-
-	/* On the picture there is no paper for a rule to divide. */
+	/* On the desk there is no paper for a rule to divide. */
 	.tab-bar.clear {
 		border-bottom-color: transparent;
 	}
@@ -795,7 +784,7 @@
 		display: none;
 	}
 
-	/* A tab is a pill on the painting. The one you are on is the shell's
+	/* A tab is a pill on the strip. The one you are on is the shell's
 	   glass (`.lq`, app.css); the others are their icon and label,
 	   with a wash under the pointer. */
 	.tab {
@@ -809,8 +798,7 @@
 		border-radius: var(--radius-md);
 		/* No background of its own: the tab you are on takes the glass's
 		   (`.lq`), which a background here would override. */
-		color: var(--on-scene-muted, var(--color-foreground-muted));
-		text-shadow: var(--on-scene-shade, none);
+		color: var(--color-foreground-muted);
 		/* The sidebar rows' size, so the header and the column read as one. */
 		font-size: 13px;
 		/* The arrow, as a browser tab has. The drag library sets an inline
@@ -837,7 +825,7 @@
 	}
 
 	.tab:hover {
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
 	}
 
 	.tab:not(.active):hover {
@@ -1184,7 +1172,7 @@
 		border: none;
 		border-radius: var(--radius-md);
 		background: transparent;
-		color: var(--on-scene-muted, var(--color-foreground-muted));
+		color: var(--color-foreground-muted);
 		font-size: 16px;
 		cursor: pointer;
 		flex-shrink: 0;
@@ -1200,14 +1188,14 @@
 	   of depending on two surface tokens staying far enough apart. */
 	.new-tab-btn:hover {
 		background: var(--hover-bg);
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
 	}
 
 	/* Lit while its menu is open, as a hovered + is. */
 	.new-tab-btn.open {
 		background: var(--hover-bg);
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
 	}
 
 	.new-tab-btn:active {
@@ -1217,7 +1205,7 @@
 	}
 
 	.new-tab-btn:focus-visible {
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
 	}
 
 	/* The pane's close stands at the strip's right end. */

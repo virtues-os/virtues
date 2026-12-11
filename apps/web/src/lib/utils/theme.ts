@@ -313,8 +313,8 @@ export const themePreviewColors: Record<
 		primary: 'var(--accent-light)'
 	},
 	asgard: {
-		background: '#0E0E0F',
-		surface: '#141416',
+		background: '#0A0A0B',
+		surface: '#141415',
 		surfaceElevated: '#1B1C1F',
 		foreground: '#EDEDEF',
 		foregroundMuted: '#A1A2A8',

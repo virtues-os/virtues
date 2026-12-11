@@ -33,7 +33,7 @@
 	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
 	import AtlasIcon, { SHELL_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
 
-	/** How far a sidebar row stands in from the glass's edge (UnifiedSidebar). */
+	/** How far a sidebar row stands in from the column's edge (UnifiedSidebar). */
 	const ROW_INSET_PX = 4;
 	/** Between the ∴ and the icons, and between the icons. */
 	const TOOL_GAP_PX = 2;
@@ -213,8 +213,8 @@
 	}
 
 	/* Search and Hide: squares the size of a row's controls at the row's
-	   end. They sit on the sidebar's glass, so they have none of their own,
-	   and tint under the pointer as a row's own button does. */
+	   end. They stand on the desk with the rows, so they have no surface of
+	   their own, and tint under the pointer as a row's own button does. */
 	.row-tool {
 		flex: none;
 		width: var(--tool-size);
@@ -244,7 +244,7 @@
 	   tint of the selected row, since it stands for the thing on screen. */
 	.row-tool.pressed,
 	.row-tool.pressed:hover {
-		background: var(--lq-row-selected);
+		background: var(--active-bg);
 		color: var(--sidebar-ink-strong);
 	}
 

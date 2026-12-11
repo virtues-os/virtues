@@ -144,12 +144,12 @@
 	outline: none;
 }
 
-/* Liquid glass (themes.css, `--lq-*`). One recipe for everything that
-   floats over the painting. The rim and the lift are shadows because glass
-   is the one surface in the shell that is lifted off what is behind it.
-   There is one glass, at one density: the sidebar, the tab you are on,
-   the corner buttons, the ∴ and the home cards all draw it, so the shell
-   reads as one material. */
+/* Liquid glass (themes.css, `--lq-*`). One recipe for the few things
+   that float: the selected side tab, the corner buttons and the home
+   cards. The rim and the lift are shadows because glass is the one
+   surface in the shell that is lifted off what is behind it. There is one
+   glass, at one density, so they read as one material. The sidebar is not
+   glass: it stands flat on the desk. */
 .lq {
 	position: relative;
 	background: var(--lq-sheen), var(--lq-fill);

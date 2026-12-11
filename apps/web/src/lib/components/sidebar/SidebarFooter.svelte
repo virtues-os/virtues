@@ -218,7 +218,7 @@
 			color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	/* The row stands 4px in from the glass on both sides, as the rows
+	/* The row stands 4px in from the column on both sides, as the rows
 	   above it do. The footer's own inset is 8px, for the chips. */
 	.footer .feedback-row {
 		width: 100%;
@@ -232,7 +232,7 @@
 	}
 
 	.feedback-row:active {
-		background: var(--lq-row-selected);
+		background: var(--active-bg);
 		transition-duration: var(--motion-press);
 	}
 

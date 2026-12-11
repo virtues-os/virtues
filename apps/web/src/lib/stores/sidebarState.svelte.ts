@@ -58,9 +58,9 @@ function clampWidth(v: number): number {
 let collapsed = $state(false);
 let width = $state(SIDEBAR_DEFAULT_WIDTH);
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-// True while the seam is being dragged. Not persisted. The sidebar's glass
-// and the ∴ in its top row (HeaderMark) drop their width transitions while
-// this is on, so they follow the pointer.
+// True while the seam is being dragged. Not persisted. The ∴ in the
+// sidebar's top row (HeaderMark) drops its width transition while this is
+// on, so it follows the pointer.
 let resizing = $state(false);
 // True while the top row's menu is open (HeaderMark). Not persisted. The
 // sidebar's list steps back behind the menu while it is on (HomePanel).

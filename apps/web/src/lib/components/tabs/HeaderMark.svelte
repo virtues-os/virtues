@@ -38,8 +38,8 @@
 	const name = $derived(assistantName.name);
 	onMount(() => void assistantName.load());
 
-	/** How far a sidebar row stands in from the glass's edge (UnifiedSidebar). */
-	const GLASS_INSET = 4;
+	/** How far a sidebar row stands in from the column's edge (UnifiedSidebar). */
+	const COLUMN_INSET = 4;
 
 	let menuOpen = $state(false);
 	$effect(() => {
@@ -61,9 +61,9 @@
 		const r = el.getBoundingClientRect();
 		// As wide as the sidebar's rows and standing where they stand, like
 		// the New menu, wherever in the row the ∴ is.
-		const left = SIDEBAR_INSET + GLASS_INSET;
+		const left = SIDEBAR_INSET + COLUMN_INSET;
 		contextMenu.show({ x: left, y: r.bottom }, items, {
-			anchor: { x: left, y: r.top, width: sidebarState.width - 2 * GLASS_INSET, height: r.height },
+			anchor: { x: left, y: r.top, width: sidebarState.width - 2 * COLUMN_INSET, height: r.height },
 			placement: 'bottom-start',
 			fitAnchor: true,
 		});
@@ -135,7 +135,7 @@
 		color: var(--sidebar-ink-strong);
 	}
 
-	/* On the sidebar's glass it has no surface of its own. */
+	/* On the desk, as the sidebar's rows are, it has no surface of its own. */
 	.header-mark {
 		position: relative;
 		background: transparent;
@@ -186,8 +186,8 @@
 
 	/* The open row takes the rows' hover fill under the pointer, coming up
 	   fast and going off slow as theirs does, and holds it while its menu
-	   is open. The row is as tall as a tab and starts at the glass's top,
-	   so a fill on the row itself would touch that edge. The fill is drawn
+	   is open. The row is as tall as a tab, so a fill on the row itself
+	   would be taller than the rows' fills. The fill is drawn
 	   inset to the height of Search and Hide beside it (WindowHeader's
 	   `--tool-size`), on their line, and keeps a row's corner. */
 	.header-mark::before {

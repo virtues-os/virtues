@@ -64,10 +64,10 @@
 	const paneId = $derived(windowShellStore.findTabPane(tab.id) ?? undefined);
 	/** The side pane's toolbar, under the strip that names the tab. */
 	const inSide = $derived(paneId === "right");
-	/** A new chat stands on the picture, so the bar draws no line. */
-	const onPicture = $derived(homeShown.has(tab.id));
-	/** A new chat in the main view, whose header keeps only Back and Forward. */
-	const home = $derived(!inSide && onPicture);
+	/** A new chat in the main view stands on the picture (SplitContainer):
+	 *  its header keeps only Back and Forward and draws no line. A new chat
+	 *  in the side pane is plain paper, like any page there. */
+	const onPicture = $derived(!inSide && homeShown.has(tab.id));
 	/** With the side pane open, the surface you are not in: its bar dims, as its tab does. */
 	const idle = $derived(
 		windowShellStore.isSplit && !!paneId && windowShellStore.focus !== (paneId === "right" ? "side" : "main"),
@@ -445,7 +445,7 @@
 				</button>
 			{/if}
 		</div>
-	{:else if !home}
+	{:else if !onPicture}
 		<div class="page-name" data-tauri-drag-region>
 			{#if project}
 				<button

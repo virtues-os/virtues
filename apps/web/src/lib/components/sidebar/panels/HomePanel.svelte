@@ -835,13 +835,15 @@
 	/**
 	 * What each door does: the Inbox, the Wiki and Skills open their front
 	 * pages. No door shows a count: what is on a page does not nag from the
-	 * sidebar.
+	 * sidebar. A door is the selected row while the main view is its front
+	 * page; the Inbox's tabs and views are still the Inbox.
 	 */
-	const doorActions: Record<DoorId, { open: () => void; key?: string }> = {
-		threads: { open: openInbox },
-		wiki: { open: openWiki },
-		skills: { open: openSkills },
+	const doorActions: Record<DoorId, { open: () => void; route: string; key?: string }> = {
+		threads: { open: openInbox, route: '/inbox' },
+		wiki: { open: openWiki, route: '/wiki' },
+		skills: { open: openSkills, route: SKILLS_ROUTE },
 	};
+	const activePath = $derived(activeRoute?.split('?')[0] ?? null);
 
 	// ── arranging the doors ────────────────────────────────────────────────
 
@@ -1157,6 +1159,7 @@
 		<!-- A div, not a button, so a door's + can be a real button inside it. -->
 		<div
 			class="panel-row panel-door drop-slot"
+			class:active={activePath === act.route}
 			class:drop-before={doorLine === index}
 			class:drop-after={doorLine === doors.length && index === doors.length - 1}
 			class:dragging={draggingDoorId === door.id}
@@ -2133,8 +2136,8 @@
 		color: var(--color-foreground);
 	}
 
-	/* A door's glyph wears the row's ink, so every glyph in the rail is the
-	   same grey (--sidebar-ink, UnifiedSidebar); pointing at the door brings
+	/* A door's glyph wears the row's ink, so every glyph in the sidebar is
+	   the same grey (--sidebar-ink, themes.css); pointing at the door brings
 	   it up to the stronger ink with the word. */
 	.panel-door > :global(.atlas-icon) {
 		flex: none;
@@ -2224,8 +2227,7 @@
 		gap: var(--sidebar-interactive-gap);
 		width: 100%;
 		height: var(--sidebar-interactive-height);
-		/* 8px, as in the rail, so a glyph keeps its place when the sidebar
-		   opens or closes (UnifiedSidebar). */
+		/* 8px, so a glyph stands on the ∴'s column (HeaderMark). */
 		padding: 0 8px;
 		border: none;
 		border-radius: var(--sidebar-interactive-radius);
@@ -2255,8 +2257,7 @@
 
 	/* The sidebar fills the row under the pointer, heads and items alike,
 	   with one fill that glides between rows (glide, on
-	   UnifiedSidebar's .panel-body). In the rail the fill is a circle
-	   behind the glyph. */
+	   UnifiedSidebar's .panel-body). */
 
 	.panel-row:is(:not(.stale-hover):hover, .active) :global(.glyph-solid) {
 		opacity: 1;
@@ -2266,11 +2267,12 @@
 		opacity: 0;
 	}
 
-	/* Where you are: a flat tint inside the glass. A second pane of glass
-	   with its own rim and shadow would stack one surface on another. */
+	/* Where you are: the selected fill and the full ink. It is the only
+	   bright row: the rest stay in the sidebar's mid grey until the pointer
+	   finds them. */
 	.panel-row.active,
 	.panel-row.active:hover {
-		background: var(--lq-row-selected);
+		background: var(--active-bg);
 		color: var(--sidebar-ink-strong);
 	}
 
@@ -2278,7 +2280,7 @@
 	   (design.md: rows take a press fill and never shrink). Let go on
 	   another row and it fades off like a hover. */
 	.panel-row:active:not(.active) {
-		background: var(--lq-row-selected);
+		background: var(--active-bg);
 		color: var(--sidebar-ink-strong);
 		transition-duration: var(--motion-press);
 	}

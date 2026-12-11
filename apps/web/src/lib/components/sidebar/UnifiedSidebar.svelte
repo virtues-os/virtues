@@ -197,8 +197,9 @@
 		sidebarState.toggle();
 	}
 
-	// The sidebar floats on the painting as glass; the aside carries no inset
-	// of its own, and the column supplies its margin (the window's air).
+	// The sidebar stands flat on the desk, with no panel of its own; the
+	// aside carries no inset of its own, and the column supplies its margin
+	// (the window's air).
 	// It eases in and out on --ease-sidebar, the curve its first row and the
 	// main header share, and never springs: an overshoot grows the aside past its final
 	// width for a few frames, so the pane beside it jumps out and back and
@@ -207,16 +208,15 @@
 		[
 			"sidebar-container relative flex h-full bg-transparent",
 			resizing ? "" : "transition-[width] duration-[var(--motion-sidebar)] ease-[var(--ease-sidebar)] motion-reduce:transition-none",
-			// The panel must not spill while the width animates. A clip-path
-			// would also cut the glass off from the painting behind the aside
-			// (it makes the aside a backdrop root), so this is a plain overflow
-			// clip; the seam sits inside the aside, in the gap before the pane.
+			// The column must not spill while the width animates, so the
+			// aside clips; the seam sits inside the aside, in the gap before
+			// the pane.
 			"z-[1] min-w-0 overflow-hidden",
 		].join(" "),
 	);
 
 	// ── Resizing the seam ─────────────────────────────────────
-	// The aside is the window's air, the glass and the gap to the pane.
+	// The aside is the window's air, the column and the gap to the pane.
 	// Hidden, it is only the window's air: there is no rail, and the main
 	// header's show-sidebar icon (ActionToolbar) or ⌘B brings it back.
 	const panelWidth = $derived(sidebarState.width);
@@ -237,15 +237,6 @@
 		});
 	});
 	const asideWidth = $derived(isCollapsed ? SIDEBAR_INSET : SIDEBAR_INSET + panelWidth + PANE_GAP_PX);
-
-	// ── The glass ─────────────────────────────────────────────
-	// One pane of glass behind the column, from the top of the window's
-	// air to its bottom air, as the cards beside it stand. The sidebar's
-	// first row (WindowHeader) sits on it, on the main header's line. It is
-	// fixed to the window rather than to the aside, which clips. Hiding the
-	// sidebar narrows it to nothing on the sidebar's clock, so the glass and
-	// the column go together.
-	const glassWidth = $derived(isCollapsed ? 0 : panelWidth);
 
 	// TODO(2026-11-22): migrate the seam's drag onto PaneDivider, which the
 	// Inbox uses; its click to hide would stay here.
@@ -303,7 +294,7 @@
 		dragIntent = dragStartWidth + (e.clientX - dragStartX);
 		collapseArmed = dragIntent < SIDEBAR_COLLAPSE_AT;
 		// One width per frame: pointer moves come faster than frames, and each
-		// width relays out the whole window and resizes the glass under it.
+		// width relays out the whole window.
 		if (!resizeFrame) {
 			resizeFrame = requestAnimationFrame(() => {
 				resizeFrame = 0;
@@ -424,8 +415,7 @@
 	const panelColumnClass = $derived.by(() =>
 		[
 			"flex flex-col",
-			// Transparent: the glass behind it is its own element, so it can
-			// narrow to nothing while the rows stay put.
+			// Transparent: the sidebar stands on the desk.
 			"mb-3 ml-3 overflow-hidden",
 			"sidebar-column",
 			// Dimmed while releasing the seam would close the sidebar.
@@ -436,14 +426,6 @@
 </script>
 
 <aside class={sidebarClass} style="width: {asideWidth}px">
-	<div
-		class="sidebar-glass lq"
-		class:closed={isCollapsed}
-		class:resizing
-		aria-hidden="true"
-		style:left="{SIDEBAR_INSET}px"
-		style:width="{glassWidth}px"
-	></div>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<!-- Hidden, the column is inert: still in the page while the width
 	     animates, but out of the Tab order, the pointer's reach and the
@@ -525,8 +507,8 @@
 	/* The hit area. It paints nothing.
 
 	   The page starts at the aside's right edge, and the 10px gap before it
-	   is the seam. The hit area is the whole gap and 1px of the glass, and
-	   runs the glass's full height. */
+	   is the seam. The hit area is the whole gap and 1px of the column, and
+	   runs from the window's top air to its bottom air, as the cards do. */
 	.sidebar-resizer {
 		position: absolute;
 		top: var(--window-air);
@@ -699,32 +681,6 @@
 			transform 100ms ease-in;
 	}
 
-	/* The glass (`.lq`, app.css) behind the column. It narrows to nothing
-	   and back on the sidebar's clock, so it stops when the pane beside it
-	   stops. It has no spring: an overshoot kept it moving for 200ms after
-	   the panel had landed. It follows the pointer with no easing while
-	   the seam is dragged. */
-	.sidebar-glass {
-		position: fixed;
-		z-index: 0;
-		top: var(--window-air);
-		height: calc(100% - 2 * var(--window-air));
-		border-radius: var(--radius-xl);
-		pointer-events: none;
-		transition:
-			width var(--motion-sidebar) var(--ease-sidebar),
-			opacity var(--motion-sidebar) var(--ease-sidebar);
-	}
-
-	.sidebar-glass.resizing {
-		transition: none;
-	}
-
-	/* Its edge would be left as a sliver at no width. */
-	.sidebar-glass.closed {
-		opacity: 0;
-	}
-
 	/* The column starts under the sidebar's first row (WindowHeader), which
 	   stands on the main header's line: its first door is as close under
 	   that row's controls as the rows stand to each other. */
@@ -752,7 +708,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.sidebar-glass,
 		.sidebar-column,
 		.sidebar-column.closed,
 		.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)),
@@ -771,8 +726,8 @@
 		padding: 0;
 	}
 
-	/* Inside the glass: the rows stand 4px in from its sides, then each
-	   row's 8px, so icons start 12px in. The ∴ above them stands on the
+	/* The rows stand 4px in from the column's sides, then each row's 8px,
+	   so icons start 12px in. The ∴ above them stands on the
 	   same column (HeaderMark). */
 	.panel-body {
 		/* The hover fill (glide) is placed in this box and drawn
