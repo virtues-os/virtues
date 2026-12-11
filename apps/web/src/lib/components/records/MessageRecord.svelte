@@ -78,7 +78,7 @@
 	function open(e: MouseEvent, route: string, label: string) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(route, { label });
+		windowShellStore.open(route, { label });
 	}
 </script>
 

@@ -35,7 +35,7 @@ export function newProject(
 }
 
 export function openProjects(): void {
-	windowShellStore.openTabFromRoute('/projects', { label: 'Projects', focusExisting: true });
+	windowShellStore.open('/projects', { label: 'Projects', focusExisting: true });
 }
 
 /** A project's own url. You can't put a project inside another project. */
@@ -346,7 +346,7 @@ export function droppedRefUrl(e: DragEvent): string | null {
 
 /** Open a project in the window you are in. */
 export function openProject(project: Pick<Project, 'id' | 'name'>): void {
-	windowShellStore.openTabFromRoute(`/project/${project.id}`, {
+	windowShellStore.open(`/project/${project.id}`, {
 		label: project.name,
 		focusExisting: true,
 	});
@@ -390,9 +390,8 @@ export function projectChipMenuItems(
  */
 export function newChatInProject(project: Pick<Project, 'id'>, opts: { beside?: boolean } = {}): void {
 	pendingPrompt.setProject(project.id);
-	// Beside: in the other pane, so the project's page stays in view.
-	if (opts.beside) windowShellStore.openRouteBeside('/', 'New chat');
-	else windowShellStore.openTabFromRoute('/', { label: 'New chat' });
+	// Beside: in the side pane, so the project's page stays in view.
+	windowShellStore.newChat(opts.beside ? 'side' : undefined);
 }
 
 /**

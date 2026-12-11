@@ -52,7 +52,7 @@
 		}
 	});
 
-	const activeRoute = $derived(windowShellStore.activeTab?.route ?? "");
+	const activeRoute = $derived(windowShellStore.focusedTab?.route ?? "");
 
 	// On open, the row you came from scrolls into view, so a chat from last
 	// week is not hidden below the fold.
@@ -67,7 +67,7 @@
 
 
 	function go(route: string, label: string) {
-		windowShellStore.openTabFromRoute(route, { label });
+		windowShellStore.open(route, { label });
 		mobileLayout.closeDrawer();
 	}
 

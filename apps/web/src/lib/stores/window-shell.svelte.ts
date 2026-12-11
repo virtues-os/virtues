@@ -17,21 +17,15 @@
  * tab (`browser`), shown first in the side pane under every item.
  *
  * Calls act on the surface they come from: `focus` says whether the main
- * view or the side pane was last clicked in, and a call with no pane named
- * acts there. 'left' names the main view and 'right' the side pane, so the
- * method names and arguments callers already use keep working.
+ * view or the side pane was last clicked in, and a call that names no
+ * surface acts there. `open` replaces what that surface shows and
+ * `openBeside` adds a tab to the side pane.
  *
  * The phone has one window: no side pane, and the main item navigates in
  * place with its own history, as it always has.
  */
 
-import {
-	type Tab,
-	type TabType,
-	type PaneState,
-	entityIdToRoute,
-	routeToEntityId
-} from '$lib/tabs/types';
+import { type Tab, type TabType, type SavedPane, routeToEntityId } from '$lib/tabs/types';
 import { parseRoute, tabRegistry } from '$lib/tabs/registry';
 import { mustStayMounted } from '$lib/tabs/keepAlive';
 import { isNewChat } from '$lib/components/chat/state/chatRoute';
@@ -57,7 +51,6 @@ export interface SideSet {
 
 /** Where a call acts: the main view or the side pane. */
 export type Surface = 'main' | 'side';
-type PaneId = 'left' | 'right';
 type TabFields = Pick<Tab, 'type' | 'label' | 'icon' | 'storagePath' | 'virtuesPage'>;
 
 /** Where a tab lives in the shell. */
@@ -68,13 +61,6 @@ type Place =
 
 // Input shape for tab creation — history/historyIndex are seeded internally.
 type TabInput = Omit<Tab, 'id' | 'createdAt' | 'history' | 'historyIndex'>;
-
-/**
- * Build a route from an entity ID using namespace-based URLs
- */
-export function getRouteFromEntityId(entityId: string): string {
-	return entityIdToRoute(entityId);
-}
 
 // ============================================================================
 // Constants
@@ -114,21 +100,12 @@ export const SIDE_PANE_MIN_PX = 320;
 const MAIN_VIEW_MIN_PX = 360;
 
 /**
- * The gap between the main view and the side pane. There is none: the two
- * cards meet at one hairline, the side card's left edge.
- * TODO(2026-12-11): migrate SplitContainer's gutter plumbing (`Frame.gutter`,
- * `--gutter-width`) off this constant and delete it, once the slice 6 rename
- * of that file has landed.
- */
-export const SPLIT_GUTTER_PX = 0;
-
-/**
  * The side pane's width as drawn in a window `totalPx` wide (the main view and
  * the side pane together): its saved width, leaving the main view its room.
  */
 export function sidePaneWidthIn(totalPx: number, sideWidth: number): number {
 	if (!(totalPx > 0)) return sideWidth;
-	return Math.min(sideWidth, Math.max(SIDE_PANE_MIN_PX, totalPx - MAIN_VIEW_MIN_PX - SPLIT_GUTTER_PX));
+	return Math.min(sideWidth, Math.max(SIDE_PANE_MIN_PX, totalPx - MAIN_VIEW_MIN_PX));
 }
 
 const EMPTY_SET: SideSet = Object.freeze({ tabs: [] as Tab[], activeTabId: null, open: false }) as SideSet;
@@ -163,20 +140,16 @@ class WindowShellStore {
 	index = $state(0);
 	/** Each main item's side set, by `setKeyOf`, the most recently shown last. */
 	sides = $state<Record<string, SideSet>>({});
-	/** The surface last clicked in, where a call with no pane named acts. */
+	/** The surface last clicked in, where a call that names no surface acts. */
 	focus = $state<Surface>('main');
 	/** The window's one Browser tab, shown first in the side pane under every item. */
 	browser = $state<Tab | null>(null);
 	/** The side pane's width in px, saved per device. */
 	sideWidth = $state(SIDE_PANE_PX);
 
-	/** True while the seam between the panes is held. The header's strip
+	/** True while the seam before the side pane is held. The side strip
 	 *  then follows the pointer instead of easing after it. */
-	paneResizing = $state(false);
-
-	// Swipe progress — kept as no-op to avoid breaking UnifiedSidebar touch handlers.
-	// With a single space there's nothing to swipe to, so this never changes.
-	swipeProgress = $state(0);
+	sideResizing = $state(false);
 
 	viewCacheVersion = $state<number>(0); // Incremented when cache is invalidated
 
@@ -188,7 +161,7 @@ class WindowShellStore {
 	 * activation passes, which already skips restores and deep links. Armed
 	 * only after the first sync at boot, so the tab that came back from
 	 * localStorage is not counted as opened; and lowered while an open the
-	 * app made on the owner's behalf is in flight (`openRouteInSplitOrActive`).
+	 * app made on the owner's behalf is in flight (`openBesideChat`).
 	 */
 	private visitsArmed = false;
 	private programmaticOpen = false;
@@ -249,25 +222,25 @@ class WindowShellStore {
 	}
 
 	/** Whether the side pane is showing. */
-	get isSplit(): boolean {
+	get sideOpen(): boolean {
 		return !this.singleWindow && this.sideSet.open && this.sideTabs.length > 0;
 	}
 
-	/** The surface a call with no pane named acts on. */
-	private get surface(): Surface {
-		return this.focus === 'side' && this.isSplit ? 'side' : 'main';
+	/** The surface a call that names no surface acts on. */
+	private get focusedSurface(): Surface {
+		return this.focus === 'side' && this.sideOpen ? 'side' : 'main';
 	}
 
 	/** The tab on the focused surface. */
-	get activeTab(): Tab | undefined {
-		return this.surface === 'side' ? this.sideTab : this.main;
+	get focusedTab(): Tab | undefined {
+		return this.focusedSurface === 'side' ? this.sideTab : this.main;
 	}
 
 	/** What is on screen: the main item, and the side pane's tab when it shows. */
 	get shownTabs(): Tab[] {
 		const shown: Tab[] = [];
 		if (this.main) shown.push(this.main);
-		const side = this.isSplit ? this.sideTab : undefined;
+		const side = this.sideOpen ? this.sideTab : undefined;
 		if (side) shown.push(side);
 		return shown;
 	}
@@ -298,8 +271,8 @@ class WindowShellStore {
 				// of this. Not inside collapseToSingleWindow, which also serves a
 				// desktop browser resized below the breakpoint mid-session, where
 				// yanking the current view away would lose the user's place.
-				if (this.activeTab?.route !== '/chat') {
-					this.navigate('/chat', { label: 'Chat' });
+				if (this.focusedTab?.route !== '/chat') {
+					this.open('/chat', { label: 'Chat' });
 				}
 			}
 		} catch (e) {
@@ -347,7 +320,7 @@ class WindowShellStore {
 	private buildUrlFromState(): string {
 		const main = this.main;
 		if (!main?.route) return '/';
-		const side = this.isSplit ? this.sideTab : undefined;
+		const side = this.sideOpen ? this.sideTab : undefined;
 		if (side?.route) {
 			const url = new URL(main.route, window.location.origin);
 			url.searchParams.set('right', side.route);
@@ -372,7 +345,7 @@ class WindowShellStore {
 
 		// The URL changed, so what is in front of the owner changed. The visits
 		// store decides whether it counts (dwell, dedupe, kind).
-		if (this.visitsArmed) visits.note(this.activeTab?.route, this.programmaticOpen);
+		if (this.visitsArmed) visits.note(this.focusedTab?.route, this.programmaticOpen);
 
 		// Use SvelteKit's shallow routing to update URL without triggering navigation
 		if (usePush) {
@@ -389,24 +362,24 @@ class WindowShellStore {
 	 * and the shell opens as it was saved. A typed or linked address without
 	 * `?right=` closes the side pane.
 	 */
-	handleDeepLink(path: string, rightRoute: string | null, fromHistory = false): void {
+	handleDeepLink(path: string, sideRoute: string | null, fromHistory = false): void {
 		this._skipUrlSync = true;
 
 		try {
 			const namesMain = !!path && (fromHistory || path !== '/');
 			if (namesMain) this.reconcileMain(path, fromHistory);
 
-			if (rightRoute && this.singleWindow) {
+			if (sideRoute && this.singleWindow) {
 				// No side pane on the phone — a ?right= deep link lands in the
 				// one window, with the main route behind it in history where
 				// back can reach it.
-				this.openTabFromRoute(rightRoute, { focusExisting: true });
-			} else if (rightRoute && fromHistory) {
-				this.reconcileSide(rightRoute);
-			} else if (rightRoute) {
-				this.openRouteBeside(rightRoute);
+				this.open(sideRoute, { focusExisting: true });
+			} else if (sideRoute && fromHistory) {
+				this.reconcileSide(sideRoute);
+			} else if (sideRoute) {
+				this.openBeside(sideRoute);
 			} else if (namesMain && !fromHistory) {
-				this.disableSplit();
+				this.closeSidePane();
 			}
 		} finally {
 			this._skipUrlSync = false;
@@ -421,14 +394,14 @@ class WindowShellStore {
 
 		const path = window.location.pathname;
 		const searchParams = new URLSearchParams(window.location.search);
-		const rightRoute = searchParams.get('right');
+		const sideRoute = searchParams.get('right');
 
 		// Preserve route-level params (e.g. ?page=N) — only ?right= is the shell's.
 		const routeParams = new URLSearchParams(searchParams);
 		routeParams.delete('right');
 		const routeWithParams = routeParams.size > 0 ? `${path}?${routeParams}` : path;
 
-		this.handleDeepLink(routeWithParams, rightRoute, true);
+		this.handleDeepLink(routeWithParams, sideRoute, true);
 	};
 
 	/**
@@ -651,7 +624,7 @@ class WindowShellStore {
 		if (!(data?.version >= 9 && Array.isArray(data.panes))) return false;
 
 		const seen = new Set<string>();
-		const panes = (data.panes as PaneState[]).map((pane) => {
+		const panes = (data.panes as SavedPane[]).map((pane) => {
 			const tabs = this.cleanTabs(pane?.tabs, seen);
 			const active = tabs.find((t) => t.id === pane?.activeTabId) ?? tabs[0];
 			return { tabs, active };
@@ -706,7 +679,7 @@ class WindowShellStore {
 			return false;
 		}
 		const seen = new Set<string>();
-		const panes = (data.panes as PaneState[]).map((pane) => {
+		const panes = (data.panes as SavedPane[]).map((pane) => {
 			const tabs = this.cleanTabs(pane?.tabs, seen);
 			return tabs.find((t) => t.id === pane?.activeTabId) ?? tabs[0];
 		});
@@ -883,7 +856,7 @@ class WindowShellStore {
 	 * behind the new item instead.
 	 */
 	private pushMain(entry: Tab): string {
-		const carry = this.isSplit && !!this.browser;
+		const carry = this.sideOpen && !!this.browser;
 		const ahead = this.stack.slice(this.index + 1).filter(mustStayMounted);
 		const stack = [...this.stack.slice(0, this.index + 1), ...ahead, entry];
 		while (stack.length > HISTORY_CAP) {
@@ -902,7 +875,7 @@ class WindowShellStore {
 	/** Step the main view to another item already on its Back or Forward. */
 	private showIndex(index: number): void {
 		if (index < 0 || index >= this.stack.length || index === this.index) return;
-		const carry = this.isSplit && !!this.browser;
+		const carry = this.sideOpen && !!this.browser;
 		this.index = index;
 		this.arrive(carry);
 		this.persistTabState();
@@ -996,7 +969,7 @@ class WindowShellStore {
 	/** Open a route in the side pane's tab in front, in place. */
 	private openSideHere(route: string, label?: string): string {
 		const { effectiveRoute, fields } = this.identityFromRoute(route, label);
-		const tab = this.isSplit ? this.sideTab : undefined;
+		const tab = this.sideOpen ? this.sideTab : undefined;
 		if (!tab || tab.type === 'browser' || fields.type === 'browser') {
 			return this.addSide({ ...fields, route: effectiveRoute }, { adjacent: true });
 		}
@@ -1007,18 +980,15 @@ class WindowShellStore {
 		return this.walk(tab.id, effectiveRoute, fields);
 	}
 
-	/** Whether a call acts on the side pane: it names it, or names no pane and the side pane has focus. */
-	private wantsSide(paneId?: string): boolean {
+	/** Whether a call acts on the side pane: it names it, or names no surface and the side pane has focus. */
+	private wantsSide(surface?: Surface): boolean {
 		if (this.singleWindow) return false;
-		return paneId === 'right' || (paneId !== 'left' && this.surface === 'side');
+		return surface === 'side' || (surface !== 'main' && this.focusedSurface === 'side');
 	}
 
 	/** The tabs on screen for duplicate checks: the main item and its side set. */
-	private onScreen(): { tab: Tab; paneId: PaneId }[] {
-		const found: { tab: Tab; paneId: PaneId }[] = [];
-		if (this.main) found.push({ tab: this.main, paneId: 'left' });
-		for (const tab of this.sideTabs) found.push({ tab, paneId: 'right' });
-		return found;
+	private onScreen(): Tab[] {
+		return this.main ? [this.main, ...this.sideTabs] : [...this.sideTabs];
 	}
 
 	/** The side set a call came from, by a tab id or a main item's route. */
@@ -1038,92 +1008,51 @@ class WindowShellStore {
 	// ============================================================================
 
 	/**
-	 * Add a tab: a new main item, or a tab in the side pane when `paneId`
-	 * names it or it has focus. `adjacent` puts a side tab right after the
-	 * one in front.
-	 */
-	openTab(input: TabInput, paneId?: string, options?: { adjacent?: boolean }): string {
-		// One window on the phone. Every caller that means "open this somewhere"
-		// means "show this" here, and showing it is a navigation of the window
-		// already open.
-		if (this.singleWindow && this.main) return this.openMain(input.route, input.label);
-		if (this.wantsSide(paneId)) {
-			return this.addSide(input, { adjacent: options?.adjacent });
-		}
-		if (input.type === 'browser' && !this.singleWindow) return this.openBrowser(input);
-		return this.pushMain(makeTab(input));
-	}
-
-	/**
-	 * Route → tab dispatcher. Behavior depends on options:
-	 * - default          → replace the item on the calling surface (`openHere`),
-	 *                      as a link does, and Back returns
-	 * - forceNew: true   → open beside, in the side pane
-	 * - focusExisting    → bring the thing to the front if it is on screen,
-	 *                      else open it here
+	 * Open a route on a surface, as a link does: in the main view it is a new
+	 * item and Back returns to the one before; in the side pane the tab in
+	 * front navigates in place. `surface` names where; without it the call
+	 * acts on the surface that has focus.
 	 *
-	 * `focusExisting` must never fall through to *create*: a fresh chat lives
-	 * at `/` until its first message, so a create-on-miss dedupe opened
-	 * another window on every press of New chat.
+	 * `focusExisting` brings the thing to the front when it is on screen
+	 * already, the main item or a tab in its side set, and otherwise opens it
+	 * here. It must never fall through to *create*: a fresh chat lives at `/`
+	 * until its first message, so a create-on-miss dedupe opened another
+	 * window on every press of New chat.
 	 */
-	openTabFromRoute(route: string, options?: {
-		label?: string;
-		forceNew?: boolean;
-		adjacent?: boolean;
-		focusExisting?: boolean;
-		preferEmptyPane?: boolean;
-		paneId?: 'left' | 'right';
-	}): string {
-		if (options?.forceNew) {
-			return this.openRouteBeside(route, options.label);
-		}
-
+	open(route: string, options?: { label?: string; focusExisting?: boolean; surface?: Surface }): string {
 		if (options?.focusExisting) {
 			const parsed = parseRoute(route);
 			const effectiveRoute = parsed.normalizedRoute || route;
 			const shown = this.onScreen();
 
-			let result: { tab: Tab; paneId: string } | undefined;
+			let found: Tab | undefined;
 			if (parsed.entityId) {
-				result = shown.find(({ tab: t }) => t.route === effectiveRoute);
+				found = shown.find((t) => t.route === effectiveRoute);
 			} else if (parsed.virtuesPage) {
-				result = shown.find(({ tab: t }) => t.type === 'virtues' && t.virtuesPage === parsed.virtuesPage);
+				found = shown.find((t) => t.type === 'virtues' && t.virtuesPage === parsed.virtuesPage);
 			} else if (parsed.storagePath) {
-				result = shown.find(({ tab: t }) => t.type === 'drive' && t.storagePath === parsed.storagePath);
+				found = shown.find((t) => t.type === 'drive' && t.storagePath === parsed.storagePath);
 			} else {
-				result = shown.find(({ tab: t }) => t.type === parsed.type && !t.virtuesPage && !t.storagePath && !routeToEntityId(t.route));
+				found = shown.find((t) => t.type === parsed.type && !t.virtuesPage && !t.storagePath && !routeToEntityId(t.route));
 			}
 
-			if (result) {
-				if (result.tab.route !== effectiveRoute) {
-					this.updateTab(result.tab.id, { route: effectiveRoute });
+			if (found) {
+				if (found.route !== effectiveRoute) {
+					this.updateTab(found.id, { route: effectiveRoute });
 				}
-				this.setActiveTab(result.tab.id);
-				return result.tab.id;
+				this.showTab(found.id);
+				return found.id;
 			}
-			// Not on screen: open it here, don't add a tab.
 		}
 
-		return this.openHere(route, { label: options?.label, paneId: options?.paneId });
-	}
-
-	/**
-	 * Open a route on a surface: in the main view it is a new item, and Back
-	 * returns; in the side pane the tab in front navigates in place.
-	 */
-	openHere(route: string, options?: {
-		label?: string;
-		paneId?: 'left' | 'right';
-		preferEmptyPane?: boolean;
-	}): string {
-		return this.wantsSide(options?.paneId)
+		return this.wantsSide(options?.surface)
 			? this.openSideHere(route, options?.label)
 			: this.openMain(route, options?.label);
 	}
 
 	/** The new chat on a surface that has no message yet, if there is one. */
-	emptyChatIn(paneId?: 'left' | 'right'): Tab | undefined {
-		if (this.wantsSide(paneId)) {
+	private emptyChatIn(surface?: Surface): Tab | undefined {
+		if (this.wantsSide(surface)) {
 			return this.sideSet.tabs.find((t) => isNewChatRoute(t.route));
 		}
 		const main = this.main;
@@ -1131,42 +1060,27 @@ class WindowShellStore {
 	}
 
 	/**
-	 * Start a new chat on a surface (the header's ✎, the side strip's +, ⌘N
-	 * and the Home panel's New chat): a new main item, or a new tab in the
-	 * side pane. An empty new chat already there is reused rather than
-	 * doubled.
+	 * Start a new chat on a surface (the header's ✎, ⌘N, the New menu, and
+	 * "Ask" beside a page): a new main item, or a new tab in the side pane.
+	 * An empty new chat already there is reused rather than doubled.
 	 */
-	newChat(paneId?: 'left' | 'right'): string {
-		const empty = this.emptyChatIn(paneId);
+	newChat(surface?: Surface): string {
+		const empty = this.emptyChatIn(surface);
 		if (empty) {
-			this.setActiveTab(empty.id);
+			this.showTab(empty.id);
 			return empty.id;
 		}
 		const { effectiveRoute, fields } = this.identityFromRoute('/', 'New chat');
 		if (this.singleWindow) return this.openMain('/', 'New chat');
-		if (this.wantsSide(paneId)) {
+		if (this.wantsSide(surface)) {
 			return this.addSide({ ...fields, route: effectiveRoute }, { adjacent: true });
 		}
 		return this.pushMain(makeTab({ ...fields, route: effectiveRoute }));
 	}
 
-	/**
-	 * Move a surface to a route: a new main item, or the side tab in front in
-	 * place. A view moving within itself does this, like the day page stepping
-	 * to the next day, which in the main view is the next item with its own
-	 * side set.
-	 */
-	navigate(route: string, options?: {
-		label?: string;
-		paneId?: 'left' | 'right';
-		preferEmptyPane?: boolean;
-	}): string {
-		return this.openHere(route, options);
-	}
-
 	/** Back on a surface: the side tab's own history, or the window's Back. */
-	goBack(paneId?: string): void {
-		if (this.wantsSide(paneId)) {
+	goBack(surface?: Surface): void {
+		if (this.wantsSide(surface)) {
 			const tab = this.sideTab;
 			if (tab) this.applyHistoryIndex(tab.id, tab.historyIndex - 1);
 			return;
@@ -1177,8 +1091,8 @@ class WindowShellStore {
 	}
 
 	/** Forward on a surface: the side tab's own history, or the window's Forward. */
-	goForward(paneId?: string): void {
-		if (this.wantsSide(paneId)) {
+	goForward(surface?: Surface): void {
+		if (this.wantsSide(surface)) {
 			const tab = this.sideTab;
 			if (tab) this.applyHistoryIndex(tab.id, tab.historyIndex + 1);
 			return;
@@ -1188,8 +1102,8 @@ class WindowShellStore {
 		else this.showIndex(this.index + 1);
 	}
 
-	canGoBack(paneId?: string): boolean {
-		if (this.wantsSide(paneId)) {
+	canGoBack(surface?: Surface): boolean {
+		if (this.wantsSide(surface)) {
 			const tab = this.sideTab;
 			return !!tab && tab.historyIndex > 0;
 		}
@@ -1197,8 +1111,8 @@ class WindowShellStore {
 		return !!main && (main.historyIndex > 0 || this.index > 0);
 	}
 
-	canGoForward(paneId?: string): boolean {
-		if (this.wantsSide(paneId)) {
+	canGoForward(surface?: Surface): boolean {
+		if (this.wantsSide(surface)) {
 			const tab = this.sideTab;
 			return !!tab && tab.historyIndex < tab.history.length - 1;
 		}
@@ -1256,16 +1170,6 @@ class WindowShellStore {
 		return { ...tab, history, historyIndex: index, route: history[index] ?? tab.route };
 	}
 
-	openEntityTab(entityId: string, name?: string): string {
-		const route = getRouteFromEntityId(entityId);
-		return this.openTabFromRoute(route, { label: name || entityId });
-	}
-
-	openOrFocusChat(chatId: string, label?: string): void {
-		const entityId = chatId.startsWith('chat_') ? chatId : `chat_${chatId}`;
-		this.openTabFromRoute(`/chat/${entityId}`, { label: label || 'Chat', focusExisting: true });
-	}
-
 	// ============================================================================
 	// Closing
 	// ============================================================================
@@ -1313,7 +1217,7 @@ class WindowShellStore {
 	 * item, and closing its last one opens a new chat, so the last one, when
 	 * it is already an empty new chat, has nothing to close to.
 	 */
-	canClose(tabId: string): boolean {
+	private canClose(tabId: string): boolean {
 		const at = this.locate(tabId);
 		if (at?.kind !== 'main') return true;
 		return !(this.stack.length === 1 && isNewChatRoute(this.stack[0].route));
@@ -1347,7 +1251,7 @@ class WindowShellStore {
 			this.tidySet(key);
 		}
 
-		if (!this.isSplit) this.focus = 'main';
+		if (!this.sideOpen) this.focus = 'main';
 		this.persistTabState();
 		this.syncActiveToUrl(false);
 	}
@@ -1376,49 +1280,6 @@ class WindowShellStore {
 		this.syncActiveToUrl(false);
 	}
 
-	/** Close side tabs of one set, remembering them for ⌘⇧T. */
-	private closeSideTabs(key: string, close: (tab: Tab, index: number) => boolean): void {
-		const set = this.sides[key];
-		if (!set) return;
-		set.tabs.forEach((t, i) => close(t, i) && this.rememberClosed(t, key, i));
-		const tabs = set.tabs.filter((t, i) => !close(t, i));
-		if (!tabs.some((t) => t.id === set.activeTabId) && set.activeTabId !== this.browser?.id) {
-			set.activeTabId = tabs[tabs.length - 1]?.id ?? null;
-		}
-		set.tabs = tabs;
-		this.tidySet(key);
-		if (!this.isSplit) this.focus = 'main';
-		this.persistTabState();
-		this.syncActiveToUrl(false);
-	}
-
-	closeOtherTabs(tabId: string, _paneId?: string): void {
-		const at = this.locate(tabId);
-		const key = at?.kind === 'side' ? at.key : this.mainKey;
-		if (!key) return;
-		this.closeSideTabs(key, (t) => t.id !== tabId);
-	}
-
-	closeTabsToRight(tabId: string, _paneId?: string): void {
-		const at = this.locate(tabId);
-		if (at?.kind !== 'side') return;
-		const index = at.set.tabs.findIndex((t) => t.id === tabId);
-		this.closeSideTabs(at.key, (_, i) => i > index);
-	}
-
-	closeTabsToLeft(tabId: string, _paneId?: string): void {
-		const at = this.locate(tabId);
-		if (at?.kind !== 'side') return;
-		const index = at.set.tabs.findIndex((t) => t.id === tabId);
-		if (index <= 0) return;
-		this.closeSideTabs(at.key, (_, i) => i < index);
-	}
-
-	closeAllTabs(): void {
-		this.resetState();
-		localStorage.removeItem(this.getTabStorageKey());
-	}
-
 	/**
 	 * Close every tab that shows a route, wherever it is, and drop the side
 	 * set of an item on it. Used when deleting an entity.
@@ -1439,7 +1300,7 @@ class WindowShellStore {
 	 * the newest. A side tab comes to the front of the side pane and opens it;
 	 * one under another item shows that item first.
 	 */
-	setActiveTab(tabId: string): void {
+	showTab(tabId: string): void {
 		const at = this.locate(tabId);
 		if (!at) return;
 
@@ -1462,10 +1323,6 @@ class WindowShellStore {
 		const set = this.sideSet;
 		if (set.activeTabId === tabId && set.open && this.focus === 'side') return;
 		this.showSide(tabId, true);
-	}
-
-	setActiveTabInPane(tabId: string, _paneId: 'left' | 'right'): void {
-		this.setActiveTab(tabId);
 	}
 
 	updateTab(tabId: string, updates: Partial<Omit<Tab, 'id' | 'createdAt'>>): void {
@@ -1531,30 +1388,11 @@ class WindowShellStore {
 		this.persistTabState();
 	}
 
-	/** Move a tab within the side pane's strip, by its place among the item's own tabs. */
-	reorderTabs(fromIndex: number, toIndex: number, _paneId?: string): void {
-		const key = this.mainKey;
-		const set = key ? this.sides[key] : undefined;
-		if (!set) return;
-		if (fromIndex === toIndex) return;
-		if (fromIndex < 0 || fromIndex >= set.tabs.length) return;
-		if (toIndex < 0 || toIndex >= set.tabs.length) return;
-		const tabs = [...set.tabs];
-		const [moved] = tabs.splice(fromIndex, 1);
-		tabs.splice(toIndex, 0, moved);
-		set.tabs = tabs;
-		this.persistTabState();
-	}
-
-	reorderTabsInPane(fromIndex: number, toIndex: number, paneId: 'left' | 'right'): void {
-		this.reorderTabs(fromIndex, toIndex, paneId);
-	}
-
 	/**
 	 * Set the side strip's order from an array of tab ids, as dndzone gives
 	 * it. The browser stays first.
 	 */
-	setTabOrder(tabIds: string[], _paneId?: string): void {
+	setSideOrder(tabIds: string[]): void {
 		const key = this.mainKey;
 		const set = key ? this.sides[key] : undefined;
 		if (!set) return;
@@ -1570,15 +1408,15 @@ class WindowShellStore {
 	// ============================================================================
 
 	/** A tab on screen that matches: the main item, its side set or the browser. */
-	findTab(predicate: (tab: Tab) => boolean): { tab: Tab; paneId: string } | undefined {
-		return this.onScreen().find(({ tab }) => predicate(tab));
+	findOnScreen(predicate: (tab: Tab) => boolean): Tab | undefined {
+		return this.onScreen().find(predicate);
 	}
 
-	/** 'left' for a main item, 'right' for a side tab or the browser. */
-	findTabPane(tabId: string): 'left' | 'right' | null {
+	/** The surface a tab shows on: 'main' for a main item, 'side' for a side tab or the browser. */
+	surfaceOf(tabId: string): Surface | null {
 		const at = this.locate(tabId);
 		if (!at) return null;
-		return at.kind === 'main' ? 'left' : 'right';
+		return at.kind === 'main' ? 'main' : 'side';
 	}
 
 	/** Every tab the shell holds: the main items, every side set and the browser. */
@@ -1589,16 +1427,12 @@ class WindowShellStore {
 		return all;
 	}
 
-	getActiveTabsForSidebar(): Tab[] {
-		return this.shownTabs;
-	}
-
 	// ============================================================================
 	// The side pane
 	// ============================================================================
 
 	/** Open the side pane on the main item's set. */
-	enableSplit(): void {
+	openSidePane(): void {
 		// The phone shell shows a single view and has no side pane.
 		if (this.singleWindow) return;
 		const key = this.mainKey;
@@ -1609,7 +1443,7 @@ class WindowShellStore {
 	}
 
 	/** Close the side pane. Its tabs stay in the item's set. */
-	disableSplit(): void {
+	closeSidePane(): void {
 		const key = this.mainKey;
 		const set = key ? this.sides[key] : undefined;
 		this.focus = 'main';
@@ -1623,90 +1457,79 @@ class WindowShellStore {
 	/**
 	 * The main header's toggle and ⌘\: close the side pane, or open it on
 	 * the main item's set as it was left. A set with nothing in it starts a
-	 * new chat there, as the strip's + does, so the pane never opens empty.
+	 * new chat there, so the pane never opens empty.
 	 */
 	toggleSidePane(): void {
 		if (this.singleWindow || !this.main) return;
-		if (this.isSplit) this.disableSplit();
-		else if (this.sideTabs.length > 0) this.enableSplit();
-		else this.newChat('right');
+		if (this.sideOpen) this.closeSidePane();
+		else if (this.sideTabs.length > 0) this.openSidePane();
+		else this.newChat('side');
 	}
 
-	/** Focus a surface: 'left' the main view, 'right' the side pane. */
-	setActivePane(paneId: 'left' | 'right'): void {
-		const focus: Surface = paneId === 'right' && this.isSplit ? 'side' : 'main';
+	/** Give a surface the focus, where calls that name no surface act. */
+	setFocus(surface: Surface): void {
+		const focus: Surface = surface === 'side' && this.sideOpen ? 'side' : 'main';
 		if (this.focus === focus) return;
 		this.focus = focus;
 		this.persistTabState();
 	}
 
-	/** The Nth tab on screen (1-based): the main item, then the side pane's strip. */
-	activateTabByOrdinal(n: number): void {
-		const tab = [this.main, ...(this.isSplit ? this.sideTabs : [])][n - 1];
-		if (tab) this.setActiveTab(tab.id);
-	}
-
 	/**
-	 * Step through the side pane's tabs, wrapping at both ends. No-ops while
-	 * the pane is closed or holds fewer than two.
+	 * Step through the side pane's tabs (⌘⇧[ and ⌘⇧]), wrapping at both
+	 * ends. No-ops while the pane is closed or holds fewer than two.
 	 */
-	cycleTab(direction: 1 | -1): void {
-		if (!this.isSplit) return;
+	cycleSideTab(direction: 1 | -1): void {
+		if (!this.sideOpen) return;
 		const tabs = this.sideTabs;
 		if (tabs.length < 2) return;
 		const current = tabs.findIndex((t) => t.id === this.sideTab?.id);
 		if (current === -1) return;
 		const next = (current + direction + tabs.length) % tabs.length;
-		this.setActiveTab(tabs[next].id);
+		this.showTab(tabs[next].id);
 	}
 
 	/**
-	 * ⌘-click (Ctrl elsewhere) and "Open in new tab": open beside, or the tab
-	 * already showing it, so nothing opens twice.
+	 * Open a route in the side pane, beside the main item: ⌘-click (Ctrl
+	 * elsewhere), Open beside, and the views that show a thing's detail next
+	 * to a list. A thing already on screen, the main item or a tab in its
+	 * side set, comes to the front instead of opening twice. Focus stays
+	 * where it was, so the chat you clicked in keeps the keyboard. `icon`
+	 * overrides the one the route gives the tab.
 	 */
-	openInNewTab(route: string, label?: string): string {
-		if (this.singleWindow) return this.openTabFromRoute(route, { label });
-		const { effectiveRoute } = this.identityFromRoute(route);
+	openBeside(route: string, options: { label?: string; icon?: string } = {}): string {
+		// Nothing is beside anything on a phone: open is open.
+		if (this.singleWindow) return this.open(route, { label: options.label });
+
+		const { effectiveRoute, fields } = this.identityFromRoute(route, options.label);
 		if (this.main?.route === effectiveRoute) {
 			this.focus = 'main';
 			return this.main.id;
 		}
-		return this.openRouteBeside(route, label);
-	}
-
-	/**
-	 * Open a route in the side pane, beside the main item: a new tab in the
-	 * item's set, unless the set already has it. Focus stays where it was, so
-	 * the chat you clicked in keeps the keyboard.
-	 */
-	openRouteBeside(route: string, label?: string): string {
-		// Nothing is beside anything on a phone — "open" is just open.
-		if (this.singleWindow) return this.openTabFromRoute(route, { label });
-
-		const { effectiveRoute, fields } = this.identityFromRoute(route, label);
 		const there = this.sideTabs.find((t) => t.route === effectiveRoute);
 		if (there) {
 			this.showSide(there.id);
 			return there.id;
 		}
-		return this.addSide({ ...fields, route: effectiveRoute }, { adjacent: true });
+		const icon = options.icon ?? fields.icon;
+		return this.addSide({ ...fields, icon, route: effectiveRoute }, { adjacent: true });
 	}
 
 	/**
-	 * Open a route the app produced on the user's behalf — a page the
+	 * Open a route the app produced on the owner's behalf: a page the
 	 * assistant just created or edited, the interview's narrative document,
-	 * the "Open" button on a result card. It joins the side set of the chat
-	 * it came from (`from`, the chat's tab id or route), which may not be the
-	 * main item when a chat replies in the background, and that pane opens
-	 * by itself to show it. With no `from` it joins the main item's set.
+	 * the Open button on a result card. It joins the side set of the chat it
+	 * came from (`chat`, the chat's tab id or route), which may not be the
+	 * main item when a chat replies in the background, and that pane opens by
+	 * itself to show it. With no `chat` it joins the main item's set.
 	 */
-	openRouteInSplitOrActive(route: string, label?: string, from?: string): string {
+	openBesideChat(route: string, options: { chat?: string; label?: string } = {}): string {
 		// Not a visit: the app opened this, the owner did not walk to it.
 		this.programmaticOpen = true;
 		try {
-			if (this.singleWindow) return this.openTabFromRoute(route, { label });
-			const key = from ? this.keyFrom(from) : this.mainKey;
-			if (!key) return this.openRouteBeside(route, label);
+			const { chat, label } = options;
+			if (this.singleWindow) return this.open(route, { label });
+			const key = chat ? this.keyFrom(chat) : this.mainKey;
+			if (!key) return this.openBeside(route, { label });
 			const { effectiveRoute, fields } = this.identityFromRoute(route, label);
 			const here = key === this.mainKey;
 			const set = this.setFor(key);
@@ -1722,26 +1545,12 @@ class WindowShellStore {
 		}
 	}
 
-	openTabInPane(input: TabInput, paneId: 'left' | 'right'): string {
-		return this.openTab(input, paneId);
-	}
-
-	closeTabInPane(tabId: string, _paneId: 'left' | 'right'): void {
-		this.closeTab(tabId);
-	}
-
-	/** "Open here": a side tab becomes the main item. */
-	moveTabAcross(tabId: string): void {
-		this.moveTabToPane(tabId, 'left');
-	}
-
 	/**
-	 * Move a side tab to the main view, as its new item: the menu's Open here,
-	 * or a side tab dropped on the main view. The tab keeps its id, so its
-	 * view slides across instead of loading again. The browser stays beside.
+	 * Make a side tab the main item: the side tab's Open here, or the tab
+	 * dropped on the main view. The tab keeps its id, so its view slides
+	 * across instead of loading again. The browser stays beside.
 	 */
-	moveTabToPane(tabId: string, targetPaneId: 'left' | 'right'): void {
-		if (targetPaneId !== 'left') return;
+	moveToMain(tabId: string): void {
 		const at = this.locate(tabId);
 		if (at?.kind !== 'side') return;
 		const { key, set } = at;
@@ -1755,31 +1564,11 @@ class WindowShellStore {
 	}
 
 	/** Size the side pane, in px. SplitContainer keeps it inside the window. */
-	setPaneWidth(sidePx: number): void {
+	setSideWidth(sidePx: number): void {
 		const width = Math.max(SIDE_PANE_MIN_PX, Math.round(sidePx));
 		if (width === this.sideWidth) return;
 		this.sideWidth = width;
 		this.persistTabState();
-	}
-
-	/**
-	 * Open a tab beside the main item, or bring it to the front if it is on
-	 * screen. For the "click something, see its detail beside the list"
-	 * pattern. Returns the tab id (new or existing).
-	 */
-	openAside(input: TabInput): string {
-		const existing = this.findTab((t) => t.route === input.route);
-		if (existing) {
-			this.setActiveTab(existing.tab.id);
-			return existing.tab.id;
-		}
-
-		// No side pane on the phone shell — "beside" degrades to opening it here.
-		if (this.singleWindow) {
-			return this.openTab(input, 'left');
-		}
-
-		return this.addSide(input, { adjacent: true });
 	}
 }
 

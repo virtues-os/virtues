@@ -45,7 +45,7 @@
 	}
 
 	function editDocument() {
-		if (pageId) windowShellStore.openRouteBeside(`/page/${pageId}`);
+		if (pageId) windowShellStore.openBeside(`/page/${pageId}`);
 	}
 
 	const updatedLabel = $derived(

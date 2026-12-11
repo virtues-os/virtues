@@ -133,7 +133,7 @@
 
 	function openPerson() {
 		open = false;
-		windowShellStore.openRouteBeside(url, name);
+		windowShellStore.openBeside(url, { label: name });
 	}
 </script>
 

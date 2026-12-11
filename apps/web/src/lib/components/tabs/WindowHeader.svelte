@@ -101,7 +101,7 @@
 		data-tauri-drag-region
 		inert={!sidebarOpen}
 		style:width="{SIDEBAR_INSET + sidebarState.width}px"
-		onpointerdowncapture={() => windowShellStore.setActivePane('left')}
+		onpointerdowncapture={() => windowShellStore.setFocus('main')}
 		role="presentation"
 	>
 		<div

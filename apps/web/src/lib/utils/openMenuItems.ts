@@ -1,8 +1,7 @@
 /**
- * The two ways to open a thing somewhere other than the tab you are on, as
- * menu items: a new tab next to this one, or the pane beside. A plain click
- * opens it here and ⌘-click opens a new tab (window-shell `openInNewTab`);
- * every right-click menu on something openable offers both of these.
+ * Opening a thing beside the main view, as a menu item. A plain click opens
+ * it where it is and ⌘-click opens it beside (window-shell `openBeside`);
+ * every right-click menu on something openable offers it.
  */
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -11,17 +10,11 @@ import { shortcuts } from '$lib/shortcuts/registry.svelte';
 export function openMenuItems(url: string, label: string): ContextMenuItem[] {
 	return [
 		{
-			id: 'open-new-tab',
-			label: 'Open in new tab',
-			icon: 'mynaui:plus-square',
-			shortcut: `${shortcuts.format('mod')} click`,
-			action: () => void windowShellStore.openInNewTab(url, label),
-		},
-		{
 			id: 'open-beside',
 			label: 'Open beside',
 			icon: 'mynaui:columns',
-			action: () => void windowShellStore.openRouteBeside(url, label),
+			shortcut: `${shortcuts.format('mod')} click`,
+			action: () => void windowShellStore.openBeside(url, { label }),
 		},
 	];
 }

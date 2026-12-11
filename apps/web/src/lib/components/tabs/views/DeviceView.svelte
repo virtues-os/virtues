@@ -270,7 +270,7 @@
 			verb: platform === "agent" ? "Disconnect" : "Unpair",
 			with: collector ? [collector] : [],
 		});
-		if (done) windowShellStore.navigate("/virtues/devices", { label: "Settings · Devices" });
+		if (done) windowShellStore.open("/virtues/devices", { label: "Settings · Devices" });
 	}
 
 	const back = $derived(

@@ -114,7 +114,7 @@
 		// chapter without one, or a server that can't say, gets the short note.
 		const article = await getArticle('chapter', ch.id).catch(() => null);
 		if (article?.page_id) {
-			windowShellStore.openRouteBeside(`/page/${article.page_id}`);
+			windowShellStore.openBeside(`/page/${article.page_id}`);
 			return;
 		}
 		missingNote = ch.id;

@@ -70,7 +70,7 @@
 	}
 
 	function openHome() {
-		if (home) windowShellStore.openTabFromRoute(subjectUrl(home), { label: name, focusExisting: true });
+		if (home) windowShellStore.open(subjectUrl(home), { label: name, focusExisting: true });
 	}
 </script>
 

@@ -235,7 +235,7 @@
 				const qi = q.item ? itemByKey.get(q.item) : undefined;
 				return { j, key: q.key, label: q.label, date: qi ? qi.meta : dayOf(q, false), color: colorAt(f, j) };
 			}),
-			open: it ? (onOpen ? () => onOpen?.(it.key) : null) : url ? () => windowShellStore.openTabFromRoute(url, { focusExisting: true }) : null,
+			open: it ? (onOpen ? () => onOpen?.(it.key) : null) : url ? () => windowShellStore.open(url, { focusExisting: true }) : null,
 		};
 	});
 
@@ -361,7 +361,7 @@
 			<p class="para">Each task, and each moment your server reads, becomes a point here, grouped by project.</p>
 			<div class="empty-acts">
 				{#if onNew}<Button variant="primary" onclick={onNew}>New task</Button>{/if}
-				<TextAction onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Add a source</TextAction>
+				<TextAction onclick={() => windowShellStore.open('/sources', { focusExisting: true })}>Add a source</TextAction>
 			</div>
 		</div>
 	{:else}

@@ -34,7 +34,7 @@ export interface FeedbackNote {
  * title: a chat's or a page's name is yours and is not sent.
  */
 export function currentPageName(): string | null {
-	const tab = windowShellStore.activeTab;
+	const tab = windowShellStore.focusedTab;
 	if (!tab) return null;
 	// A chat has no crumb of its own: its only name is its title.
 	if (tab.route === '/chat' || tab.route.startsWith('/chat/')) return 'Chat';

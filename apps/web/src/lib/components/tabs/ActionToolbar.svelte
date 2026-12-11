@@ -64,19 +64,19 @@
 
 	let { tab }: { tab: Tab } = $props();
 
-	const paneId = $derived(windowShellStore.findTabPane(tab.id) ?? undefined);
+	const surface = $derived(windowShellStore.surfaceOf(tab.id) ?? undefined);
 	/** The side pane's toolbar, under the strip that names the tab. */
-	const inSide = $derived(paneId === "right");
+	const inSide = $derived(surface === "side");
 	/** A new chat in the main view stands on the picture (SplitContainer):
 	 *  its header keeps only Back and Forward and draws no line. A new chat
 	 *  in the side pane is plain paper, like any page there. */
 	const onPicture = $derived(!inSide && homeShown.has(tab.id));
 	/** With the side pane open, the surface you are not in: its bar dims, as its tab does. */
 	const idle = $derived(
-		windowShellStore.isSplit && !!paneId && windowShellStore.focus !== (paneId === "right" ? "side" : "main"),
+		windowShellStore.sideOpen && !!surface && windowShellStore.focus !== surface,
 	);
-	const canGoBack = $derived(!!paneId && windowShellStore.canGoBack(paneId));
-	const canGoForward = $derived(!!paneId && windowShellStore.canGoForward(paneId));
+	const canGoBack = $derived(!!surface && windowShellStore.canGoBack(surface));
+	const canGoForward = $derived(!!surface && windowShellStore.canGoForward(surface));
 
 	// The page's name as its tab shows it (WindowTabBar's `tabLook`).
 	const title = $derived(identityOf(tab.route, { title: tab.label, icon: null, color: null }).title);
@@ -193,7 +193,7 @@
 	}
 
 	/** Whether the side pane shows, for the toggle at the right end. */
-	const paneOpen = $derived(windowShellStore.isSplit);
+	const paneOpen = $derived(windowShellStore.sideOpen);
 
 	const status = $derived(paneActions.statusFor(tab.id));
 	const statusIcon = $derived(status?.icon);
@@ -209,7 +209,7 @@
 	function showMenu(e: MouseEvent) {
 		const items = choices
 			? choices.items()
-			: pathMenuItems(path, name, (route) => windowShellStore.navigate(route, { paneId }), renamable ? startRename : undefined);
+			: pathMenuItems(path, name, (route) => windowShellStore.open(route, { surface }), renamable ? startRename : undefined);
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		contextMenu.show({ x: rect.left, y: rect.bottom }, items, {
 			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
@@ -414,7 +414,7 @@
 		<div class="history">
 			<button
 				class="action"
-				onclick={() => windowShellStore.goBack(paneId)}
+				onclick={() => windowShellStore.goBack(surface)}
 				disabled={!canGoBack}
 				aria-label="Back"
 				data-tip="Back"
@@ -423,7 +423,7 @@
 			</button>
 			<button
 				class="action"
-				onclick={() => windowShellStore.goForward(paneId)}
+				onclick={() => windowShellStore.goForward(surface)}
 				disabled={!canGoForward}
 				aria-label="Forward"
 				data-tip="Forward"
@@ -490,7 +490,7 @@
 				<button
 					class="name crumb"
 					use:fadeWhenClipped={project.label}
-					onclick={() => windowShellStore.navigate(project.route, { label: project.label, paneId })}
+					onclick={() => windowShellStore.open(project.route, { label: project.label, surface })}
 					data-tip="Open the project"><span class="name-text">{project.label}</span></button
 				>
 				<Icon icon="mynaui:chevron-right" width="12" class="crumb-sep" aria-hidden="true" />

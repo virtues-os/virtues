@@ -3,10 +3,10 @@
 	import type { DndEvent } from "svelte-dnd-action";
 	import {
 		windowShellStore,
-		SPLIT_GUTTER_PX,
 		SIDE_PANE_PX,
 		SIDE_PANE_MIN_PX,
 		sidePaneWidthIn,
+		type Surface,
 	} from "$lib/stores/window-shell.svelte";
 	import ActionToolbar from "./ActionToolbar.svelte";
 	import WindowTabBar from "./WindowTabBar.svelte";
@@ -44,43 +44,39 @@
 	let containerWidth = $state(0);
 
 	// A side tab dropped on the main view becomes its item.
-	let leftDropItems = $state<DndTabItem[]>([]);
-	const leftZoneId: ZoneId = { type: "split-overlay", paneId: "left" };
+	let mainDropItems = $state<DndTabItem[]>([]);
+	const mainZoneId: ZoneId = { type: "split-overlay", surface: "main" };
 
 	/** Within this many pixels of the side pane's usual width, the divider settles on it. */
 	const SNAP_PX = 12;
-	// The main view and the side pane are two cards that meet at one hairline.
-	// The resize handle sits on it and its hit area reaches a few px into each.
-	const GUTTER_PX = SPLIT_GUTTER_PX;
-
 	// Whether the side pane shows
-	const isSplitEnabled = $derived(windowShellStore.isSplit);
+	const sideOpen = $derived(windowShellStore.sideOpen);
 
 	// Track isDragging reactively via direct session access
 	// Public session property enables Svelte 5 fine-grained reactivity
 	const isDragging = $derived(dndManager.session !== null);
-	// The pane the dragged tab is in. Its own pane takes no drop: the move
-	// would change nothing.
-	const dragFromPane = $derived(dndManager.session?.sourceZone.paneId ?? null);
+	// The surface the dragged tab is on. Its own surface takes no drop: the
+	// move would change nothing.
+	const dragFrom = $derived(dndManager.session?.sourceZone.surface ?? null);
 	// Over a chat composer the tab is mentioned there instead
 	// (`MENTION_DROP_ATTR`), so neither half takes it.
 	const overComposer = $derived(dndManager.mentionTarget !== null);
-	const leftTakesDrop = $derived(isDragging && !overComposer && isSplitEnabled && dragFromPane === "right");
+	const mainTakesDrop = $derived(isDragging && !overComposer && sideOpen && dragFrom === "side");
 
 	// Over the main view, the dragged tab straightens to say it will be taken.
 	$effect(() => {
-		dndManager.setOverPane(leftDropItems.length > 0);
+		dndManager.setOverPane(mainDropItems.length > 0);
 	});
 
 	const mainTab = $derived(windowShellStore.main);
-	const leftPaneActiveTabId = $derived(mainTab?.id ?? null);
-	const rightPaneActiveTabId = $derived(isSplitEnabled ? (windowShellStore.sideTab?.id ?? null) : null);
+	const mainTabId = $derived(mainTab?.id ?? null);
+	const sideTabId = $derived(sideOpen ? (windowShellStore.sideTab?.id ?? null) : null);
 
 	// What each pane's card shows under its view. Read from stores rather
 	// than with `:has()` on the container, which re-matched whenever a tab
 	// switch changed `data-active` and so restyled the whole split.
-	const NEW_CHAT_LEFT = "new-chat-left";
-	const leftShownId = $derived(leftPaneActiveTabId ?? NEW_CHAT_LEFT);
+	const NEW_CHAT_SLOT = "new-chat-main";
+	const mainShownId = $derived(mainTabId ?? NEW_CHAT_SLOT);
 	const fits = (id: string | null) => !!id && !mobileLayout.isMobile && !!pageWidth.fitWidthFor(id);
 
 	// Every tab the shell holds — the main items on the window's Back, every
@@ -98,7 +94,7 @@
 	// Which hidden tabs keep their view mounted ($lib/tabs/keepAlive). The
 	// visible ones always do; the recency list decides the rest.
 	const visibleTabIds = $derived(
-		[leftPaneActiveTabId, rightPaneActiveTabId].filter((id): id is string => !!id),
+		[mainTabId, sideTabId].filter((id): id is string => !!id),
 	);
 	let recentTabIds = $state<string[]>([]);
 	$effect(() => {
@@ -147,10 +143,10 @@
 	// ---------------------------------------------------------------------
 	// Opening and closing the side pane
 	//
-	// Both cards are always drawn. With the side pane closed its card is zero
-	// wide, so opening it is the card growing out of the window's edge as the
-	// gutter opens, and closing is the reverse: the gutter shuts and one card
-	// is left. Everything moves on --motion-layout, the header's strip
+	// Both cards are always drawn, and they meet at one hairline, the side
+	// card's left edge. With the side pane closed its card is zero wide, so
+	// opening it is the card growing out of the window's edge, and closing is
+	// the reverse. Everything moves on --motion-layout, the header's strip
 	// included.
 	//
 	// A view that appears with its pane is revealed with its card's edge; a
@@ -160,9 +156,8 @@
 	// ---------------------------------------------------------------------
 
 	type Side = "left" | "right";
-	/** The side card's width (a CSS length) and the gap before it (px). The
-	 *  main card takes the rest. */
-	type Frame = { right: string; gutter: number };
+	/** The side card's width (a CSS length). The main card takes the rest. */
+	type Frame = { right: string };
 	type Leaving = { id: string; side: Side; frame: Frame; clip: boolean };
 	type Entering = { side: Side; clip: boolean };
 	type Motion = {
@@ -172,8 +167,8 @@
 		survivor: string | null;
 	};
 
-	const WHOLE: Frame = { right: "0px", gutter: 0 };
-	const RIGHT_WHOLE: Frame = { right: "100%", gutter: 0 };
+	const WHOLE: Frame = { right: "0px" };
+	const RIGHT_WHOLE: Frame = { right: "100%" };
 	/** How much of the window the side card has: none, its own width, or all of it. */
 	const reach = (f: Frame) => (f.right === "0px" ? 0 : f.right === "100%" ? 2 : 1);
 
@@ -183,13 +178,13 @@
 	let motionTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const storeFrame = $derived<Frame>(
-		isSplitEnabled ? { right: `${sidePx}px`, gutter: GUTTER_PX } : WHOLE,
+		sideOpen ? { right: `${sidePx}px` } : WHOLE,
 	);
 	const frame = $derived<Frame>(motion?.survivor ? RIGHT_WHOLE : storeFrame);
 
 	function sideOf(tabId: string): Side {
 		if (motion?.survivor === tabId) return "right";
-		return isSplitEnabled && windowShellStore.findTabPane(tabId) === "right"
+		return sideOpen && windowShellStore.surfaceOf(tabId) === "side"
 			? "right"
 			: "left";
 	}
@@ -200,7 +195,7 @@
 	 */
 	function slotBox(side: Side, f: Frame): { left: string; width: string; top: string } {
 		if (side === "left") {
-			return { left: "1px", width: `calc(100% - ${f.right} - ${f.gutter + 2}px)`, top: "1px" };
+			return { left: "1px", width: `calc(100% - ${f.right} - 2px)`, top: "1px" };
 		}
 		return {
 			left: `calc(100% - ${f.right} + 1px)`,
@@ -272,13 +267,13 @@
 
 	$effect.pre(() => {
 		const visible = new Map<string, Side>();
-		if (leftPaneActiveTabId) visible.set(leftPaneActiveTabId, "left");
-		if (rightPaneActiveTabId) visible.set(rightPaneActiveTabId, "right");
+		if (mainTabId) visible.set(mainTabId, "left");
+		if (sideTabId) visible.set(sideTabId, "right");
 		const next: Arrangement = {
-			split: isSplitEnabled,
+			split: sideOpen,
 			frame: storeFrame,
 			visible,
-			panes: new Map(allTabs.map((t) => [t.id, windowShellStore.findTabPane(t.id)])),
+			panes: new Map(allTabs.map((t) => [t.id, windowShellStore.surfaceOf(t.id)])),
 		};
 		untrack(() => {
 			if (previous) {
@@ -297,10 +292,10 @@
 	// with touch, and ends however it is interrupted.
 	function handleDividerDown(e: PointerEvent) {
 		// The primary button only: a right-click is not a drag.
-		if (!isSplitEnabled || e.button !== 0) return;
+		if (!sideOpen || e.button !== 0) return;
 		e.preventDefault();
 		isResizing = true;
-		windowShellStore.paneResizing = true;
+		windowShellStore.sideResizing = true;
 		try {
 			(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 		} catch {
@@ -310,7 +305,7 @@
 	}
 
 	function handleDividerMove(e: PointerEvent) {
-		if (!isResizing || !containerRef || !isSplitEnabled) return;
+		if (!isResizing || !containerRef || !sideOpen) return;
 		// No button held means the release went somewhere the handle never
 		// heard about, such as another app after ⌘-Tab. End the drag here.
 		if (e.buttons === 0) {
@@ -319,7 +314,7 @@
 		}
 
 		const rect = containerRef.getBoundingClientRect();
-		setSideWidth(rect.right - e.clientX - GUTTER_PX / 2);
+		setSideWidth(rect.right - e.clientX);
 	}
 
 	function handleDividerUp(e: PointerEvent) {
@@ -334,13 +329,13 @@
 
 	function stopResize() {
 		isResizing = false;
-		windowShellStore.paneResizing = false;
+		windowShellStore.sideResizing = false;
 	}
 
 	// The split can close mid-drag (the browser's Back, for one), and then the
 	// handle stops taking pointer events before its release arrives.
 	$effect(() => {
-		if (!isSplitEnabled) stopResize();
+		if (!sideOpen) stopResize();
 	});
 
 	/**
@@ -351,18 +346,18 @@
 	function setSideWidth(px: number) {
 		let next = Math.max(SIDE_PANE_MIN_PX, Math.min(maxSidePx, px));
 		if (Math.abs(next - SIDE_PANE_PX) < SNAP_PX) next = SIDE_PANE_PX;
-		windowShellStore.setPaneWidth(next);
+		windowShellStore.setSideWidth(next);
 	}
 
 	function handleDividerKey(e: KeyboardEvent) {
-		if (!isSplitEnabled) return;
+		if (!sideOpen) return;
 		const step = e.shiftKey ? 40 : 8;
 		if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
 			e.preventDefault();
 			setSideWidth(sidePx + (e.key === "ArrowLeft" ? step : -step));
 		} else if (e.key === "Home") {
 			e.preventDefault();
-			windowShellStore.setPaneWidth(SIDE_PANE_PX);
+			windowShellStore.setSideWidth(SIDE_PANE_PX);
 		}
 	}
 
@@ -389,29 +384,29 @@
 		el.scrollBy({ top: e.deltaY * unit, left: 0 });
 	}
 
-	function handlePaneClick(paneId: "left" | "right") {
-		if (!isSplitEnabled) return;
-		windowShellStore.setActivePane(paneId);
+	function focusSurface(surface: Surface) {
+		if (!sideOpen) return;
+		windowShellStore.setFocus(surface);
 	}
 
 	// svelte-dnd-action handlers delegated to centralized dndManager
-	function handleLeftDndConsider(e: CustomEvent<DndEvent<DndTabItem>>) {
+	function handleMainDndConsider(e: CustomEvent<DndEvent<DndTabItem>>) {
 		// Pass current items as originalItems (overlays don't initiate drags but receive DRAG_STARTED broadcasts)
 		dndManager.handleConsider(
 			e,
-			leftZoneId,
+			mainZoneId,
 			(items) => {
-				leftDropItems = items;
+				mainDropItems = items;
 			},
-			leftDropItems,
+			mainDropItems,
 		);
 	}
 
-	async function handleLeftDndFinalize(e: CustomEvent<DndEvent<DndTabItem>>) {
-		await dndManager.handleFinalize(e, leftZoneId, (items) => {
-			leftDropItems = items;
+	async function handleMainDndFinalize(e: CustomEvent<DndEvent<DndTabItem>>) {
+		await dndManager.handleFinalize(e, mainZoneId, (items) => {
+			mainDropItems = items;
 		});
-		leftDropItems = [];
+		mainDropItems = [];
 	}
 
 	// The assistant's browser_open, and "Log in to Instagram", open the Browser beside
@@ -428,11 +423,10 @@
 	bind:this={containerRef}
 	bind:clientWidth={containerWidth}
 	class:dragging={isResizing}
-	class:split-enabled={isSplitEnabled}
+	class:split-enabled={sideOpen}
 	class:in-motion={motion !== null}
 	class:settling
 	style:--right-width={frame.right}
-	style:--gutter-width="{frame.gutter}px"
 >
 	<!-- The drop zone over the main view, always mounted so svelte-dnd-action
 	     registers it before a drag starts. It takes a side tab, which becomes
@@ -442,19 +436,19 @@
 	<div class="drag-overlays" class:visible={isDragging}>
 		<div
 			class="drag-overlay left"
-			class:active={leftDropItems.length > 0}
+			class:active={mainDropItems.length > 0}
 			role="presentation"
 			use:dndzone={{
-				items: leftDropItems,
+				items: mainDropItems,
 				type: "tab",
 				flipDurationMs: 0,
 				dragDisabled: true,
-				dropFromOthersDisabled: !leftTakesDrop,
+				dropFromOthersDisabled: !mainTakesDrop,
 				dropAnimationDisabled: true,
 				dropTargetStyle: {},
 			}}
-			onconsider={handleLeftDndConsider}
-			onfinalize={handleLeftDndFinalize}
+			onconsider={handleMainDndConsider}
+			onfinalize={handleMainDndFinalize}
 		></div>
 	</div>
 
@@ -463,12 +457,12 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell left-pane"
-		class:fit={fits(leftShownId)}
-		class:active={!isSplitEnabled || windowShellStore.focus === "main"}
+		class:fit={fits(mainShownId)}
+		class:active={!sideOpen || windowShellStore.focus === "main"}
 		class:collapsed={frame.right === "100%"}
-		style:width="calc(100% - {frame.right} - {frame.gutter}px)"
-		onclick={() => handlePaneClick("left")}
-		onkeydown={(e) => e.key === "Enter" && handlePaneClick("left")}
+		style:width="calc(100% - {frame.right})"
+		onclick={() => focusSurface("main")}
+		onkeydown={(e) => e.key === "Enter" && focusSurface("main")}
 		role="region"
 		tabindex="0"
 		aria-label="Main view"
@@ -477,7 +471,7 @@
 		     fades in when the main view becomes a new chat and out when the
 		     chat begins or another item takes its place. onScene measures
 		     words on it by this class. -->
-		<div class="window-scene" class:shown={homeShown.has(leftShownId)} aria-hidden="true">
+		<div class="window-scene" class:shown={homeShown.has(mainShownId)} aria-hidden="true">
 			<Background position="70% 100%" />
 		</div>
 	</div>
@@ -487,21 +481,21 @@
 	<div
 		class="resize-handle"
 		class:dragging={isResizing}
-		class:visible={isSplitEnabled}
+		class:visible={sideOpen}
 		onpointerdown={handleDividerDown}
 		onpointermove={handleDividerMove}
 		onpointerup={handleDividerUp}
 		onpointercancel={() => isResizing && stopResize()}
 		onlostpointercapture={() => isResizing && stopResize()}
-		ondblclick={() => isSplitEnabled && windowShellStore.setPaneWidth(SIDE_PANE_PX)}
+		ondblclick={() => sideOpen && windowShellStore.setSideWidth(SIDE_PANE_PX)}
 		onkeydown={handleDividerKey}
 		role="separator"
 		aria-orientation="vertical"
 		aria-label="Resize the side pane. Double-click to reset its width"
-		aria-valuenow={isSplitEnabled ? Math.round(sidePx) : undefined}
+		aria-valuenow={sideOpen ? Math.round(sidePx) : undefined}
 		aria-valuemin={SIDE_PANE_MIN_PX}
 		aria-valuemax={Number.isFinite(maxSidePx) ? Math.round(maxSidePx) : undefined}
-		tabindex={isSplitEnabled ? 0 : -1}
+		tabindex={sideOpen ? 0 : -1}
 	><span class="resize-grip" aria-hidden="true"></span></div>
 
 	<!-- The side pane's card and a click zone, as the main view's. Zero wide
@@ -509,23 +503,23 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell right-pane"
-		class:fit={fits(rightPaneActiveTabId)}
-		class:active={isSplitEnabled && windowShellStore.focus === "side"}
+		class:fit={fits(sideTabId)}
+		class:active={sideOpen && windowShellStore.focus === "side"}
 		class:collapsed={frame.right === "0px"}
 		style:width={frame.right}
-		onclick={() => handlePaneClick("right")}
-		onkeydown={(e) => e.key === "Enter" && handlePaneClick("right")}
+		onclick={() => focusSurface("side")}
+		onkeydown={(e) => e.key === "Enter" && focusSurface("side")}
 		role="region"
-		tabindex={isSplitEnabled ? 0 : -1}
+		tabindex={sideOpen ? 0 : -1}
 		aria-label="Side pane"
-		aria-hidden={!isSplitEnabled}
+		aria-hidden={!sideOpen}
 	>
 		<!-- The strip keeps the pane's own width and is anchored to the
 		     window's edge, so the card's moving edge reveals it as the pane
 		     opens and covers it as the pane closes. It stays for the close. -->
-		{#if isSplitEnabled || motion}
+		{#if sideOpen || motion}
 			<div class="side-strip" style:width="{sidePx - 2}px">
-				<WindowTabBar clear={fits(rightPaneActiveTabId)} />
+				<WindowTabBar clear={fits(sideTabId)} />
 			</div>
 		{/if}
 	</div>
@@ -538,10 +532,8 @@
 	     from its route when it is shown again. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	{#each slotTabs as tab (tab.id)}
-		{@const paneId = windowShellStore.findTabPane(tab.id) ?? "left"}
-		{@const isActive =
-			tab.id ===
-			(paneId === "left" ? leftPaneActiveTabId : rightPaneActiveTabId)}
+		{@const surface = windowShellStore.surfaceOf(tab.id) ?? "main"}
+		{@const isActive = tab.id === (surface === "main" ? mainTabId : sideTabId)}
 		{@const leaving = isActive ? undefined : motion?.leaving.find((l) => l.id === tab.id)}
 		{@const entering = isActive ? motion?.entering.get(tab.id) : undefined}
 		{@const side = leaving ? leaving.side : sideOf(tab.id)}
@@ -560,8 +552,8 @@
 			style:left={box.left}
 			style:width={box.width}
 			style:top={box.top}
-			onpointerdown={() => isSplitEnabled && handlePaneClick(paneId)}
-			onfocusin={() => isActive && isSplitEnabled && handlePaneClick(paneId)}
+			onpointerdown={() => sideOpen && focusSurface(surface)}
+			onfocusin={() => isActive && sideOpen && focusSurface(surface)}
 			onwheel={scrollFromMargin}
 		>
 			{#if mountedTabIds.has(tab.id)}
@@ -576,7 +568,7 @@
 	{#if !mainTab}
 		{@const box = slotBox("left", frame)}
 		{@const newChatTab = {
-			id: NEW_CHAT_LEFT,
+			id: NEW_CHAT_SLOT,
 			type: "chat",
 			label: "New Chat",
 			route: "/chat",
@@ -586,13 +578,13 @@
 		} satisfies Tab}
 		<div
 			class="tab-slot"
-			class:home={homeShown.has(NEW_CHAT_LEFT)}
+			class:home={homeShown.has(NEW_CHAT_SLOT)}
 			data-side="left"
 			data-active=""
 			style:left={box.left}
 			style:width={box.width}
 			style:top={box.top}
-			onpointerdown={() => isSplitEnabled && handlePaneClick("left")}
+			onpointerdown={() => sideOpen && focusSurface("main")}
 		>
 			<ActionToolbar tab={newChatTab} />
 			<ChatView tab={newChatTab} active={true} />
@@ -857,16 +849,14 @@
 	}
 
 	.resize-handle {
-		width: var(--gutter-width, 0px);
+		width: 0;
 		cursor: col-resize;
 		background: transparent;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		flex-shrink: 0;
-		transition:
-			width var(--motion-layout) var(--ease-premium),
-			opacity var(--motion-layout) var(--ease-premium);
+		transition: opacity var(--motion-layout) var(--ease-premium);
 		position: relative;
 		opacity: 0;
 		pointer-events: none;
@@ -895,7 +885,7 @@
 		right: -4px;
 	}
 
-	/* The grip: a pill centred in the gutter, hidden until the pointer
+	/* The grip: a pill centred on the seam, hidden until the pointer
 	   finds the seam. It fades in and lengthens on approach and takes the
 	   accent only while held. Same object as the sidebar seam's grip. */
 	.resize-grip {
@@ -970,7 +960,7 @@
 	/* The zone lies over the main card, so its tint is the card's shape. */
 	.split-enabled .drag-overlay.left {
 		flex: none;
-		width: calc(100% - var(--right-width) - var(--gutter-width));
+		width: calc(100% - var(--right-width));
 	}
 
 	.drag-overlay.active {

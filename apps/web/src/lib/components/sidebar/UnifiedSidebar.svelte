@@ -106,7 +106,7 @@
 				keys: "mod+shift+h",
 				label: "New project",
 				group: "Create",
-				run: () => newProject((route, label) => windowShellStore.openTabFromRoute(route, { label })),
+				run: () => newProject((route, label) => windowShellStore.open(route, { label })),
 			},
 			{
 				id: "tab.reopen",
@@ -167,26 +167,26 @@
 	}
 
 	function openSettings() {
-		void windowShellStore.openTabFromRoute("/virtues", { label: "Settings", focusExisting: true });
+		void windowShellStore.open("/virtues", { label: "Settings", focusExisting: true });
 	}
 
 	function handleWikiOverview() {
-		windowShellStore.openTabFromRoute("/wiki", { label: "Wiki", focusExisting: true });
+		windowShellStore.open("/wiki", { label: "Wiki", focusExisting: true });
 	}
 
-	// New chat / page navigate the window you are in. Only "+" and "open
-	// beside" make windows — see openTabFromRoute in the window shell store.
+	// ⌘N starts a new chat on the surface that has focus (newChat in the
+	// window shell store).
 	function handleNewChat() {
 		windowShellStore.newChat();
 	}
 
 	function handleNewTemporaryChat() {
 		// Ghost chat — never saved to history
-		windowShellStore.openTabFromRoute("/?temporary=1", { label: "Temporary chat" });
+		windowShellStore.open("/?temporary=1", { label: "Temporary chat" });
 	}
 
 	function handleNewPage() {
-		void newPage((route, label) => windowShellStore.openTabFromRoute(route, { label }));
+		void newPage((route, label) => windowShellStore.open(route, { label }));
 	}
 
 	function handleNewTask() {

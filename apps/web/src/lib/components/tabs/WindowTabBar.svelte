@@ -30,6 +30,7 @@
 	import { isEmoji, kindIcon } from "$lib/utils/iconHelpers";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { newTabMenuItems } from "$lib/utils/newActions";
+	import { search } from "$lib/stores/search.svelte";
 	import { canBrowserPane } from "$lib/tauri/bridge";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { routeToEntityId } from "$lib/utils/urlUtils";
@@ -56,9 +57,6 @@
 		return identityOf(tab.route, { title: tab.label, icon: null, color: null });
 	}
 
-	/** The strip belongs to the side pane, which the store names 'right'. */
-	const paneId = "right";
-
 	// Rename state
 	let renamingTabId = $state<string | null>(null);
 	let renameValue = $state("");
@@ -67,7 +65,7 @@
 	let dndItems = $state<DndTabItem[]>([]);
 
 	// Zone identifier for the strip
-	const zoneId: ZoneId = { type: "tab-bar", paneId };
+	const zoneId: ZoneId = { type: "tab-bar", surface: "side" };
 
 	// Derive tabs and active state based on mode
 	// Tabs shrink together as they fill the strip. Once each would get less
@@ -85,10 +83,8 @@
 	const activeTabId = $derived(windowShellStore.sideTab?.id ?? null);
 	const isActivePane = $derived(windowShellStore.focus === "side");
 
-	// The + starts a chat beside. When the pane already has an empty one,
-	// that would only bring it to the front, so the + offers every kind of
-	// new tab instead. A right-click on the + always offers them.
-	const hasEmptyChat = $derived(!!windowShellStore.emptyChatIn(paneId));
+	// The + opens search, and what you pick there opens as a tab in this
+	// pane. A right-click on the + offers the new things as a menu.
 	let browserAvailable = $state(false);
 	onMount(() => {
 		void canBrowserPane().then((ok) => (browserAvailable = ok));
@@ -99,16 +95,13 @@
 		if (!contextMenu.visible) newTabMenuOpen = false;
 	});
 
-	function handleNewTab(e: MouseEvent) {
-		if (hasEmptyChat) showNewTabMenu(e);
-		else windowShellStore.newChat(paneId);
-	}
+	const searchingHere = $derived(search.open && search.into === "side");
 
 	function showNewTabMenu(e: MouseEvent) {
 		e.preventDefault();
 		e.stopPropagation();
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		contextMenu.show({ x: rect.left, y: rect.bottom }, newTabMenuItems(paneId, { browser: browserAvailable }), {
+		contextMenu.show({ x: rect.left, y: rect.bottom }, newTabMenuItems("side", { browser: browserAvailable }), {
 			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
 			placement: "bottom-start",
 		});
@@ -144,7 +137,7 @@
 	});
 
 	function handleTabClick(id: string) {
-		windowShellStore.setActiveTab(id);
+		windowShellStore.showTab(id);
 	}
 
 	function handleTabClose(e: MouseEvent, id: string) {
@@ -178,7 +171,7 @@
 				id: "open-here",
 				label: "Open here",
 				icon: "mynaui:panel-left",
-				action: () => windowShellStore.moveTabAcross(tabId),
+				action: () => windowShellStore.moveToMain(tabId),
 			});
 		}
 		if (tab.route) {
@@ -462,7 +455,7 @@
 				id: "open-here",
 				label: "Open here",
 				icon: "mynaui:panel-left",
-				run: act(() => windowShellStore.moveTabAcross(tab.id)),
+				run: act(() => windowShellStore.moveToMain(tab.id)),
 			});
 		}
 		actions.push({
@@ -694,14 +687,13 @@
 
 	<button
 		class="new-tab-btn"
-		class:open={newTabMenuOpen}
-		onclick={handleNewTab}
+		class:open={newTabMenuOpen || searchingHere}
+		onclick={() => search.show("", { into: "side" })}
 		oncontextmenu={showNewTabMenu}
-		aria-label={hasEmptyChat ? "New tab" : "New chat"}
-		aria-haspopup="menu"
-		aria-expanded={newTabMenuOpen}
-		data-tip={newTabMenuOpen ? undefined : hasEmptyChat ? "New tab" : "New chat"}
-		data-tip-key={hasEmptyChat ? undefined : "mod+n"}
+		aria-label="Add a tab"
+		aria-haspopup="dialog"
+		aria-expanded={newTabMenuOpen || searchingHere}
+		data-tip={newTabMenuOpen || searchingHere ? undefined : "Add a tab"}
 	>
 		<AtlasIcon name="plus" size={16} bare />
 	</button>
@@ -709,7 +701,7 @@
 	<!-- Closes the side pane. Its tabs stay with the main item. -->
 	<button
 		class="new-tab-btn close-pane-btn"
-		onclick={() => windowShellStore.disableSplit()}
+		onclick={() => windowShellStore.closeSidePane()}
 		aria-label="Close the side pane"
 		data-tip="Close the side pane"
 	>

@@ -72,5 +72,5 @@ export async function grantEditPermission(
 export function openCreatedPage(pageId: string, title: string, from?: string) {
 	clearBoundPages();
 	editAllowListStore.addPage(pageId, title);
-	windowShellStore.openRouteInSplitOrActive(`/page/${pageId}`, undefined, from);
+	windowShellStore.openBesideChat(`/page/${pageId}`, { chat: from });
 }

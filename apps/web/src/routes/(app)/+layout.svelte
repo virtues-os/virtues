@@ -92,7 +92,7 @@
 	 */
 	function dictationField(): HTMLElement | null {
 		const visible = (el: HTMLElement | null) => (el?.checkVisibility() ? el : null);
-		const id = windowShellStore.activeTab?.id;
+		const id = windowShellStore.focusedTab?.id;
 		const slot = id ? document.querySelector<HTMLElement>(`.tab-slot[data-tab-id="${CSS.escape(id)}"]`) : null;
 		const inTab =
 			slot &&
@@ -322,14 +322,14 @@
 				keys: "mod+shift+]",
 				label: "Next tab",
 				group: "Window",
-				run: () => windowShellStore.cycleTab(1),
+				run: () => windowShellStore.cycleSideTab(1),
 			},
 			{
 				id: "tab.previous",
 				keys: "mod+shift+[",
 				label: "Previous tab",
 				group: "Window",
-				run: () => windowShellStore.cycleTab(-1),
+				run: () => windowShellStore.cycleSideTab(-1),
 			},
 			// The side pane's toggle at the main header's end: a closed
 			// pane opens again on its tabs, and an empty one on a new chat.
@@ -422,9 +422,8 @@
 							// Software, not the old catch-all Box — this toast is
 							// about a version having changed, and that page is now
 							// the one place that says which versions are in play.
-							windowShellStore.openTabFromRoute("/virtues/software", {
+							windowShellStore.open("/virtues/software", {
 								label: "Settings",
-								preferEmptyPane: true,
 							}),
 					},
 				});
@@ -508,7 +507,7 @@
 	// (refs/identity): the browser tab, the history menu and the OS window
 	// switcher all read it, and it said nothing at all before.
 	const windowTitle = $derived.by(() => {
-		const tab = windowShellStore.activeTab;
+		const tab = windowShellStore.focusedTab;
 		if (!tab) return "Virtues";
 		return `${identityOf(tab.route, { title: tab.label }).title} · Virtues`;
 	});
@@ -599,7 +598,7 @@
 	{#if !mobileLayout.isMobile}
 		<!-- A press in the sidebar acts on the main view, so focus moves there
 		     first: what the sidebar opens replaces the main item. -->
-		<div class="contents" onpointerdowncapture={() => windowShellStore.setActivePane("left")} role="presentation">
+		<div class="contents" onpointerdowncapture={() => windowShellStore.setFocus("main")} role="presentation">
 			<UnifiedSidebar />
 		</div>
 	{/if}

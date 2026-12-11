@@ -35,7 +35,7 @@
 
 	function go(route: string, label: string) {
 		mobileLayout.closeDrawer();
-		windowShellStore.openTabFromRoute(route, { label });
+		windowShellStore.open(route, { label });
 	}
 
 	function toggle() {

@@ -202,7 +202,7 @@
 		const slug = getLocalDateSlug(date);
 		if (slug === currentDateSlug) return;
 		// Stepping through days moves this tab, kept or not.
-		windowShellStore.navigate(`/day/day_${slug}`);
+		windowShellStore.open(`/day/day_${slug}`);
 	}
 
 	let scrollContainerEl = $state<HTMLElement | null>(null);
@@ -1185,12 +1185,12 @@
 	}
 
 	function openHistory() {
-		windowShellStore.openTabFromRoute("/wiki/history");
+		windowShellStore.open("/wiki/history");
 	}
 
 	/** The Wiki's front: people, places, organizations and things. The phone's Wiki door opens a day, so the day links to it. */
 	function browseWiki() {
-		windowShellStore.openTabFromRoute("/wiki", { label: "Wiki" });
+		windowShellStore.open("/wiki", { label: "Wiki" });
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────

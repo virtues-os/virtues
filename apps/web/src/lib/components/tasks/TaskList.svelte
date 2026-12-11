@@ -191,8 +191,8 @@
 	/** The home's name opens the home, beside the list. */
 	function openHome(url: string, name: string, e: MouseEvent) {
 		e.stopPropagation();
-		if (e.metaKey || e.ctrlKey) windowShellStore.openInNewTab(url, name);
-		else windowShellStore.openTabFromRoute(url, { label: name, focusExisting: true });
+		if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(url, { label: name });
+		else windowShellStore.open(url, { label: name, focusExisting: true });
 	}
 
 	function dayText(t: Task): string {
@@ -267,14 +267,14 @@
 	);
 
 	function openPage(t: Task) {
-		windowShellStore.openTabFromRoute(`/task/${t.id}`, { label: t.title, focusExisting: true });
+		windowShellStore.open(`/task/${t.id}`, { label: t.title, focusExisting: true });
 	}
 
 	/** ⌘-click (Ctrl elsewhere) opens the task's page in a new tab, as a link does. */
 	function pick(t: Task, e?: MouseEvent) {
 		focused = t.id;
 		if (e && (e.metaKey || e.ctrlKey)) {
-			windowShellStore.openInNewTab(`/task/${t.id}`, t.title);
+			windowShellStore.openBeside(`/task/${t.id}`, { label: t.title });
 			return;
 		}
 		// A page that answers false did not take the task, so it opens on its own page.

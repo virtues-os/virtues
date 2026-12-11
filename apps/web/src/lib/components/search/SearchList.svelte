@@ -27,7 +27,8 @@
 	import { motion } from "$lib/stores/motion.svelte";
 	import { settingPlace, titleOf } from "$lib/settings";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
-	import { openSettingInTab } from "$lib/settings/focus";
+	import { openSettingOn } from "$lib/settings/focus";
+	import { search } from "$lib/stores/search.svelte";
 	import {
 		BOOKMARK_ROWS,
 		SCOPED_BOOKMARK_ROWS,
@@ -133,15 +134,25 @@
 	}
 
 	// ── Search ──────────────────────────────────────────────────────────────
-	// The + menu's commands, so search and the menu offer the same things the
-	// same way, plus the ones only search has.
+	/**
+	 * Open what you picked where search was opened to open it (`search.into`):
+	 * in the main view from ⌘K, as a tab in the side pane from its +. A thing
+	 * already on screen comes to the front.
+	 */
+	function show(route: string, label?: string) {
+		if (search.into === "side") windowShellStore.openBeside(route, { label });
+		else windowShellStore.open(route, { label, focusExisting: true, surface: "main" });
+	}
+
+	// The side strip's menu of new things, so search and the menu offer the
+	// same things the same way, plus the ones only search has.
 	let browserAvailable = $state(false);
 	const commands = $derived<Command[]>([
-		...commandsFromMenu(newTabMenuItems(undefined, { browser: browserAvailable, temporary: true })),
-		{ id: "go-sources", label: "Go to Sources", icon: "atlas:sources", run: () => void windowShellStore.openTabFromRoute("/sources") },
-		{ id: "go-settings", label: "Go to Settings", icon: "atlas:settings", shortcut: shortcuts.format("mod+,"), run: () => void windowShellStore.openTabFromRoute("/virtues", { label: "Settings", focusExisting: true }) },
+		...commandsFromMenu(newTabMenuItems(search.into, { browser: browserAvailable, temporary: true })),
+		{ id: "go-sources", label: "Go to Sources", icon: "atlas:sources", run: () => show("/sources") },
+		{ id: "go-settings", label: "Go to Settings", icon: "atlas:settings", shortcut: shortcuts.format("mod+,"), run: () => show("/virtues", "Settings") },
 		// The terminal left Settings' list; this is its door.
-		{ id: "open-terminal", label: "Open a terminal on your server", icon: "atlas:terminal", run: () => void windowShellStore.openTabFromRoute("/virtues/developer/terminal", { label: "Terminal" }) },
+		{ id: "open-terminal", label: "Open a terminal on your server", icon: "atlas:terminal", run: () => show("/virtues/developer/terminal", "Terminal") },
 		{ id: "change-theme", label: "Change theme", icon: "mynaui:swatches", run: enterThemeMode, keepOpen: true },
 	]);
 
@@ -243,7 +254,7 @@
 				void openWebLink(row.url);
 				break;
 			case "ask":
-				askVirtues(row.query);
+				askVirtues(row.query, null, { beside: search.into === "side" });
 				break;
 			case "command":
 				visits.pick("command", row.command.id);
@@ -252,17 +263,17 @@
 				break;
 			// A row with a preview opens with the hand-off, which closes search itself.
 			case "record":
-				return handOff(() => windowShellStore.openTabFromRoute(row.record.url, { label: row.record.title, focusExisting: true }));
+				return handOff(() => show(row.record.url, row.record.title));
 			case "day":
-				return handOff(() => windowShellStore.openTabFromRoute(rowRoute(row)!, { label: row.day.title, focusExisting: true }));
+				return handOff(() => show(rowRoute(row)!, row.day.title));
 			case "entity":
-				return handOff(() => windowShellStore.openTabFromRoute(row.entity.url, { label: row.entity.name, focusExisting: true }));
+				return handOff(() => show(row.entity.url, row.entity.name));
 			case "content": {
 				const target = contentTarget(row.hit);
-				return handOff(() => windowShellStore.openTabFromRoute(target.route, { label: target.label }));
+				return handOff(() => show(target.route, target.label));
 			}
 			case "bookmark":
-				return handOff(() => windowShellStore.openTabFromRoute(rowRoute(row)!, { label: row.bookmark.crumb, focusExisting: true }));
+				return handOff(() => show(rowRoute(row)!, row.bookmark.crumb));
 			case "setting":
 				visits.pick("setting", row.setting.id);
 				// Two settings work right here; the rest open on their page.
@@ -272,7 +283,7 @@
 					if (!motion.device) motion.set(motion.setting === "reduce" ? "device" : "reduce");
 					return;
 				}
-				openSettingInTab(row.setting.id, assistantName ?? "");
+				openSettingOn(search.into, row.setting.id, assistantName ?? "");
 				break;
 		}
 		onClose();

@@ -1078,7 +1078,7 @@
 
 	function openItem(it: InboxItem) {
 		const to = itemRoute(it);
-		if (to) windowShellStore.openTabFromRoute(to.route, { label: to.label, focusExisting: true });
+		if (to) windowShellStore.open(to.route, { label: to.label, focusExisting: true });
 		else if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
 	}
 
@@ -1109,7 +1109,7 @@
 		const to = newTabClick ? itemRoute(it) : null;
 		newTabClick = false;
 		if (to) {
-			windowShellStore.openInNewTab(to.route, to.label);
+			windowShellStore.openBeside(to.route, { label: to.label });
 			return;
 		}
 		// Beside the calendar a thing opens in a popover, so the calendar stays.
@@ -1487,7 +1487,7 @@
 		<div class="inbox-empty-acts">
 			<Button variant="primary" onclick={newTaskHere}>New task</Button>
 			<Button variant="secondary" onclick={() => void newProject()}>New project</Button>
-			<TextAction onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Add a source</TextAction>
+			<TextAction onclick={() => windowShellStore.open('/sources', { focusExisting: true })}>Add a source</TextAction>
 		</div>
 	</div>
 {/snippet}
@@ -1689,8 +1689,8 @@
 						onProject={pickProject}
 						onSubject={(link) =>
 							newTabClick
-								? windowShellStore.openInNewTab(subjectUrl(link), subjectName(link))
-								: windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
+								? windowShellStore.openBeside(subjectUrl(link), { label: subjectName(link) })
+								: windowShellStore.open(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
 						onMoveProject={arrange === 'threads' ? moveProjects : undefined}
 						onMoveTask={arrange === 'threads' ? moveTask : undefined}
 						onLater={(key, when) => {

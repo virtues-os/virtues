@@ -38,7 +38,7 @@
 		if (!open) return;
 		query = search.startQuery;
 		mode = "search";
-		here = windowShellStore.activeTab?.route ?? null;
+		here = windowShellStore.focusedTab?.route ?? null;
 	});
 
 	/** What Return does to the selected row, for the footer. */

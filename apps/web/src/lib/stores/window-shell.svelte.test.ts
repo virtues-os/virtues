@@ -42,7 +42,7 @@ function side(): string[] {
 
 /** What the side pane shows, or null while it is closed. */
 function beside(): string | null {
-	return shell.isSplit ? (shell.sideTab?.route ?? null) : null;
+	return shell.sideOpen ? (shell.sideTab?.route ?? null) : null;
 }
 
 beforeEach(() => {
@@ -53,12 +53,12 @@ beforeEach(() => {
 	shell.browser = null;
 	shell.focus = 'main';
 	internals.closedTabs = [];
-	shell.openTabFromRoute('/chat/chat_a');
+	shell.open('/chat/chat_a');
 });
 
 describe('the main view', () => {
 	it('shows a link as a new item, and Back returns', () => {
-		shell.openTabFromRoute('/page/page_1');
+		shell.open('/page/page_1');
 		expect(main()).toBe('/page/page_1');
 		expect(items()).toEqual(['/chat/chat_a', '/page/page_1']);
 		shell.goBack();
@@ -68,9 +68,9 @@ describe('the main view', () => {
 	});
 
 	it('drops Forward when something new is opened, as a browser does', () => {
-		shell.openTabFromRoute('/page/page_1');
+		shell.open('/page/page_1');
 		shell.goBack();
-		shell.openTabFromRoute('/page/page_2');
+		shell.open('/page/page_2');
 		expect(items()).toEqual(['/chat/chat_a', '/page/page_2']);
 	});
 
@@ -82,8 +82,8 @@ describe('the main view', () => {
 	});
 
 	it('gives every item its own tab id', () => {
-		shell.openTabFromRoute('/page/page_1');
-		shell.openTabFromRoute('/chat/chat_a');
+		shell.open('/page/page_1');
+		shell.open('/chat/chat_a');
 		const ids = new Set(shell.stack.map((t) => t.id));
 		expect(ids.size).toBe(3);
 	});
@@ -91,27 +91,29 @@ describe('the main view', () => {
 
 describe('the side pane', () => {
 	it('opens beside as a tab in the main item\'s set, without replacing one', () => {
-		shell.openRouteBeside('/page/page_1');
-		shell.openRouteBeside('/page/page_2');
+		shell.openBeside('/page/page_1');
+		shell.openBeside('/page/page_2');
 		expect(main()).toBe('/chat/chat_a');
 		expect(side()).toEqual(['/page/page_1', '/page/page_2']);
-		shell.openRouteBeside('/page/page_1');
+		shell.openBeside('/page/page_1');
 		expect(side()).toEqual(['/page/page_1', '/page/page_2']);
 		expect(beside()).toBe('/page/page_1');
 	});
 
-	it('takes a ⌘-click, which used to make a new tab', () => {
-		shell.openTabFromRoute('/page/page_1', { forceNew: true });
-		expect(main()).toBe('/chat/chat_a');
-		expect(beside()).toBe('/page/page_1');
+	it('brings the main item to the front rather than opening it beside too', () => {
+		shell.openBeside('/page/page_1');
+		shell.setFocus('side');
+		shell.openBeside('/chat/chat_a');
+		expect(side()).toEqual(['/page/page_1']);
+		expect(shell.focus).toBe('main');
 	});
 
 	it('keeps each item\'s set, and brings it back with the item', () => {
-		shell.openRouteBeside('/page/page_1');
-		shell.openTabFromRoute('/chat/chat_b');
+		shell.openBeside('/page/page_1');
+		shell.open('/chat/chat_b');
 		expect(beside()).toBeNull();
 		expect(side()).toEqual([]);
-		shell.openRouteBeside('/page/page_2');
+		shell.openBeside('/page/page_2');
 		shell.goBack();
 		expect(main()).toBe('/chat/chat_a');
 		expect(beside()).toBe('/page/page_1');
@@ -120,18 +122,18 @@ describe('the side pane', () => {
 	});
 
 	it('closes and keeps its tabs', () => {
-		shell.openRouteBeside('/page/page_1');
-		shell.disableSplit();
+		shell.openBeside('/page/page_1');
+		shell.closeSidePane();
 		expect(beside()).toBeNull();
 		expect(side()).toEqual(['/page/page_1']);
-		shell.enableSplit();
+		shell.openSidePane();
 		expect(beside()).toBe('/page/page_1');
 	});
 
 	it('toggles closed and open again with its tabs, from the header or ⌘\\', () => {
-		shell.openRouteBeside('/page/page_1');
-		shell.openRouteBeside('/page/page_2');
-		shell.setActiveTab(shell.sideSet.tabs[0].id);
+		shell.openBeside('/page/page_1');
+		shell.openBeside('/page/page_2');
+		shell.showTab(shell.sideSet.tabs[0].id);
 		shell.toggleSidePane();
 		expect(beside()).toBeNull();
 		expect(side()).toEqual(['/page/page_1', '/page/page_2']);
@@ -150,14 +152,14 @@ describe('the side pane', () => {
 	});
 
 	it('closes when its last tab closes', () => {
-		const id = shell.openRouteBeside('/page/page_1');
+		const id = shell.openBeside('/page/page_1');
 		shell.closeTab(id);
-		expect(shell.isSplit).toBe(false);
+		expect(shell.sideOpen).toBe(false);
 	});
 
 	it('makes a side tab the main item with Open here', () => {
-		const id = shell.openRouteBeside('/page/page_1');
-		shell.moveTabAcross(id);
+		const id = shell.openBeside('/page/page_1');
+		shell.moveToMain(id);
 		expect(main()).toBe('/page/page_1');
 		expect(shell.main?.id).toBe(id);
 		shell.goBack();
@@ -166,40 +168,40 @@ describe('the side pane', () => {
 	});
 
 	it('finds a thing only on screen, so one open under another item opens again', () => {
-		shell.openRouteBeside('/page/page_1');
-		shell.openTabFromRoute('/chat/chat_b');
-		expect(shell.findTab((t) => t.route === '/page/page_1')).toBeUndefined();
-		shell.openRouteBeside('/page/page_1');
+		shell.openBeside('/page/page_1');
+		shell.open('/chat/chat_b');
+		expect(shell.findOnScreen((t) => t.route === '/page/page_1')).toBeUndefined();
+		shell.openBeside('/page/page_1');
 		expect(side()).toEqual(['/page/page_1']);
 		expect(shell.getAllTabs().filter((t) => t.route === '/page/page_1')).toHaveLength(2);
 	});
 
 	it('brings the thing to the front when it is already beside', () => {
-		shell.openRouteBeside('/page/page_1');
-		shell.openTabFromRoute('/page/page_1', { focusExisting: true });
+		shell.openBeside('/page/page_1');
+		shell.open('/page/page_1', { focusExisting: true });
 		expect(main()).toBe('/chat/chat_a');
 		expect(beside()).toBe('/page/page_1');
 		expect(shell.focus).toBe('side');
 	});
 
 	it('reopens the side tab closed last under this item, with its history', () => {
-		const id = shell.openRouteBeside('/page/page_1');
-		shell.setActivePane('right');
-		shell.openTabFromRoute('/page/page_2');
+		const id = shell.openBeside('/page/page_1');
+		shell.setFocus('side');
+		shell.open('/page/page_2');
 		shell.closeTab(id);
-		shell.openTabFromRoute('/chat/chat_b');
+		shell.open('/chat/chat_b');
 		expect(shell.reopenClosedTab()).toBeNull();
 		shell.goBack();
 		shell.reopenClosedTab();
 		expect(beside()).toBe('/page/page_2');
-		shell.goBack('right');
+		shell.goBack('side');
 		expect(beside()).toBe('/page/page_1');
 	});
 
 	it('keeps the browser beside whatever the main item is', () => {
-		shell.openAside({ type: 'browser', route: '/browser?url=a', label: 'A', icon: 'mynaui:globe' });
+		shell.openBeside('/browser?url=a', { label: 'A' });
 		expect(beside()).toBe('/browser?url=a');
-		shell.openTabFromRoute('/chat/chat_b');
+		shell.open('/chat/chat_b');
 		expect(beside()).toBe('/browser?url=a');
 		expect(shell.sideTabs).toHaveLength(1);
 	});
@@ -207,12 +209,12 @@ describe('the side pane', () => {
 
 describe('calls from the side pane', () => {
 	beforeEach(() => {
-		shell.openRouteBeside('/day/day_2026-03-01');
-		shell.setActivePane('right');
+		shell.openBeside('/day/day_2026-03-01');
+		shell.setFocus('side');
 	});
 
 	it('move the side tab in place and leave the main item', () => {
-		shell.openTabFromRoute('/page/page_1');
+		shell.open('/page/page_1');
 		expect(main()).toBe('/chat/chat_a');
 		expect(beside()).toBe('/page/page_1');
 		expect(side()).toEqual(['/page/page_1']);
@@ -221,26 +223,26 @@ describe('calls from the side pane', () => {
 	});
 
 	it('step a day page to the next day there', () => {
-		shell.navigate('/day/day_2026-03-02');
+		shell.open('/day/day_2026-03-02');
 		expect(main()).toBe('/chat/chat_a');
 		expect(beside()).toBe('/day/day_2026-03-02');
 		expect(items()).toEqual(['/chat/chat_a']);
 	});
 
 	it('open beside into the same strip', () => {
-		shell.openRouteBeside('/page/page_1');
+		shell.openBeside('/page/page_1');
 		expect(side()).toEqual(['/day/day_2026-03-01', '/page/page_1']);
 	});
 
 	it('act on the main item again once it is clicked in', () => {
-		shell.setActivePane('left');
-		shell.openTabFromRoute('/page/page_1');
+		shell.setFocus('main');
+		shell.open('/page/page_1');
 		expect(main()).toBe('/page/page_1');
 		expect(items()).toEqual(['/chat/chat_a', '/page/page_1']);
 	});
 
-	it('name a surface outright with paneId', () => {
-		shell.openTabFromRoute('/page/page_1', { paneId: 'left' });
+	it('name a surface outright', () => {
+		shell.open('/page/page_1', { surface: 'main' });
 		expect(main()).toBe('/page/page_1');
 	});
 });
@@ -248,7 +250,7 @@ describe('calls from the side pane', () => {
 describe('a new chat', () => {
 	it('carries its side set to its id when its first turn is saved', () => {
 		const chat = shell.newChat();
-		shell.openRouteBeside('/page/page_1');
+		shell.openBeside('/page/page_1');
 		expect(Object.keys(shell.sides)).toEqual([chat]);
 		shell.updateTab(chat, { route: '/chat/chat_new' });
 		expect(Object.keys(shell.sides)).toEqual(['/chat/chat_new']);
@@ -257,8 +259,8 @@ describe('a new chat', () => {
 
 	it('never shares a set with another new chat', () => {
 		shell.newChat();
-		shell.openRouteBeside('/page/page_1');
-		shell.openTabFromRoute('/page/page_2');
+		shell.openBeside('/page/page_1');
+		shell.open('/page/page_2');
 		shell.newChat();
 		expect(main()).toBe('/');
 		expect(beside()).toBeNull();
@@ -268,8 +270,8 @@ describe('a new chat', () => {
 	it('gets the pages the assistant makes in its own set, even from behind', () => {
 		const chat = shell.newChat();
 		shell.updateTab(chat, { route: '/chat/chat_new' });
-		shell.openTabFromRoute('/page/page_2');
-		shell.openRouteInSplitOrActive('/page/page_made', undefined, chat);
+		shell.open('/page/page_2');
+		shell.openBesideChat('/page/page_made', { chat });
 		expect(beside()).toBeNull();
 		shell.goBack();
 		expect(beside()).toBe('/page/page_made');
@@ -278,8 +280,8 @@ describe('a new chat', () => {
 
 describe("the browser's Back and Forward", () => {
 	it('move across items, each with its set as it is now', () => {
-		shell.openRouteBeside('/page/page_1');
-		shell.openTabFromRoute('/chat/chat_b');
+		shell.openBeside('/page/page_1');
+		shell.open('/chat/chat_b');
 		shell.handleDeepLink('/chat/chat_a', '/page/page_1', true);
 		expect(main()).toBe('/chat/chat_a');
 		expect(beside()).toBe('/page/page_1');
@@ -289,8 +291,8 @@ describe("the browser's Back and Forward", () => {
 	});
 
 	it('leave the side pane open on an address without ?right=', () => {
-		shell.openTabFromRoute('/page/page_1');
-		shell.openRouteBeside('/page/page_2');
+		shell.open('/page/page_1');
+		shell.openBeside('/page/page_2');
 		shell.goBack();
 		shell.handleDeepLink('/page/page_1', null, true);
 		expect(beside()).toBe('/page/page_2');
@@ -298,15 +300,15 @@ describe("the browser's Back and Forward", () => {
 
 	it('go back to the new chat a place was opened from', () => {
 		shell.newChat();
-		shell.openTabFromRoute('/inbox');
+		shell.open('/inbox');
 		shell.handleDeepLink('/', null, true);
 		expect(main()).toBe('/');
 		expect(shell.canGoForward()).toBe(true);
 	});
 
 	it('find an item further back than one step', () => {
-		shell.openTabFromRoute('/page/page_1');
-		shell.openTabFromRoute('/page/page_2');
+		shell.open('/page/page_1');
+		shell.open('/page/page_2');
 		shell.handleDeepLink('/chat/chat_a', null, true);
 		expect(main()).toBe('/chat/chat_a');
 		expect(items()).toEqual(['/chat/chat_a', '/page/page_1', '/page/page_2']);
@@ -318,7 +320,7 @@ describe("the browser's Back and Forward", () => {
 	});
 
 	it('close the side pane for a typed address without ?right=', () => {
-		shell.openRouteBeside('/page/page_1');
+		shell.openBeside('/page/page_1');
 		shell.handleDeepLink('/chat/chat_a', null);
 		expect(beside()).toBeNull();
 		expect(side()).toEqual(['/page/page_1']);
@@ -332,17 +334,17 @@ describe("the browser's Back and Forward", () => {
 
 describe('a temporary chat', () => {
 	it('stays when you switch to another item', () => {
-		shell.openTabFromRoute('/chat?temporary=1');
+		shell.open('/chat?temporary=1');
 		const ghost = shell.main!.id;
-		shell.openTabFromRoute('/page/page_1');
+		shell.open('/page/page_1');
 		expect(shell.getAllTabs().some((t) => t.id === ghost)).toBe(true);
 	});
 
 	it('is not dropped with Forward when something new opens', () => {
-		shell.openTabFromRoute('/chat?temporary=1');
+		shell.open('/chat?temporary=1');
 		const ghost = shell.main!.id;
 		shell.goBack();
-		shell.openTabFromRoute('/page/page_1');
+		shell.open('/page/page_1');
 		expect(shell.stack.some((t) => t.id === ghost)).toBe(true);
 		expect(main()).toBe('/page/page_1');
 	});
@@ -350,9 +352,9 @@ describe('a temporary chat', () => {
 
 describe('deleting a thing', () => {
 	it('takes it off the window and goes back one step', () => {
-		shell.openRouteBeside('/page/page_2');
-		shell.openTabFromRoute('/page/page_1');
-		shell.openRouteBeside('/page/page_3');
+		shell.openBeside('/page/page_2');
+		shell.open('/page/page_1');
+		shell.openBeside('/page/page_3');
 		shell.closeTabsByRoute('/page/page_1');
 		expect(items()).toEqual(['/chat/chat_a']);
 		expect(beside()).toBe('/page/page_2');
@@ -360,7 +362,7 @@ describe('deleting a thing', () => {
 	});
 
 	it('does not bring back a tab closed because its thing was deleted', () => {
-		shell.openRouteBeside('/page/page_1');
+		shell.openBeside('/page/page_1');
 		shell.closeTabsByRoute('/page/page_1');
 		expect(shell.reopenClosedTab()).toBeNull();
 	});
@@ -433,7 +435,7 @@ describe('migrating the tabs from before the side pane', () => {
 		expect(shell.main?.id).toBe('l2');
 		expect(side()).toEqual(['/page/page_2', '/page/page_3', '/page/page_1', '/chat?temporary=1']);
 		expect(shell.sideSet.activeTabId).toBe('r2');
-		expect(shell.isSplit).toBe(false);
+		expect(shell.sideOpen).toBe(false);
 		expect(localStorage.getItem('virtues-window-shell')).not.toBeNull();
 		expect(localStorage.getItem('virtues-window-tabs')).not.toBeNull();
 	});
@@ -457,7 +459,7 @@ describe('migrating the tabs from before the side pane', () => {
 	it('runs once: the shell saved since is what restores', () => {
 		legacy([{ id: 'left', width: 100, activeTabId: 'l1', tabs: [tab('l1', '/page/page_1')] }]);
 		internals.restoreTabState();
-		shell.openTabFromRoute('/page/page_9');
+		shell.open('/page/page_9');
 		(shell as unknown as { flushTabState(): void }).flushTabState();
 		internals.restoreTabState();
 		expect(main()).toBe('/page/page_9');

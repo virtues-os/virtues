@@ -99,7 +99,7 @@
 
 	async function openArticle() {
 		const article = await getArticle("object", thing.id).catch(() => null);
-		if (article?.page_id) windowShellStore.openTabFromRoute(`/page/${article.page_id}`);
+		if (article?.page_id) windowShellStore.open(`/page/${article.page_id}`);
 		else toast.error("Your server couldn't open that page", { description: "Try again" });
 	}
 
@@ -157,7 +157,7 @@
 			await thingsStore.remove(thing.id);
 			void projectStore.load();
 			void tasksStore.refresh();
-			windowShellStore.navigate("/wiki/things", { label: "Wiki" });
+			windowShellStore.open("/wiki/things", { label: "Wiki" });
 		} catch (e) {
 			toast.error("Your server couldn't remove that", {
 				description: e instanceof Error ? e.message : "It's still here. Try again",

@@ -1241,7 +1241,7 @@
 	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
 	/** The picture is the main view's: a new chat in the side pane is plain
 	 *  paper, so it draws no site and no picture label. */
-	const pictured = $derived(windowShellStore.findTabPane(tab.id) !== "right");
+	const pictured = $derived(windowShellStore.surfaceOf(tab.id) !== "side");
 	// The shell reads this instead of looking for `.home` with `:has()`.
 	$effect(() => {
 		const id = tab.id;
@@ -1900,7 +1900,7 @@
 	async function saveReplyAsPage(markdown: string) {
 		try {
 			const page = await createPage(chatTitle || "From a chat", markdown);
-			windowShellStore.openRouteInSplitOrActive(`/page/${page.id}`, undefined, tab.id);
+			windowShellStore.openBesideChat(`/page/${page.id}`, { chat: tab.id });
 		} catch (error) {
 			console.error("[ChatView] could not save the reply as a page:", error);
 			toast.error("Your server couldn't save the page. Try again in a moment.");
@@ -2221,7 +2221,7 @@
 														pageId={output.page_id}
 														onOpenPage={(id) => {
 													// The created page opens in the chat's side pane.
-													windowShellStore.openRouteInSplitOrActive(`/page/${id}`, undefined, tab.id);
+													windowShellStore.openBesideChat(`/page/${id}`, { chat: tab.id });
 												}}
 														/>
 												{/if}
@@ -2245,7 +2245,7 @@
 															isFullReplace={isFullReplace(output.edit)}
 															onViewPage={editPageId ? () => {
 																// The edited page opens in the chat's side pane.
-																windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`, undefined, tab.id);
+																windowShellStore.openBesideChat(`/page/${editPageId}`, { chat: tab.id });
 															} : undefined}
 														/>
 													{/await}
@@ -2275,7 +2275,7 @@
 												<Show
 													part={part as any}
 													working={isStreaming}
-													onOpenRows={(ref) => windowShellStore.openRouteBeside(ref, (part as any).output?.title || "Query")}
+													onOpenRows={(ref) => windowShellStore.openBeside(ref, { label: (part as any).output?.title || "Query" })}
 												/>
 											{:else if part.type === "tool-offer_skill" && (part as any).state === "output-available" && (part as any).output?.message}
 												<!-- A skill chat suggests: one button, which sends the
@@ -2323,7 +2323,7 @@
 														scheduled={out?.scheduled ?? false}
 														to={out?.to ?? sent.input?.to ?? ""}
 														text={out?.text ?? sent.input?.text ?? ""}
-														onOpenPerson={(id) => windowShellStore.openRouteInSplitOrActive(`/person/${id}`, undefined, tab.id)}
+														onOpenPerson={(id) => windowShellStore.openBesideChat(`/person/${id}`, { chat: tab.id })}
 													/>
 												{/await}
 											{:else if part.type === "tool-delete_data" && (part as any).state === "output-available" && (part as any).output?.awaiting_owner && (part as any).output?.deletion_id}

@@ -327,7 +327,7 @@ class ChatInstanceStore {
                     const pageId = (dataPart.data as { pageId?: string })?.pageId;
                     if (pageId) {
                         this.narrativeDocumentPageId = pageId;
-                        windowShellStore.openRouteInSplitOrActive(`/page/${pageId}`, 'In your own words', `/chat/${conversationId}`);
+                        windowShellStore.openBesideChat(`/page/${pageId}`, { chat: `/chat/${conversationId}`, label: 'In your own words' });
                     }
                 }
                 // Handle checkpoint events from auto-compaction (non-transient - persists in messages)

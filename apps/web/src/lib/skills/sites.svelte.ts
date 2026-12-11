@@ -24,7 +24,7 @@ export const siteBuilds = new SiteBuilds();
  * building the site keeps the keyboard.
  */
 export function openSiteBeside(skillId: string, name?: string) {
-	windowShellStore.openRouteBeside(homeRoute(skillId, 'site'), name);
+	windowShellStore.openBeside(homeRoute(skillId, 'site'), { label: name });
 }
 
 /**
@@ -42,11 +42,11 @@ export function showBuiltSite(skillId: string, name?: string, from?: string) {
 	// A tab on screen that already shows the site, under any of its
 	// addresses or on its Options, was just reloaded where it is. It comes
 	// to the front of its surface, and no second tab is opened.
-	const open = windowShellStore.findTab((t) => {
+	const open = windowShellStore.findOnScreen((t) => {
 		const at = readAddress(t.route);
 		return !!at && at.id === skillId;
 	});
-	if (open) windowShellStore.setActiveTab(open.tab.id);
-	else windowShellStore.openRouteInSplitOrActive(homeRoute(skillId, 'site'), name, from);
-	if (windowShellStore.focus !== focused) windowShellStore.setActivePane(focused === 'side' ? 'right' : 'left');
+	if (open) windowShellStore.showTab(open.id);
+	else windowShellStore.openBesideChat(homeRoute(skillId, 'site'), { chat: from, label: name });
+	if (windowShellStore.focus !== focused) windowShellStore.setFocus(focused);
 }

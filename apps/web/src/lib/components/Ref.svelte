@@ -42,13 +42,13 @@
 	// or in the tab already showing it. ⌘-click (Ctrl elsewhere) opens a new
 	// tab; right-click offers a new tab or the pane beside.
 	function open() {
-		windowShellStore.openTabFromRoute(url, { label: shown, focusExisting: true });
+		windowShellStore.open(url, { label: shown, focusExisting: true });
 	}
 
 	function handleClick(e: MouseEvent) {
 		e.preventDefault();
 		e.stopPropagation();
-		if (e.metaKey || e.ctrlKey) windowShellStore.openInNewTab(url, shown);
+		if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(url, { label: shown });
 		else if (cite && askForCard(e.currentTarget as HTMLElement, e.detail === 0)) return;
 		else open();
 	}

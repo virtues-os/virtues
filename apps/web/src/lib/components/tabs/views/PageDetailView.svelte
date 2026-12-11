@@ -28,9 +28,9 @@
 	// Back returns to the page. Only a page on screen navigates: a request
 	// from a hidden one must not rewrite whatever is in front.
 	function handleNavigate(route: string) {
-		const paneId = windowShellStore.findTabPane(tab.id);
-		if (!paneId || !windowShellStore.isShown(tab.id)) return;
-		windowShellStore.openHere(route, { paneId });
+		const surface = windowShellStore.surfaceOf(tab.id);
+		if (!surface || !windowShellStore.isShown(tab.id)) return;
+		windowShellStore.open(route, { surface });
 	}
 </script>
 

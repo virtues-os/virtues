@@ -102,7 +102,7 @@
 	}
 
 	function run() {
-		if (detail) windowShellStore.openTabFromRoute(detail.action_route, { focusExisting: true });
+		if (detail) windowShellStore.open(detail.action_route, { focusExisting: true });
 	}
 
 	async function bringBack() {
@@ -236,7 +236,7 @@
 			{@const k = key}
 			<TextAction onclick={() => load(k)}>Try again</TextAction>
 		{:else if layout === 'page'}
-			<TextAction onclick={() => windowShellStore.openTabFromRoute('/inbox', { focusExisting: true })}>
+			<TextAction onclick={() => windowShellStore.open('/inbox', { focusExisting: true })}>
 				See the other insights
 			</TextAction>
 		{/if}
@@ -275,7 +275,7 @@
 						<ul class="events">
 							{#each detail.events as e (e.id)}
 								<li>
-									<button class="event" onclick={() => windowShellStore.openRouteBeside(`/record/calendar_event/${e.id}`)}>
+									<button class="event" onclick={() => windowShellStore.openBeside(`/record/calendar_event/${e.id}`)}>
 										<Icon icon="atlas:calendar" width="16" />
 										<span class="event-title">{e.title}</span>
 										<span class="event-project">{e.project_name}</span>
@@ -289,7 +289,7 @@
 					{#if detail.task}
 						<ul class="events">
 							<li>
-								<button class="event" onclick={() => windowShellStore.openRouteBeside(`/task/${detail?.task?.id}`)}>
+								<button class="event" onclick={() => windowShellStore.openBeside(`/task/${detail?.task?.id}`)}>
 									<span class="ring" aria-hidden="true"></span>
 									<span class="event-title">{detail.task.title}</span>
 									<span class="event-project">{detail.task.project_name}</span>
@@ -363,13 +363,13 @@
 			<SideGroup label="About">
 				{#if detail.task}
 					{@const t = detail.task}
-					<PreviewRow icon="mynaui:circle" onclick={() => windowShellStore.openRouteBeside(`/task/${t.id}`)}>{t.title}</PreviewRow>
+					<PreviewRow icon="mynaui:circle" onclick={() => windowShellStore.openBeside(`/task/${t.id}`)}>{t.title}</PreviewRow>
 				{/if}
 				{#each projects as t (t.id)}
 					<PreviewRow
 						icon={projectIcon(t)}
 						iconColor={projectColor(t)}
-						onclick={() => windowShellStore.openTabFromRoute(`/project/${t.id}`, { label: t.name, focusExisting: true })}
+						onclick={() => windowShellStore.open(`/project/${t.id}`, { label: t.name, focusExisting: true })}
 					>
 						{t.name}
 					</PreviewRow>
@@ -448,7 +448,7 @@
 					<dt>About</dt>
 					<dd>
 						{#each projects as t (t.id)}
-							<button class="project-link" onclick={() => windowShellStore.openTabFromRoute(`/project/${t.id}`, { label: t.name, focusExisting: true })}>
+							<button class="project-link" onclick={() => windowShellStore.open(`/project/${t.id}`, { label: t.name, focusExisting: true })}>
 								<ProjectGlyph project={t} size={16} tinted />
 								<span>{t.name}</span>
 							</button>

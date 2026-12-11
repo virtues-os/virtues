@@ -56,7 +56,7 @@
 	// is up once the phone can show one (notificationTaps.ts).
 	onMount(() => void startNotificationTaps());
 
-	const tab = $derived(windowShellStore.activeTab);
+	const tab = $derived(windowShellStore.focusedTab);
 	const open = $derived(mobileLayout.drawerOpen);
 
 	/** How much of the view stays showing beside the open menu. */

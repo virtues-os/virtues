@@ -88,7 +88,7 @@
 		if (!source) return;
 		const id = source.id;
 		close();
-		windowShellStore.navigate(`/sources/${id}`, { label: name });
+		windowShellStore.open(`/sources/${id}`, { label: name });
 	}
 </script>
 

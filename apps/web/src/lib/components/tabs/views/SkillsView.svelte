@@ -116,17 +116,17 @@
 	}
 
 	function open(a: Skill) {
-		windowShellStore.openTabFromRoute(pageOf(a), { label: a.name, focusExisting: true });
+		windowShellStore.open(pageOf(a), { label: a.name, focusExisting: true });
 	}
 
 	function openConversation(a: Skill) {
 		const chat = chatOf(a);
 		if (!chat) return;
-		windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:skills' });
+		windowShellStore.openBeside(`/chat/${chat}`, { label: a.name, icon: 'atlas:skills' });
 	}
 
 	function act(a: Skill, action: SkillAction) {
-		if (action.kind === 'fix') windowShellStore.openTabFromRoute(action.href, { focusExisting: true });
+		if (action.kind === 'fix') windowShellStore.open(action.href, { focusExisting: true });
 		else void run(a);
 	}
 

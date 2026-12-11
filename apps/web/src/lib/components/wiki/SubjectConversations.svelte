@@ -71,7 +71,7 @@
 	function open(e: MouseEvent, row: ConversationRow) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(row.route, { label: row.label });
+		windowShellStore.open(row.route, { label: row.label });
 	}
 </script>
 

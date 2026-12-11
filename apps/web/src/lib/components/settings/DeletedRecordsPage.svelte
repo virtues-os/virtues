@@ -45,7 +45,7 @@
 	const now = Date.now();
 
 	function open(d: Deletion) {
-		windowShellStore.navigate(`/virtues/data/deleted/${d.id}`, { label: 'Settings · Deleted records' });
+		windowShellStore.open(`/virtues/data/deleted/${d.id}`, { label: 'Settings · Deleted records' });
 	}
 
 	// A running deletion finishes on its own; check until none is.
@@ -55,8 +55,8 @@
 		return () => clearInterval(timer);
 	});
 
-	const openQuery = () => void windowShellStore.openTabFromRoute('/virtues/data/query', { label: 'Settings · Query', focusExisting: true });
-	const openTrash = () => windowShellStore.navigate('/storage/trash', { label: 'Recently deleted' });
+	const openQuery = () => void windowShellStore.open('/virtues/data/query', { label: 'Settings · Query', focusExisting: true });
+	const openTrash = () => windowShellStore.open('/storage/trash', { label: 'Recently deleted' });
 </script>
 
 {#snippet howTo()}

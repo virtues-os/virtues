@@ -69,7 +69,7 @@
 		else {
 			// The list says what kind it is. Without it, the page corrects its own address.
 			const known = skillsStore.list.find((a) => a.id === skillId);
-			windowShellStore.openRouteBeside(known ? pageOf(known) : homeRoute(skillId));
+			windowShellStore.openBeside(known ? pageOf(known) : homeRoute(skillId));
 		}
 	}
 

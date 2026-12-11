@@ -1,12 +1,14 @@
 /**
- * Making a new thing, and the tab strip's + menu that offers all of them.
+ * Making a new thing, and the menu that offers all of them: the side
+ * strip's + on a right-click, and the commands in search.
  *
- * Each maker takes where its result opens. The sidebar's doors and shortcuts
- * open it in the tab you are on, the phone's drawer opens it and closes
- * itself, and the + menu opens it in a new tab beside the one you are on.
+ * Each maker takes where its result opens. The sidebar's New menu and
+ * search opened with ⌘K open it in the main view, the phone's drawer opens
+ * it and closes itself, and the side strip opens it as a tab in the side
+ * pane.
  */
 import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-import { windowShellStore } from '$lib/stores/window-shell.svelte';
+import { windowShellStore, type Surface } from '$lib/stores/window-shell.svelte';
 import { shortcuts } from '$lib/shortcuts/registry.svelte';
 import { newProject } from '$lib/utils/projectActions';
 import { newTaskDialog } from '$lib/stores/newTask.svelte';
@@ -27,17 +29,16 @@ export function newTask(): void {
 }
 
 /**
- * A new tab beside the active one in `paneId`. A route already open in a tab
- * (Projects, the wiki) brings that tab to the front instead of doubling it.
+ * Open on a surface: in the main view as its new item, or as a tab in the
+ * side pane. A route already on screen (Projects, the wiki) comes to the
+ * front instead of opening twice.
  */
-export function inNewTab(paneId?: 'left' | 'right'): Opener {
+export function openerOn(surface: Surface): Opener {
 	return (route, label) => {
-		const open = windowShellStore.findTab((t) => t.route === route);
-		if (open) {
-			windowShellStore.setActiveTabInPane(open.tab.id, open.paneId as 'left' | 'right');
-			return;
-		}
-		windowShellStore.openTabFromRoute(route, { label, paneId, forceNew: true, adjacent: true });
+		const shown = windowShellStore.findOnScreen((t) => t.route === route);
+		if (shown) windowShellStore.showTab(shown.id);
+		else if (surface === 'side') windowShellStore.openBeside(route, { label });
+		else windowShellStore.open(route, { label, surface: 'main' });
 	};
 }
 
@@ -50,8 +51,8 @@ const GO_TO: { id: string; label: string; glyph: string; route: string }[] = [
 ];
 
 /**
- * A day's page, `daysAgo` before today. Dated, as an open day tab's route
- * is, so a day already open in a tab comes to the front (`inNewTab`).
+ * A day's page, `daysAgo` before today. Dated, as an open day's route is,
+ * so a day already on screen comes to the front (`openerOn`).
  */
 export function dayPageRoute(daysAgo: number): string {
 	const d = new Date();
@@ -60,12 +61,12 @@ export function dayPageRoute(daysAgo: number): string {
 }
 
 /**
- * Everything you can make, each with its shortcut. The sidebar's New menu
- * shows the four kinds by their nouns alone, since New is the row above
- * them. The tab strip's + menu and search say "New chat" and so on.
- * `paneId` is where a new chat opens; `open` is where everything else does.
+ * Everything you can make, each with its shortcut. The New menu shows the
+ * four kinds by their nouns alone, since New is the icon that opened it.
+ * The side strip's menu and search say "New chat" and so on. `surface` is
+ * where a new chat opens; `open` is where everything else does.
  */
-export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: { nouns?: boolean } = {}): ContextMenuItem[] {
+export function createMenuItems(open: Opener, surface: Surface, opts: { nouns?: boolean } = {}): ContextMenuItem[] {
 	const label = (noun: string) => (opts.nouns ? noun : `New ${noun.toLowerCase()}`);
 	const items: ContextMenuItem[] = [
 		{
@@ -73,7 +74,7 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: {
 			label: label('Chat'),
 			icon: opts.nouns ? 'atlas:chats' : 'atlas:new-chat',
 			shortcut: shortcuts.format('mod+n'),
-			action: () => void windowShellStore.newChat(paneId),
+			action: () => void windowShellStore.newChat(surface),
 		},
 		{
 			id: 'new-page',
@@ -108,26 +109,27 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: {
  * row. New is in the main header instead while the sidebar is hidden.
  */
 export function showNewMenu(anchor: { x: number; y: number; width: number; height: number }, fit = false): void {
-	contextMenu.show(
-		{ x: anchor.x, y: anchor.y + anchor.height },
-		createMenuItems((route, label) => windowShellStore.openTabFromRoute(route, { label }), undefined, { nouns: true }),
-		{ anchor, placement: 'bottom-start', fitAnchor: fit, focusFirst: true },
-	);
+	contextMenu.show({ x: anchor.x, y: anchor.y + anchor.height }, createMenuItems(openerOn('main'), 'main', { nouns: true }), {
+		anchor,
+		placement: 'bottom-start',
+		fitAnchor: fit,
+		focusFirst: true,
+	});
 }
 
 /**
- * The + menu. The four things you can make first, then today's and yesterday's
- * pages, then the ways to reach something that exists: the in-app browser
- * (Mac only, so the caller says whether it is there) and the sidebar's
- * doors. Search has its own button in the window's corner, so it is not
- * offered here.
+ * The menu of new things, opening on `surface`: the four things you can
+ * make first, then today's and yesterday's pages, then the ways to reach
+ * something that exists: the in-app browser (Mac only, so the caller says
+ * whether it is there) and the sidebar's doors. The browser always opens
+ * in the side pane, where the window's one browser lives.
  *
  * A temporary chat is a switch in a new chat's composer, so the menu does
  * not list it. Search does (`temporary`), so typing its name still finds it.
  */
-export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { browser: boolean; temporary?: boolean }): ContextMenuItem[] {
-	const open = inNewTab(paneId);
-	const made = createMenuItems(open, paneId);
+export function newTabMenuItems(surface: Surface, opts: { browser: boolean; temporary?: boolean }): ContextMenuItem[] {
+	const open = openerOn(surface);
+	const made = createMenuItems(open, surface);
 	if (opts.temporary) {
 		made.splice(1, 0, {
 			id: 'new-temporary-chat',
@@ -162,8 +164,8 @@ export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { br
 			icon: 'mynaui:globe',
 			// One browser, shared with the assistant: an open one comes to the front.
 			action: () => {
-				const browser = windowShellStore.findTab((t) => t.type === 'browser');
-				if (browser) windowShellStore.setActiveTabInPane(browser.tab.id, browser.paneId as 'left' | 'right');
+				const browser = windowShellStore.findOnScreen((t) => t.type === 'browser');
+				if (browser) windowShellStore.showTab(browser.id);
 				else open('/browser', 'Browser');
 			},
 		});

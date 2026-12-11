@@ -683,11 +683,11 @@
 	}
 
 	function openRecents() {
-		windowShellStore.openTabFromRoute('/recents', { label: 'Recents', focusExisting: true });
+		windowShellStore.open('/recents', { label: 'Recents', focusExisting: true });
 	}
 
 	function openAllChats() {
-		windowShellStore.openTabFromRoute('/chat-history', { label: 'All chats', focusExisting: true });
+		windowShellStore.open('/chat-history', { label: 'All chats', focusExisting: true });
 	}
 
 	// ── motion ─────────────────────────────────────────────────────────────
@@ -817,19 +817,19 @@
 	// ── doors ──────────────────────────────────────────────────────────────
 
 	function openPages() {
-		windowShellStore.openTabFromRoute('/page', { label: 'Pages', focusExisting: true });
+		windowShellStore.open('/page', { label: 'Pages', focusExisting: true });
 	}
 
 	function openInbox() {
-		windowShellStore.openTabFromRoute('/inbox', { label: 'Inbox', focusExisting: true });
+		windowShellStore.open('/inbox', { label: 'Inbox', focusExisting: true });
 	}
 
 	function openWiki() {
-		windowShellStore.openTabFromRoute('/wiki', { label: 'Wiki', focusExisting: true });
+		windowShellStore.open('/wiki', { label: 'Wiki', focusExisting: true });
 	}
 
 	function openSkills() {
-		windowShellStore.openTabFromRoute(SKILLS_ROUTE, { label: 'Skills', focusExisting: true });
+		windowShellStore.open(SKILLS_ROUTE, { label: 'Skills', focusExisting: true });
 	}
 
 	/**
@@ -969,7 +969,7 @@
 		if (renaming?.url === url) return;
 		// ⌘-click opens it side by side, keeping what you were looking at. On a
 		// Mac, Ctrl-click is a right-click and opens the row's menu instead.
-		if ((isAppleKeyboard ? e.metaKey : e.ctrlKey) && !isExternal(url)) windowShellStore.openRouteBeside(url, title);
+		if ((isAppleKeyboard ? e.metaKey : e.ctrlKey) && !isExternal(url)) windowShellStore.openBeside(url, { label: title });
 		else open();
 	}
 
@@ -1079,7 +1079,7 @@
 	function openPin(pin: Pin) {
 		const title = pinTitle(pin);
 		if (isExternal(pin.url)) window.open(pin.url, '_blank', 'noopener');
-		else windowShellStore.openTabFromRoute(pin.url, { label: title, focusExisting: true });
+		else windowShellStore.open(pin.url, { label: title, focusExisting: true });
 	}
 
 	/** A pin's menu: open it, and Unpin. */
@@ -1099,7 +1099,7 @@
 
 	/** A Recent row opens its thing, in the tab already showing it if there is one. */
 	function openRecent(row: RecentRow) {
-		windowShellStore.openTabFromRoute(row.url, { label: row.title, focusExisting: true });
+		windowShellStore.open(row.url, { label: row.title, focusExisting: true });
 	}
 
 	/** A Recent row's menu is its thing's menu; a task or skill gets the shared verbs. */
@@ -1697,12 +1697,12 @@
 										childFrom = null;
 										endDrag();
 									}}
-									onclick={(e) => openFromRow(e, kid.url, kid.title, () => windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true }))}
+									onclick={(e) => openFromRow(e, kid.url, kid.title, () => windowShellStore.open(kid.url, { label: kid.title, focusExisting: true }))}
 									{@attach prefetchOnHover(kid.url)}
 									onkeydown={(e) => {
 										if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
 											e.preventDefault();
-											windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true });
+											windowShellStore.open(kid.url, { label: kid.title, focusExisting: true });
 										}
 									}}
 								>

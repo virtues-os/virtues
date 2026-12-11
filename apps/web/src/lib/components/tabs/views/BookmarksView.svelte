@@ -199,7 +199,7 @@
 	function open(b: BookmarkApi, e: MouseEvent) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(routeOf(b));
+		windowShellStore.open(routeOf(b));
 	}
 
 	/** A List row's picture on the phone: the saved picture, the author's, or the site's icon. */

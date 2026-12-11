@@ -45,7 +45,7 @@
 			onOpenPage(pageId);
 		} else if (pageId) {
 			// With no handler, the page opens in the main item's side pane.
-			windowShellStore.openRouteInSplitOrActive(`/page/${pageId}`);
+			windowShellStore.openBesideChat(`/page/${pageId}`);
 		}
 	}
 </script>

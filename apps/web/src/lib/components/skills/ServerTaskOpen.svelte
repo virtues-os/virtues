@@ -71,7 +71,7 @@
 	}
 
 	function openHistory() {
-		windowShellStore.openRouteBeside(optionsOf(task, 'history'), task.name);
+		windowShellStore.openBeside(optionsOf(task, 'history'), { label: task.name });
 	}
 </script>
 

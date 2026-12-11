@@ -33,7 +33,7 @@ class ProjectSuggestionsStore {
 			void projectStore.load();
 			toast('Project started', {
 				description: s.name,
-				action: { label: 'Open', onClick: () => windowShellStore.openTabFromRoute(made.route, { label: s.name, focusExisting: true }) },
+				action: { label: 'Open', onClick: () => windowShellStore.open(made.route, { label: s.name, focusExisting: true }) },
 			});
 		} catch (e) {
 			console.error('[project-suggestions] start failed:', e);

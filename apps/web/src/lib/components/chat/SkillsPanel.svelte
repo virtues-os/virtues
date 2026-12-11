@@ -61,8 +61,8 @@
 		// On the Skills page, in a tab of its own beside the chat or in the
 		// one already open, so the chat keeps its place and whatever is
 		// typed in it.
-		if (windowShellStore.findTab((t) => t.type === "skills")) windowShellStore.openTabFromRoute(SKILLS_ROUTE, { focusExisting: true });
-		else windowShellStore.openTabFromRoute(SKILLS_ROUTE, { label: "Skills", forceNew: true, adjacent: true });
+		if (windowShellStore.findOnScreen((t) => t.type === "skills")) windowShellStore.open(SKILLS_ROUTE, { focusExisting: true });
+		else windowShellStore.openBeside(SKILLS_ROUTE, { label: "Skills" });
 	}
 
 	$effect(() => {

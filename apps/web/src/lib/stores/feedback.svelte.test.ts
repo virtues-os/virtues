@@ -12,7 +12,7 @@ import { currentPageName, sendFeedback } from './feedback.svelte';
 const note = { kind: 'idea', note: 'A darker sidebar would help.', email: '', picture: null, includeLog: false } as const;
 
 function onTab(route: string, label: string) {
-	vi.spyOn(windowShellStore, 'activeTab', 'get').mockReturnValue({ id: 't', type: 'chat', label, route } as never);
+	vi.spyOn(windowShellStore, 'focusedTab', 'get').mockReturnValue({ id: 't', type: 'chat', label, route } as never);
 }
 
 afterEach(() => vi.restoreAllMocks());

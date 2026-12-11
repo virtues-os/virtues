@@ -426,9 +426,9 @@
 	   (--main-header-h, set on the app shell). */
 	--chrome-tab-h: var(--control-h);
 	/* Air between the window's edge and what floats on it. Mirrored in
-	   sidebarState (DESK_GAP_PX). The gap between two floating things (the
-	   sidebar and a pane, two panes) is set in script: PANE_GAP_PX in
-	   sidebarState and SPLIT_GUTTER_PX in window-shell. */
+	   sidebarState (DESK_GAP_PX). The gap between the sidebar and a pane is
+	   set in script (PANE_GAP_PX in sidebarState). The main view and the
+	   side pane meet with no gap. */
 	--window-air: 12px;
 }
 

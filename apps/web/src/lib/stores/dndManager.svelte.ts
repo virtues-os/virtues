@@ -5,9 +5,8 @@
  * Sidebar DnD is separate (uses different type).
  *
  * Supported Operations:
- * - Tab reorder within same pane = REORDER
- * - Tab → Split Overlay = MOVE (tab moves to that pane)
- * - Tab cross-pane = MOVE (tab moves to other pane)
+ * - Side tab reorder within the strip = REORDER
+ * - Side tab → the main view (split overlay) = MOVE (it becomes the main item)
  * - Sidebar reorder = REORDER (handled locally, not here)
  * - Tab → a project row in the sidebar = FILE (the tab's chat or page joins
  *   the project, an unsent chat takes it as its draft; the tab stays put)
@@ -15,7 +14,7 @@
 
 import { TRIGGERS } from 'svelte-dnd-action';
 import type { DndEvent } from 'svelte-dnd-action';
-import { windowShellStore, type Tab } from '$lib/stores/window-shell.svelte';
+import { windowShellStore, type Surface, type Tab } from '$lib/stores/window-shell.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { fileIntoProject, mentionableUrl, targetForTab, type FileTarget } from '$lib/utils/projectActions';
 
@@ -50,7 +49,7 @@ export type ZoneType = 'tab-bar' | 'split-overlay';
 
 export interface ZoneId {
 	type: ZoneType;
-	paneId?: 'left' | 'right';
+	surface?: Surface;
 }
 
 // ============================================================================
@@ -84,7 +83,7 @@ export interface DragSession {
 
 function isSameZone(a: ZoneId, b: ZoneId): boolean {
 	if (a.type !== b.type) return false;
-	return a.paneId === b.paneId;
+	return a.surface === b.surface;
 }
 
 function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperation {
@@ -93,17 +92,8 @@ function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperati
 		return 'reorder';
 	}
 
-	// Tab → Split Overlay = MOVE
+	// A side tab dropped on the main view = MOVE
 	if (sourceZone.type === 'tab-bar' && targetZone.type === 'split-overlay') {
-		return 'move';
-	}
-
-	// Cross-pane tab move
-	if (
-		sourceZone.type === 'tab-bar' &&
-		targetZone.type === 'tab-bar' &&
-		sourceZone.paneId !== targetZone.paneId
-	) {
 		return 'move';
 	}
 
@@ -349,14 +339,14 @@ class DndManager {
 
 		// A side tab dropped on the main view opens there ("Open here").
 		if (source.type === 'tab-bar' && target.type === 'split-overlay') {
-			windowShellStore.moveTabToPane(item.tab.id, target.paneId as 'left' | 'right');
+			windowShellStore.moveToMain(item.tab.id);
 		}
 	}
 
 	private executeReorder(items: DndTabItem[], zone: ZoneId): void {
 		if (zone.type === 'tab-bar') {
 			const tabIds = items.filter((i) => i.tab).map((i) => i.tab.id);
-			windowShellStore.setTabOrder(tabIds, zone.paneId);
+			windowShellStore.setSideOrder(tabIds);
 		}
 	}
 }

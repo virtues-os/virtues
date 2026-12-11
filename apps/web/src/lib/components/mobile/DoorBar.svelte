@@ -47,7 +47,7 @@
 		} },
 	];
 
-	const route = $derived(windowShellStore.activeTab?.route ?? "");
+	const route = $derived(windowShellStore.focusedTab?.route ?? "");
 
 	const doors = $derived([
 		{ key: "chat", label: "Chat", glyph: "chats", place: CHAT },
@@ -56,7 +56,7 @@
 
 	function open(label: string, place: Place) {
 		tapHaptic();
-		windowShellStore.openTabFromRoute(place.route, { label });
+		windowShellStore.open(place.route, { label });
 	}
 </script>
 

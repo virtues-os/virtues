@@ -197,7 +197,7 @@
 		if (file.is_folder) {
 			navigateToFolder(file.path);
 		} else {
-			windowShellStore.openRouteBeside(`/drive/${file.id}`, file.filename);
+			windowShellStore.openBeside(`/drive/${file.id}`, { label: file.filename });
 		}
 	}
 
@@ -310,7 +310,7 @@
 	}
 
 	function navigateToTrash() {
-		windowShellStore.openTabFromRoute("/trash");
+		windowShellStore.open("/trash");
 	}
 
 	// Context menu for files/folders
