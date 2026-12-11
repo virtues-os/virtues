@@ -9,7 +9,7 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import { onMount } from "svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$lib/utils/transitions";
 	import { cubicOut } from "svelte/easing";
 	import { tapHaptic } from "$lib/utils/haptics";
 	import { portal } from "$lib/actions/portal";

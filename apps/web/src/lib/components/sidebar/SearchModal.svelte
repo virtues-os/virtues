@@ -9,8 +9,9 @@
 	 *
 	 * On the desktop it stands centred on the window. The veil behind it
 	 * (FocusVeil) covers the sidebar as well as the pages, so the window is
-	 * what the eye measures against, and it opens like a camera pulling
-	 * focus. The create dialogs open the same way.
+	 * what the eye measures against. It fades in with nothing else moving,
+	 * because it opens many times an hour. The create dialogs open the same
+	 * way.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";

@@ -14,7 +14,7 @@
 		bare?: boolean;
 		/** The dialog's name for a screen reader, when there is no `title`. */
 		label?: string;
-		/** Open as ⌘K's search does: the window blurs behind it and the card comes sharp out of a blur. */
+		/** Open as ⌘K's search does: over a blurred veil, the card fading in. */
 		veil?: boolean;
 		children: Snippet;
 		footer?: Snippet;

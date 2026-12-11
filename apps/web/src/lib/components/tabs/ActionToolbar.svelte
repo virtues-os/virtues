@@ -769,9 +769,10 @@
 		flex: none;
 	}
 
-	/* The lights' room opens and closes with the sidebar. */
+	/* The lights' room opens and closes with the sidebar, on its clock, so
+	   the header's icons and the sidebar's edge finish together. */
 	.lead {
-		transition: padding-left var(--motion-layout) var(--ease-premium);
+		transition: padding-left var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	/* The page's name: the bar's middle, after its project. */

@@ -10,7 +10,7 @@
 	 * page you have open.
 	 */
 	import { onDestroy, untrack } from "svelte";
-	import { fly } from "svelte/transition";
+	import { fly } from "$lib/utils/transitions";
 	import Icon from "$lib/components/Icon.svelte";
 	import DotCloud from "./DotCloud.svelte";
 	import { SMALL, cloudPhase } from "$lib/voice/cloud";
