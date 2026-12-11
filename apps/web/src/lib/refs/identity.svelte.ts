@@ -174,12 +174,10 @@ export function identityOf(
 	};
 }
 
-/** Every open tab on the route takes the new name, in every pane. */
+/** Every open tab on the route takes the new name, on screen or not. */
 export function relabelTabs(route: string, label: string) {
-	for (const pane of windowShellStore.panes) {
-		for (const tab of pane.tabs) {
-			if (tab.route === route) windowShellStore.updateTab(tab.id, { label });
-		}
+	for (const tab of windowShellStore.getAllTabs()) {
+		if (tab.route === route) windowShellStore.updateTab(tab.id, { label });
 	}
 }
 

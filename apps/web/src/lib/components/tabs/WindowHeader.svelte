@@ -8,23 +8,21 @@
 	 * icons stand at the row's end: Search (⌘K) and the one that hides the
 	 * sidebar (⌘B). In the Mac app, where the traffic lights take the row's
 	 * start, the ∴ is a square before those icons when open, and the sidebar
-	 * glyph stands beside the lights when closed. Over the
-	 * panes the row holds each pane's tab strip,
-	 * lined up with the pane below it, so a tab always sits on top of its own
-	 * content. Back and forward are on each page's action toolbar
-	 * (ActionToolbar), since they act on that page's tab.
+	 * glyph stands beside the lights when closed. Over the side pane the row
+	 * holds the side pane's strip, lined up with the pane below it, so a tab
+	 * always sits on top of its own content. The main view has no tabs: what
+	 * the sidebar selects is what it shows. Back and forward are on each
+	 * page's action toolbar (ActionToolbar).
 	 */
 	import HeaderMark from './HeaderMark.svelte';
 	import PanelGlyph from './PanelGlyph.svelte';
 	import WindowTabBar from './WindowTabBar.svelte';
-	import { windowShellStore, SPLIT_GUTTER_PX } from '$lib/stores/window-shell.svelte';
+	import { windowShellStore, sidePaneWidthIn } from '$lib/stores/window-shell.svelte';
 	import { sidebarState, SIDEBAR_INSET, RAIL_GLASS_PX, CHROME_TAB_PX } from '$lib/stores/sidebarState.svelte';
 	import { trafficLights } from '$lib/tauri/trafficLights.svelte';
 	import { search } from '$lib/stores/search.svelte';
 	import AtlasIcon, { SHELL_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
 
-	/** Air between the ∴ and the first tab when they meet. */
-	const LEAD_GAP_PX = 8;
 	/** Between the last traffic light and the ∴. */
 	const LIGHTS_GAP_PX = 12;
 	/** How far a sidebar row stands in from the glass's edge, open or closed (UnifiedSidebar). */
@@ -38,9 +36,10 @@
 	const TOOLS_ROOM_PX = 2 * (TOOL_PX + TOOL_GAP_PX) + (CHROME_TAB_PX - TOOL_PX) / 2;
 
 	const isSplit = $derived(windowShellStore.isSplit);
-	const leftWidth = $derived(isSplit ? windowShellStore.leftPane?.width || 50 : 100);
-	const rightWidth = $derived(isSplit ? windowShellStore.rightPane?.width || 50 : 0);
-	const gutterPx = $derived(isSplit ? SPLIT_GUTTER_PX : 0);
+	/** The row over the cards, as wide as the cards together. */
+	let stripsWidth = $state(0);
+	/** The side card's width, as SplitContainer draws it. */
+	const sideCardPx = $derived(sidePaneWidthIn(stripsWidth, windowShellStore.sideWidth));
 
 	const cardLeft = $derived(sidebarState.cardLeft);
 
@@ -74,9 +73,6 @@
 				: RAIL_GLASS_PX - 2 * ROW_INSET_PX
 	);
 
-	let leadWidth = $state(0);
-	const overlap = $derived(Math.max(0, leadLeft + leadWidth + LEAD_GAP_PX - cardLeft));
-
 </script>
 
 <!-- The empty parts of the row move the window in the Mac app: the
@@ -88,13 +84,16 @@
 	class:resizing={sidebarState.resizing || windowShellStore.paneResizing}
 	style:--card-left="{cardLeft}px"
 >
+	<!-- The sidebar's first row: a press here acts on the main view, as the
+	     sidebar does. -->
 	<div
 		class="lead"
 		data-tauri-drag-region
 		style:left="{leadLeft}px"
 		style:--tool-gap="{TOOL_GAP_PX}px"
 		style:--tool-size="{TOOL_PX}px"
-		bind:clientWidth={leadWidth}
+		onpointerdowncapture={() => windowShellStore.setActivePane('left')}
+		role="presentation"
 	>
 		<HeaderMark width={markWidth} standalone={besideLights && !sidebarOpen} named={!besideLights} menu={sidebarOpen} />
 		<!-- Part of the open sidebar's first row. They fold away with it,
@@ -127,21 +126,12 @@
 		</button>
 	</div>
 
-	<div class="strips" data-tauri-drag-region>
-		<div
-			data-tauri-drag-region
-			class="strip"
-			style:width="calc({leftWidth}% - {gutterPx / 2}px)"
-			style:padding-left="{overlap}px"
-		>
-			<WindowTabBar paneId={isSplit ? 'left' : undefined} />
-		</div>
-		<!-- The gutter and the right strip stay mounted at zero width with one
-		     pane, so they open and close on the cards' clock. -->
-		<div class="gutter" style:width="{gutterPx}px" aria-hidden="true"></div>
-		<div class="strip" data-tauri-drag-region style:width="calc({rightWidth}% - {gutterPx / 2}px)">
+	<div class="strips" data-tauri-drag-region bind:clientWidth={stripsWidth}>
+		<!-- The side strip stays mounted at zero width while the pane is
+		     closed, so it opens and closes on the cards' clock. -->
+		<div class="strip" data-tauri-drag-region style:width="{isSplit ? sideCardPx : 0}px">
 			{#if isSplit}
-				<WindowTabBar paneId="right" />
+				<WindowTabBar />
 			{/if}
 		</div>
 	</div>
@@ -168,9 +158,10 @@
 		transition: left var(--motion-sidebar) var(--ease-sidebar);
 	}
 
-	/* The strips span exactly the panes below them: from the pane's left edge
-	   to the window's right edge. They move on the sidebar's own clock, like the
-	   pane does, so a tab never slides out from over its content. */
+	/* The strips' row spans the cards below it: from the main card's left
+	   edge to the window's right edge. It moves on the sidebar's own clock,
+	   like the cards do. The side strip sits at its right end, over the side
+	   card. */
 	.strips {
 		position: absolute;
 		top: 0;
@@ -178,18 +169,17 @@
 		left: var(--card-left);
 		right: var(--window-air);
 		display: flex;
+		justify-content: flex-end;
 		transition: left var(--motion-sidebar) var(--ease-sidebar);
 	}
 
-	/* The strips open and close with the cards below them (SplitContainer),
-	   on the same clock, so a tab never runs ahead of its pane. */
+	/* The strip opens and closes with the side card below it
+	   (SplitContainer), on the same clock, so a tab never runs ahead of its
+	   pane. */
 	.strip {
+		flex: none;
 		min-width: 0;
-		/* The left padding clears the header's controls, which only changes
-		   as the sidebar opens or closes, so it moves on the sidebar's clock. */
-		transition:
-			padding-left var(--motion-sidebar) var(--ease-sidebar),
-			width var(--motion-layout) var(--ease-premium);
+		transition: width var(--motion-layout) var(--ease-premium);
 	}
 
 	/* Search and Hide: squares the size of a row's controls at the end of the open
@@ -252,15 +242,9 @@
 
 	.resizing .strips,
 	.resizing .strip,
-	.resizing .gutter,
 	.resizing .lead,
 	.resizing .row-tool {
 		transition: none;
-	}
-
-	.gutter {
-		flex: none;
-		transition: width var(--motion-layout) var(--ease-premium);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

@@ -347,17 +347,8 @@ class DndManager {
 	private executeMove(item: DndTabItem, source: ZoneId, target: ZoneId): void {
 		if (!item.tab?.id) return;
 
-		// Tab → Split Overlay
+		// A side tab dropped on the main view opens there ("Open here").
 		if (source.type === 'tab-bar' && target.type === 'split-overlay') {
-			if (!windowShellStore.isSplit) {
-				windowShellStore.enableSplit();
-			}
-			windowShellStore.moveTabToPane(item.tab.id, target.paneId as 'left' | 'right');
-			return;
-		}
-
-		// Cross-pane tab move
-		if (source.type === 'tab-bar' && target.type === 'tab-bar') {
 			windowShellStore.moveTabToPane(item.tab.id, target.paneId as 'left' | 'right');
 		}
 	}

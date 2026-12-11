@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { dndzone } from "svelte-dnd-action";
 	import type { DndEvent } from "svelte-dnd-action";
-	import { windowShellStore, SPLIT_GUTTER_PX } from "$lib/stores/window-shell.svelte";
+	import {
+		windowShellStore,
+		SPLIT_GUTTER_PX,
+		SIDE_PANE_PX,
+		SIDE_PANE_MIN_PX,
+		sidePaneWidthIn,
+	} from "$lib/stores/window-shell.svelte";
 	import ActionToolbar from "./ActionToolbar.svelte";
 	import SwipeNav from "./SwipeNav.svelte";
 	import {
@@ -11,7 +17,6 @@
 	} from "$lib/stores/dndManager.svelte";
 	import TabContent from "./TabContent.svelte";
 	import { arrive } from "$lib/tabs/arrive";
-	import { beginTabToPane, tabBecomesPane, tabRect } from "$lib/tabs/split";
 	import { mountedTabs, touch } from "$lib/tabs/keepAlive";
 	import { onMount, untrack } from "svelte";
 	import { listenForBrowserOpen } from "./browserPaneListener";
@@ -21,26 +26,26 @@
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import type { Tab } from "$lib/tabs/types";
 
+	/**
+	 * The main view and the side pane (window-shell). The main view shows the
+	 * main item; the side pane, on the right, shows the tab in front of the
+	 * item's side set while the set is open. Each is a card on the desk.
+	 */
 	let isResizing = $state(false);
 	let containerRef = $state<HTMLElement | null>(null);
+	let containerWidth = $state(0);
 
-	// Drop items for left and right overlays
+	// A side tab dropped on the main view becomes its item.
 	let leftDropItems = $state<DndTabItem[]>([]);
-	let rightDropItems = $state<DndTabItem[]>([]);
-
-	// Zone IDs for split overlays
 	const leftZoneId: ZoneId = { type: "split-overlay", paneId: "left" };
-	const rightZoneId: ZoneId = { type: "split-overlay", paneId: "right" };
 
-	/** A pane narrower than this cannot show a chat or a page. */
-	const MIN_PANE_PX = 360;
-	/** Within this many pixels of the middle, the divider settles on it. */
+	/** Within this many pixels of the side pane's usual width, the divider settles on it. */
 	const SNAP_PX = 12;
-	// In split the panes are two cards with a gap between them. The resize
-	// handle fills the gap and its hit area reaches a few px into each.
+	// The main view and the side pane are two cards with a gap between them.
+	// The resize handle fills the gap and its hit area reaches a few px into each.
 	const GUTTER_PX = SPLIT_GUTTER_PX;
 
-	// Derived state for split mode
+	// Whether the side pane shows
 	const isSplitEnabled = $derived(windowShellStore.isSplit);
 
 	// Track isDragging reactively via direct session access
@@ -52,45 +57,32 @@
 	// Over a chat composer the tab is mentioned there instead
 	// (`MENTION_DROP_ATTR`), so neither half takes it.
 	const overComposer = $derived(dndManager.mentionTarget !== null);
-	const leftTakesDrop = $derived(isDragging && !overComposer && isSplitEnabled && dragFromPane !== "left");
-	const rightTakesDrop = $derived(
-		isDragging &&
-			!overComposer &&
-			(isSplitEnabled
-				? dragFromPane !== "right"
-				: (windowShellStore.panes[0]?.tabs.length ?? 0) >= 2),
-	);
+	const leftTakesDrop = $derived(isDragging && !overComposer && isSplitEnabled && dragFromPane === "right");
 
-	// Over a pane that will take it, the dragged tab straightens to say so.
+	// Over the main view, the dragged tab straightens to say it will be taken.
 	$effect(() => {
-		dndManager.setOverPane(leftDropItems.length > 0 || rightDropItems.length > 0);
+		dndManager.setOverPane(leftDropItems.length > 0);
 	});
 
-	// Direct pane access (unified model - tabs always live in panes)
-	const leftPaneTabs = $derived(windowShellStore.panes[0]?.tabs ?? []);
-	const leftPaneActiveTabId = $derived(
-		windowShellStore.panes[0]?.activeTabId ?? null,
-	);
-
-	// Right pane only used in split mode
-	const rightPaneActiveTabId = $derived(
-		windowShellStore.panes[1]?.activeTabId ?? null,
-	);
+	const mainTab = $derived(windowShellStore.main);
+	const leftPaneActiveTabId = $derived(mainTab?.id ?? null);
+	const rightPaneActiveTabId = $derived(isSplitEnabled ? (windowShellStore.sideTab?.id ?? null) : null);
 
 	// What each pane's card shows under its view. Read from stores rather
 	// than with `:has()` on the container, which re-matched whenever a tab
 	// switch changed `data-active` and so restyled the whole split.
 	const NEW_CHAT_LEFT = "new-chat-left";
-	const leftShownId = $derived(leftPaneTabs.length === 0 ? NEW_CHAT_LEFT : leftPaneActiveTabId);
+	const leftShownId = $derived(leftPaneActiveTabId ?? NEW_CHAT_LEFT);
 	const fits = (id: string | null) => !!id && !mobileLayout.isMobile && !!pageWidth.fitWidthFor(id);
 
-	// All tabs across all panes - single source for the unified {#each} loop
-	// Svelte 5 keyed {#each} preserves component identity when items stay in the array
+	// Every tab the shell holds — the main items on the window's Back, every
+	// side set, the browser — in one keyed {#each}, so a view keeps its
+	// component when it moves between the main view and the side pane.
 	const allTabs = $derived(windowShellStore.getAllTabs());
-	// The slots are rendered in the order the tabs were made, never in pane
-	// order: merging the panes reorders `allTabs`, and a keyed {#each} moves
-	// a reordered slot's node, which drops the transition carrying it to its
-	// new place.
+	// The slots are rendered in the order the tabs were made, never in the
+	// shell's order: Open here moves a tab from a side set to the main items,
+	// and a keyed {#each} moves a reordered slot's node, which drops the
+	// transition carrying it to its new place.
 	const slotTabs = $derived(
 		[...allTabs].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
 	);
@@ -98,9 +90,7 @@
 	// Which hidden tabs keep their view mounted ($lib/tabs/keepAlive). The
 	// visible ones always do; the recency list decides the rest.
 	const visibleTabIds = $derived(
-		[leftPaneActiveTabId, isSplitEnabled ? rightPaneActiveTabId : null].filter(
-			(id): id is string => !!id,
-		),
+		[leftPaneActiveTabId, rightPaneActiveTabId].filter((id): id is string => !!id),
 	);
 	let recentTabIds = $state<string[]>([]);
 	$effect(() => {
@@ -141,23 +131,19 @@
 		else clearTimeout(id);
 	}
 
-	// Compute widths
-	const leftWidth = $derived(
-		isSplitEnabled ? windowShellStore.leftPane?.width || 50 : 100,
-	);
-
-	const rightWidth = $derived(
-		isSplitEnabled ? windowShellStore.rightPane?.width || 50 : 0,
-	);
+	/** The widest the side pane can be in this window. */
+	const maxSidePx = $derived(sidePaneWidthIn(containerWidth, Infinity));
+	/** The side pane's width as drawn: its saved width, kept inside the window. */
+	const sidePx = $derived(sidePaneWidthIn(containerWidth, windowShellStore.sideWidth));
 
 	// ---------------------------------------------------------------------
-	// Opening and closing a side
+	// Opening and closing the side pane
 	//
-	// Both panes always draw a card. With one pane the right card is zero
-	// wide, so splitting is the right card growing out of the window's edge
-	// as the gutter opens, and closing is the reverse: the gutter shuts and
-	// one card is left. Everything moves on --motion-layout, the header's
-	// strips included.
+	// Both cards are always drawn. With the side pane closed its card is zero
+	// wide, so opening it is the card growing out of the window's edge as the
+	// gutter opens, and closing is the reverse: the gutter shuts and one card
+	// is left. Everything moves on --motion-layout, the header's strip
+	// included.
 	//
 	// A view that appears with its pane is revealed with its card's edge; a
 	// view that goes with its pane is clipped away with it. When the side
@@ -166,8 +152,9 @@
 	// ---------------------------------------------------------------------
 
 	type Side = "left" | "right";
-	/** The two panes' widths (%) and the gap between them (px). */
-	type Frame = { left: number; right: number; gutter: number };
+	/** The side card's width (a CSS length) and the gap before it (px). The
+	 *  main card takes the rest. */
+	type Frame = { right: string; gutter: number };
 	type Leaving = { id: string; side: Side; frame: Frame; clip: boolean };
 	type Entering = { side: Side; clip: boolean };
 	type Motion = {
@@ -177,8 +164,10 @@
 		survivor: string | null;
 	};
 
-	const WHOLE: Frame = { left: 100, right: 0, gutter: 0 };
-	const RIGHT_WHOLE: Frame = { left: 0, right: 100, gutter: 0 };
+	const WHOLE: Frame = { right: "0px", gutter: 0 };
+	const RIGHT_WHOLE: Frame = { right: "100%", gutter: 0 };
+	/** How much of the window the side card has: none, its own width, or all of it. */
+	const reach = (f: Frame) => (f.right === "0px" ? 0 : f.right === "100%" ? 2 : 1);
 
 	let motion = $state<Motion | null>(null);
 	/** One frame with transitions off, for the unseen swap back. */
@@ -186,9 +175,7 @@
 	let motionTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const storeFrame = $derived<Frame>(
-		isSplitEnabled
-			? { left: leftWidth, right: rightWidth, gutter: GUTTER_PX }
-			: WHOLE,
+		isSplitEnabled ? { right: `${sidePx}px`, gutter: GUTTER_PX } : WHOLE,
 	);
 	const frame = $derived<Frame>(motion?.survivor ? RIGHT_WHOLE : storeFrame);
 
@@ -199,19 +186,12 @@
 			: "left";
 	}
 
-	/** A view's box inside its side's pane, inside the pane's left border.
-	 *  A pane has no right border: the window's edge or the next pane's
-	 *  left border is there. */
+	/** A view's box inside its card, inside the card's 1px border on both sides. */
 	function slotBox(side: Side, f: Frame): { left: string; width: string } {
-		const half = f.gutter / 2;
-		// Inside the card's 1px border on both sides.
 		if (side === "left") {
-			return { left: "1px", width: `calc(${f.left}% - ${half + 2}px)` };
+			return { left: "1px", width: `calc(100% - ${f.right} - ${f.gutter + 2}px)` };
 		}
-		return {
-			left: `calc(${f.left}% + ${half + 1}px)`,
-			width: `calc(${f.right}% - ${half + 2}px)`,
-		};
+		return { left: `calc(100% - ${f.right} + 1px)`, width: `calc(${f.right} - 2px)` };
 	}
 
 	type Arrangement = {
@@ -243,8 +223,9 @@
 		}
 		const to = survivor ? RIGHT_WHOLE : after.frame;
 		const from = before.frame;
-		const grew = (side: Side) => to[side] > from[side];
-		const shrank = (side: Side) => to[side] < from[side];
+		// The main card grows as the side card shrinks, and the other way.
+		const grew = (side: Side) => (side === "right" ? reach(to) > reach(from) : reach(to) < reach(from));
+		const shrank = (side: Side) => (side === "right" ? reach(to) < reach(from) : reach(to) > reach(from));
 
 		const leaving: Leaving[] = [];
 		for (const [id, side] of before.visible) {
@@ -255,27 +236,6 @@
 		for (const [id, side] of after.visible) {
 			if (before.visible.has(id)) continue;
 			entering.set(id, { side, clip: grew(side) });
-		}
-
-		// Splitting by moving a tab across: the tab becomes the new pane
-		// ($lib/tabs/split). Its place in the first strip is read now, before
-		// the strips change.
-		if (!before.split && after.split) {
-			for (const [id, side] of after.visible) {
-				if (side !== "right" || before.panes.get(id) !== "left") continue;
-				const from = tabRect(id);
-				if (!from || !containerRef || !beginTabToPane(containerRef)) continue;
-				requestAnimationFrame(() => {
-					if (!containerRef) return;
-					const { width, height } = containerRef.getBoundingClientRect();
-					tabBecomesPane(containerRef, id, from, {
-						left: (width * to.left) / 100 + to.gutter / 2,
-						top: 0,
-						width: (width * to.right) / 100 - to.gutter / 2,
-						height,
-					});
-				});
-			}
 		}
 
 		clearTimeout(motionTimer);
@@ -298,8 +258,7 @@
 	$effect.pre(() => {
 		const visible = new Map<string, Side>();
 		if (leftPaneActiveTabId) visible.set(leftPaneActiveTabId, "left");
-		if (isSplitEnabled && rightPaneActiveTabId)
-			visible.set(rightPaneActiveTabId, "right");
+		if (rightPaneActiveTabId) visible.set(rightPaneActiveTabId, "right");
 		const next: Arrangement = {
 			split: isSplitEnabled,
 			frame: storeFrame,
@@ -345,7 +304,7 @@
 		}
 
 		const rect = containerRef.getBoundingClientRect();
-		setDivider(((e.clientX - rect.left) / rect.width) * 100);
+		setSideWidth(rect.right - e.clientX - GUTTER_PX / 2);
 	}
 
 	function handleDividerUp(e: PointerEvent) {
@@ -370,28 +329,25 @@
 	});
 
 	/**
-	 * Put the divider at `percent` of the window, keeping each pane at least
-	 * MIN_PANE_PX wide (or half the window, when it is too narrow for two)
-	 * and settling on the middle when it comes within SNAP_PX of it.
+	 * Size the side pane to `px`, between SIDE_PANE_MIN_PX and the room the
+	 * main view leaves it, settling on its usual width when it comes within
+	 * SNAP_PX of it.
 	 */
-	function setDivider(percent: number) {
-		const total = containerRef?.getBoundingClientRect().width ?? 0;
-		if (!total) return;
-		const min = Math.min(50, (MIN_PANE_PX / total) * 100);
-		let next = Math.max(min, Math.min(100 - min, percent));
-		if (Math.abs(next - 50) * (total / 100) < SNAP_PX) next = 50;
+	function setSideWidth(px: number) {
+		let next = Math.max(SIDE_PANE_MIN_PX, Math.min(maxSidePx, px));
+		if (Math.abs(next - SIDE_PANE_PX) < SNAP_PX) next = SIDE_PANE_PX;
 		windowShellStore.setPaneWidth(next);
 	}
 
 	function handleDividerKey(e: KeyboardEvent) {
 		if (!isSplitEnabled) return;
-		const step = e.shiftKey ? 10 : 2;
+		const step = e.shiftKey ? 40 : 8;
 		if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
 			e.preventDefault();
-			setDivider(leftWidth + (e.key === "ArrowLeft" ? -step : step));
+			setSideWidth(sidePx + (e.key === "ArrowLeft" ? step : -step));
 		} else if (e.key === "Home") {
 			e.preventDefault();
-			windowShellStore.setPaneWidth(50);
+			windowShellStore.setPaneWidth(SIDE_PANE_PX);
 		}
 	}
 
@@ -443,27 +399,6 @@
 		leftDropItems = [];
 	}
 
-	function handleRightDndConsider(e: CustomEvent<DndEvent<DndTabItem>>) {
-		// Pass current items as originalItems (overlays don't initiate drags but receive DRAG_STARTED broadcasts)
-		dndManager.handleConsider(
-			e,
-			rightZoneId,
-			(items) => {
-				rightDropItems = items;
-			},
-			rightDropItems,
-		);
-	}
-
-	async function handleRightDndFinalize(
-		e: CustomEvent<DndEvent<DndTabItem>>,
-	) {
-		await dndManager.handleFinalize(e, rightZoneId, (items) => {
-			rightDropItems = items;
-		});
-		rightDropItems = [];
-	}
-
 	// The assistant's browser_open, and "Log in to Instagram", open the Browser beside
 	// the current view (Mac).
 	onMount(() => {
@@ -476,19 +411,19 @@
 <div
 	class="split-container"
 	bind:this={containerRef}
+	bind:clientWidth={containerWidth}
 	class:dragging={isResizing}
 	class:split-enabled={isSplitEnabled}
 	class:in-motion={motion !== null}
 	class:settling
-	style:--left-width="{frame.left}%"
-	style:--right-width="{frame.right}%"
+	style:--right-width={frame.right}
 	style:--gutter-width="{frame.gutter}px"
 >
-	<!-- Drag to Split Overlays - Always mounted so svelte-dnd-action registers zones before drag starts.
-	     With one pane only the right half takes a drop, and only when there is
-	     a tab left behind. In split a pane takes no drop of its own tab. The zone under the pointer takes a soft tint the
-	     shape of the card the drop lands in. The zones render no children:
-	     svelte-dnd-action treats a zone's children as its items. -->
+	<!-- The drop zone over the main view, always mounted so svelte-dnd-action
+	     registers it before a drag starts. It takes a side tab, which becomes
+	     the main item, and tints the shape of the main card while one is over
+	     it. The zone renders no children: svelte-dnd-action treats a zone's
+	     children as its items. -->
 	<div class="drag-overlays" class:visible={isDragging}>
 		<div
 			class="drag-overlay left"
@@ -506,42 +441,24 @@
 			onconsider={handleLeftDndConsider}
 			onfinalize={handleLeftDndFinalize}
 		></div>
-		<div
-			class="drag-overlay right"
-			class:active={rightDropItems.length > 0}
-			role="presentation"
-			use:dndzone={{
-				items: rightDropItems,
-				type: "tab",
-				flipDurationMs: 0,
-				dragDisabled: true,
-				dropFromOthersDisabled: !rightTakesDrop,
-				dropAnimationDisabled: true,
-				dropTargetStyle: {},
-			}}
-			onconsider={handleRightDndConsider}
-			onfinalize={handleRightDndFinalize}
-		></div>
 	</div>
 
-	<!-- Left Pane Shell: the card and a click zone. Its tabs are in the window
-	     header (WindowHeader), and no content is rendered here. -->
+	<!-- The main view's card and a click zone. No content is rendered here:
+	     the views are the slots below. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell left-pane"
 		class:home={homeShown.has(leftShownId)}
 		class:fit={fits(leftShownId)}
-		class:active={!isSplitEnabled || windowShellStore.activePaneId === "left"}
-		class:collapsed={frame.left === 0}
-		style:width="calc({frame.left}% - {frame.gutter / 2}px)"
+		class:active={!isSplitEnabled || windowShellStore.focus === "main"}
+		class:collapsed={frame.right === "100%"}
+		style:width="calc(100% - {frame.right} - {frame.gutter}px)"
 		onclick={() => handlePaneClick("left")}
 		onkeydown={(e) => e.key === "Enter" && handlePaneClick("left")}
 		role="region"
 		tabindex="0"
-		aria-label="Left pane"
-	>
-		
-	</div>
+		aria-label="Main view"
+	></div>
 
 	<!-- Resize Handle (only interactive in split mode) -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
@@ -554,41 +471,42 @@
 		onpointerup={handleDividerUp}
 		onpointercancel={() => isResizing && stopResize()}
 		onlostpointercapture={() => isResizing && stopResize()}
-		ondblclick={() => isSplitEnabled && windowShellStore.setPaneWidth(50)}
+		ondblclick={() => isSplitEnabled && windowShellStore.setPaneWidth(SIDE_PANE_PX)}
 		onkeydown={handleDividerKey}
 		role="separator"
 		aria-orientation="vertical"
-		aria-label="Resize the panes. Double-click to make them equal"
-		aria-valuenow={isSplitEnabled ? Math.round(leftWidth) : undefined}
-		aria-valuemin={0}
-		aria-valuemax={100}
+		aria-label="Resize the side pane. Double-click to reset its width"
+		aria-valuenow={isSplitEnabled ? Math.round(sidePx) : undefined}
+		aria-valuemin={SIDE_PANE_MIN_PX}
+		aria-valuemax={Number.isFinite(maxSidePx) ? Math.round(maxSidePx) : undefined}
 		tabindex={isSplitEnabled ? 0 : -1}
 	><span class="resize-grip" aria-hidden="true"></span></div>
 
-	<!-- Right Pane Shell: the card and a click zone, as the left. Zero wide
-	     with one pane. -->
+	<!-- The side pane's card and a click zone, as the main view's. Zero wide
+	     while the pane is closed. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell right-pane"
 		class:home={homeShown.has(rightPaneActiveTabId)}
 		class:fit={fits(rightPaneActiveTabId)}
-		class:active={isSplitEnabled && windowShellStore.activePaneId === "right"}
-		class:collapsed={frame.right === 0}
-		style:width="calc({frame.right}% - {frame.gutter / 2}px)"
+		class:active={isSplitEnabled && windowShellStore.focus === "side"}
+		class:collapsed={frame.right === "0px"}
+		style:width={frame.right}
 		onclick={() => handlePaneClick("right")}
 		onkeydown={(e) => e.key === "Enter" && handlePaneClick("right")}
 		role="region"
 		tabindex={isSplitEnabled ? 0 : -1}
-		aria-label="Right pane"
+		aria-label="Side pane"
 		aria-hidden={!isSplitEnabled}
 	>
 	</div>
 
-	<!-- Tab Content Layer: single {#each} loop, absolutely positioned per-pane.
-	     When a tab moves between panes, only its box changes, so a mounted
-	     view survives the move and slides to its new place. A hidden tab
-	     outside the keep-alive set ($lib/tabs/keepAlive) keeps its slot but
-	     not its view, and remounts from its route when it is opened again. -->
+	<!-- Tab Content Layer: single {#each} loop, absolutely positioned in the
+	     main card or the side card. When a tab moves between them (Open
+	     here), only its box changes, so a mounted view survives the move and
+	     slides to its new place. A hidden tab outside the keep-alive set
+	     ($lib/tabs/keepAlive) keeps its slot but not its view, and remounts
+	     from its route when it is shown again. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	{#each slotTabs as tab (tab.id)}
 		{@const paneId = windowShellStore.findTabPane(tab.id) ?? "left"}
@@ -613,6 +531,7 @@
 			style:left={box.left}
 			style:width={box.width}
 			onpointerdown={() => isSplitEnabled && handlePaneClick(paneId)}
+			onfocusin={() => isActive && isSplitEnabled && handlePaneClick(paneId)}
 			onwheel={scrollFromMargin}
 		>
 			{#if mountedTabIds.has(tab.id)}
@@ -621,10 +540,10 @@
 		</div>
 	{/each}
 
-	<!-- An empty window shows a new chat. A split pane is never empty: one is
-	     only made by putting a tab in it (window-shell `moveTabAcross`). -->
+	<!-- A window with no main item shows a new chat. The store always keeps
+	     one, so this is only the first frame of a broken restore. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	{#if leftPaneTabs.length === 0}
+	{#if !mainTab}
 		{@const box = slotBox("left", frame)}
 		{@const newChatTab = {
 			id: NEW_CHAT_LEFT,
@@ -770,24 +689,6 @@
 	.in-motion .tab-slot:not([data-motion="leave"]) {
 		z-index: 1;
 		background-color: var(--color-page);
-	}
-
-	/* The card that opens out of a tab when it becomes a pane
-	   ($lib/tabs/split), drawn over the panes while it grows. Both cards
-	   move on its spring meanwhile. */
-	.split-container:global(.tab-to-pane) > .pane-shell,
-	.split-container:global(.tab-to-pane) > .tab-slot {
-		transition-duration: var(--split-ms);
-		transition-timing-function: var(--split-ease);
-	}
-
-	.split-container :global(.pane-stand-in) {
-		position: absolute;
-		z-index: 4;
-		pointer-events: none;
-		background-color: var(--color-page);
-		border: 1px solid var(--card-edge);
-		border-radius: var(--radius-xl);
 	}
 
 	.tab-slot[data-motion="leave"] {
@@ -979,20 +880,11 @@
 		pointer-events: auto;
 	}
 
-	/* In split each half lies over its own pane. */
+	/* The zone lies over the main card, so its tint is the card's shape. */
 	.split-enabled .drag-overlay.left {
 		flex: none;
-		width: calc(var(--left-width) - (var(--gutter-width) / 2));
-		margin-right: var(--gutter-width);
+		width: calc(100% - var(--right-width) - var(--gutter-width));
 	}
-
-	.split-enabled .drag-overlay.right {
-		flex: none;
-		width: calc(var(--right-width) - (var(--gutter-width) / 2));
-	}
-
-	/* With one pane the halves sit where the two panes would, so the tint
-	   is the shape of the pane a drop opens. */
 
 	.drag-overlay.active {
 		background: color-mix(in srgb, var(--color-primary) 15%, transparent);

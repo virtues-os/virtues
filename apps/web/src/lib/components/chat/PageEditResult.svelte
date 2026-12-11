@@ -44,9 +44,7 @@
 		if (pageId && onOpenPage) {
 			onOpenPage(pageId);
 		} else if (pageId) {
-			// Fallback to direct store call if handler is missing. Never force a
-			// split: open beside only when already in split view, else a new tab
-			// in the active pane.
+			// With no handler, the page opens in the main item's side pane.
 			windowShellStore.openRouteInSplitOrActive(`/page/${pageId}`);
 		}
 	}

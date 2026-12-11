@@ -40,8 +40,10 @@
 	let { tab }: { tab: Tab } = $props();
 
 	const paneId = $derived(windowShellStore.findTabPane(tab.id) ?? undefined);
-	/** In split view, the pane you are not in: its bar dims, as its tab does. */
-	const idle = $derived(windowShellStore.isSplit && !!paneId && windowShellStore.activePaneId !== paneId);
+	/** With the side pane open, the surface you are not in: its bar dims, as its tab does. */
+	const idle = $derived(
+		windowShellStore.isSplit && !!paneId && windowShellStore.focus !== (paneId === "right" ? "side" : "main"),
+	);
 	const canGoBack = $derived(!!paneId && windowShellStore.canGoBack(paneId));
 	const canGoForward = $derived(!!paneId && windowShellStore.canGoForward(paneId));
 

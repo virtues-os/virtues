@@ -94,7 +94,7 @@
 	 */
 	function dictationField(): HTMLElement | null {
 		const visible = (el: HTMLElement | null) => (el?.checkVisibility() ? el : null);
-		const id = windowShellStore.activeTabId;
+		const id = windowShellStore.activeTab?.id;
 		const slot = id ? document.querySelector<HTMLElement>(`.tab-slot[data-tab-id="${CSS.escape(id)}"]`) : null;
 		const inTab =
 			slot &&
@@ -136,8 +136,7 @@
 	 * (`quietReload.ts` says what counts, a page's file on its way among it).
 	 */
 	function nothingToLose(): boolean {
-		const tabs = windowShellStore.panes.flatMap((p) => p.tabs);
-		const showing = windowShellStore.panes.map((p) => p.tabs.find((t) => t.id === p.activeTabId)?.route ?? "");
+		const tabs = windowShellStore.getAllTabs();
 		return reloadLosesNothing({
 			temporaryChat: tabs.some((t) => isTemporaryRoute(t.route)),
 			replying: chatInstances.debug().some((c) => c.status === "streaming" || c.status === "submitted"),
@@ -607,7 +606,11 @@
 	<div class="flex flex-1 min-h-0 w-full">
 	<!-- Desktop sidebar — hidden on the mobile (bottom-tab) shell -->
 	{#if !mobileLayout.isMobile}
-		<UnifiedSidebar />
+		<!-- A press in the sidebar acts on the main view, so focus moves there
+		     first: what the sidebar opens replaces the main item. -->
+		<div class="contents" onpointerdowncapture={() => windowShellStore.setActivePane("left")} role="presentation">
+			<UnifiedSidebar />
+		</div>
 	{/if}
 
 	<!-- Main Content -->

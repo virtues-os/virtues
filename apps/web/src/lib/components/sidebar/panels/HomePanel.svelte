@@ -645,11 +645,7 @@
 		return () => el.removeEventListener('scroll', releaseSpacer);
 	});
 
-	const activeRoute = $derived.by(() => {
-		const pane = windowShellStore.activePane;
-		const tab = pane?.tabs.find((t) => t.id === pane.activeTabId);
-		return tab?.route ?? null;
-	});
+	const activeRoute = $derived(windowShellStore.main?.route ?? null);
 
 	function titleOf(s: ChatSession): string {
 		return s.title?.trim() || untitled('chat');

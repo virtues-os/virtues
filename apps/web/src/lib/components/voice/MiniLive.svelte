@@ -59,17 +59,18 @@
 	let wasIdle = true;
 	$effect(() => {
 		const idle = vs.phase === "idle";
-		if (wasIdle && !idle) startedIn = untrack(() => windowShellStore.activeTabId);
+		if (wasIdle && !idle) startedIn = untrack(() => windowShellStore.activeTab?.id ?? null);
 		wasIdle = idle;
 	});
 
 	function back() {
 		if (!vs.chatId) return;
 		const chatId = vs.chatId;
-		const byRoute = windowShellStore.findTab((t) => t.route === `/chat/${chatId}`);
-		const started = startedIn ? windowShellStore.findTab((t) => t.id === startedIn) : undefined;
+		const byRoute = windowShellStore.findTab((t) => t.route === `/chat/${chatId}`)?.tab;
+		// The tab it started in may have left the screen since; it comes back.
+		const started = startedIn ? windowShellStore.getTab(startedIn) : undefined;
 		const tab = byRoute ?? started;
-		if (tab) windowShellStore.setActiveTab(tab.tab.id);
+		if (tab) windowShellStore.setActiveTab(tab.id);
 		else windowShellStore.openOrFocusChat(chatId);
 	}
 </script>

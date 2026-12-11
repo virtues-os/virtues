@@ -1,4 +1,9 @@
 <script lang="ts">
+	/**
+	 * The side pane's strip: the window's browser first, then the main item's
+	 * own side tabs, then + and the pane's close. The main view has no tabs
+	 * (window-shell).
+	 */
 	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
 	import { flip } from "$lib/utils/transitions";
 	import { reducedMotion } from "$lib/stores/motion.svelte";
@@ -44,11 +49,8 @@
 		return identityOf(tab.route, { title: tab.label, icon: null, color: null });
 	}
 
-	interface Props {
-		paneId?: "left" | "right"; // When set, renders as a pane tab bar in split mode
-	}
-
-	let { paneId }: Props = $props();
+	/** The strip belongs to the side pane, which the store names 'right'. */
+	const paneId = "right";
 
 	// Rename state
 	let renamingTabId = $state<string | null>(null);
@@ -57,11 +59,8 @@
 	// DnD items state - we need mutable state for svelte-dnd-action
 	let dndItems = $state<DndTabItem[]>([]);
 
-	// Zone identifier for this tab bar instance
-	const zoneId: ZoneId = $derived({
-		type: "tab-bar" as const,
-		paneId,
-	});
+	// Zone identifier for the strip
+	const zoneId: ZoneId = { type: "tab-bar", paneId };
 
 	// Derive tabs and active state based on mode
 	// Tabs shrink together as they fill the strip. Once each would get less
@@ -75,32 +74,13 @@
 		barWidth > 0 && dndItems.length > 1 && (barWidth - STRIP_RESERVE_PX) / dndItems.length < COMPACT_TAB_PX,
 	);
 
-	const tabs = $derived(
-		paneId
-			? (paneId === "left"
-					? windowShellStore.leftPane?.tabs
-					: windowShellStore.rightPane?.tabs) || []
-			: windowShellStore.tabs,
-	);
+	const tabs = $derived(windowShellStore.sideTabs);
+	const activeTabId = $derived(windowShellStore.sideTab?.id ?? null);
+	const isActivePane = $derived(windowShellStore.focus === "side");
 
-	const activeTabId = $derived(
-		paneId
-			? paneId === "left"
-				? windowShellStore.leftPane?.activeTabId
-				: windowShellStore.rightPane?.activeTabId
-			: windowShellStore.activeTabId,
-	);
-
-	const isActivePane = $derived(
-		paneId ? windowShellStore.activePaneId === paneId : true,
-	);
-
-	const isSplitMode = $derived(windowShellStore.isSplit);
-
-
-	// The + starts a chat. When the pane already has an empty one, that would
-	// only bring it to the front, so the + offers every kind of new tab
-	// instead. A right-click on the + always offers them.
+	// The + starts a chat beside. When the pane already has an empty one,
+	// that would only bring it to the front, so the + offers every kind of
+	// new tab instead. A right-click on the + always offers them.
 	const hasEmptyChat = $derived(!!windowShellStore.emptyChatIn(paneId));
 	let browserAvailable = $state(false);
 	onMount(() => {
@@ -157,30 +137,18 @@
 	});
 
 	function handleTabClick(id: string) {
-		if (paneId) {
-			windowShellStore.setActiveTabInPane(id, paneId);
-		} else {
-			windowShellStore.setActiveTab(id);
-		}
+		windowShellStore.setActiveTab(id);
 	}
 
 	function handleTabClose(e: MouseEvent, id: string) {
 		e.stopPropagation();
-		if (paneId) {
-			windowShellStore.closeTabInPane(id, paneId);
-		} else {
-			windowShellStore.closeTab(id);
-		}
+		windowShellStore.closeTab(id);
 	}
 
 	function handleMiddleClick(e: MouseEvent, id: string) {
 		if (e.button === 1) {
 			e.preventDefault();
-			if (paneId) {
-				windowShellStore.closeTabInPane(id, paneId);
-			} else {
-				windowShellStore.closeTab(id);
-			}
+			windowShellStore.closeTab(id);
 		}
 	}
 
@@ -262,35 +230,23 @@
 		}
 
 
-		// The menu way to split: dragging a tab to a pane's edge does the same,
-		// and moving a side's last tab across makes the window whole again.
-		// A lone tab has nothing to sit beside, so it gets no entry.
-		if (!mobileLayout.isMobile && (isSplitMode || tabs.length > 1)) {
-			const toRight = paneId !== "right";
+		// Open here makes the tab the main item. Dragging it onto the main
+		// view does the same. The browser stays beside.
+		if (!mobileLayout.isMobile && tab.type !== "browser") {
 			items.push({
-				id: "move-across",
-				label: toRight ? "Move to right side" : "Move to left side",
-				icon: toRight ? "mynaui:panel-right" : "mynaui:panel-left",
+				id: "open-here",
+				label: "Open here",
+				icon: "mynaui:panel-left",
 				action: () => windowShellStore.moveTabAcross(tabId),
 			});
 		}
 
-		// Divider + Close actions. The window's only tab, an empty new chat,
-		// has nothing to close to (canClose).
-		if (windowShellStore.canClose(tabId)) {
-			items.push({
-				id: "close",
-				label: "Close",
-				dividerBefore: true,
-				action: () => {
-					if (paneId) {
-						windowShellStore.closeTabInPane(tabId, paneId);
-					} else {
-						windowShellStore.closeTab(tabId);
-					}
-				},
-			});
-		}
+		items.push({
+			id: "close",
+			label: "Close",
+			dividerBefore: true,
+			action: () => windowShellStore.closeTab(tabId),
+		});
 
 		// Close Others (only if more than 1 tab)
 		if (tabs.length > 1) {
@@ -578,30 +534,24 @@
 				}),
 			});
 		}
-		if (isSplitMode || tabs.length > 1) {
-			const toRight = paneId !== "right";
+		if (tab.type !== "browser") {
 			actions.push({
-				id: "move-across",
-				label: toRight ? "Move to right side" : "Move to left side",
-				icon: toRight ? "mynaui:panel-right" : "mynaui:panel-left",
+				id: "open-here",
+				label: "Open here",
+				icon: "mynaui:panel-left",
 				run: act(() => windowShellStore.moveTabAcross(tab.id)),
 			});
 		}
-		if (windowShellStore.canClose(tab.id)) {
-			actions.push({
-				id: "close",
-				label: "Close",
-				icon: "mynaui:x",
-				run: act(() => {
-					if (paneId) windowShellStore.closeTabInPane(tab.id, paneId);
-					else windowShellStore.closeTab(tab.id);
-				}),
-			});
-		}
+		actions.push({
+			id: "close",
+			label: "Close",
+			icon: "mynaui:x",
+			run: act(() => windowShellStore.closeTab(tab.id)),
+		});
 		// Compact fills the row when the tab has room for it, so the card
 		// keeps three or four actions.
 		if (actions.length < 4) {
-			actions.splice(actions.length - (windowShellStore.canClose(tab.id) ? 1 : 0), 0, {
+			actions.splice(actions.length - 1, 0, {
 				id: "compact",
 				label: tab.pinned ? "Expand" : "Compact",
 				icon: "mynaui:move-horizontal",
@@ -700,7 +650,7 @@
 	class:compact={tabsCompact}
 	bind:clientWidth={barWidth}
 	role="toolbar"
-	aria-label="Tab bar"
+	aria-label="Side pane tabs"
 	tabindex="0"
 >
 
@@ -806,7 +756,7 @@
 						</span>
 					{/if}
 				{/if}
-				{#if !tab.pinned && windowShellStore.canClose(tab.id)}
+				{#if !tab.pinned}
 					<button
 						class="tab-close"
 						onclick={(e) => handleTabClose(e, tab.id)}
@@ -831,6 +781,16 @@
 		data-tip-key={hasEmptyChat ? undefined : "mod+n"}
 	>
 		<AtlasIcon name="plus" size={16} bare />
+	</button>
+
+	<!-- Closes the side pane. Its tabs stay with the main item. -->
+	<button
+		class="new-tab-btn close-pane-btn"
+		onclick={() => windowShellStore.disableSplit()}
+		aria-label="Close the side pane"
+		data-tip="Close the side pane"
+	>
+		<AtlasIcon name="close" size={16} bare />
 	</button>
 
 	{#if cardTab && cardAnchor && cardActionList.length >= 3}

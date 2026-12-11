@@ -139,7 +139,7 @@
 	function onKey(e: KeyboardEvent) {
 		const d = shortcutDir(e);
 		if (!d) return;
-		const p: Pane = windowShellStore.activePaneId === "right" ? "right" : "left";
+		const p: Pane = windowShellStore.focus === "side" ? "right" : "left";
 		e.preventDefault();
 		if (can(p, d)) go(p, d);
 	}

@@ -118,7 +118,7 @@
 	// write a label that differs, so this effect never rewrites its own value.
 	$effect(() => {
 		if (!source) return;
-		const tab = windowShellStore.tabs.find((t) => t.id === tabId);
+		const tab = windowShellStore.getTab(tabId);
 		if (tab && tab.label !== source.name) windowShellStore.updateTab(tabId, { label: source.name });
 	});
 

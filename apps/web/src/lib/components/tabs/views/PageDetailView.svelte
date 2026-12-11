@@ -24,13 +24,12 @@
 		windowShellStore.updateTab(tab.id, { icon: icon || undefined });
 	}
 
-	// A link inside the page opens in this tab, as any link does, so Back
-	// returns to the page. Only the tab in front of its pane navigates: a
-	// request from anywhere else must not rewrite whichever tab is in front.
+	// A link inside the page opens where the page is, as any link does, so
+	// Back returns to the page. Only a page on screen navigates: a request
+	// from a hidden one must not rewrite whatever is in front.
 	function handleNavigate(route: string) {
 		const paneId = windowShellStore.findTabPane(tab.id);
-		const pane = windowShellStore.panes.find((p) => p.id === paneId);
-		if (!paneId || pane?.activeTabId !== tab.id) return;
+		if (!paneId || !windowShellStore.isShown(tab.id)) return;
 		windowShellStore.openHere(route, { paneId });
 	}
 </script>

@@ -362,11 +362,10 @@
 
 	/** The project's own menu, from the chip: right-click here, a tap on the phone's bar. */
 	/** The essay layout's "Add to project": the project list from the chat menu's filing item. */
-	/** The project open in another pane, which is the likeliest home for this chat. */
+	/** The project on screen beside this chat, which is the likeliest home for it. */
 	const projectBeside = $derived.by(() => {
-		for (const pane of windowShellStore.panes) {
-			const open = pane.tabs.find((t) => t.id === pane.activeTabId);
-			const id = open && open.id !== tab.id ? open.route.match(/^\/project\/([^/?#]+)/)?.[1] : undefined;
+		for (const open of windowShellStore.shownTabs) {
+			const id = open.id !== tab.id ? open.route.match(/^\/project\/([^/?#]+)/)?.[1] : undefined;
 			if (id) return projectStore.byId(id);
 		}
 		return undefined;
@@ -424,10 +423,10 @@
 	$effect(() => {
 		if (!chat?.messages || isLoading) return;
 		for (const site of tools.collectNewSites(chat.messages)) {
-			showBuiltSite(site.skillId, site.name);
+			showBuiltSite(site.skillId, site.name, tab.id);
 		}
 		for (const page of tools.collectNewPages(chat.messages)) {
-			openCreatedPage(page.pageId, page.title);
+			openCreatedPage(page.pageId, page.title, tab.id);
 		}
 		tools.animateNewEdits(chat.messages);
 	});
@@ -1893,13 +1892,12 @@
 
 	/**
 	 * Keep a reply as a page of its own, named after the chat, and open it
-	 * as a page the assistant made opens: beside the chat in split view,
-	 * otherwise in a new tab.
+	 * as a page the assistant made opens: in the chat's side pane.
 	 */
 	async function saveReplyAsPage(markdown: string) {
 		try {
 			const page = await createPage(chatTitle || "From a chat", markdown);
-			windowShellStore.openRouteInSplitOrActive(`/page/${page.id}`);
+			windowShellStore.openRouteInSplitOrActive(`/page/${page.id}`, undefined, tab.id);
 		} catch (error) {
 			console.error("[ChatView] could not save the reply as a page:", error);
 			toast.error("Your server couldn't save the page. Try again in a moment.");
@@ -2219,9 +2217,8 @@
 														title={output.title}
 														pageId={output.page_id}
 														onOpenPage={(id) => {
-													// Open the created page WITHOUT creating a split: beside the
-													// chat only when already in split view, else a new tab here.
-													windowShellStore.openRouteInSplitOrActive(`/page/${id}`);
+													// The created page opens in the chat's side pane.
+													windowShellStore.openRouteInSplitOrActive(`/page/${id}`, undefined, tab.id);
 												}}
 														/>
 												{/if}
@@ -2244,9 +2241,8 @@
 															replace={output.edit.replace || ''}
 															isFullReplace={isFullReplace(output.edit)}
 															onViewPage={editPageId ? () => {
-																// View the edited page WITHOUT creating a split: beside the
-																// chat only when already in split view, else a new tab here.
-																windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`);
+																// The edited page opens in the chat's side pane.
+																windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`, undefined, tab.id);
 															} : undefined}
 														/>
 													{/await}
@@ -2324,7 +2320,7 @@
 														scheduled={out?.scheduled ?? false}
 														to={out?.to ?? sent.input?.to ?? ""}
 														text={out?.text ?? sent.input?.text ?? ""}
-														onOpenPerson={(id) => windowShellStore.openRouteInSplitOrActive(`/person/${id}`)}
+														onOpenPerson={(id) => windowShellStore.openRouteInSplitOrActive(`/person/${id}`, undefined, tab.id)}
 													/>
 												{/await}
 											{:else if part.type === "tool-delete_data" && (part as any).state === "output-available" && (part as any).output?.awaiting_owner && (part as any).output?.deletion_id}
