@@ -5,12 +5,8 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@tiptap/core@3.32.0':
-    hash: a0cb0b535436c4c82fef270b1af68d4d36bb0f817a3a1e90aeee6fbfe33cf1a2
-    path: patches/@tiptap__core@3.32.0.patch
-  '@tiptap/y-tiptap@3.0.9':
-    hash: 826fefc999509b3bca229a21ef88ad196764227b8ff432ceeaf8212b36458367
-    path: patches/@tiptap__y-tiptap@3.0.9.patch
+  '@tiptap/core@3.32.0': a0cb0b535436c4c82fef270b1af68d4d36bb0f817a3a1e90aeee6fbfe33cf1a2
+  '@tiptap/y-tiptap@3.0.9': 826fefc999509b3bca229a21ef88ad196764227b8ff432ceeaf8212b36458367
 
 importers:
 
@@ -1515,8 +1511,8 @@ packages:
   devlop@1.1.0:
     resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
 
-  dompurify@3.4.15:
-    resolution: {integrity: sha512-EUBjM+B+lkDE41iE82DDSCfkoPGfXx8IxFxPMjNzm/Uk4xDet77rTN9wqlxlVg71kK7XGuUMv6wUxJUwwv+Xyw==}
+  dompurify@3.5.1:
+    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
 
   earcut@3.2.3:
     resolution: {integrity: sha512-vnS4AVwp1KHAF13i1vp1/2D5evWy3k5u/iW/B81QVsUZtV8cv2tU0b2VNFlqvh4kYwrFMDdjPCfAmfyJW9y14Q==}
@@ -3491,7 +3487,7 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  dompurify@3.4.15:
+  dompurify@3.5.1:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -3824,7 +3820,7 @@ snapshots:
       d3-sankey: 0.12.3
       dagre-d3-es: 7.0.14
       dayjs: 1.11.23
-      dompurify: 3.4.15
+      dompurify: 3.5.1
       es-toolkit: 1.52.0
       fastdom: 1.0.12
       katex: 0.16.47
