@@ -1618,6 +1618,18 @@ class WindowShellStore {
 		this.syncActiveToUrl(false);
 	}
 
+	/**
+	 * The main header's toggle and ⌘\: close the side pane, or open it on
+	 * the main item's set as it was left. A set with nothing in it starts a
+	 * new chat there, as the strip's + does, so the pane never opens empty.
+	 */
+	toggleSidePane(): void {
+		if (this.singleWindow || !this.main) return;
+		if (this.isSplit) this.disableSplit();
+		else if (this.sideTabs.length > 0) this.enableSplit();
+		else this.newChat('right');
+	}
+
 	/** Focus a surface: 'left' the main view, 'right' the side pane. */
 	setActivePane(paneId: 'left' | 'right'): void {
 		const focus: Surface = paneId === 'right' && this.isSplit ? 'side' : 'main';

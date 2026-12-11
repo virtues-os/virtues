@@ -1,8 +1,13 @@
 <script lang="ts">
 	/**
-	 * The side pane's strip: the window's browser first, then the main item's
-	 * own side tabs, then + and the pane's close. The main view has no tabs
-	 * (window-shell).
+	 * The side pane's strip, the first row of the side card (SplitContainer)
+	 * and level with the main header: the window's browser first, then the
+	 * main item's own side tabs, then +, and the pane's close at the right
+	 * end. The main view has no tabs (window-shell).
+	 *
+	 * The strip stands on the card's paper. When the card is clear (a new
+	 * chat beside, or a page that fits its content), it stands on the
+	 * picture and takes the picture's ink (`onScene`) instead.
 	 */
 	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
 	import { flip } from "$lib/utils/transitions";
@@ -22,9 +27,7 @@
 	} from "$lib/stores/dndManager.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
-	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
-	import { projectMenuItems, targetForTab } from "$lib/utils/projectActions";
-	import { identityOf, ownedRef, renameRef, setRefLook } from "$lib/refs/identity.svelte";
+	import { identityOf, ownedRef, renameRef } from "$lib/refs/identity.svelte";
 	import { accentCss } from "$lib/sidebar/pin-colors";
 	import { isEmoji, kindIcon } from "$lib/utils/iconHelpers";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
@@ -36,6 +39,12 @@
 	import TabHoverCard, { type TabCardAction } from "./TabHoverCard.svelte";
 	import { cubicBezier, easePremium, motionMs } from "$lib/utils/motion";
 	import { pinMenuItem } from "$lib/pins/pinAction";
+	import { copyText } from "$lib/utils/clipboard";
+	import { shareableHref } from "$lib/document/share";
+	import { toast } from "svelte-sonner";
+
+	/** Whether the side card shows the picture rather than paper. */
+	let { clear = false }: { clear?: boolean } = $props();
 
 	const FLIP_DURATION_MS = 150;
 
@@ -152,83 +161,17 @@
 		}
 	}
 
+	/**
+	 * A side tab's menu: Open here, Copy link, Pin and Close. Rename and
+	 * Compact are on the tab's hover card, and a double-click renames.
+	 */
 	function handleContextMenu(e: MouseEvent, tabId: string) {
 		e.preventDefault();
 
 		const tab = tabs.find((t) => t.id === tabId);
 		if (!tab) return;
-
-		const tabIndex = tabs.findIndex((t) => t.id === tabId);
-		const hasTabsToRight = tabIndex !== -1 && tabIndex < tabs.length - 1;
-		const hasTabsToLeft = tabIndex > 0;
-
-		// A chat, page or project is renamed and re-iconed as itself. Any
-		// other tab has no name of its own to change: a rename here used to
-		// set the tab's label and nothing else, and the view put its real
-		// name back on the next load.
-		const owned = ownedRef(tab.route ?? "");
 		const look = tabLook(tab);
-
-		// Build context menu items
 		const items: ContextMenuItem[] = [];
-		items.push(
-			// Compact/Expand
-			{
-				id: "compact",
-				label: tab.pinned ? "Expand" : "Compact",
-				icon: tab.pinned
-					? "mynaui:move-horizontal"
-					: "mynaui:move-horizontal",
-				action: () => windowShellStore.toggleCompact(tabId),
-			},
-		);
-		if (owned) {
-			items.push({
-				id: "rename",
-				label: "Rename",
-				icon: "mynaui:edit",
-				action: () => {
-					renamingTabId = tabId;
-					renameValue = look.title;
-				},
-			});
-		}
-
-		// Change icon: the thing's own icon and color, set everywhere it shows.
-		// One entry for both, because the picker holds icon and color together.
-		// A conversation or a run of browsing has a name of its own but no icon.
-		if (owned && owned.kind !== "conversation" && owned.kind !== "browsing") {
-			items.push({
-				id: "change-icon",
-				label: "Change icon",
-				icon: "mynaui:smile",
-				action: () => {
-					iconPickerStore.show(
-						look.icon,
-						(icon) => {
-							setRefLook(tab.route, { icon }).catch((err) =>
-								console.error("[WindowTabBar] Failed to change icon:", err),
-							);
-						},
-						{
-							anchor: { x: e.clientX, y: e.clientY, width: 0, height: 0 },
-							color: look.color,
-							label: look.title,
-							fallback: kindIcon(tab.route),
-							// Persisted on click, without closing — so you can
-							// try a color against the grid before choosing the
-							// glyph, which is the point of one panel.
-							onColorSelect: (color) => {
-								setRefLook(tab.route, { color }).catch((err) =>
-									console.error("[WindowTabBar] Failed to change icon color:", err),
-								);
-							},
-						},
-					);
-				},
-			});
-		}
-
 
 		// Open here makes the tab the main item. Dragging it onto the main
 		// view does the same. The browser stays beside.
@@ -240,48 +183,30 @@
 				action: () => windowShellStore.moveTabAcross(tabId),
 			});
 		}
-
+		if (tab.route) {
+			items.push({
+				id: "copy-link",
+				label: "Copy link",
+				icon: "mynaui:link",
+				action: async () => {
+					try {
+						await copyText(shareableHref(tab.route));
+						toast.success("Link copied");
+					} catch {
+						toast.error("Your browser didn't allow copying. Try again from the page.");
+					}
+				},
+			});
+			const pin = pinMenuItem({ url: tab.route, label: look.title, icon: tab.icon });
+			if (pin) items.push(pin);
+		}
 		items.push({
 			id: "close",
 			label: "Close",
-			dividerBefore: true,
+			icon: "mynaui:x",
+			dividerBefore: items.length > 0,
 			action: () => windowShellStore.closeTab(tabId),
 		});
-
-		// Close Others (only if more than 1 tab)
-		if (tabs.length > 1) {
-			items.push({
-				id: "close-others",
-				label: "Close Others",
-				action: () => windowShellStore.closeOtherTabs(tabId, paneId),
-			});
-		}
-
-		if (hasTabsToLeft) {
-			items.push({
-				id: "close-to-left",
-				label: "Close to the Left",
-				action: () => windowShellStore.closeTabsToLeft(tabId, paneId),
-			});
-		}
-
-		// Close to Right (only if tabs exist to the right)
-		if (hasTabsToRight) {
-			items.push({
-				id: "close-to-right",
-				label: "Close to the Right",
-				action: () => windowShellStore.closeTabsToRight(tabId, paneId),
-			});
-		}
-
-		// File it in a project (an unsent chat files its draft), and pin it.
-		// The tab exists for every route, so anything you can open you can
-		// pin from here.
-		if (tab.route) {
-			items.push(...projectMenuItems(targetForTab(tab)));
-			const pin = pinMenuItem({ url: tab.route, label: look.title, icon: tab.icon }, { dividerBefore: true });
-			if (pin) items.push(pin);
-		}
 
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
@@ -646,6 +571,7 @@
 <div
 	data-tauri-drag-region
 	class="tab-bar"
+	class:clear
 	use:onScene
 	class:compact={tabsCompact}
 	bind:clientWidth={barWidth}
@@ -807,22 +733,35 @@
 </div>
 
 <style>
+	/* The strip is as tall as the main header beside it, with the same
+	   rule under it, so the two rows read as one line across the window. */
 	.tab-bar {
 		container-type: inline-size;
 		container-name: tabbar;
+		--strip-tab-h: 28px;
 		display: flex;
-		gap: 4px;
-		/* The first tab starts on the pane's left edge, so the strip lines
-		   up with the pane below it, and the tabs sit on the row's centre
-		   line, level with the ∴ and the corner. The strip is on the
-		   painting and paints nothing. */
-		padding: 0 8px 0 0;
-		height: var(--chrome-row-h);
+		gap: 2px;
+		padding: 0 8px;
+		height: var(--main-header-h, 48px);
 		align-items: center;
 		background: transparent;
+		border-bottom: 1px solid var(--color-border);
 		flex-shrink: 0;
 		position: relative;
 		z-index: var(--z-overlay); /* Above global drag overlays */
+	}
+
+	/* On paper the strip takes the theme's ink, whatever the picture
+	   behind the card is. */
+	.tab-bar:not(.clear) {
+		--on-scene: initial;
+		--on-scene-muted: initial;
+		--on-scene-shade: initial;
+	}
+
+	/* On the picture there is no paper for a rule to divide. */
+	.tab-bar.clear {
+		border-bottom-color: transparent;
 	}
 
 	.tabs-scroll {
@@ -865,9 +804,9 @@
 		gap: 8px;
 		padding: 0 12px;
 		position: relative;
-		height: var(--chrome-tab-h);
+		height: var(--strip-tab-h);
 		border: none;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-md);
 		/* No background of its own: the tab you are on takes the glass's
 		   (`.lq`), which a background here would override. */
 		color: var(--on-scene-muted, var(--color-foreground-muted));
@@ -1239,11 +1178,11 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--chrome-tab-h);
-		height: var(--chrome-tab-h);
+		width: var(--strip-tab-h);
+		height: var(--strip-tab-h);
 		padding: 0;
 		border: none;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--on-scene-muted, var(--color-foreground-muted));
 		font-size: 16px;
@@ -1279,6 +1218,11 @@
 
 	.new-tab-btn:focus-visible {
 		color: var(--on-scene, var(--color-foreground));
+	}
+
+	/* The pane's close stands at the strip's right end. */
+	.close-pane-btn {
+		margin-left: auto;
 	}
 
 	/* The slot a dragged tab will take. The library keeps the tab's own

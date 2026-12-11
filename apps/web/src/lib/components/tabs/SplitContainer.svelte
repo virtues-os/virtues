@@ -9,6 +9,7 @@
 		sidePaneWidthIn,
 	} from "$lib/stores/window-shell.svelte";
 	import ActionToolbar from "./ActionToolbar.svelte";
+	import WindowTabBar from "./WindowTabBar.svelte";
 	import SwipeNav from "./SwipeNav.svelte";
 	import {
 		dndManager,
@@ -29,7 +30,9 @@
 	/**
 	 * The main view and the side pane (window-shell). The main view shows the
 	 * main item; the side pane, on the right, shows the tab in front of the
-	 * item's side set while the set is open. Each is a card on the desk.
+	 * item's side set while the set is open. Each is a card on the desk. The
+	 * side card's first row is its strip (WindowTabBar), level with the main
+	 * header, and its view starts under it.
 	 */
 	let isResizing = $state(false);
 	let containerRef = $state<HTMLElement | null>(null);
@@ -186,12 +189,19 @@
 			: "left";
 	}
 
-	/** A view's box inside its card, inside the card's 1px border on both sides. */
-	function slotBox(side: Side, f: Frame): { left: string; width: string } {
+	/**
+	 * A view's box inside its card, inside the card's 1px border on both
+	 * sides. A side view starts under the strip.
+	 */
+	function slotBox(side: Side, f: Frame): { left: string; width: string; top: string } {
 		if (side === "left") {
-			return { left: "1px", width: `calc(100% - ${f.right} - ${f.gutter + 2}px)` };
+			return { left: "1px", width: `calc(100% - ${f.right} - ${f.gutter + 2}px)`, top: "1px" };
 		}
-		return { left: `calc(100% - ${f.right} + 1px)`, width: `calc(${f.right} - 2px)` };
+		return {
+			left: `calc(100% - ${f.right} + 1px)`,
+			width: `calc(${f.right} - 2px)`,
+			top: "calc(1px + var(--main-header-h, 48px))",
+		};
 	}
 
 	type Arrangement = {
@@ -499,6 +509,16 @@
 		aria-label="Side pane"
 		aria-hidden={!isSplitEnabled}
 	>
+		<!-- The strip keeps the pane's own width and is anchored to the
+		     window's edge, so the card's moving edge reveals it as the pane
+		     opens and covers it as the pane closes. It stays for the close. -->
+		{#if isSplitEnabled || motion}
+			<div class="side-strip" style:width="{sidePx - 2}px">
+				<WindowTabBar
+					clear={homeShown.has(rightPaneActiveTabId) || fits(rightPaneActiveTabId)}
+				/>
+			</div>
+		{/if}
 	</div>
 
 	<!-- Tab Content Layer: single {#each} loop, absolutely positioned in the
@@ -530,6 +550,7 @@
 			data-clip={(leaving?.clip ?? entering?.clip) ? "" : undefined}
 			style:left={box.left}
 			style:width={box.width}
+			style:top={box.top}
 			onpointerdown={() => isSplitEnabled && handlePaneClick(paneId)}
 			onfocusin={() => isActive && isSplitEnabled && handlePaneClick(paneId)}
 			onwheel={scrollFromMargin}
@@ -561,6 +582,7 @@
 			data-active=""
 			style:left={box.left}
 			style:width={box.width}
+			style:top={box.top}
 			onpointerdown={() => isSplitEnabled && handlePaneClick("left")}
 		>
 			<ActionToolbar tab={newChatTab} />
@@ -592,6 +614,7 @@
 	   With one pane the right pane is zero wide and faded out, so opening
 	   a side is that pane growing in from the window's edge. */
 	.pane-shell {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		flex: none;
@@ -626,13 +649,13 @@
 		border-color: transparent;
 	}
 
-	/* Nor a toolbar: there is nothing on home to go back from or to name.
-	   When the chat begins the paper fades in under it (the transition
-	   above) and the toolbar comes in with the page as the chat gets its
-	   route ($lib/tabs/arrive). The toolbar has no motion of its own, so a
-	   tab switch does not replay one. */
-	.tab-slot.home :global(.action-toolbar) {
-		display: none;
+	/* The side card's strip, at its top, inside its border. */
+	.side-strip {
+		position: absolute;
+		top: 0;
+		right: 0;
+		display: flex;
+		flex-direction: column;
 	}
 
 	/* A pane that has closed leaves its border behind as a 1px sliver, so
@@ -652,13 +675,13 @@
 	.tab-slot {
 		position: absolute;
 		display: flex;
-		top: 1px;
 		bottom: 1px;
 		border-radius: calc(var(--radius-xl) - 1px);
 		flex-direction: column;
 		overflow: hidden;
 		transition:
 			left var(--motion-layout) var(--ease-premium),
+			top var(--motion-layout) var(--ease-premium),
 			width var(--motion-layout) var(--ease-premium);
 	}
 

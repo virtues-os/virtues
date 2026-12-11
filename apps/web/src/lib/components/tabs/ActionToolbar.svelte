@@ -1,45 +1,73 @@
 <script lang="ts">
 	/**
-	 * The action toolbar at the top of every page on the desktop. TabContent
-	 * draws it above each tab's view, so no view lays out its own.
+	 * A page's toolbar on the desktop. TabContent draws it above each tab's
+	 * view, so no view lays out its own. It takes one of two shapes, by
+	 * where its tab is.
 	 *
-	 * The left end moves this tab back and forward. The middle names the page:
-	 * the last segment of its path (`tabs/crumbs.ts`, or the path a view
-	 * publishes with `paneActions.setCrumbs`), or the tab's name when the path
-	 * leaves the page out. The name shows only while the page's own heading is
-	 * out of sight, so a page that opens on its heading starts with a quiet
-	 * bar and the name comes in as the heading scrolls away; a page with no
-	 * heading shows it all the time. The heading is the view's element marked
-	 * `data-page-heading`; a bare `h1` would also catch one inside a chat's
-	 * reply. Click the name to see where the page lives (`pathMenuItems`: its
-	 * parents, then the page, then Rename); double-click it to rename in
-	 * place, right-click for its actions. A view that gives its page
-	 * `choices` (the Inbox's views) makes the name their menu instead. Search is not here:
-	 * it searches everything, so it sits at the end of the open sidebar's
-	 * first row (WindowHeader) and on ⌘K. The right end holds the page's status mark
-	 * (`usePageStatus`), then what the page lets you do: the controls a
+	 * In the main view it is the main header, the first row of the card and
+	 * the window's top row (the sidebar's first row and the side pane's
+	 * strip stand on its line). The left end moves the window back and
+	 * forward; with the sidebar hidden, the Mac app's traffic lights and the
+	 * icon that shows the sidebar come first. The middle names the page all
+	 * the time, after the project it is filed in: "Half marathon › Shoes for
+	 * the long runs". The name is the last segment of the page's path
+	 * (`tabs/crumbs.ts`, or the path a view publishes with
+	 * `paneActions.setCrumbs`), or the tab's name when the path leaves the
+	 * page out. The project is the path's project segment, or else the
+	 * project holding the page (`projectStore.holding`). Click the name to
+	 * see where the page lives (`pathMenuItems`: its parents, then the page,
+	 * then Rename); double-click it to rename in place, right-click for its
+	 * actions. A view that gives its page `choices` (the Inbox's views) makes
+	 * the name their menu instead. The right end holds the page's status
+	 * mark (`usePageStatus`), then what the page lets you do: the controls a
 	 * view hands over with `usePageActions`, then the buttons it publishes
-	 * with `paneActions.set`, two inline and the rest behind a `···`, since a
-	 * split pane can be dragged to a third of the window. Last is the page's
-	 * width (`usePageWidth`), on every page that has a column of content:
-	 * whether the page fills the pane or fits its content, then how wide the
-	 * content is.
+	 * with `paneActions.set`, two inline and the rest behind a `···`, then
+	 * the page's width (`usePageWidth`) on every page that has a column of
+	 * content, and last the side pane's toggle (⌘\). On a new chat the
+	 * header keeps only Back and Forward and draws no line under itself, so
+	 * the picture meets the window's edge; the side toolbar draws no line
+	 * there either.
+	 *
+	 * In the side pane it is a shorter row under the strip, whose tab
+	 * already names the page, so it shows no name: Back and Forward for that
+	 * tab, the status as a line of text, then at the right the view's
+	 * controls, Pin, and More, which holds the page's actions and its width.
+	 * A view whose controls carry a More of their own gets no second one
+	 * for the width alone: the width is chosen for every page of its kind,
+	 * so the main header sets it.
+	 *
+	 * Search is not here: it searches everything, so it sits at the end of
+	 * the sidebar's first row (WindowHeader) and on ⌘K.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
+	import PanelGlyph from "./PanelGlyph.svelte";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
 	import { pageWidth, PAGE_WIDTHS } from "$lib/stores/pageWidth.svelte";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { sidebarState, SIDEBAR_INSET } from "$lib/stores/sidebarState.svelte";
+	import { homeShown } from "$lib/stores/homeShown.svelte";
+	import { projectStore } from "$lib/stores/project.svelte";
+	import { pinsStore } from "$lib/stores/pins.svelte";
+	import { canPin, pinMenuItem } from "$lib/pins/pinAction";
+	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
+	import { onScene } from "$lib/backgrounds/onScene.svelte";
 	import { crumbsForRoute, hasParentPages, pathMenuItems } from "$lib/tabs/crumbs";
 	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
 	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
-	import { identityOf, ownedRef, renameRef } from "$lib/refs/identity.svelte";
+	import { identityOf, ownedRef, renameRef, untitled } from "$lib/refs/identity.svelte";
 	import type { Tab } from "$lib/tabs/types";
 
 	let { tab }: { tab: Tab } = $props();
 
 	const paneId = $derived(windowShellStore.findTabPane(tab.id) ?? undefined);
+	/** The side pane's toolbar, under the strip that names the tab. */
+	const inSide = $derived(paneId === "right");
+	/** A new chat stands on the picture, so the bar draws no line. */
+	const onPicture = $derived(homeShown.has(tab.id));
+	/** A new chat in the main view, whose header keeps only Back and Forward. */
+	const home = $derived(!inSide && onPicture);
 	/** With the side pane open, the surface you are not in: its bar dims, as its tab does. */
 	const idle = $derived(
 		windowShellStore.isSplit && !!paneId && windowShellStore.focus !== (paneId === "right" ? "side" : "main"),
@@ -55,6 +83,21 @@
 	 *  is the segment before the view's. */
 	const choices = $derived(page?.menu);
 	const name = $derived((choices ? path.crumbs.at(-2)?.label : page?.label) ?? title);
+
+	/**
+	 * The project the page is filed in, named before it: the path's project
+	 * segment (a chat's or a task's, which their views publish), or the
+	 * first project holding the page, once something has asked
+	 * (`projectStore.loadHolders`, which a page's project chips do).
+	 */
+	const project = $derived.by((): { label: string; route: string } | null => {
+		const own = tab.route.split("?")[0];
+		const segment = path.crumbs.findLast((c) => c.route?.startsWith("/project/") && c.route !== own);
+		if (segment?.route) return { label: segment.label, route: segment.route };
+		if (own.startsWith("/project/")) return null;
+		const holder = projectStore.holding(own)[0];
+		return holder ? { label: holder.name || untitled("project"), route: `/project/${holder.id}` } : null;
+	});
 
 	// Only a thing with a name of its own renames here, through the same
 	// path as the tab and the sidebar (`renameRef`), so they all move together.
@@ -75,49 +118,8 @@
 		void renameRef(tab.route, next);
 	}
 
-	/** Whether the page's own heading is on screen, which makes the name in
-	 *  the bar a repeat. */
-	let headingInSight = $state(false);
 	/** The page opens on a cover drawn under the bar (`CrumbPath.overCover`). */
 	const over = $derived(!!path.overCover);
-	const nameShown = $derived(!headingInSight || draft !== null || over);
-
-	/**
-	 * Watches the heading of the view drawn under the bar. The view can load
-	 * late or swap its heading, so a change in the view looks for it again,
-	 * at most once a frame.
-	 */
-	function watchHeading(bar: HTMLElement) {
-		const view = bar.parentElement;
-		if (!view) return;
-		let heading: Element | null = null;
-		let frame = 0;
-		const sight = new IntersectionObserver((entries) => {
-			const last = entries.at(-1);
-			if (last && last.target === heading) headingInSight = last.isIntersecting;
-		});
-		const find = () => {
-			frame = 0;
-			const next = view.querySelector("[data-page-heading]");
-			if (next === heading) return;
-			if (heading) sight.unobserve(heading);
-			heading = next;
-			if (heading) sight.observe(heading);
-			else headingInSight = false;
-		};
-		const changes = new MutationObserver(() => {
-			if (!frame) frame = requestAnimationFrame(find);
-		});
-		find();
-		changes.observe(view, { childList: true, subtree: true });
-		return {
-			destroy() {
-				sight.disconnect();
-				changes.disconnect();
-				if (frame) cancelAnimationFrame(frame);
-			},
-		};
-	}
 
 	/** Whether the view under the bar has scrolled, so content passes under it. */
 	let scrolled = $state(false);
@@ -163,6 +165,25 @@
 		node.focus();
 		node.select();
 	}
+
+	// ── The left end ──────────────────────────────────────────────────────
+	// With the sidebar hidden the main header starts at the window's air,
+	// under the Mac app's traffic lights, so it leaves them their room
+	// before the icon that shows the sidebar.
+
+	/** Between the zoom button and the first icon. */
+	const LIGHTS_GAP_PX = 12;
+	/** The bar's own padding at its left end (`.action-toolbar`). */
+	const BAR_PAD_PX = 12;
+	const sidebarHidden = $derived(!inSide && sidebarState.collapsed);
+	const lightsRoom = $derived(
+		sidebarHidden && trafficLights.shown
+			? Math.max(0, trafficLights.end + LIGHTS_GAP_PX - (SIDEBAR_INSET + 1) - BAR_PAD_PX)
+			: 0,
+	);
+
+	/** Whether the side pane shows, for the toggle at the right end. */
+	const paneOpen = $derived(windowShellStore.isSplit);
 
 	const status = $derived(paneActions.statusFor(tab.id));
 	const statusIcon = $derived(status?.icon);
@@ -264,6 +285,53 @@
 		);
 	}
 
+	/** The side toolbar's More: every action the page publishes, then its width. */
+	const showMore = $derived(actions.length > 0 || (!!declared && controls.length === 0));
+
+	function openMore(e: MouseEvent) {
+		e.stopPropagation();
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		contextMenu.show({ x: rect.right, y: rect.bottom + 4 }, moreItems(), {
+			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+			placement: "bottom-end",
+		});
+	}
+
+	function moreItems(): ContextMenuItem[] {
+		const items: ContextMenuItem[] = actions.map((a) => ({
+			id: a.id,
+			label: a.label,
+			icon: a.icon,
+			disabled: a.disabled,
+			checked: a.active,
+			action: a.run,
+		}));
+		const d = declared;
+		if (d) {
+			items.push({
+				id: "page-width",
+				label: "Page width",
+				icon: "mynaui:move-horizontal",
+				dividerBefore: items.length > 0,
+				submenu: PAGE_WIDTHS.filter((w) => w.value !== "sheet" || d.sheet).map((w) => ({
+					id: `width-${w.value}`,
+					label: w.value === d.initial ? `${w.label} (default)` : w.label,
+					role: "menuitemradio" as const,
+					checked: w.value === width,
+					action: () => pageWidth.choose(d.kind, w.value, d.initial),
+				})),
+			});
+		}
+		return items;
+	}
+
+	const pinnable = $derived(canPin(tab.route));
+	const pinned = $derived(pinnable && pinsStore.isPinned(tab.route));
+
+	function pin() {
+		void pinMenuItem({ url: tab.route, label: title, icon: tab.icon })?.action?.();
+	}
+
 	function showOverflow(e: MouseEvent) {
 		e.stopPropagation();
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -281,67 +349,158 @@
 	}
 </script>
 
-<div class="action-toolbar" class:idle class:scrolled class:over role="toolbar" aria-label="Page" use:watchHeading use:watchScroll>
-	<div class="history">
-		<button
-			class="action"
-			onclick={() => windowShellStore.goBack(paneId)}
-			disabled={!canGoBack}
-			aria-label="Back"
-			data-tip="Back"
-		>
-			<AtlasIcon name="back" size={16} bare />
-		</button>
-		<button
-			class="action"
-			onclick={() => windowShellStore.goForward(paneId)}
-			disabled={!canGoForward}
-			aria-label="Forward"
-			data-tip="Forward"
-		>
-			<AtlasIcon name="forward" size={16} bare />
-		</button>
-	</div>
-
-	<div class="page-name" class:shown={nameShown} aria-hidden={nameShown ? undefined : "true"}>
-		{#if draft !== null}
-			<span class="rename-sizer name-field" data-value={draft}>
-				<input
-					class="name rename"
-					size="1"
-					bind:value={draft}
-					onkeydown={renameKeydown}
-					onblur={commitRename}
-					aria-label="Name"
-					use:focusAndSelect
-				/>
-			</span>
-		{:else if menu}
-			<button
-				class="name choices"
-				class:open={menuOpen}
-				aria-haspopup="menu"
-				aria-expanded={menuOpen}
-				tabindex={nameShown ? undefined : -1}
-				use:fadeWhenClipped={name}
-				onclick={showMenu}
-				ondblclick={renameFromMenu}
-				oncontextmenu={showPageMenu}>{#if over}<AtlasIcon name={path.glyph} size={14} bare />{/if}<span class="name-text">{name}</span><Icon icon="mynaui:chevron-down" width="12" class="name-chev" /></button
-			>
-		{:else}
-			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<span
-				class="name"
-				class:renamable
-				aria-current="page"
-				use:fadeWhenClipped={name}
-				ondblclick={startRename}
-				oncontextmenu={showPageMenu}><span class="name-text">{name}</span></span
-			>
+<!-- The empty parts of the main header move the window in the Mac app,
+     as the rest of the window's top row does: the attribute marks an
+     element, not its children. -->
+<div
+	class="action-toolbar"
+	class:side={inSide}
+	class:bare={onPicture}
+	class:idle
+	class:scrolled
+	class:over
+	role="toolbar"
+	aria-label={inSide ? "Side page" : "Page"}
+	data-tauri-drag-region={inSide ? undefined : true}
+	use:watchScroll
+>
+	{#snippet start()}
+		{#if sidebarHidden}
+			<!-- No rail: the icon that shows the sidebar again starts the row,
+			     after the Mac app's lights. -->
+			<div class="lead" data-tauri-drag-region style:padding-left="{lightsRoom}px">
+				<button
+					class="action"
+					onclick={() => sidebarState.toggle()}
+					aria-label="Show the sidebar"
+					data-tip="Show the sidebar"
+					data-tip-key="mod+b"
+				>
+					<PanelGlyph dir="show" />
+				</button>
+			</div>
 		{/if}
-	</div>
 
-	{#if status || controls.length > 0 || actions.length > 0 || declared}
+		<div class="history">
+			<button
+				class="action"
+				onclick={() => windowShellStore.goBack(paneId)}
+				disabled={!canGoBack}
+				aria-label="Back"
+				data-tip="Back"
+			>
+				<AtlasIcon name="back" size={16} bare />
+			</button>
+			<button
+				class="action"
+				onclick={() => windowShellStore.goForward(paneId)}
+				disabled={!canGoForward}
+				aria-label="Forward"
+				data-tip="Forward"
+			>
+				<AtlasIcon name="forward" size={16} bare />
+			</button>
+		</div>
+	{/snippet}
+
+	<!-- On a new chat the left end stands on the picture, so it takes the
+	     picture's ink. -->
+	{#if onPicture}
+		<div class="start" use:onScene>{@render start()}</div>
+	{:else}
+		{@render start()}
+	{/if}
+
+	{#if inSide}
+		<!-- The tab above already names the page, so the side toolbar says
+		     only how it stands. -->
+		<div class="side-status" data-tauri-drag-region>
+			{#if status}
+				<svelte:element
+					this={status.run ? "button" : "span"}
+					class="status"
+					class:error={status.tone === "error"}
+					class:runnable={!!status.run}
+					role={status.run ? undefined : "status"}
+					onclick={status.run}
+					data-tip={status.tip}
+					aria-label={status.tip ? `${status.label}. ${status.tip}` : undefined}
+				>
+					{#if statusIcon}<Icon icon={statusIcon} width="14" />{/if}
+					<span class="status-label">{status.label}</span>
+				</svelte:element>
+			{/if}
+		</div>
+
+		<div class="actions">
+			{#each controls as control, i (i)}
+				<div class="controls">{@render control()}</div>
+			{/each}
+			{#if pinnable}
+				<button
+					class="action"
+					class:toggled={pinned}
+					aria-pressed={pinned}
+					onclick={pin}
+					aria-label={pinned ? "Unpin" : "Pin"}
+					data-tip={pinned ? "Unpin" : "Pin"}
+				>
+					<Icon icon={pinned ? "mynaui:pin-solid" : "mynaui:pin"} />
+				</button>
+			{/if}
+			{#if showMore}
+				<button class="action" onclick={openMore} aria-haspopup="menu" aria-label="More" data-tip="More">
+					<Icon icon="mynaui:dots" />
+				</button>
+			{/if}
+		</div>
+	{:else if !home}
+		<div class="page-name" data-tauri-drag-region>
+			{#if project}
+				<button
+					class="name crumb"
+					use:fadeWhenClipped={project.label}
+					onclick={() => windowShellStore.navigate(project.route, { label: project.label, paneId })}
+					data-tip="Open the project"><span class="name-text">{project.label}</span></button
+				>
+				<Icon icon="mynaui:chevron-right" width="12" class="crumb-sep" aria-hidden="true" />
+			{/if}
+			{#if draft !== null}
+				<span class="rename-sizer name-field" data-value={draft}>
+					<input
+						class="name rename"
+						size="1"
+						bind:value={draft}
+						onkeydown={renameKeydown}
+						onblur={commitRename}
+						aria-label="Name"
+						use:focusAndSelect
+					/>
+				</span>
+			{:else if menu}
+				<button
+					class="name choices"
+					class:open={menuOpen}
+					aria-haspopup="menu"
+					aria-expanded={menuOpen}
+					use:fadeWhenClipped={name}
+					onclick={showMenu}
+					ondblclick={renameFromMenu}
+					oncontextmenu={showPageMenu}>{#if over}<AtlasIcon name={path.glyph} size={14} bare />{/if}<span class="name-text">{name}</span><Icon icon="mynaui:chevron-down" width="12" class="name-chev" /></button
+				>
+			{:else}
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<span
+					class="name"
+					class:renamable
+					aria-current="page"
+					use:fadeWhenClipped={name}
+					ondblclick={startRename}
+					oncontextmenu={showPageMenu}><span class="name-text">{name}</span></span
+				>
+			{/if}
+		</div>
+
 		<div class="actions">
 			{#if status}
 				<svelte:element
@@ -394,41 +553,65 @@
 					<Icon icon="mynaui:move-horizontal" />
 				</button>
 			{/if}
+
+			<!-- The side pane's tabs belong to this page: closed, they wait
+			     here, and the toggle opens the pane on them again. -->
+			<button
+				class="action"
+				class:toggled={paneOpen}
+				aria-pressed={paneOpen}
+				onclick={() => windowShellStore.toggleSidePane()}
+				aria-label={paneOpen ? "Close the side pane" : "Open the side pane"}
+				data-tip={paneOpen ? "Close the side pane" : "Open the side pane"}
+				data-tip-key={"mod+\\"}
+			>
+				<PanelGlyph dir={paneOpen ? "hide" : "show"} edge="right" />
+			</button>
 		</div>
 	{/if}
 </div>
 
 <style>
+	/* The main header is the window's top row, as tall as the sidebar's
+	   first row and the side pane's strip (`MAIN_HEADER_PX`), with a rule
+	   under it. The side toolbar is a shorter row under the strip. */
 	.action-toolbar {
 		container-type: inline-size;
 		container-name: actiontoolbar;
+		--bar-h: var(--main-header-h, 48px);
 		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		height: 48px;
+		height: var(--bar-h);
 		padding: 0 12px;
-		/* At the top of the page the bar and the page are one sheet. Once the
-		   view scrolls, a rule edge to edge across the pane marks where the
-		   content passes under the bar. */
-		border-bottom: 1px solid transparent;
+		border-bottom: 1px solid var(--color-border);
 		/* How strongly the bar's contents show. Every child takes it, the
 		   page's name included, so they fade as one. */
 		--bar-ink: 1;
 		transition: border-bottom-color var(--motion-layout) var(--ease-premium);
 	}
 
-	.action-toolbar.scrolled:not(.idle) {
-		border-bottom-color: var(--color-border);
+	.action-toolbar.side {
+		--bar-h: 36px;
+		gap: 2px;
+		padding: 0 8px;
 	}
 
-	/* Over a cover the bar takes no room, so the picture starts at the
-	   pane's top edge and shows through the bar. Once the view scrolls the
-	   bar takes the page's color, since text passes under it. */
+	/* A new chat draws no rule, so its picture meets the window's edge. */
+	.action-toolbar.bare {
+		border-bottom-color: transparent;
+	}
+
+	/* Over a cover the bar takes no room and draws no rule, so the picture
+	   starts at the pane's top edge and shows through the bar. Once the
+	   view scrolls the bar takes the page's color and its rule, since text
+	   passes under it. */
 	.action-toolbar.over {
 		position: relative;
 		z-index: 2;
-		margin-bottom: -48px;
+		margin-bottom: calc(-1 * var(--bar-h));
+		border-bottom-color: transparent;
 		transition:
 			border-bottom-color var(--motion-layout) var(--ease-premium),
 			background-color var(--motion-layout) var(--ease-premium);
@@ -436,14 +619,14 @@
 
 	.action-toolbar.over.scrolled {
 		background-color: var(--color-page);
+		border-bottom-color: var(--color-border);
 	}
 
 	/* The bar of the pane you are not in keeps its layout and goes quiet:
-	   it shows no rule, so the bar sinks into the page, and everything on it
-	   fades together, the way a Mac window behind another greys its title.
-	   Pointing at it brings the ink back, since a click there still works;
-	   the rule stays clear, so hovering does not look like focusing. */
-	.action-toolbar > :not(.page-name) {
+	   everything on it fades together, the way a Mac window behind another
+	   greys its title. Pointing at it brings the ink back, since a click
+	   there still works. */
+	.action-toolbar > * {
 		opacity: var(--bar-ink);
 		transition: opacity var(--motion-layout) var(--ease-premium);
 	}
@@ -460,6 +643,7 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
+	.lead,
 	.history {
 		display: flex;
 		align-items: center;
@@ -467,25 +651,53 @@
 		flex: none;
 	}
 
-	/* The page's name: the bar's middle, on the page's own ground. It fades
-	   in and out with the page's heading, and keeps its room either way so
-	   the actions never move. */
+	.start {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex: none;
+	}
+
+	/* The lights' room opens and closes with the sidebar. */
+	.lead {
+		transition: padding-left var(--motion-layout) var(--ease-premium);
+	}
+
+	/* The page's name: the bar's middle, after its project. */
 	.page-name {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		align-items: center;
+		gap: 2px;
 		height: 32px;
 		font-size: 13px;
-		opacity: 0;
-		pointer-events: none;
-		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.page-name.shown {
-		opacity: var(--bar-ink);
-		pointer-events: auto;
-		transition-duration: var(--motion-hover-in);
+	.page-name :global(.crumb-sep) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
+
+	/* The side toolbar's status: a line of text after Back and Forward. */
+	.side-status {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		margin-left: 8px;
+	}
+
+	.side-status .status {
+		height: 24px;
+		padding: 0;
+		margin-right: 0;
+		font-size: 12.5px;
+	}
+
+	.side-status .status.runnable {
+		padding: 0 6px;
+		margin-left: -6px;
 	}
 
 	/* A long name fades over its last 24px, as a tab's does. */
@@ -517,6 +729,28 @@
 
 	.name.renamable {
 		cursor: text;
+	}
+
+	/* The project before the name is a way there, in a quieter ink. */
+	.name.crumb {
+		flex: 0 1 auto;
+		max-width: 40%;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.name.crumb:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	.name.crumb:active {
+		background: var(--press-bg);
+		transition-duration: var(--motion-press);
 	}
 
 	/* A name that switches its page (the Inbox's views) is a button with a
@@ -640,7 +874,7 @@
 		border: none;
 		border-radius: var(--radius-full);
 		background: transparent;
-		color: var(--color-foreground-muted);
+		color: var(--on-scene-muted, var(--color-foreground-muted));
 		font-size: 16px;
 		cursor: pointer;
 		transition:
@@ -653,7 +887,7 @@
 	   square button sinks to 94% and springs back (design.md, Motion). */
 	.action:hover:not(:disabled) {
 		background: var(--hover-bg);
-		color: var(--color-foreground);
+		color: var(--on-scene, var(--color-foreground));
 		transition-duration: var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
 	}
 
@@ -706,7 +940,8 @@
 	@media (prefers-reduced-motion: reduce) {
 		.action,
 		.action-toolbar.over,
-		.page-name,
+		.lead,
+		.name.crumb,
 		.name.choices {
 			transition: none;
 		}

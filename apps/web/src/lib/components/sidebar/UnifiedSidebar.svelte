@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from "svelte";
+	import { onMount } from "svelte";
 	import { glide } from "$lib/actions/glide";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
@@ -10,11 +10,8 @@
 		SIDEBAR_MAX_WIDTH,
 		SIDEBAR_INSET,
 		PANE_GAP_PX,
-		RAIL_GLASS_PX,
-		RAIL_WIDTH,
 	} from "$lib/stores/sidebarState.svelte";
 	import { search } from "$lib/stores/search.svelte";
-	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
 	import SidebarFooter from "./SidebarFooter.svelte";
 	import HomePanel from "./panels/HomePanel.svelte";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
@@ -24,13 +21,10 @@
 
 	// The rows take one fill that glides to the row under the pointer
 	// (lib/actions/glide). The row you are on keeps its own tint, and so does
-	// a row a drag left under a stale hover. In the closed rail a row is its
-	// glyph alone, and a rounded square behind a lone icon looked boxy, so
-	// the fill there is a circle.
+	// a row a drag left under a stale hover.
 	const SIDEBAR_GLIDE = {
 		rows: ".panel-row:not(.panel-empty), .group-head",
 		skip: (row: HTMLElement) => row.classList.contains("active") || row.classList.contains("stale-hover"),
-		round: (list: HTMLElement) => !!list.closest(".railed"),
 	};
 
 	// Collapsed state from shared store (also consumed by WindowTabBar)
@@ -205,8 +199,8 @@
 
 	// The sidebar floats on the painting as glass; the aside carries no inset
 	// of its own, and the column supplies its margin (the window's air).
-	// It eases in and out on --ease-sidebar, the curve the header's strips
-	// share, and never springs: an overshoot grows the aside past its final
+	// It eases in and out on --ease-sidebar, the curve its first row and the
+	// main header share, and never springs: an overshoot grows the aside past its final
 	// width for a few frames, so the pane beside it jumps out and back and
 	// the whole window seems to rubber-band.
 	const sidebarClass = $derived.by(() =>
@@ -223,8 +217,8 @@
 
 	// ── Resizing the seam ─────────────────────────────────────
 	// The aside is the window's air, the glass and the gap to the pane.
-	// Closed, it is the rail; the sidebar glyph at its top (⌘B) opens the
-	// full sidebar again (HeaderMark).
+	// Hidden, it is only the window's air: there is no rail, and the main
+	// header's show-sidebar icon (ActionToolbar) or ⌘B brings it back.
 	const panelWidth = $derived(sidebarState.width);
 
 	// Each word's place in the column, so they come back top to bottom.
@@ -242,114 +236,16 @@
 			if (el.style.getPropertyValue("--i") !== place) el.style.setProperty("--i", place);
 		});
 	});
-	const asideWidth = $derived(isCollapsed ? RAIL_WIDTH : SIDEBAR_INSET + panelWidth + PANE_GAP_PX);
+	const asideWidth = $derived(isCollapsed ? SIDEBAR_INSET : SIDEBAR_INSET + panelWidth + PANE_GAP_PX);
 
 	// ── The glass ─────────────────────────────────────────────
-	// One pane of glass behind the column, reaching up into the window
-	// header so the ∴ (HeaderMark) sits on it as the sidebar's first line.
-	// It is fixed to the window rather than to the aside, which starts below
-	// the header and clips. Open, it runs to the window's bottom air, as the
-	// panes do. Closed, it narrows to the rail and ends just under its last
-	// glyph (the doors, then the projects), so the rail rests on the painting as
-	// an object rather than a bar. Both sizes ease on the sidebar's clock,
-	// so the glass and the words move together.
-	//
-	// In the Mac app the window's buttons sit in the header row while the
-	// window is not full screen. The rail is too narrow to hold them, so
-	// with the sidebar closed the glass starts below the header and the
-	// sidebar glyph stands beside the buttons on its own glass (HeaderMark).
-	const reachesTop = $derived(!(isCollapsed && trafficLights.shown));
-	const glassTop = $derived(reachesTop ? "var(--chrome-control-top)" : "var(--chrome-row-h)");
-	/** Air below the rail's last glyph: a row's inset. */
-	const RAIL_END_PX = 4;
-	/** Where the rail's rows end (the doors, then the projects), in px from
-	 *  the window's top. The rail's glass ends just under them. */
-	let railContentEnd = $state(0);
-	/** True from a toggle until the sidebar has landed (the longer clock, opening's 240ms, plus air). */
-	let sidebarMoving = false;
-	const SIDEBAR_SETTLE_MS = 320;
-	/** The Feedback icon stands this far under the rail's last row (SidebarFooter). */
-	const RAIL_FEEDBACK_GAP_PX = 8;
-	/** The rail's rows and the Feedback icon's height, measured with them. */
-	let railFeedbackTop = $state(0);
-	let railFeedbackHeight = 0;
-	const railBottom = $derived(
-		railContentEnd > 0 ? railContentEnd + RAIL_FEEDBACK_GAP_PX + railFeedbackHeight + RAIL_END_PX : 0,
-	);
-	/** Where the rail's rows end in its closed layout, from the rows as they are now. */
-	function measureRail() {
-		const column = columnEl;
-		const end = column?.querySelector(".projects-zone") ?? column?.querySelector(".panel-doors");
-		if (!end) return;
-		// In the rail a group's label takes no room (.railed .group-head),
-		// and while the sidebar opens or closes it is partway there, so the
-		// projects below it are moving. Leaving out whatever height it has now
-		// gives the rail's end in its closed layout at every moment, so the
-		// glass's target holds still for the whole close instead of moving on
-		// every frame.
-		const head = end.querySelector(".group-head");
-		const label = head ? head.getBoundingClientRect().height : 0;
-		railContentEnd = Math.round(end.getBoundingClientRect().bottom - label);
-		railFeedbackHeight = Math.round(column?.querySelector(".feedback-row")?.getBoundingClientRect().height ?? 0);
-		railFeedbackTop = railContentEnd - Math.round(column?.getBoundingClientRect().top ?? 0) + RAIL_FEEDBACK_GAP_PX;
-	}
-	// While the sidebar opens or closes, the group heads fold on every frame
-	// and the observers below fire with them. The target is taken as the move
-	// begins, the frames in between are skipped, and one measure follows the
-	// landing.
-	$effect(() => {
-		void isCollapsed;
-		untrack(measureRail);
-		sidebarMoving = true;
-		const settle = setTimeout(() => {
-			sidebarMoving = false;
-			measureRail();
-		}, SIDEBAR_SETTLE_MS);
-		return () => clearTimeout(settle);
-	});
-	$effect(() => {
-		const column = columnEl;
-		if (!column) return;
-		const measure = () => {
-			if (!sidebarMoving) measureRail();
-		};
-		// The doors and the projects change size as they fold, and the projects
-		// mount and unmount with the first and last active project.
-		const sizes = new ResizeObserver(measure);
-		const watch = () => {
-			sizes.disconnect();
-			column.querySelectorAll(".panel-doors, .projects-zone").forEach((el) => sizes.observe(el));
-		};
-		const parts = new MutationObserver(() => {
-			watch();
-			measure();
-		});
-		watch();
-		measureRail();
-		parts.observe(column, { childList: true, subtree: true });
-		return () => {
-			sizes.disconnect();
-			parts.disconnect();
-		};
-	});
-	// The rows load after the window opens, and the projects after them, so
-	// the rail cannot know its height at first. Until it has measured its
-	// rows it is not shown, and until the window has settled it takes each
-	// new size at once, so it never opens full height and then shrinks.
-	const GLASS_SETTLE_MS = 800;
-	let glassSettled = $state(false);
-	onMount(() => {
-		const t = setTimeout(() => (glassSettled = true), GLASS_SETTLE_MS);
-		return () => clearTimeout(t);
-	});
-	const glassWidth = $derived(isCollapsed ? RAIL_GLASS_PX : panelWidth);
-	// Both heights are plain calc() lengths, so the glass eases straight
-	// from one to the other. The window's height caps the rail through
-	// max-height, which does not move.
-	const fullHeight = $derived(`calc(100% - ${glassTop} - var(--window-air))`);
-	const glassHeight = $derived(
-		isCollapsed && railBottom > 0 ? `calc(${railBottom}px - ${glassTop})` : fullHeight,
-	);
+	// One pane of glass behind the column, from the top of the window's
+	// air to its bottom air, as the cards beside it stand. The sidebar's
+	// first row (WindowHeader) sits on it, on the main header's line. It is
+	// fixed to the window rather than to the aside, which clips. Hiding the
+	// sidebar narrows it to nothing on the sidebar's clock, so the glass and
+	// the column go together.
+	const glassWidth = $derived(isCollapsed ? 0 : panelWidth);
 
 	// TODO(2026-11-22): migrate the seam's drag onto PaneDivider, which the
 	// Inbox uses; its click to hide would stay here.
@@ -529,7 +425,7 @@
 		[
 			"flex flex-col",
 			// Transparent: the glass behind it is its own element, so it can
-			// narrow and shorten to the rail while the rows stay put.
+			// narrow to nothing while the rows stay put.
 			"mb-3 ml-3 overflow-hidden",
 			"sidebar-column",
 			// Dimmed while releasing the seam would close the sidebar.
@@ -542,25 +438,18 @@
 <aside class={sidebarClass} style="width: {asideWidth}px">
 	<div
 		class="sidebar-glass lq"
-		class:railed={isCollapsed}
-		class:reaches-top={reachesTop}
-		class:unmeasured={isCollapsed && railBottom === 0}
-		class:resizing={resizing || !glassSettled}
+		class:closed={isCollapsed}
+		class:resizing
 		aria-hidden="true"
 		style:left="{SIDEBAR_INSET}px"
-		style:top={glassTop}
 		style:width="{glassWidth}px"
-		style:height={glassHeight}
-		style:max-height={fullHeight}
 	></div>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<!-- Closed, the column is inert: still in the page while the width
+	<!-- Hidden, the column is inert: still in the page while the width
 	     animates, but out of the Tab order, the pointer's reach and the
-	     accessibility tree. -->
-	<!-- Closed, the column keeps its rows and the aside narrows to the
-	     glyphs: the words fade and clip, and nothing in the DOM is swapped,
-	     so the glyphs never move. -->
-	<div bind:this={columnEl} class={panelColumnClass} class:railed={isCollapsed} style="width: {panelWidth}px; min-width: {panelWidth}px" onkeydown={onColumnKey}>
+	     accessibility tree. It keeps its rows, so nothing is rebuilt when
+	     it shows again. -->
+	<div bind:this={columnEl} class={panelColumnClass} class:closed={isCollapsed} inert={isCollapsed} style="width: {panelWidth}px; min-width: {panelWidth}px" onkeydown={onColumnKey}>
 		<nav class="workspace-nav">
 			{#if !storeReady}
 				<div class="loading-state">
@@ -578,7 +467,7 @@
 			{/if}
 		</nav>
 
-		<SidebarFooter collapsed={isCollapsed} railTop={railContentEnd > 0 ? railFeedbackTop : 0} />
+		<SidebarFooter />
 	</div>
 
 	{#if !isCollapsed}
@@ -637,10 +526,10 @@
 
 	   The page starts at the aside's right edge, and the 10px gap before it
 	   is the seam. The hit area is the whole gap and 1px of the glass, and
-	   runs the column's full height. */
+	   runs the glass's full height. */
 	.sidebar-resizer {
 		position: absolute;
-		top: 0;
+		top: var(--window-air);
 		bottom: var(--window-air);
 		right: 0;
 		width: 11px;
@@ -786,17 +675,15 @@
 		}
 	}
 
-	/* Closed: the same rows, narrowed to their glyphs, and every word
-	   fades. Group heads keep their height, so the glyphs below them stay
-	   where they were.
+	/* Hiding: the column fades in 100ms, before the sidebar's edge
+	   reaches its words, so no word is seen clipped.
 
-	   Opening, the words come in beside their glyphs as the panel opens,
+	   Showing, the words come in beside their glyphs as the panel opens,
 	   not after it: each fades in and slides 4px from the left over 160ms,
 	   a row 8ms after the one above it (--i, set in document order). No
 	   blur: a filter gives each word a layer of its own, dozens of them in
-	   the frame the sidebar starts to move. A panel that lands empty and fills a
-	   beat later reads as slow. Closing, they go in 100ms, before the
-	   sidebar's edge reaches them, so no word is seen clipped. */
+	   the frame the sidebar starts to move. A panel that lands empty and
+	   fills a beat later reads as slow. */
 	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		--word-delay: calc(var(--i, 0) * 8ms);
 		transition:
@@ -804,72 +691,52 @@
 			transform var(--motion-state) var(--ease-premium) var(--word-delay);
 	}
 
-	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
+	.closed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
+		opacity: 0;
 		transform: translateX(-4px);
 		transition:
 			opacity 100ms ease-in,
 			transform 100ms ease-in;
 	}
 
-	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .row-actions, .row-unread, .group-head, .recent-zone)) {
-		opacity: 0;
-		pointer-events: none;
-	}
-
-	/* In the rail a project is its glyph: what is in it stays out of the way. */
-	.railed :global(:is(.project-kids, .project-chev)) {
-		display: none;
-	}
-
-	/* A group's label takes no room in the rail, so the projects stand
-	   16px below the doors, the air above a group. Closing,
-	   the label goes first and its space closes after it; opening, the
-	   space opens at once, ready for the label. */
-	.sidebar-column :global(.group-head) {
-		transition:
-			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
-			transform var(--motion-state) var(--ease-premium) var(--word-delay),
-			height var(--motion-sidebar) var(--ease-sidebar);
-	}
-
-	.sidebar-column.railed :global(.group-head) {
-		height: 0;
-		transition:
-			opacity 100ms ease-in,
-			transform 100ms ease-in,
-			height var(--motion-sidebar) var(--ease-sidebar) 100ms;
-	}
-
-	/* The glass (`.lq`, app.css) behind the column: the opened
-	   sidebar's panel, or the rail. It grows from the rail into the panel
-	   and back on the sidebar's clock, width and height together, so it
-	   stops when the pane beside it stops. It has no spring: an overshoot
-	   kept it moving for 200ms after the panel had landed. In the Mac app
-	   the rail starts below the header, so the top edge moves too: up
-	   around the ∴ when opening, back down when closing. It follows the
-	   pointer with no easing while the seam is dragged. */
+	/* The glass (`.lq`, app.css) behind the column. It narrows to nothing
+	   and back on the sidebar's clock, so it stops when the pane beside it
+	   stops. It has no spring: an overshoot kept it moving for 200ms after
+	   the panel had landed. It follows the pointer with no easing while
+	   the seam is dragged. */
 	.sidebar-glass {
 		position: fixed;
 		z-index: 0;
+		top: var(--window-air);
+		height: calc(100% - 2 * var(--window-air));
 		border-radius: var(--radius-xl);
 		pointer-events: none;
 		transition:
 			width var(--motion-sidebar) var(--ease-sidebar),
-			height var(--motion-sidebar) var(--ease-sidebar),
-			top var(--motion-sidebar) var(--ease-sidebar);
+			opacity var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	.sidebar-glass.resizing {
 		transition: none;
 	}
 
-	.sidebar-glass.unmeasured {
+	/* Its edge would be left as a sliver at no width. */
+	.sidebar-glass.closed {
 		opacity: 0;
 	}
 
+	/* The column starts under the sidebar's first row (WindowHeader), which
+	   stands on the main header's line: its first door is as close under
+	   that row's controls as the rows stand to each other. */
 	.sidebar-column {
 		position: relative;
 		z-index: 1;
+		margin-top: calc(var(--window-air) + 1px + (var(--main-header-h) + var(--chrome-tab-h)) / 2 + 4px);
+	}
+
+	.sidebar-column.closed {
+		opacity: 0;
+		transition: opacity 100ms ease-in;
 	}
 
 	/* Rows stand 4px apart, open or closed. */
@@ -877,13 +744,6 @@
 		gap: 4px;
 	}
 
-	/* Closed, each row stands 4px in from the rail's edges, as it does
-	   from the open panel's, with its glyph in the middle, so its hover
-	   tint sits inside the glass rather than filling it edge to edge. The
-	   glyph is where it was in the open row (10px into the row, both ways),
-	   so it does not move. The rows narrow only once the words are gone, so
-	   the words fade at full width instead of being cut off by the row.
-	   Opening, the rows widen at once, before the words come back. */
 	.sidebar-column :global(.panel-row) {
 		transition:
 			background-color var(--motion-hover-out) var(--ease-premium),
@@ -891,26 +751,13 @@
 			opacity var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.sidebar-column.railed :global(.panel-row) {
-		width: calc(var(--rail-w) - 8px);
-		padding-right: 0;
-		overflow: hidden;
-		transition:
-			width 0s 100ms,
-			padding-right 0s 100ms,
-			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.sidebar-glass,
-		.sidebar-glass.railed,
-		.panel-body,
+		.sidebar-column,
+		.sidebar-column.closed,
 		.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)),
-		.sidebar-column :global(.group-head),
-		.sidebar-column.railed :global(.group-head),
-		.sidebar-column :global(.panel-row),
-		.sidebar-column.railed :global(.panel-row) {
+		.sidebar-column.closed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)),
+		.sidebar-column :global(.panel-row) {
 			transition: none;
 		}
 	}
@@ -925,14 +772,8 @@
 	}
 
 	/* Inside the glass: the rows stand 4px in from its sides, then each
-	   row's 8px, so icons start 12px in, open as in the rail, and no
-	   glyph moves sideways as the sidebar opens or closes. The ∴ above
-	   them stands on the same column (HeaderMark), 9px under the glass's
-	   top. The first door stands as close under the ∴'s row as the rows
-	   stand to each other, so the top row reads as the first of them. The
-	   ∴'s row ends a control's height below the header's top air, and this
-	   column starts below the header, which clips it, so where the header
-	   row is taller than that the gap grows instead. */
+	   row's 8px, so icons start 12px in. The ∴ above them stands on the
+	   same column (HeaderMark). */
 	.panel-body {
 		/* The hover fill (glide) is placed in this box and drawn
 		   behind its rows. */
@@ -942,8 +783,7 @@
 		min-height: 0;
 		/* No scrolling: Recent shows only the rows that fit (HomePanel). */
 		overflow: hidden;
-		padding: max(0px, calc(var(--chrome-control-top) + var(--chrome-tab-h) + 4px - var(--chrome-row-h))) 4px 12px;
-		transition: padding var(--motion-sidebar) var(--ease-sidebar);
+		padding: 0 4px 12px;
 	}
 
 	.loading-state {

@@ -36,7 +36,7 @@
 	import { setupStateStore } from "$lib/stores/setupState.svelte";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { appOpening } from "$lib/stores/appOpening";
-	import { sidebarState } from "$lib/stores/sidebarState.svelte";
+	import { DESK_GAP_PX, MAIN_HEADER_PX } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import { startProjectTime } from "$lib/projects/timeTracker.svelte";
@@ -222,10 +222,7 @@
 	// box is read inside the frame, before the write, so a frame lays out at
 	// most once.
 	onMount(() => {
-		// The ∴ beside the Mac app's window buttons draws its glass on a layer
-		// inside it (HeaderMark), so it is named here; the layer inherits the
-		// place from the button.
-		const GLINTS = ':is(button, [role="button"]).lq, .header-mark.standalone';
+		const GLINTS = ':is(button, [role="button"]).lq';
 		let glass: HTMLElement | null = null;
 		let x = 0;
 		let y = 0;
@@ -271,11 +268,6 @@
 		document.addEventListener("visibilitychange", checkForNewUi);
 
 		document.addEventListener("dragover", refuseUnclaimedDrag);
-
-		// Collapse sidebar for new users (first-time onboarding)
-		if (data?.onboardingStatus === 'new') {
-			sidebarState.collapsed = true;
-		}
 
 		// Load global data, and reload it whenever the app comes back into view.
 		chatSessions.load();
@@ -340,6 +332,15 @@
 				label: "Previous tab",
 				group: "Window",
 				run: () => windowShellStore.cycleTab(-1),
+			},
+			// The side pane's toggle at the main header's end: a closed
+			// pane opens again on its tabs, and an empty one on a new chat.
+			{
+				id: "side.toggle",
+				keys: "mod+\\",
+				label: "Show or hide the side pane",
+				group: "Window",
+				run: () => windowShellStore.toggleSidePane(),
 			},
 		);
 
@@ -532,13 +533,13 @@
 {/await}
 
 <!-- Top-center on the desktop, as onboarding and auth already are: the offset
-     drops the toast just below the chrome row (tab bar + pane toolbar), so it
+     drops the toast just below the window's top row (the main header), so it
      reads as falling out of the chrome rather than sitting on it. On the phone
      it rises from the bottom, above the door bar and the field docked over
      it, where the thumb that caused it is, and clear of the menu button. -->
 <Toaster
 	position={mobileLayout.isMobile ? "bottom-center" : "top-center"}
-	offset="calc(var(--chrome-row-h, 60px) + 8px)"
+	offset="{DESK_GAP_PX + 1 + MAIN_HEADER_PX + 8}px"
 	mobileOffset={{ bottom: "calc(var(--shell-dock-inset, 0px) + 64px)" }}
 	toastOptions={{
 		style: `
@@ -587,6 +588,7 @@
 	class:mobile-shell={mobileLayout.isMobile}
 	class:opening
 	data-home={homeShown.any ? "" : undefined}
+	style:--main-header-h="{MAIN_HEADER_PX}px"
 >
 	<!-- The picture behind the whole window, the sidebar and the panes
 	     alike. It does not move between pages: the
@@ -597,8 +599,9 @@
 		</div>
 	{/if}
 
-	<!-- One row across the whole window: the ∴ over the sidebar, each pane's
-	     tabs over its pane, and search and Settings in the corner. -->
+	<!-- The sidebar's first row and the window's top air. The rest of the
+	     window's top row is the main header and the side pane's strip, which
+	     the cards draw (SplitContainer). -->
 	{#if !mobileLayout.isMobile}
 		<WindowHeader />
 	{/if}
@@ -879,10 +882,10 @@
 
 	/* Each pane draws its own paper (SplitContainer), so `main` is only the
 	   window they stand on. The panes stand the window's air in from its
-	   right and bottom edges. */
+	   top, right and bottom edges. */
 	main.split-desk {
 		background-color: transparent;
-		padding: 0 var(--window-air) var(--window-air) 0;
+		padding: var(--window-air) var(--window-air) var(--window-air) 0;
 	}
 
 	.app-shell.mobile-shell {

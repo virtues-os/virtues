@@ -128,6 +128,27 @@ describe('the side pane', () => {
 		expect(beside()).toBe('/page/page_1');
 	});
 
+	it('toggles closed and open again with its tabs, from the header or ⌘\\', () => {
+		shell.openRouteBeside('/page/page_1');
+		shell.openRouteBeside('/page/page_2');
+		shell.setActiveTab(shell.sideSet.tabs[0].id);
+		shell.toggleSidePane();
+		expect(beside()).toBeNull();
+		expect(side()).toEqual(['/page/page_1', '/page/page_2']);
+		shell.toggleSidePane();
+		expect(beside()).toBe('/page/page_1');
+		expect(side()).toEqual(['/page/page_1', '/page/page_2']);
+	});
+
+	it('opens on a new chat when the item has nothing beside it', () => {
+		shell.toggleSidePane();
+		expect(beside()).toBe('/');
+		expect(main()).toBe('/chat/chat_a');
+		shell.toggleSidePane();
+		shell.toggleSidePane();
+		expect(side()).toEqual(['/']);
+	});
+
 	it('closes when its last tab closes', () => {
 		const id = shell.openRouteBeside('/page/page_1');
 		shell.closeTab(id);

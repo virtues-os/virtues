@@ -1,6 +1,7 @@
 /**
- * Shared sidebar state — reactive store consumed by UnifiedSidebar (owner)
- * and the window header, which toggles it and lines its tabs up with it.
+ * Shared sidebar state — reactive store consumed by UnifiedSidebar (owner),
+ * the sidebar's top row (WindowHeader) and the main view's header
+ * (ActionToolbar), which shows the sidebar again while it is hidden.
  */
 
 const STORAGE_KEY = "virtues-sidebar-collapsed";
@@ -37,16 +38,17 @@ export const SIDEBAR_INSET = DESK_GAP_PX;
 /** Air between the sidebar and the pane beside it. */
 export const PANE_GAP_PX = 10;
 
-/**
- * The rail, the sidebar closed to its glyphs: a glass column 40px wide
- * (themes.css, --rail-w). Each row is a 32px square 4px in from its edges,
- * with a 16px glyph in the middle.
- */
-export const RAIL_GLASS_PX = 40;
 /** A header control's height and a tab's (themes.css, --chrome-tab-h). */
 export const CHROME_TAB_PX = 34;
-/** The aside's width with the sidebar closed: the air, the rail, the gap. */
-export const RAIL_WIDTH = SIDEBAR_INSET + RAIL_GLASS_PX + PANE_GAP_PX;
+/**
+ * The main view's header (ActionToolbar), the first row of its card. The
+ * window's top row is this row: the sidebar's first row and the side pane's
+ * strip stand on its centre line, and so do the Mac app's traffic lights
+ * (src-tauri traffic_lights.rs, CENTRE_Y). The line is the window's air, the
+ * card's 1px edge and half this row from the window's top edge, 37px. The
+ * app layout hands it to CSS as `--main-header-h`.
+ */
+export const MAIN_HEADER_PX = 48;
 
 function clampWidth(v: number): number {
 	if (!Number.isFinite(v)) return SIDEBAR_DEFAULT_WIDTH;
@@ -56,9 +58,9 @@ function clampWidth(v: number): number {
 let collapsed = $state(false);
 let width = $state(SIDEBAR_DEFAULT_WIDTH);
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-// True while the seam is being dragged. Not persisted. The window header
-// lines its tab strips up with the cards below, and it drops its width
-// transition while this is on so the strips follow the pointer.
+// True while the seam is being dragged. Not persisted. The sidebar's glass
+// and the ∴ in its top row (HeaderMark) drop their width transitions while
+// this is on, so they follow the pointer.
 let resizing = $state(false);
 // True while the top row's menu is open (HeaderMark). Not persisted. The
 // sidebar's list steps back behind the menu while it is on (HomePanel).
@@ -128,14 +130,5 @@ export const sidebarState = {
 	},
 	set headMenuOpen(val: boolean) {
 		headMenuOpen = val;
-	},
-
-	/**
-	 * Where the pane starts, in px from the window's left edge: one gap past
-	 * the rail with the sidebar closed, and one gap past the sidebar with it
-	 * open. The window header aligns the left pane's tabs to this.
-	 */
-	get cardLeft() {
-		return collapsed ? RAIL_WIDTH : SIDEBAR_INSET + width + PANE_GAP_PX;
 	},
 };

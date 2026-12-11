@@ -1,14 +1,15 @@
-//! The traffic lights in the Mac app's window header.
+//! The traffic lights in the Mac app's window.
 //!
 //! The title bar is an overlay (main.rs), so the page runs to the window's top
-//! edge and the three buttons sit in the page's header row
-//! (WindowHeader.svelte). `place` puts them on that row's centre line, and
-//! `end` tells the page where they finish, so the header's controls can follow
-//! them.
+//! edge and the three buttons sit in the window's top row: the sidebar's first
+//! row (WindowHeader.svelte) while the sidebar shows, and the start of the main
+//! view's header (ActionToolbar.svelte) while it is hidden. `place` puts them
+//! on that row's centre line, and `end` tells the page where they finish, so
+//! the row's controls can follow them.
 //!
 //! AppKit lays the title bar out again on every resize, a zoom included, and
 //! puts the buttons back at its own spot each time: 14pt down, above the row's
-//! 27pt centre line. So main.rs calls `place` after every resize, not once.
+//! 37pt centre line. So main.rs calls `place` after every resize, not once.
 //! tao's `traffic_light_position` re-applies only when its own view redraws,
 //! and the webview covers that view, so it lost them after the first resize.
 //!
@@ -25,11 +26,12 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
-/// The header row's centre line: 27pt down its 54pt (`--chrome-row-h`).
-const CENTRE_Y: f64 = 27.0;
-/// The close button's centre: over the sidebar's icon column, which is the
-/// window's 10pt of air plus half the 44pt rail (`--rail-w`), so the lights
-/// stand above the icons, open or closed.
+/// The top row's centre line: the window's 12pt of air, the card's 1pt edge,
+/// then half the 48pt main header (`MAIN_HEADER_PX` in sidebarState.svelte.ts).
+const CENTRE_Y: f64 = 37.0;
+/// The close button's centre: 20pt in from the left edge of the sidebar's
+/// glass, or of the main card while the sidebar is hidden. Both stand the
+/// window's 12pt of air in from its edge.
 const CLOSE_CENTRE_X: f64 = 32.0;
 
 fn buttons(window: &NSWindow) -> Option<[Retained<NSButton>; 3]> {
@@ -40,7 +42,7 @@ fn buttons(window: &NSWindow) -> Option<[Retained<NSButton>; 3]> {
     ])
 }
 
-/// Puts the lights on the header row's centre line. Does nothing in full
+/// Puts the lights on the top row's centre line. Does nothing in full
 /// screen, where macOS shows them in its own bar.
 pub fn place(ns_window: *mut c_void) {
     if MainThreadMarker::new().is_none() {
@@ -55,7 +57,8 @@ pub fn place(ns_window: *mut c_void) {
     let pitch = buttons[1].frame().origin.x - buttons[0].frame().origin.x;
 
     // The buttons sit in the title bar view, inside its container. The
-    // container grows to the header row's height so the buttons fit in it.
+    // container grows until the centre line is its middle, so the buttons
+    // fit in it.
     let Some(bar) = (unsafe { buttons[0].superview() }) else { return };
     let Some(container) = (unsafe { bar.superview() }) else { return };
     let height = window.frame().size.height;

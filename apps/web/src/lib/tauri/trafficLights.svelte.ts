@@ -1,9 +1,11 @@
 /**
- * The Mac app's traffic lights, as the window header needs them.
+ * The Mac app's traffic lights, as the window's top row needs them.
  *
- * The shell puts the lights on the header row's centre line and tells the
- * page where the last one ends (src-tauri traffic_lights.rs). In full screen
- * macOS hides them, and the header takes their space back.
+ * The shell puts the lights on the top row's centre line and tells the page
+ * where the last one ends (src-tauri traffic_lights.rs). The sidebar's first
+ * row (WindowHeader) makes room for them, or the main header does while the
+ * sidebar is hidden (ActionToolbar). In full screen macOS hides them, and
+ * the row takes their space back.
  */
 
 import { isMacOS } from '$lib/utils/platform';
@@ -43,7 +45,7 @@ if (isMacOS) void watchFullScreen();
 export const trafficLights = {
 	/** The zoom button's right edge, in px from the window's left edge. */
 	end: readEnd(),
-	/** True while the lights are in the header row: the Mac app, out of full screen. */
+	/** True while the lights are in the top row: the Mac app, out of full screen. */
 	get shown() {
 		return shown;
 	},
