@@ -540,8 +540,10 @@ waiting on you ([backgrounds.md](backgrounds.md), "Where a picture goes"). It is
 
 The main view and the side pane are each a card, a sheet of paper
 (`--page`) at `--radius-lg` (10px), standing `--window-air` in from the
-window's edges and 10px from the sidebar and from each other
-(`PANE_GAP_PX`, `SPLIT_GUTTER_PX`). The paper is #141415 in Dark and
+window's edges and 10px from the sidebar (`PANE_GAP_PX`). With the side
+pane open the two cards meet with no gap: the side card's left edge is the
+one hairline between them, and the corners at the seam are square
+(`SplitContainer`). The paper is #141415 in Dark and
 #FFFFFF in Light, a step lighter than the desk, and a hairline
 (`--card-edge`) draws the card's edge where the step is too small to show
 it. A new chat keeps its paper, and the picture is drawn on it. A page that
@@ -602,7 +604,9 @@ From left to right:
 - **The sidebar's first row** (`WindowHeader`, `HeaderMark`), in the
   sidebar's grey, on the desk. The ∴ stands on the column of the
   rows' icons, and your assistant's name (the one set in Settings, Virtues
-  by default) in the sans where their labels start, with no chevron. That
+  by default) where their labels start, with no chevron. The name is a
+  title, so it is set in the heading font (`--font-serif-ui`): serif when
+  headings are serif, and whatever Settings · Appearance picks otherwise. That
   row opens the server menu (`serverMenu.ts`): your server's name ("Nick's
   server") with its version under it, which opens Updates, then Settings,
   Sources, Devices and Help. The menu is as wide as the sidebar's rows, and
@@ -611,13 +615,13 @@ From left to right:
   Hide the sidebar (⌘B). New opens the New menu under the row, as wide as
   the sidebar's rows: Chat, Page, Task and Project, each with its shortcut,
   each opening in the main view, with Chat focused so Enter makes one
-  (`createMenuItems`). The rest of the sidebar steps back while it is open.
+  (`showNewMenu`). The rest of the sidebar steps back while it is open.
   New shows pressed while its menu is open and while the main view is a new
   chat, which no Recents row stands for. In the Mac app, where the window's
   buttons take the start of the row, the ∴ is a square alone before those
   icons. In full screen macOS hides the buttons, and the row is laid out as
-  in a browser. The row goes with the sidebar: a hidden sidebar leaves
-  nothing behind.
+  in a browser. The row goes with the sidebar: a hidden sidebar leaves no
+  rail, and Search and New move to the main header's left end.
 - **The main header** across the main card (see
   [Action toolbar](#action-toolbar)).
 - **The side pane's strip** across the side card, while the side pane is
@@ -798,7 +802,9 @@ the side pane it is a shorter row under the strip.
 The main header, from left to right:
 
 - **Left**: with the sidebar hidden, the icon that shows it (⌘B), after the
-  Mac app's traffic lights. Then Back and Forward for the window.
+  Mac app's traffic lights, then Search (⌘K) and New. This New opens the
+  same menu under itself, at its own width, and shows pressed as the
+  sidebar's does. Then Back and Forward for the window.
 - **Middle**: the project and the page's name, all the time: "Half
   marathon › Shoes for the long runs". The project is the path's project
   segment, or else the first project holding the page
