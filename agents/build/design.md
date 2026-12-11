@@ -432,8 +432,9 @@ length.
 **One shadow.** `--shadow-float` is on every layer that floats over a page:
 menus, popovers, dialogs. Glass carries its own lift (`--lq-lift`), described
 under [Glass](#glass). Nothing else casts a shadow: not a card in the pane, not
-the chrome. Two layers still break this today: `Modal` draws its own deeper
-shadow, and the search palette adds a second one to `--shadow-float`.
+the chrome. `Modal` still breaks this today: it draws its own deeper
+shadow. A shadow is never mixed from the ink: on Dark the ink is light, and
+the shadow comes out as a white haze.
 
 **Separation goes whitespace, then a step of 3 to 5% lightness, then
 elevation.** Stop at the first one that works. Do not reach for a 1px rule.

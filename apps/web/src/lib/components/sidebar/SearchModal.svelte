@@ -110,9 +110,9 @@
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
-		box-shadow:
-			var(--shadow-float),
-			0 24px 64px color-mix(in srgb, var(--color-foreground) 12%, transparent);
+		/* The one floating shadow. A second one mixed from the ink drew a
+		   white haze around the card on Dark, where the ink is light. */
+		box-shadow: var(--shadow-float);
 		overflow: hidden;
 		transform-origin: 50% 50%;
 	}
