@@ -144,7 +144,7 @@ class DndManager {
 	}
 
 	/** The item in the air: a side tab, or the main header's name. */
-	private get carried(): Tab | null {
+	get carried(): Tab | null {
 		return this.session?.item.tab ?? this.lifted?.tab ?? null;
 	}
 

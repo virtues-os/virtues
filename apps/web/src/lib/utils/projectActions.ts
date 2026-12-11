@@ -310,10 +310,21 @@ export function mentionableUrl(route: string): string | null {
 	return /^\/[a-z-]+\/[^/]+$/.test(path) || isRecordRoute(path) ? path : null;
 }
 
+/** The name of the row being dragged from this window. A drag's data can
+ *  be read only on drop, so a composer asks here to name it while it is over. */
+let draggedMention: string | null = null;
+
 export function setMentionDrag(e: DragEvent, url: string, label: string): void {
 	const mention = mentionableUrl(url);
 	if (!mention || !e.dataTransfer) return;
 	e.dataTransfer.setData(MENTION_DRAG_TYPE, JSON.stringify({ url: mention, label }));
+	draggedMention = label;
+	e.target?.addEventListener('dragend', () => (draggedMention = null), { once: true });
+}
+
+/** The name of the row in the air, or null for a drag from elsewhere. */
+export function draggedMentionLabel(): string | null {
+	return draggedMention;
 }
 
 /** Whether a drag in progress can be mentioned, readable during dragover. */

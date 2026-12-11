@@ -27,7 +27,8 @@
 	import { canTalk } from "$lib/voice/pick";
 	import { inComposition } from "$lib/utils/ime";
 	import { dndManager, MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
-	import { droppedMention, isMentionDrag } from "$lib/utils/projectActions";
+	import { draggedMentionLabel, droppedMention, isMentionDrag } from "$lib/utils/projectActions";
+	import { clip } from "$lib/components/chat/state/toolPresentation";
 
 	let {
 		value = $bindable(""),
@@ -293,10 +294,26 @@
 				`overflow:hidden;width:${t * width}px;margin-right:${t * (margin + gap) - gap}px;opacity:${t}`,
 		};
 	}
+	// A sidebar row or a window tab dropped on the composer is mentioned at
+	// the caret. Rows arrive as an HTML drag, caught before the editor would
+	// paste their title as text; tabs arrive from the tab drag
+	// (`dndManager`) as MENTION_DROP_EVENT.
+	let shellEl: HTMLDivElement | null = $state(null);
+	let rowOver = $state(false);
+	let rowName = $state<string | null>(null);
+	const tabOver = $derived(shellEl !== null && dndManager.mentionTarget === shellEl);
+	const mentionOver = $derived(rowOver || tabOver);
+	// While something is over the composer, the placeholder names what a drop
+	// would mention. A drag from another window carries no name here.
+	const dropName = $derived(rowOver ? rowName : tabOver ? (dndManager.carried?.label ?? null) : null);
+	const dropHint = $derived(dropName ? `Drop to mention ${clip(dropName, 24)}` : "Drop to mention");
+
 	const placeholder = $derived(
-		listening && !mobileLayout.isMobile
-			? "Listening"
-			: (placeholderProp ?? (mobileLayout.isMobile ? `Message ${assistantName}` : "Ask anything, or type @ to add context")),
+		mentionOver
+			? dropHint
+			: listening && !mobileLayout.isMobile
+				? "Listening"
+				: (placeholderProp ?? (mobileLayout.isMobile ? `Message ${assistantName}` : "Ask anything, or type @ to add context")),
 	);
 
 	// The placeholder can change after the editor exists: the chat's mode
@@ -363,14 +380,6 @@
 		editor?.closeSlash(opts);
 	}
 
-	// A sidebar row or a window tab dropped on the composer is mentioned at
-	// the caret. Rows arrive as an HTML drag, caught before the editor would
-	// paste their title as text; tabs arrive from the tab drag
-	// (`dndManager`) as MENTION_DROP_EVENT.
-	let shellEl: HTMLDivElement | null = $state(null);
-	let rowOver = $state(false);
-	const mentionOver = $derived(rowOver || (shellEl !== null && dndManager.mentionTarget === shellEl));
-
 	// A ref sent with no point, from the chat sky, takes the place of an open
 	// `@` and what was typed after it, as a pick from the menu would.
 	function mentionDropped(url: string, label: string, at: { x: number; y: number } | null) {
@@ -383,6 +392,7 @@
 		e.preventDefault();
 		e.stopPropagation();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = "link";
+		rowName = draggedMentionLabel();
 		rowOver = true;
 	}
 

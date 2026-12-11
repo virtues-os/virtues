@@ -13,8 +13,8 @@ these.
 
 - **Narrative seeker:** nothing left here. Filing a chat or a page from its
   name in the header is built.
-- **Quantified self:** a chart's page dragged onto the composer says what it
-  will mention before you let go.
+- **Quantified self:** nothing left here. A chart's page dragged onto the
+  composer says what it will mention before you let go.
 - **Tech prosumer:** the sidebar steps back while the New menu is open.
 - **Recovery** and **Data sovereign:** no change.
 
@@ -45,10 +45,10 @@ from the frame.
   as drawn. The name dims while it is lifted, a small pill with the item's
   icon and name follows the pointer, and the project row under it takes
   the drop tint. The same drag onto a composer mentions the item.
-- **Dragging a side tab onto the composer** (`R5-Drag-Composer`): built:
-  the drop adds an @-mention, and the composer's edge takes the accent color
-  while the tab is over it. Not built: the placeholder that names the item,
-  "Drop to mention" and its name.
+- **Dragging a side tab onto the composer** (`R5-Drag-Composer`): built
+  as drawn. The drop adds an @-mention, the composer's edge takes the accent
+  color while the tab is over it, and its placeholder names the item, "Drop
+  to mention" and its name.
 
 ## Not drawn
 

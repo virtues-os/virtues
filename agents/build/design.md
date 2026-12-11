@@ -1197,6 +1197,11 @@ Every drag uses the same marks, from `themes.css`:
   the source after.
 - **Only a place that will take the drop lights up.** Elsewhere the cursor
   says no.
+- **A composer names what a drop will mention.** While a row, a side tab or
+  the main header's name is over an empty composer, its placeholder reads
+  "Drop to mention" and the item's name, cut at a word after 24 characters
+  (`ChatInput`). A drag from another window shows "Drop to mention" alone:
+  its data can be read only when it lands.
 - **A drop that worked does not fly home.**
 - **Marks fade in on `--motion-hover-in` and out on `--motion-hover-out`.**
   Things that move on a drop slide on `--motion-state`.
