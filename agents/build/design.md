@@ -603,11 +603,17 @@ From left to right:
   server") with its version under it, which opens Updates, then Settings,
   Sources, Devices and Help. The menu is as wide as the sidebar's rows, and
   the list steps back behind it (42% and a 1px blur), as it does behind the
-  New menu. At the row's end stand two icons, Search (⌘K) and Hide the
-  sidebar (⌘B). In the Mac app, where the window's buttons take the start
-  of the row, the ∴ is a square alone before those icons. In full screen
-  macOS hides the buttons, and the row is laid out as in a browser. The row
-  goes with the sidebar: a hidden sidebar leaves nothing behind.
+  New menu. At the row's end stand three icons: Search (⌘K), New, and
+  Hide the sidebar (⌘B). New opens the New menu under the row, as wide as
+  the sidebar's rows: Chat, Page, Task and Project, each with its shortcut,
+  each opening in the main view, with Chat focused so Enter makes one
+  (`createMenuItems`). The rest of the sidebar steps back while it is open.
+  New shows pressed while its menu is open and while the main view is a new
+  chat, which no Recents row stands for. In the Mac app, where the window's
+  buttons take the start of the row, the ∴ is a square alone before those
+  icons. In full screen macOS hides the buttons, and the row is laid out as
+  in a browser. The row goes with the sidebar: a hidden sidebar leaves
+  nothing behind.
 - **The main header** across the main card (see
   [Action toolbar](#action-toolbar)).
 - **The side pane's strip** across the side card, while the side pane is
@@ -631,32 +637,66 @@ first row.
 
 The sidebar is one list (`HomePanel`):
 
-1. **Doors**: New, Inbox, Wiki and Skills (`DOORS` in
-   `lib/stores/sidebarDoors.svelte.ts`). New opens its menu, and the Inbox,
-   the Wiki and Skills open their front pages; none lists its contents.
-   Search is an icon in the first row, not a door. Tasks, Pages and
-   Bookmarks have no door: the Inbox has the Table, Calendar and Map, the
-   Recents row opens every chat and page, and the Wiki lists Bookmarks. A
-   door can be reordered and hidden on the desktop (drag, Alt and an arrow,
-   or Move up and Move down in its menu), saved on the profile as
-   `sidebar_doors`. Customize sidebar lists every door with a check beside
-   the shown ones, and Reset to default. The last shown door cannot be
-   hidden. The phone's bar keeps its own places (Chat, Inbox, Tasks, Pages,
-   Wiki) and drops Inbox or Wiki when its door is hidden.
-2. **Projects**: every active project, in the owner's order. A project is a
+1. **Doors**: Inbox, Wiki and Skills (`DOORS` in
+   `lib/stores/sidebarDoors.svelte.ts`). Each opens its front page; none
+   lists its contents. Search and New are icons in the first row, not
+   doors. Tasks, Pages and Bookmarks have no door: the Inbox has the Table,
+   Calendar and Map, the Recents row opens every chat and page, and the
+   Wiki lists Bookmarks. A door can be reordered and hidden on the desktop
+   (drag, Alt and an arrow, or Move up and Move down in its menu), saved on
+   the profile as `sidebar_doors`. Customize sidebar lists every door with
+   a check beside the shown ones, and Reset to default. The last shown door
+   cannot be hidden. The phone's bar keeps its own places (Chat, Inbox,
+   Tasks, Pages, Wiki) and drops Inbox or Wiki when its door is hidden.
+2. **Recents**: what you were working on, sorted for the main item. The
+   head names what it sorts for after its label: "Recents · Half
+   marathon", the main item's project, or "Recents · Today" when the item
+   has none. A filter in the head narrows the list to one kind, names the
+   kind in the label ("Recent chats") and is remembered. The label opens
+   every row (`/recents`, or the chats or pages list while the filter is
+   on).
+   - **Your pins come first**, kept with Pin from a row's or a side tab's
+     menu, in your order, each with a pin at its end
+     (`lib/stores/pins.svelte.ts`). Alt and an arrow move a pin. A pinned
+     thing is listed once, as a pin.
+   - **Then chats and pages**: chats in no project or in the main item's
+     project, and pages (`lib/sidebar/recents.svelte.ts`). Rows related to
+     the main item come first, then the rest, newest first by the later of
+     their last change and your last visit. Related means filed in the main
+     item's project (the project's own page, its chats and the things in
+     it), and at most five more routes the server relates to the main item:
+     linked to or from it, or naming a person it names
+     (`lib/sidebar/related.ts`, `LINKED_MAX`, `getRelated`). A server
+     without that read sorts by the project alone.
+   - **Rows move only when the main item changes** (`lib/sidebar/earlier.ts`).
+     They are placed 150ms after the last change to the main item or to what
+     is related to it, so the rows move once, and keep their places until it
+     changes again. A new chat or page joins at the top. While the pointer
+     or keyboard focus is in the sidebar the rows keep their places, and
+     they move when it leaves. A re-sort glides on the snappy spring
+     (`SNAPPY_CURVE`, about 425ms), for the moves and for a row crossing
+     between Recents and Earlier, and a row that joins without a partner
+     fades in. Under reduced motion the rows change places without moving.
+   - **Recents shows as many rows as fit**, up to ten. When rows have gone
+     quiet, it keeps the newest of them until it shows five, pins included.
+   - **Earlier** is the last row of Recents. A row nobody opened or changed
+     for a day folds into it, unless it is pinned, related to the main item
+     or on screen: the main item and a page open beside it count as opened
+     while they show. Rows Recents has no room for are listed there too.
+     Earlier opens in place, grouped by the day each row was last opened or
+     changed (Today, Yesterday, a weekday, then a date), each row with its
+     time, up to ten rows. It ends in Show all, which opens what the label
+     opens. Projects fold while it is open, without changing their
+     remembered fold, and Projects' chevron closes it and shows them.
+     Whether Earlier is open is not remembered. Nothing in Recents or
+     Earlier shows a count.
+   - The row of the main item is the selected one, whichever surface has
+     focus.
+3. **Projects**: every active project, in the owner's order. A project is a
    tile tinted 16% in its own color, holding its glyph. One opens at a time
    to show what is in it, newest first. A project row takes a dropped row or
    tab, which files it there. Projects move by drag or by Alt and an arrow.
    The row opens the Projects page.
-3. **Recents**: first your pins, kept with Pin from a row's or a side tab's
-   menu, in your order, each with a pin at its end
-   (`lib/stores/pins.svelte.ts`). Alt and an arrow move a pin. Then chats in
-   no project and pages, newest first by the later of their last change and
-   your last visit (`lib/sidebar/recents.svelte.ts`). A pinned thing is
-   listed once, as a pin. Recents shows as many as fit, up to ten. The row
-   opens all of them (`/recents`, or the chats or pages list while the
-   filter is on). A filter in the row narrows it to one kind and is
-   remembered.
 
 Every group folds from its label and the fold is remembered. A group with
 nothing in it is not drawn.
@@ -1144,6 +1184,10 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   Progress on the reading axis needs no rail.
 - **Recents as a list** of rooms already in the nav. Recent holds things,
   never doors.
+- **New as a door** (2026-12-11). New was the first door, a row that opened
+  the New menu. It is an icon in the sidebar's first row, between Search and
+  Hide, and opens the same menu, so the doors are the three places. A saved
+  arrangement that still names the New door skips it.
 
 ---
 
