@@ -43,7 +43,8 @@
 	import { crossfade } from 'svelte/transition';
 	import { modifierHint } from '$lib/stores/modifierHint.svelte';
 	import { isAppleKeyboard } from '$lib/utils/platform';
-	import { flip, slide } from '$lib/utils/transitions';
+	import { fade, flip, slide } from '$lib/utils/transitions';
+	import { SNAPPY_CURVE } from '$lib/utils/springEasing';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { easePremium, motionMs } from '$lib/utils/motion';
 	import { chatSessions, type ChatSession } from '$lib/stores/chatSessions.svelte';
@@ -56,7 +57,7 @@
 	import { prefetchOnHover } from '$lib/tabs/prefetch';
 	import { sidebarZones } from '$lib/stores/sidebarZones.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { deleteChat, type PageSummary, type ProjectSummary } from '$lib/api/client';
+	import { deleteChat, getRelated, type PageSummary, type ProjectSummary } from '$lib/api/client';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { SIDEBAR_PROJECTS } from '$lib/sidebar/projects';
 	import { inboxDot } from '$lib/stores/inboxDot.svelte';
@@ -98,7 +99,7 @@
 	import { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from '$lib/components/sidebar/AtlasIcon.svelte';
 	import { openMenuItems } from '$lib/utils/openMenuItems';
 	import { arrange, earlierDays, placeAll, placeNew, type PlaceContext, type Placement } from '$lib/sidebar/earlier';
-	import { relatedRoutes } from '$lib/sidebar/related';
+	import { hasRelated, relatedRoutes } from '$lib/sidebar/related';
 	import { projectOfTab } from '$lib/tabs/itemProject';
 
 	const RECENTS_CAP = 10;
@@ -453,7 +454,25 @@
 		if (id && !projectStore.getCached(id)) void projectStore.get(id).catch(() => {});
 	});
 	const recentsLive = $derived(recentRows({ sidebar: true, project: mainProject?.id ?? null }));
-	const related = $derived(relatedRoutes(mainProject?.id ?? null));
+	// What the server relates to the main item: links either way, and people
+	// both name (`getRelated`). One read per main item, and the next aborts it.
+	const mainRoute = $derived(main?.route ?? '');
+	let linked = $state.raw<{ route: string; routes: readonly string[] }>({ route: '', routes: [] });
+	$effect(() => {
+		const route = mainRoute;
+		if (!hasRelated(route)) return;
+		const ask = new AbortController();
+		getRelated(route, ask.signal).then(
+			(answer) => {
+				if (!ask.signal.aborted) linked = { route, routes: answer.routes };
+			},
+			// A server older than the read answers 404, and one out of reach
+			// fails. Recents then sorts by the project alone.
+			() => {},
+		);
+		return () => ask.abort();
+	});
+	const related = $derived(relatedRoutes(mainProject?.id ?? null, linked.route === mainRoute ? linked.routes : []));
 
 	/** What a placing reads, at the moment it places. A page beside the main item is on screen too. */
 	function placeContext(): PlaceContext {
@@ -495,15 +514,30 @@
 	// their new places.
 	let holding = false;
 	let placeOnRelease = false;
+	// A re-sort glides on the snappy spring (about 425 ms) and a row that
+	// joins without a partner fades in. Rows that move for anything else keep
+	// MOVE_MS. The motion below reads this while the re-sort plays.
+	let resorting = false;
+	let resortTimer: ReturnType<typeof setTimeout> | undefined;
 	function placeAgain() {
-		if (holding) placeOnRelease = true;
-		else placed = placeAll(untrack(() => recentsLive), placeContext());
+		if (holding) {
+			placeOnRelease = true;
+			return;
+		}
+		resorting = true;
+		clearTimeout(resortTimer);
+		resortTimer = setTimeout(() => (resorting = false), SNAPPY_CURVE.duration);
+		placed = placeAll(untrack(() => recentsLive), placeContext());
 	}
 	/** What the places are for: the main item and what is related to it. */
 	const placeKey = $derived(`${main?.route ?? ''}\n${[...related].sort().join(' ')}`);
+	// The main item, its project's detail and the server's read arrive a
+	// moment apart. Waiting until they stop changing moves the rows once.
+	const SETTLE_MS = 150;
 	$effect(() => {
 		void placeKey;
-		untrack(placeAgain);
+		const wait = setTimeout(() => untrack(placeAgain), SETTLE_MS);
+		return () => clearTimeout(wait);
 	});
 
 	$effect(() => {
@@ -682,16 +716,24 @@
 		duration: MOVE_MS,
 		easing: easePremium,
 		// A row with no partner (a new chat, one past Recent's ten) opens its
-		// own height instead of crossing the column.
-		fallback: (node) => slide(node, { duration: moving() ? MOVE_MS : 0, easing: easePremium }),
+		// own height instead of crossing the column. In a re-sort it fades, and
+		// the rows around it glide to make room.
+		fallback: (node) =>
+			resorting
+				? fade(node, { duration: moving() ? SNAPPY_CURVE.duration : 0 })
+				: slide(node, { duration: moving() ? MOVE_MS : 0, easing: easePremium }),
 	});
 
+	/** How a moving row travels: on the spring in a re-sort, else on MOVE_MS. */
+	const travel = () =>
+		resorting
+			? { duration: moving() ? SNAPPY_CURVE.duration : 0, easing: SNAPPY_CURVE.ease }
+			: { duration: moving() ? MOVE_MS : 0, easing: easePremium };
 	const rowOut = (node: Element, key: string) =>
-		moving() ? sendRow(node, { key }) : { duration: 0 };
+		moving() ? sendRow(node, { key, ...travel() }) : { duration: 0 };
 	const rowIn = (node: Element, key: string) =>
-		moving() ? receiveRow(node, { key }) : { duration: 0 };
-	const rowFlip = (node: Element, rects: { from: DOMRect; to: DOMRect }) =>
-		flip(node, rects, { duration: moving() ? MOVE_MS : 0, easing: easePremium });
+		moving() ? receiveRow(node, { key, ...travel() }) : { duration: 0 };
+	const rowFlip = (node: Element, rects: { from: DOMRect; to: DOMRect }) => flip(node, rects, travel());
 
 	/** Fold state, keyed so a future group costs one string. */
 	const zoneId = (id: string) => `chats.${id}`;
