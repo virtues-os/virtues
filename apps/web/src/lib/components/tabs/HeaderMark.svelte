@@ -182,8 +182,8 @@
 		opacity: 0;
 		transform: translateX(-4px);
 		transition:
-			opacity 100ms ease-in,
-			transform 100ms ease-in;
+			opacity 100ms var(--ease-exit),
+			transform 100ms var(--ease-exit);
 	}
 
 	/* The open row takes the rows' hover fill under the pointer, coming up

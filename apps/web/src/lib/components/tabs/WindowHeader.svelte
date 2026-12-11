@@ -180,7 +180,7 @@
 		height: var(--main-header-h);
 		opacity: 0;
 		pointer-events: none;
-		transition: opacity 100ms ease-in;
+		transition: opacity 100ms var(--ease-exit);
 	}
 
 	.row.shown {

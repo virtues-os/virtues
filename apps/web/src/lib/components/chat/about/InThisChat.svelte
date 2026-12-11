@@ -504,7 +504,7 @@
 
 	.fold.expanded > :global(.sidebar-expandable-inner) {
 		opacity: 1;
-		transition: opacity calc(var(--fold-open) * 0.6) ease-in calc(var(--fold-open) * 0.15);
+		transition: opacity calc(var(--fold-open) * 0.6) var(--ease-premium) calc(var(--fold-open) * 0.15);
 	}
 
 	.fold > :global(.sidebar-expandable-inner) > :global(*) {

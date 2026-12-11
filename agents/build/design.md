@@ -524,9 +524,9 @@ Springs, for a control that moves to a new place:
   by when it reaches its mark, not by its settling tail.
 - **Nothing arriving or answering eases in.** A curve that starts slow
   delays the moment you are watching. `--ease-exit` is the one curve that
-  accelerates, and it is only for leaving. A few shell fades still write
-  `ease-in` as a literal (`WindowHeader`, `HeaderMark`, `UnifiedSidebar`,
-  the fold in `HomePanel` and `InThisChat`); they should name a token.
+  accelerates, and it is only for leaving. The fold in `HomePanel` still
+  fades its rows in on a literal `ease-in`; it should be `--ease-premium`,
+  as the same fold in `InThisChat` is.
 - **Leaving is quicker than arriving.** What you dismissed is out of the
   way before you look for what is under it.
 - **A new timing is a token.** Curves from an outside guide are not ours. A
@@ -552,9 +552,14 @@ down a list reads as one motion (`lib/actions/glide.ts`, `PillTabs`,
 `Segmented`). Coming from nothing lit, it fades up where it lands. See
 [Interaction](#interaction).
 
-**Hover is for a pointer that can hover.** Put a hover effect under
-`@media (hover: hover) and (pointer: fine)`, or a tap on a phone leaves it
-stuck on. Two files do this today; the rest is open work.
+**Hover is for a pointer that can hover.** On a touch screen a tap sets
+`:hover` and leaves it on until the next tap elsewhere. The build wraps
+every rule whose selector has `:hover` at its top level in
+`@media (hover: hover) and (pointer: fine)` (`hoverGate` in
+`apps/web/vite.config.ts`), so write `:hover` plainly and don't add the
+query yourself. A `:hover` inside `:not()`, `:is()`, `:where()` or `:has()`
+is not wrapped, because there it means "while not hovered" or "hovered or
+focused", and the other half must still apply on touch.
 
 #### Things that appear
 
