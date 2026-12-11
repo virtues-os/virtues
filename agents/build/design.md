@@ -432,8 +432,7 @@ length.
 **One shadow.** `--shadow-float` is on every layer that floats over a page:
 menus, popovers, dialogs. Glass carries its own lift (`--lq-lift`), described
 under [Glass](#glass). Nothing else casts a shadow: not a card in the pane, not
-the chrome. `Modal` still breaks this today: it draws its own deeper
-shadow. A shadow is never mixed from the ink: on Dark the ink is light, and
+the chrome. A shadow is never mixed from the ink: on Dark the ink is light, and
 the shadow comes out as a white haze.
 
 **Separation goes whitespace, then a step of 3 to 5% lightness, then
@@ -613,7 +612,10 @@ about to leave.
 **Under `prefers-reduced-motion`, keep the information and drop the
 travel.** A fade can stay; a slide becomes a fade. A CSS media block cannot
 reach Svelte's JS transitions, so those zero their own duration.
-`design-lint.sh` counts animating files with no answer (`no-reduced-motion`).
+`design-lint.sh` counts files that move something with no answer
+(`no-reduced-motion`): a transition on `transform` or `all`, keyframes that
+transform, or a Svelte transition not taken from `lib/utils/transitions`,
+whose helpers already answer it. A color or opacity fade is not counted.
 
 #### Checking motion
 
@@ -1089,7 +1091,7 @@ gap is open work.
 | `Chip` | A small label, filter or step. | `lib/components/Chip.svelte`: a filter button (`selected` is the selected wash), a step (`variant`: `primary` fills with ink, at most one in a row; `secondary` has an edge), a link in the accent, or a label on the fill. Used by Bookmarks and by the next steps under a chat reply (`ReplyFoot`). Beside it still: `Badge`, `LinkChip`, `ProjectChip`, `DataGridFilterChip`, `ref-badge.css`, and `.chip` in 13 files. | Move those onto `Chip`. |
 | `MenuItem`, context menu | A row in a menu. A row with a `description` is two lines, label over a muted 13px line, with more padding than a one-line row (8px above, 9px below). | `MenuItem` in 22 files, the context menu and its submenus among them; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |
 | `Popover` | Anything anchored to a control. | `lib/floating` in about 24 files; about 15 overlays hand-build their own. | Everything anchored uses it. |
-| `Modal` | A dialog. `DialogHost` draws confirm and prompt on it. | 16 files; SearchModal, MediaLightbox and MobileDrawer build their own. Its close is a hand-made 28px button, and it draws its own shadow and uses raw `--surface` and `--border`. | Close on `IconButton`, `--shadow-float`, `--color-` tokens. |
+| `Modal` | A dialog. `DialogHost` draws confirm and prompt on it. | 16 files; SearchModal, MediaLightbox and MobileDrawer build their own. Its close is a hand-made 28px button, and it uses raw `--surface` and `--border`. | Close on `IconButton`, `--color-` tokens. |
 | Tooltip | A name for something whose words are hidden or cut off. | `data-tip` through `TooltipLayer` (29), and the browser's `title=` (185). | `data-tip` only, and only where words are hidden. |
 | `Card` | A framed surface. | 5 files. | Kept. |
 | List row | One row in a list. | `.row` written about 188 times; `SettingRow`, `LinkRow`. `UniversalDataGrid` for list pages (19 files). | One row primitive; the grid stays for list pages. |
@@ -1267,7 +1269,7 @@ in a comment on or above it. Never cut a baseline from the shared checkout
 | `--surface-elevated` as a hover, active or selected state | 0 | |
 | a hand-made copy of a primitive | 0 | |
 | distinct font sizes on one list or drawer, its title aside | at most 2 | |
-| animating files with no `prefers-reduced-motion` answer | 0 | `no-reduced-motion` |
+| files that move something with no reduced-motion answer | 0 | `no-reduced-motion` |
 
 ---
 

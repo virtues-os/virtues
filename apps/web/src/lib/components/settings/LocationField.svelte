@@ -152,7 +152,7 @@
 		border-radius: var(--radius-lg);
 		background: var(--color-surface);
 		color: var(--color-foreground-muted);
-		transition: border-color 0.25s ease;
+		transition: border-color var(--motion-state) var(--ease-premium);
 	}
 
 	.field:hover:not(.disabled):not(:focus-within) {
