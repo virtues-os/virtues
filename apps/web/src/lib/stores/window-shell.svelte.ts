@@ -2,7 +2,7 @@
  * Window Shell Store
  *
  * The window's shell: what the main view shows, the side pane beside it,
- * and the address. agents/plan/shell-plan.md has the design.
+ * and the address. agents/build/design.md describes it under The shell.
  *
  * The main view shows one item at a time. Every item it has shown is on
  * `stack`, oldest first, and `index` points at the one in front, so the

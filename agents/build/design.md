@@ -744,11 +744,15 @@ shows that item's set, go back and the first set returns. Closing the pane
 keeps its tabs. The toggle at the main header's end and ⌘\ open it again on
 them, or on a new chat when the set is empty (`toggleSidePane`).
 
-- **What opens beside**: Open beside in a row's menu, ⌘-click on a project
-  or Recents row, and a page or site the assistant makes in a chat, which
-  opens in that chat's side pane and opens the pane by itself. A link
+- **What opens beside**: Open beside in the menu of a row, a link or a
+  mention (`openMenuItems`, with ⌘-click as its shortcut), ⌘-click on a
+  project or Recents row, what you pick in search opened from the strip's
+  +, and a page or site the assistant makes in a chat, which opens in that
+  chat's side pane and opens the pane by itself (`openBesideChat`). A link
   inside the side pane opens there. A press in the sidebar or the main view
-  acts on the main item. Opening beside leaves focus where it was.
+  acts on the main item. Opening beside leaves focus where it was, and
+  something that is already the main item comes to the front there instead
+  of opening twice (`openBeside`).
 - **The pane's width** is 480px until you drag its edge, and at least
   320px. In a small window it narrows to leave the main view 360px. The
   width is saved in the browser with the rest of the window
@@ -757,8 +761,11 @@ them, or on a new chat when the set is empty (`toggleSidePane`).
   the main header and with the same rule under it. In the Mac app the
   window's one in-app browser tab stands first, under every main item. Then
   come the item's tabs, then +, and the pane's close at the right end. +
-  starts a chat beside. When the set already has an empty chat, + offers
-  every kind of new tab instead, and a right-click on it always does. On a
+  opens search, and what you pick opens as a tab in the side pane
+  (`search.into`). A right-click on + shows the new-tab menu
+  (`newTabMenuItems`): Chat, Page, Task and Project, Today and Yesterday,
+  the browser in the Mac app, and Go to. Each opens as a side tab, or comes
+  to the front where it already shows (`openerOn`). On a
   clear card (a page that fits its content) the strip stands on the desk
   and draws no rule. The side pane never shows the picture: a new chat
   there is plain paper.
@@ -846,8 +853,11 @@ top, and the chat keeps its corner button.
 
 ### Search
 
-The palette (`SearchModal`) opens centred on the window, near the top, on a
-blurred veil.
+The palette (`SearchModal`) opens centered on the window, near the top, on a
+blurred veil. What you pick opens in the main view, from ⌘K and every other
+way in, except from the side strip's +, where it opens as a tab in the side
+pane (`search.into`). Its rows, its commands, its settings rows and Ask
+Virtues all follow that.
 On the phone and under reduced transparency the veil has no blur.
 
 ### Glyphs

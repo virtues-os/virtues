@@ -150,8 +150,8 @@ history beyond a local file.
 
 Open:
 
-1. **Where the browser sits in the window.** The shell plan
-   ([shell-plan.md](shell-plan.md)) has one Browser tab in the side pane,
+1. **Where the browser sits in the window.** The shell
+   ([design.md](../build/design.md), under Tabs) has one Browser tab in the side pane,
    which holds one page. A browser with tabs and history may need its pages
    as main items in the sidebar's Recents instead, with the side pane
    keeping one page beside a chat. This is the owner's call.
