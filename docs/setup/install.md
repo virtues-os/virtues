@@ -1,7 +1,7 @@
 ---
 title: Install Virtues on Linux
 description: Install your Virtues server on a Linux machine you leave on, with one command.
-updated: 2026-12-08
+updated: 2026-12-11
 reviewed: 2026-12-08
 ---
 
