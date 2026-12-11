@@ -125,8 +125,39 @@ had to open the firewall for that reason alone.
 - The 90-second hint in `virtues pair` points at the pasted line and the QR
   code, instead of a phone hotspot and an SSH port forward.
 
-Still open: whether the direct path between paired devices gets through a host
-firewall by hole punching. If it does, the installer can stop opening ports.
+### A host firewall doesn't stop the direct path (2026-12-11)
+
+The test: does a device that reaches the server through the relay still get a
+direct path when the server's firewall drops unsolicited inbound traffic?
+
+A probe on a Mac dialed a real server (Ubuntu 24.04, v0.2.0) by its id through
+the relay only, on the pairing protocol, with no IP address. On the server, an
+iptables chain dropped new inbound UDP to 51820 and TCP to 8000 and let replies
+through, which is what ufw does to ports it hasn't opened. Both machines were
+on the same home network, and the server also had a global IPv6 address.
+
+| Firewall | Runs | Path chosen | Time to direct |
+|---|---|---|---|
+| None | 1 | direct (IPv6) | 0.7 s |
+| Dropping new inbound | 3 | direct (LAN IPv4 or IPv6) | 0.6-0.7 s |
+
+The rule dropped 58 packets during the runs, and port 8000 refused the Mac, so
+it was working. The direct path came through anyway: the server sends to the
+device as part of the hole punch, which makes the device's packets replies
+that the firewall lets in.
+
+What follows:
+
+- Pairing and every later connection work with the firewall closed, as long as
+  the device has the server id: a scanned QR code or a pasted line. Only a
+  typed address and code needs port 8000 open.
+- The installer doesn't need to open 51820 or 8000 for the app. It can leave
+  the firewall alone outside `--appliance`, and stop opening 5353, which
+  nothing reads.
+
+Not tested: a device on another network, such as a phone on cellular. The host
+firewall behaves the same way there, but NAT between the two can still force
+the relay, which is the relay's job.
 
 ## What is left at release
 
