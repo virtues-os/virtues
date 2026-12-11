@@ -16,6 +16,7 @@
 	 * bench's instruments, not settings; they sit under About now.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import Button from "$lib/components/Button.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
@@ -303,7 +304,7 @@
 			} else if (typeof navigator.share === "function") {
 				await navigator.share({ title: name, text });
 			} else {
-				await navigator.clipboard.writeText(text);
+				await copyText(text);
 				shareNote = "Copied the log. Paste it into your message.";
 			}
 		} catch (e) {
@@ -735,7 +736,7 @@
 			icon: "mynaui:microphone",
 			what: "Ambient sound & transcripts",
 			description:
-				"Records the sound of your day while your phone is with you. Your server has the recordings transcribed.",
+				"Keeps a recording when there is sound, and notes quiet time without the audio. Your server has the recordings transcribed.",
 			// iOS suspends the wake word while any app holds the mic; ours never lets go.
 			note: "“Hey Siri” is off while recording. Hold the side button instead.",
 		},
@@ -1017,9 +1018,10 @@
 				<!-- The consent beat this one stream earns. -->
 				<div class="consent">
 					<p>
-						The microphone stays on while your phone is with you. It records the sound of
-						your day, and everyone in the room. Your server has a cloud AI model
-						transcribe the recordings and keeps the transcripts in your record.
+						The microphone stays on while your phone is with you. Virtues keeps a recording
+						when there is sound, and notes quiet time without keeping the audio. Everyone
+						in the room is included. Your server has a cloud AI model transcribe the
+						recordings and keeps the transcripts in your record.
 					</p>
 					<p>
 						Recording hours can silence any part of the week, and a place can be marked

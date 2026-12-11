@@ -1,20 +1,22 @@
 <script lang="ts">
 	/**
 	 * One task, whole, laid out as a page: on its own page (TaskView) and
-	 * beside a list (the Inbox, the Projects door), the same everywhere. Its
-	 * check and title, its properties, a row each (Due with how it repeats,
-	 * Planned, Duration, Priority, Project), and under a rule the description, written
-	 * in the pages editor. Where the task came from is the description's last
-	 * line. The page is one column at any width, and each property's value
-	 * opens its choices.
+	 * beside a list (the Inbox, the Projects door), the same everywhere.
+	 * Its title, then its facts as a row of chips (its state, where it is
+	 * filed, Due, how it repeats, the plan, Duration, Priority), then the
+	 * description, written in the pages editor. Where the task came from is
+	 * the description's last line. The page is one column at any width, and
+	 * each chip opens its choices.
 	 *
-	 * The check finishes the task. A right-click on the title holds the other
-	 * moves: Later, Put away, Reopen, Delete. A closed task is read-only
-	 * until it is reopened.
+	 * The first chip is the task's state: Open, Done or Put away. Choosing
+	 * Done finishes it. A right-click on the title holds the other moves:
+	 * Later, Put away, Reopen, Delete. A closed task is read-only until it is
+	 * reopened.
 	 */
 	import type { Task, TaskPatch } from '$lib/api/client';
 	import { addTaskReminder, ApiError, getTask, removeTaskReminder, updateTask } from '$lib/api/client';
-	import { dueLabel, plannedDay } from '$lib/tasks/due';
+	import { dayWords, plannedDay } from '$lib/tasks/due';
+	import { playSound } from '$lib/utils/sounds';
 	import Icon from '$lib/components/Icon.svelte';
 	import PageParent from '$lib/components/tabs/PageParent.svelte';
 	import type { CrumbPath } from '$lib/tabs/crumbs';
@@ -27,7 +29,6 @@
 	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import TaskHome from '$lib/components/tasks/TaskHome.svelte';
-	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import { homeOf, subjectName } from '$lib/tasks/homes';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
@@ -184,7 +185,24 @@
 	async function toggle() {
 		if (!task) return;
 		if (tasksStore.find(task.id)) await toggleTaskDone(task);
-		else await save({ status: isClosed(task) ? 'open' : 'done' });
+		else {
+			const finishing = !isClosed(task);
+			if ((await save({ status: finishing ? 'done' : 'open' })) && finishing) playSound('task-done');
+		}
+	}
+
+	/** The task's state as the first chip says it. A task being worked on is still open. */
+	const stateOf = (t: Task): 'open' | 'done' | 'dismissed' => (t.status === 'done' || t.status === 'dismissed' ? t.status : 'open');
+	const STATE_LABEL = { open: 'Open', done: 'Done', dismissed: 'Put away' } as const;
+	const STATE_ICON = { open: 'mynaui:circle', done: 'mynaui:check-circle', dismissed: 'mynaui:archive' } as const;
+	/** Move the task to the state chosen from its chip. */
+	function setState(to: 'open' | 'done' | 'dismissed') {
+		if (!task || stateOf(task) === to) return;
+		if (to === 'open') void reopen();
+		else if (to === 'dismissed') dismiss();
+		// Finishing an open task goes the way the check did, so it sounds and repeats the same.
+		else if (!isClosed(task)) void toggle();
+		else void save({ status: 'done' }, "Your server couldn't change that");
 	}
 
 	/** Open a closed task again. */
@@ -235,13 +253,14 @@
 		return title && title !== url ? title : null;
 	}
 
+	let statusOpen = $state(false);
 	let dueOpen = $state(false);
 	let plannedOpen = $state(false);
-	/** "Tuesday 3:00 PM", with "after it's due" when the plan falls past the due day. */
+	/** "Planned Tuesday 3:00 PM", with "after it's due" when the plan falls past the due day. */
 	function plannedText(t: Task): string {
-		if (!t.planned_at) return 'Not planned';
+		if (!t.planned_at) return '';
 		const day = plannedDay(t.planned_at);
-		const label = dueLabel(day, t.planned_at);
+		const label = `Planned ${dayWords(day, t.planned_at)}`;
 		return t.due_on && day > t.due_on ? `${label}, after it's due` : label;
 	}
 	let projectOpen = $state(false);
@@ -262,6 +281,7 @@
 
 	function saveRecurrence(recurs: Recurrence | null) {
 		recurOpen = false;
+		addOpen = false;
 		void save(
 			{ recur_every: recurs?.every ?? null, recur_unit: recurs?.unit ?? null },
 			"Your server couldn't change how that repeats",
@@ -272,11 +292,31 @@
 
 	let timeOpen = $state(false);
 	let priorityOpen = $state(false);
+
+	/**
+	 * What a task can say and doesn't yet is under one "Add", so the line of
+	 * facts holds what the task says and stays on one line. Choosing a name
+	 * there shows its choices in the same menu.
+	 */
+	type Addable = 'repeat' | 'plan' | 'duration' | 'priority';
+	const ADD_LABEL: Record<Addable, string> = { repeat: 'Repeat', plan: 'Plan', duration: 'Duration', priority: 'Priority' };
+	const ADD_ICON: Record<Addable, string> = { repeat: 'mynaui:refresh', plan: 'mynaui:calendar-check', duration: 'mynaui:clock-circle', priority: 'mynaui:flag' };
+	const addable = $derived.by<Addable[]>(() => {
+		if (!task) return [];
+		const has: Record<Addable, boolean> = { repeat: !!recurs, plan: !!task.planned_at, duration: !!task.duration_minutes, priority: !!task.priority };
+		return (Object.keys(has) as Addable[]).filter((a) => !has[a]);
+	});
+	let addOpen = $state(false);
+	let adding = $state<Addable | null>(null);
+	$effect(() => {
+		if (!addOpen) adding = null;
+	});
 	$effect(() => {
 		void taskId;
 		dueOpen = false;
 		plannedOpen = false;
 		projectOpen = false;
+		addOpen = false;
 		shownAt = Date.now();
 	});
 
@@ -336,12 +376,11 @@
 {/if}
 
 {#snippet titleRow(task: Task)}
-	{#if page}<PageParent path={page} />{/if}
+	{#if page}
+		<PageParent path={page} />
+	{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="head" oncontextmenu={(e) => titleMenu(e, task)}>
-		<span class="head-check">
-			<TaskCheck done={isClosed(task)} label={isClosed(task) ? `Reopen ${task.title}` : `Complete ${task.title}`} onclick={() => void toggle()} />
-		</span>
 	{#key task.id}
 		<textarea
 			class="title"
@@ -365,150 +404,144 @@
 
 {#snippet asPage(task: Task)}
 	{@const closed = isClosed(task)}
-	{@const home = homeOf(task)}
 	<article class="as-page" aria-label={task.title}>
 		{@render titleRow(task)}
 
-		<!-- The task's properties, a row each. A value that can change opens
-		     its choices. -->
-		<dl class="props">
+		<!-- The task's facts, a chip each. One that is set has an edge and
+		     says its value; one that is not is its name alone, quieter. Each
+		     opens its choices. -->
+		<div class="facts">
+			<!-- Its state, which stays a choice on a closed task: that is how it is reopened. -->
+			<Popover bind:open={statusOpen} placement="bottom-start" offset={4}>
+				{#snippet trigger({ toggle: toggleStatus })}
+					<button type="button" class="fact" class:set={closed} aria-label={`State: ${STATE_LABEL[stateOf(task)]}`} onclick={toggleStatus}>
+						<Icon icon={STATE_ICON[stateOf(task)]} width="14" />{STATE_LABEL[stateOf(task)]}
+					</button>
+				{/snippet}
+				{#snippet children({ close })}
+					<div class="menu" role="menu" aria-label="State">
+						{#each ['open', 'done', 'dismissed'] as const as choice (choice)}
+							<MenuItem
+								role="menuitemradio"
+								checked={stateOf(task) === choice}
+								label={STATE_LABEL[choice]}
+								onclick={() => { close(); setState(choice); }}
+							/>
+						{/each}
+					</div>
+				{/snippet}
+			</Popover>
+
+			<!-- Where it is filed: a project, a person or a place. A closed task only says it. -->
+			{#if closed}
+				{#if homeOf(task)}<span class="fact set still">{subjectName(homeOf(task)!)}</span>{/if}
+			{:else}
+				<span class="fact-home" class:set={!!homeOf(task)}>
+					<TaskHome {task} bind:open={projectOpen} onSave={(p) => save(p, "Your server couldn't move that")} showIcon label={homeOf(task) ? undefined : 'Project'} />
+				</span>
+			{/if}
+
 			<!-- A day gone by shows as its date. A count of days since reads as
 			     an alarm. -->
-			<dt>Due</dt>
-			<dd>
-				{#if closed}
-					<span class="plain">{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</span>
-				{:else}
-					<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
-						{#snippet trigger({ toggle: toggleDue })}
-							<button type="button" class="val" class:unset={!task.due_on} onclick={toggleDue}>{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</button>
-						{/snippet}
-						{#snippet children({ close })}
-							<DuePicker
-								due_on={task.due_on}
-								planned_at={task.planned_at}
-								onPick={(patch) => {
-									void save(patch, "Your server couldn't change that date");
-									close();
-								}}
-							/>
-						{/snippet}
-					</Popover>
-				{/if}
-				{#if recurs || !closed}
-					<!-- How it repeats, beside its day: the next day is counted from this one. -->
-					<Popover bind:open={recurOpen} placement="bottom-start" offset={4}>
-						{#snippet trigger({ toggle: toggleRecur })}
-							<button type="button" class="val" class:unset={!recurs} disabled={closed} aria-label={recurs ? undefined : 'Repeat'} data-tip={recurs ? undefined : 'Repeat'} onclick={toggleRecur}>
-								{#if recurs}{recurLabel(recurs.every, recurs.unit)}{:else}<Icon icon="mynaui:refresh" width="14" />{/if}
-							</button>
-						{/snippet}
-						{#snippet children()}{@render recurMenu()}{/snippet}
-					</Popover>
-				{/if}
-			</dd>
+			{#if closed}
+				{#if task.due_on}<span class="fact set still"><Icon icon="mynaui:calendar" width="14" />Due {dayWords(task.due_on, null)}</span>{/if}
+			{:else}
+				<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
+					{#snippet trigger({ toggle: toggleDue })}
+						<button type="button" class="fact" class:set={!!task.due_on} onclick={toggleDue}>
+							<Icon icon="mynaui:calendar" width="14" />{task.due_on ? `Due ${dayWords(task.due_on, null)}` : 'Due'}
+						</button>
+					{/snippet}
+					{#snippet children({ close })}
+						<DuePicker
+							due_on={task.due_on}
+							planned_at={task.planned_at}
+							onPick={(patch) => {
+								void save(patch, "Your server couldn't change that date");
+								close();
+							}}
+						/>
+					{/snippet}
+				</Popover>
+			{/if}
+			{#if recurs}
+				<!-- How it repeats, beside its day: the next day is counted from this one. -->
+				<Popover bind:open={recurOpen} placement="bottom-start" offset={4}>
+					{#snippet trigger({ toggle: toggleRecur })}
+						<button type="button" class="fact set" class:still={closed} disabled={closed} onclick={toggleRecur}>
+							<Icon icon="mynaui:refresh" width="14" />{recurLabel(recurs.every, recurs.unit)}
+						</button>
+					{/snippet}
+					{#snippet children()}{@render recurMenu()}{/snippet}
+				</Popover>
+			{/if}
 
 			<!-- When you mean to do it: a time on the calendar, apart from the due
 			     day. A plan after the due day is allowed and said in words. -->
-			{#if !closed || task.planned_at}
-				<dt>Planned</dt>
-				<dd>
-					{#if closed}
-						<span class="plain">{plannedText(task)}</span>
-					{:else}
-						<Popover bind:open={plannedOpen} placement="bottom-start" offset={4}>
-							{#snippet trigger({ toggle: togglePlanned })}
-								<button type="button" class="val" class:unset={!task.planned_at} onclick={togglePlanned}>{plannedText(task)}</button>
-							{/snippet}
-							{#snippet children({ close })}
-								<DuePicker
-									kind="planned"
-									due_on={task.due_on}
-									planned_at={task.planned_at}
-									onPick={(patch) => {
-										void save(patch, "Your server couldn't change the planned time");
-										close();
-									}}
-								/>
-							{/snippet}
-						</Popover>
-					{/if}
-				</dd>
+			{#if closed}
+				{#if task.planned_at}<span class="fact set still"><Icon icon="mynaui:calendar-check" width="14" />{plannedText(task)}</span>{/if}
+			{:else if task.planned_at}
+				<Popover bind:open={plannedOpen} placement="bottom-start" offset={4}>
+					{#snippet trigger({ toggle: togglePlanned })}
+						<button type="button" class="fact set" onclick={togglePlanned}>
+							<Icon icon="mynaui:calendar-check" width="14" />{plannedText(task)}
+						</button>
+					{/snippet}
+					{#snippet children({ close })}{@render planPicker(close)}{/snippet}
+				</Popover>
 			{/if}
 
-			{#if !closed || task.duration_minutes}
+			{#if task.duration_minutes}
+				{@const minutes = task.duration_minutes}
 				<!-- How long it takes. A number your server filled in reads "about", and
 				     choosing one makes it yours. -->
-				<dt>Duration</dt>
-				<dd>
-					<Popover bind:open={timeOpen} placement="bottom-start" offset={4}>
-						{#snippet trigger({ toggle: toggleTime })}
-							<button type="button" class="val" class:unset={!task.duration_minutes} disabled={closed} onclick={toggleTime}>
-								{task.duration_minutes ? `${task.is_duration_estimated ? 'About ' : ''}${durationLabel(task.duration_minutes)}` : 'Not set'}
-							</button>
-						{/snippet}
-						{#snippet children({ close })}
-							<div class="menu" role="menu" aria-label="How long it takes">
-								{#each DURATION_CHOICES as minutes (minutes)}
-									<MenuItem
-										role="menuitemradio"
-										checked={task.duration_minutes === minutes && !task.is_duration_estimated}
-										label={durationLabel(minutes)}
-										onclick={() => { close(); void save({ duration_minutes: minutes }, "Your server couldn't change that time"); }}
-									/>
-								{/each}
-								{#if task.duration_minutes}
-									<MenuItem label="No duration" onclick={() => { close(); void save({ duration_minutes: null }, "Your server couldn't change that time"); }} />
-								{/if}
-							</div>
-						{/snippet}
-					</Popover>
-					{#if task.duration_minutes && task.is_duration_estimated}
-						<span class="aside">Your server's estimate</span>
-					{/if}
-				</dd>
+				<Popover bind:open={timeOpen} placement="bottom-start" offset={4}>
+					{#snippet trigger({ toggle: toggleTime })}
+						<button type="button" class="fact set" class:still={closed} disabled={closed} onclick={toggleTime}>
+							<Icon icon="mynaui:clock-circle" width="14" />{task.is_duration_estimated ? 'About ' : ''}{durationLabel(minutes)}
+						</button>
+					{/snippet}
+					{#snippet children({ close })}{@render durationMenu(close)}{/snippet}
+				</Popover>
 			{/if}
 
-			{#if !closed || task.priority}
-				<dt>Priority</dt>
-				<dd>
-					<Popover bind:open={priorityOpen} placement="bottom-start" offset={4}>
-						{#snippet trigger({ toggle: togglePriority })}
-							<button type="button" class="val" class:unset={!task.priority} disabled={closed} onclick={togglePriority}>
-								{task.priority ? priorityLabel(task.priority) : 'Not set'}
-							</button>
-						{/snippet}
-						{#snippet children({ close })}
-							<div class="menu" role="menu" aria-label="Priority">
-								{#each PRIORITY_CHOICES as choice (choice)}
-									<MenuItem
-										role="menuitemradio"
-										checked={task.priority === choice}
-										label={priorityLabel(choice)}
-										onclick={() => { close(); void save({ priority: choice }, "Your server couldn't change the priority"); }}
-									/>
-								{/each}
-								{#if task.priority}
-									<MenuItem label="No priority" onclick={() => { close(); void save({ priority: null }, "Your server couldn't change the priority"); }} />
-								{/if}
-							</div>
-						{/snippet}
-					</Popover>
-				</dd>
+			{#if task.priority}
+				{@const priority = task.priority}
+				<Popover bind:open={priorityOpen} placement="bottom-start" offset={4}>
+					{#snippet trigger({ toggle: togglePriority })}
+						<button type="button" class="fact set" class:still={closed} disabled={closed} onclick={togglePriority}>
+							<Icon icon="mynaui:flag" width="14" />{priorityLabel(priority)}
+						</button>
+					{/snippet}
+					{#snippet children({ close })}{@render priorityMenu(close)}{/snippet}
+				</Popover>
 			{/if}
 
-			<dt>Project</dt>
-			<dd>
-				{#if closed}
-					<span class="plain">{home ? subjectName(home) : 'No project'}</span>
-				{:else}
-					<span class="chip" class:bare={!home}>
-						<TaskHome {task} bind:open={projectOpen} onSave={(p) => save(p, "Your server couldn't move that")} plain showIcon label={home ? undefined : 'No project'} />
-					</span>
-				{/if}
-			</dd>
-
-		</dl>
+			{#if !closed && addable.length > 0}
+				<Popover bind:open={addOpen} placement="bottom-start" offset={4}>
+					{#snippet trigger({ toggle: toggleAdd })}
+						<button type="button" class="fact" aria-haspopup="menu" onclick={toggleAdd}><Icon icon="mynaui:plus" width="14" />Add</button>
+					{/snippet}
+					{#snippet children({ close })}
+						{#if adding === 'repeat'}
+							{@render recurMenu()}
+						{:else if adding === 'plan'}
+							{@render planPicker(close)}
+						{:else if adding === 'duration'}
+							{@render durationMenu(close)}
+						{:else if adding === 'priority'}
+							{@render priorityMenu(close)}
+						{:else}
+							<div class="menu" role="menu" aria-label="Add to this task">
+								{#each addable as a (a)}
+									<MenuItem icon={ADD_ICON[a]} label={ADD_LABEL[a]} onclick={() => (adding = a)} />
+								{/each}
+							</div>
+						{/if}
+					{/snippet}
+				</Popover>
+			{/if}
+		</div>
 
 		<!-- The task's body: what you wrote, then where it came from. -->
 		<div class="page-body">
@@ -521,6 +554,57 @@
 			{/if}
 		</div>
 	</article>
+{/snippet}
+
+<!-- The choices for each fact, drawn under its own pill once it is set and under Add until then. -->
+{#snippet planPicker(close: () => void)}
+	{#if task}
+		<DuePicker
+			kind="planned"
+			due_on={task.due_on}
+			planned_at={task.planned_at}
+			onPick={(patch) => {
+				void save(patch, "Your server couldn't change the planned time");
+				close();
+			}}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet durationMenu(close: () => void)}
+	{#if task}
+		<div class="menu" role="menu" aria-label="How long it takes">
+			{#each DURATION_CHOICES as minutes (minutes)}
+				<MenuItem
+					role="menuitemradio"
+					checked={task.duration_minutes === minutes && !task.is_duration_estimated}
+					label={durationLabel(minutes)}
+					onclick={() => { close(); void save({ duration_minutes: minutes }, "Your server couldn't change that time"); }}
+				/>
+			{/each}
+			{#if task.duration_minutes}
+				<MenuItem label="No duration" onclick={() => { close(); void save({ duration_minutes: null }, "Your server couldn't change that time"); }} />
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet priorityMenu(close: () => void)}
+	{#if task}
+		<div class="menu" role="menu" aria-label="Priority">
+			{#each PRIORITY_CHOICES as choice (choice)}
+				<MenuItem
+					role="menuitemradio"
+					checked={task.priority === choice}
+					label={priorityLabel(choice)}
+					onclick={() => { close(); void save({ priority: choice }, "Your server couldn't change the priority"); }}
+				/>
+			{/each}
+			{#if task.priority}
+				<MenuItem label="No priority" onclick={() => { close(); void save({ priority: null }, "Your server couldn't change the priority"); }} />
+			{/if}
+		</div>
+	{/if}
 {/snippet}
 
 {#snippet recurMenu()}
@@ -551,125 +635,94 @@
 		padding: 40px 48px 64px;
 		box-sizing: border-box;
 	}
-	/* The title, with the check that finishes the task before it. */
 	.head {
 		display: flex;
 		align-items: flex-start;
-		gap: 12px;
 	}
-	.head-check {
+	/* The project picker caps itself at its parent's width, and in a line
+	   that sizes to its content the cap cuts the name short. */
+	.fact-home :global(.home),
+	.fact-home :global(.popover-trigger),
+	.fact-home :global(.fact) {
+		max-width: none;
+	}
+	/* Where it is filed is one of the facts, in a chip's shape. */
+	.fact-home {
 		display: inline-flex;
-		align-items: center;
-		height: 44px;
 	}
-	/* A row a property: its name in a quiet column, then its value as plain
-	   text at reading size. Nothing is boxed until you point at it. */
-	.props {
-		display: grid;
-		grid-template-columns: 136px minmax(0, 1fr);
-		align-items: center;
-		row-gap: 6px;
-		margin: 24px 0 0;
-		font-size: var(--text-body);
-		line-height: 24px;
-	}
-	.props dt {
-		font-size: var(--text-label);
-		color: var(--color-foreground-muted);
-	}
-	.props dd {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		min-width: 0;
-		min-height: 28px;
+	.fact-home :global(.fact) {
+		height: 28px;
+		box-sizing: border-box;
 		margin: 0;
+		padding: 0 10px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-full);
+		color: var(--color-foreground-subtle);
+	}
+	.fact-home.set :global(.fact) {
+		border-color: var(--color-border);
 		color: var(--color-foreground);
 	}
-	/* A value that opens its choices. It sits on the column's left edge and
-	   shows its box on hover. */
-	.val {
+	/* The facts run under the title, from its left edge. */
+	.facts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 12px 0 0;
+	}
+	.facts :global(.popover-trigger) {
+		display: inline-flex;
+	}
+	/* A fact with no value is its name, with no edge: the state when it is
+	   open, an empty project or day, and Add. */
+	.fact {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		min-height: 28px;
-		margin-left: -8px;
-		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-md);
+		height: 28px;
+		box-sizing: border-box;
+		padding: 0 10px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-full);
 		background: none;
 		font: inherit;
-		color: var(--color-foreground);
+		font-size: var(--text-small);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		color: var(--color-foreground-subtle);
 		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium),
+			transform var(--motion-release) var(--ease-premium);
 	}
-	.val:hover:not(:disabled) {
+	.fact.set {
+		border-color: var(--color-border);
+		color: var(--color-foreground);
+	}
+	.fact.set :global(svg) {
+		color: var(--color-foreground-muted);
+	}
+	.fact:hover:not(.still) {
 		background: var(--hover-bg);
+		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
 	}
-	.val:disabled {
+	.fact:active:not(.still) {
+		transform: scale(var(--press-scale));
+		transition-duration: var(--motion-press);
+	}
+	/* A fact the task can't change now. */
+	.fact.still {
 		cursor: default;
 	}
-	/* A property the task can't change now, as text. */
-	.plain {
-		color: var(--color-foreground);
-	}
-	/* A property with no value yet. */
-	.val.unset {
-		color: var(--color-foreground-muted);
-	}
-	.aside {
-		color: var(--color-foreground-muted);
-	}
-	/* What the task is filed with: a project, a person, a place. It keeps its
-	   name's width, down to the row's: a flex item would otherwise shrink to
-	   its ellipsis. */
-	.chip {
-		display: inline-flex;
-		flex: none;
-		max-width: 100%;
-		box-sizing: border-box;
-		align-items: center;
-		min-height: 28px;
-		margin-left: -8px;
-		padding: 0 8px;
-		border-radius: var(--radius-md);
-		background: none;
-		color: var(--color-foreground);
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	/* The value is the button: the picker inside it adds no box of its own. */
-	.chip:hover {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
-	}
-	.chip :global(.fact),
-	.chip :global(.fact:hover) {
-		background: none;
-	}
-	.chip.bare:hover {
-		background: var(--hover-bg);
-	}
-	.chip.bare {
-		background: none;
-		color: var(--color-foreground-muted);
-	}
-	/* The project picker caps itself at its parent's width for a column of
-	   properties. In a chip that sizes to its content the cap has nothing to
-	   measure against and cuts the name short, so the chip caps it instead. */
-	.chip :global(.home),
-	.chip :global(.popover-trigger),
-	.chip :global(.fact) {
-		max-width: none;
-	}
-	/* Under a rule: the description. */
+	/* The description, under the facts and on the same edge. */
 	.page-body {
 		display: flex;
 		flex-direction: column;
 		gap: 20px;
-		margin-top: 24px;
-		padding-top: 24px;
-		border-top: 1px solid var(--color-border-subtle);
+		margin: 24px 0 0;
 		font-size: var(--text-body);
 		line-height: 24px;
 	}
@@ -716,8 +769,7 @@
 		color: var(--color-foreground-subtle);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.val,
-		.chip,
+		.fact,
 		.title {
 			transition: none;
 		}

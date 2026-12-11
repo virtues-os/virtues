@@ -211,6 +211,11 @@ async fn ingest_one(db: &PgPool, record: &Value) -> Result<bool> {
     if record.get("wake").and_then(|v| v.as_bool()) == Some(true) {
         metadata.insert("wake".into(), Value::Bool(true));
     }
+    // A live voice session ran during this chunk: its words are a
+    // conversation the assistant already answered.
+    if record.get("voice").and_then(|v| v.as_bool()) == Some(true) {
+        metadata.insert("voice".into(), Value::Bool(true));
+    }
 
     let id = row_id(MICROPHONE_STREAM_TABLE, &stream_id);
 

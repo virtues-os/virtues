@@ -103,7 +103,8 @@ export function changeRowId(change: SettingsChange): number | null {
  *  (`api/settings_draft.rs`). */
 const VALUE_WORDS: Record<string, Record<string, string>> = {
 	theme: { oxford: 'Light', asgard: 'Dark', system: 'Match system', day: 'Follow the day' },
-	glass: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
+	// Glass is a switch now; changes from when it had four levels read as one.
+	glass: { none: 'Off', low: 'On', medium: 'On', high: 'On' },
 	'text-size': { s: 'Small', m: 'Medium', l: 'Large' },
 	'reading-font': { sans: 'Sans serif', serif: 'Serif', mono: 'Monospace' },
 	units: { us: 'US units', metric: 'Metric units' },

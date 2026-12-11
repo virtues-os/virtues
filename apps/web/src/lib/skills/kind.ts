@@ -55,11 +55,19 @@ export const KIND_WORD: Record<SkillKind, 'Site' | 'Task' | 'Skill'> = {
 export const isYours = (a: Pick<Skill, 'origin'>) => a.origin === 'user' || a.origin === 'ai';
 
 /**
- * Whether the Sites door lists it: a site you set up. A skill you made is
- * under Skills in Settings.
+ * Whether the Skills page lists it under Yours: anything you set up that is
+ * still going, whatever its kind.
  */
-export function inSitesDoor(a: Parts & Pick<Skill, 'origin' | 'archived_at'>): boolean {
-	return isYours(a) && !a.archived_at && a.kind === 'site';
+export function inYours(a: Pick<Skill, 'origin' | 'archived_at'>): boolean {
+	return isYours(a) && !a.archived_at;
+}
+
+/**
+ * Whether the Skills page lists it under Virtues: a skill that came with
+ * your server. The server's tasks are on the Server tasks page in Settings.
+ */
+export function cameWithServer(a: Parts & Pick<Skill, 'origin' | 'archived_at'>): boolean {
+	return !isYours(a) && !a.archived_at && a.kind === 'skill';
 }
 
 type Addressed = Parts & Pick<Skill, 'id'>;

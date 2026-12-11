@@ -241,6 +241,11 @@ export function dueLabel(due_on: string, at: string | null, now: Date = new Date
 	return label;
 }
 
+/** A day as the end of a phrase: "today", "tomorrow", "Saturday", "Fri, Dec 4". */
+export function dayWords(day: string, at: string | null, now: Date = new Date()): string {
+	return dueLabel(day, at, now).replace(/^(Today|Tomorrow)/, (w) => w.toLowerCase());
+}
+
 export type DueGroup = 'today' | 'tomorrow' | 'week' | 'later' | 'none';
 
 /**

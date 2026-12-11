@@ -25,13 +25,11 @@
 
 <script lang="ts">
 	/**
-	 * The Inbox's list, the same in every view that shows one. A row is one
-	 * line: what it is at the start, the title, and when it is for at the
-	 * end. A task of yours starts with a dot in its project's color, and the
-	 * dot becomes its check when you point at the row, so it can be finished
-	 * from the list. A task in no project has a gray dot. Anything
-	 * else wears its mark, and a result that waits for you says so where the
- * time goes.
+	 * The Inbox's list, the same in every view that shows one. A row is two
+	 * lines: its title, and under it why it is here (`reasonOf`) and the
+	 * project it sits in, with how it repeats between them when it does. A
+	 * task of yours starts with its check, so it can be
+	 * finished from the list. Anything else wears its mark.
 	 *
 	 * The host hands it `sections`, which `listSections` builds. A heading
 	 * folds its section. A project's heading wears the project's icon and opens
@@ -46,16 +44,16 @@
 	 * mouse, or moved a step with Alt and an arrow key. A press that does not
 	 * move is a click.
 	 *
-	 * Where the host takes Later (`onLater`), pointing at a task shows a clock
-	 * at the end of its row. The clock opens the times it can come back at,
-	 * just under it, and the row shows the time you point at before you pick.
-	 * A task set for later is drawn faint, with the time it returns. On the
-	 * day a task comes back, its row says when you put it off, and the first
-	 * time you see it, it carries a wash that fades.
+	 * Pointing at a row shows what it offers as pills at its end: what the
+	 * host gives (`actsOf`), then Done, then Later where the host takes Later
+	 * (`onLater`). Later opens the times the row can come back at, just under
+	 * it, and the row's reason shows the time you point at before you pick. A
+	 * task set for later is drawn faint outside Later, with the time it
+	 * returns. On the day a task comes back, its row says when you put it
+	 * off, and the first time you see it, it carries a wash that fades.
 	 *
-	 * A phone has no pointer to hover with, so there a task starts with its
-	 * check, drawn as a ring in its project's color, and ends with the
-	 * project's icon and its day in a word or two (`shortWhen`). Pulling a
+	 * A phone has no pointer to hover with, so there a row has no pills: a
+	 * task's check is a ring in its project's color. Pulling a
 	 * task's row to the right finishes it (a message's, an email's or an
 	 * invite's is Done), and pulling it to the left opens
 	 * its Later times; what letting go will do shows in the space the row
@@ -63,26 +61,29 @@
 	 */
 	import { tick, type Snippet } from 'svelte';
 	import { canDrop, dropAt, type CalendarDrop } from '$lib/inbox/calendar-drop';
-	import { SECTION_SHOWN, TRIAGE_SECTION, type InboxItem, type ListSection } from '$lib/inbox/items';
+	import { SECTION_SHOWN, TRIAGE_SECTION, type InboxItem, type ListSection, type RowAct } from '$lib/inbox/items';
+	import { reasonOf } from '$lib/inbox/reason';
 	import type { ProjectSummary, TaskLink } from '$lib/api/client';
 	import Icon from '$lib/components/Icon.svelte';
+	import Chip from '$lib/components/Chip.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
+	import { SNAPPY_STYLE } from '$lib/utils/springEasing';
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
 	import LaterClock from '$lib/components/tasks/LaterClock.svelte';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
-	import { backLabel, remindClock, remindLabel, sameDay } from '$lib/tasks/reminders';
+	import { remindPhrase, sameDay } from '$lib/tasks/reminders';
+	import { recurLabel, recurrenceOf } from '$lib/tasks/recur';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { toggleTaskDone } from '$lib/tasks/actions';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { subjectIcon } from '$lib/tasks/homes';
-	import { fromIsoDay, isoDay, taskDay } from '$lib/tasks/due';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { motionMs } from '$lib/utils/motion';
-	import { setAside, slide, type TransitionConfig } from '$lib/utils/transitions';
+	import { closeUp, setAside, slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
 	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
 
@@ -103,14 +104,14 @@
 		onLater,
 		later = $bindable(null),
 		sweeping = null,
+		finishing = null,
 		moving = null,
 		onDone,
-		answerOf,
-		onAnswer,
+		actsOf,
 		onMenu,
 		under,
 		minutes,
-		projectNames = false,
+		fadeReminded = true,
 	}: {
 		/** The sections to draw, already capped. */
 		sections: ListSection[];
@@ -137,33 +138,31 @@
 		onMoveProject?: (ids: string[]) => void;
 		/** A task and the keys of its section's rows in their new order. Given, a task can be dragged within its section. */
 		onMoveTask?: (key: string, keys: string[]) => void;
-		/** Set a task for later, at `when`. Given, a task's row offers its clock. */
+		/** Set a task for later, at `when`. Given, a task's row offers Later. */
 		onLater?: (key: string, when: Date) => void;
 		/** The row whose Later times are open, and whether the keyboard opened them (then 1 to 4 pick). */
 		later?: { key: string; keys: boolean } | null;
 		/** The row whose clock hand is turning, as it is set for later. */
 		sweeping?: string | null;
 		/** The row leaving for later, or coming back by Undo: it slides as it goes or comes. */
-		moving?: string | null;
+		moving?: { key: string; aside: boolean } | null;
+		/** The task whose check is drawn before its row leaves. */
+		finishing?: string | null;
 		/** Finish a task from its check. The host can then offer the way back. */
 		onDone?: (it: InboxItem) => void;
 		/**
-		 * The one answer a row offers beside Later, in a word or two ("Open",
-		 * "Answer"), or null for none. It shows on the row you point at and on
-		 * the chosen row, in place of its last word. A task needs none: its
-		 * dot is its check.
+		 * What a row offers besides Done and Later, the first one first. A
+		 * task needs none: it has its check.
 		 */
-		answerOf?: (it: InboxItem) => string | null;
-		/** Give a row its answer. */
-		onAnswer?: (it: InboxItem) => void;
+		actsOf?: (it: InboxItem) => RowAct[];
 		/** A right-click on a row, for the host's menu. */
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
 		/** Drawn under a chosen question or suggestion, where the page has no room beside the list. */
 		under?: Snippet<[InboxItem]>;
 		/** A project's time on the calendar beside, in minutes, shown at the end of its heading. */
 		minutes?: ReadonlyMap<string, number>;
-		/** Name each task's project at the end of its row, before its day: All tasks and Done, where every task is listed. */
-		projectNames?: boolean;
+		/** Draw a task set for later faint. Later lists nothing else, so it turns this off. */
+		fadeReminded?: boolean;
 	} = $props();
 
 
@@ -222,7 +221,7 @@
 		if (e.button !== 0 || e.pointerType !== 'mouse') return;
 		const reorders = movable && (what.kind === 'project' ? !!onMoveProject : !!onMoveTask);
 		if (!reorders && !(what.kind === 'task' && canDrop())) return;
-		if (e.target instanceof Element && e.target.closest('.mk, .remind')) return;
+		if (e.target instanceof Element && e.target.closest('.mk, .remind, .hv')) return;
 		const x0 = e.clientX;
 		const y0 = e.clientY;
 		let moved = false;
@@ -304,62 +303,42 @@
 	let listEl = $state<HTMLElement | null>(null);
 
 	/**
-	 * When a row is for, as its last word. A heading that already says it
-	 * ("Today") is left off, and a task with no date says nothing. Under
-	 * Today a day gone by says nothing either: the row is there because it
-	 * is for now, and its page has the date. A result that waits for you
-	 * says "Result ready".
+	 * The chosen row's highlight is one fill under the rows. It glides to
+	 * the next row you choose, so a change of row reads as one thing moving.
+	 * It is measured from the chosen row, and it follows that row with no
+	 * glide when the list around it changes (a fold opens, a row leaves).
 	 */
-	function whenOf(it: InboxItem, section: string): string {
-		// A finished task says the day it was finished.
-		if (it.done) return it.meta;
-		if (it.reminded) return it.reminded.label;
-		const now = new Date();
-		if (it.cameBackAt && it.cameBackFrom && sameDay(it.cameBackAt, now)) return backLabel(it.cameBackFrom, now);
-		// What your server needs sits under its own heading, which says where it is from.
-		if (it.attention) return '';
-		// Who a message or an email is from leads its title, and someone
-		// waiting on you is never shown with an age. An invite says its day.
-		if (it.waiting) {
-			return it.waiting.kind === 'invite' ? new Date(it.waiting.occurred_at).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+	let sel = $state<{ x: number; y: number; w: number; h: number } | null>(null);
+	let gliding = $state(false);
+	let selKey: string | null = null;
+	function placeSel() {
+		const row = picked && listEl ? listEl.querySelector<HTMLElement>(`.row[data-inbox-key="${CSS.escape(picked)}"]`) : null;
+		if (!row || !listEl) {
+			sel = null;
+			selKey = null;
+			return;
 		}
-		if (it.task && it.kind === 'needs') return it.meta;
-		const day = it.task ? taskDay(it.task) : null;
-		if (it.task && !day) return '';
-		if (section === 'Today' && day && day < isoDay(new Date())) return '';
-		if (it.meta === section) return '';
-		return it.meta.startsWith(`${section} `) ? it.meta.slice(section.length + 1) : it.meta;
+		const box = listEl.getBoundingClientRect();
+		const r = row.getBoundingClientRect();
+		// The first placement, and a row that only moved, land without gliding.
+		gliding = selKey !== null && selKey !== picked;
+		selKey = picked;
+		sel = { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height };
 	}
+	$effect(() => {
+		void picked;
+		void shown;
+		void tick().then(placeSel);
+	});
+	$effect(() => {
+		if (!listEl) return;
+		const seen = new ResizeObserver(placeSel);
+		seen.observe(listEl);
+		return () => seen.disconnect();
+	});
 
-	/** The phone layout: a ring to tap, the project and the day at the end of a row, and swipes. */
+	/** The phone layout: a ring to tap in the project's color, and swipes. */
 	const phone = $derived(mobileLayout.isMobile);
-
-	/**
-	 * When a task is for, in the fewest words, for a phone's row: the time
-	 * for one planned today, the short weekday inside the coming week, and a
-	 * short date past that. A task for today with no time says nothing, and
-	 * neither does a day gone by under Today. A task set for later, or back
-	 * today, says what `whenOf` says.
-	 */
-	function shortWhen(it: InboxItem, section: string): string {
-		const task = it.task;
-		const now = new Date();
-		const back = !!it.cameBackAt && !!it.cameBackFrom && sameDay(it.cameBackAt, now);
-		if (!task || it.kind !== 'task' || it.reminded || back) return whenOf(it, section);
-		const day = taskDay(task);
-		if (!day) return '';
-		const today = isoDay(now);
-		if (day === today) return task.planned_at ? remindClock(new Date(task.planned_at)) : '';
-		const date = fromIsoDay(day);
-		const ahead = Math.round((date.getTime() - fromIsoDay(today).getTime()) / 86_400_000);
-		if (ahead > 0 && ahead < 7) return date.toLocaleDateString('en-US', { weekday: 'short' });
-		if (ahead < 0 && section === 'Today') return '';
-		return date.toLocaleDateString('en-US', {
-			month: 'short',
-			day: 'numeric',
-			year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
-		});
-	}
 
 	/** Finish a task from its row. The host can then offer the way back. */
 	function finish(it: InboxItem) {
@@ -456,12 +435,13 @@
 	}
 
 	/**
-	 * A row easing in or out. Only the first section does it: an answered
-	 * question leaves one row at a time. The other sections change by the
-	 * dozen when the arrangement does, and stay instant.
+	 * A row easing in or out. Only a row you just acted on does it (`moving`):
+	 * one set for later slides aside, and any other answer fades it while the
+	 * rows below close up. Rows that change for another reason, such as a
+	 * search or a reload, change by the dozen and stay instant.
 	 */
-	const rowEase = (node: Element, how: { triage: boolean; later: boolean }): TransitionConfig =>
-		how.later ? setAside(node) : how.triage ? slide(node) : { duration: 0 };
+	const rowEase = (node: Element, how: { triage: boolean; moving: boolean; aside: boolean }): TransitionConfig =>
+		how.moving ? (how.aside ? setAside(node) : closeUp(node)) : how.triage ? slide(node) : { duration: 0 };
 
 	/** The time the pointer or the typing is on in a row's Later times, shown in the row before you pick. */
 	let preview = $state<{ key: string; when: Date } | null>(null);
@@ -482,7 +462,34 @@
 	const panelEase = (node: Element): TransitionConfig => slide(node, { duration: motionMs('--motion-layout', 300) });
 </script>
 
-<div class="list" class:dragging={!!drag} class:phone bind:this={listEl}>
+<!-- A row's title, which is also what the keyboard reaches. -->
+{#snippet title(it: InboxItem, section: string, movable: boolean)}
+	<button type="button" class="title" class:from={!!it.waiting} aria-pressed={it.key === picked} onkeydown={(e) => movable && nudge(e, { kind: 'task', key: it.key, section })}>
+		{#if it.waiting}<span class="who">{it.waiting.who}</span>{/if}
+		{it.title}
+	</button>
+	<!-- A task your server suggested keeps saying so after you added it. -->
+	{#if it.task?.origin === 'assistant'}<span class="by-virtues"><VirtuesMark label="Suggested by Virtues" /></span>{/if}
+{/snippet}
+
+<!-- The times a row can come back at. -->
+{#snippet laterTimes(it: InboxItem)}
+	<div class="later-menu">
+		<RemindChoices
+			numbered={later?.keys ?? false}
+			onPreview={(w) => (preview = w ? { key: it.key, when: w } : preview?.key === it.key ? null : preview)}
+			onPick={(w) => {
+				later = null;
+				onLater?.(it.key, w);
+			}}
+		/>
+	</div>
+{/snippet}
+
+<div class="list" class:dragging={!!drag} class:phone class:glides={!!sel} style={SNAPPY_STYLE} bind:this={listEl}>
+{#if sel}
+	<span class="sel" class:gliding aria-hidden="true" style:width="{sel.w}px" style:height="{sel.h}px" style:transform="translate({sel.x}px, {sel.y}px)"></span>
+{/if}
 {#each shown as s (s.key)}
 	{@const open = !folded.has(s.key)}
 	{@const head = s.project ? projectById(s.project) : null}
@@ -542,27 +549,29 @@
 					{#each s.rows as it (it.key)}
 						{@const project = projectOf(it)}
 						{@const mine = it.kind === 'task' && it.task}
-						{@const when = whenOf(it, s.name)}
+						{@const recurs = it.task && !it.done && !it.reminded ? recurrenceOf(it.task) : null}
+						{@const again = recurs ? recurLabel(recurs.every, recurs.unit) : ''}
 						{@const openUnder = !!under && !!(it.question || it.suggestion || it.change || it.waiting) && it.key === picked}
 						{@const canLater = !!onLater && (!!it.task || !!it.waiting) && !it.reminded && !it.done}
-						{@const answer = !phone && answerOf ? answerOf(it) : null}
-						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? remindLabel(preview.when, new Date()) : null}
+						{@const acts = !phone && actsOf ? actsOf(it) : []}
+						{@const offers = !phone && (acts.length > 0 || !!mine || !!it.waiting)}
+						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? preview.when : null}
 						{@const pulled = swipe?.key === it.key ? swipe : null}
 						<!-- A project's color, or gray for a task in no project. -->
 						{@const color = project ? projectColor(project) : 'var(--color-foreground-subtle)'}
 						<!-- Only a task under a project's heading, or No project, keeps an order you give it. -->
 						{@const movable = it.kind === 'task' && !!it.task && (!!s.project || s.key === 'project:')}
+						{#if s.breaks?.[it.key]}<li class="break">{s.breaks[it.key]}</li>{/if}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 						<li
 							class="row"
 							class:on={it.key === picked}
 							class:lifted={drag?.kind === 'task' && drag.key === it.key}
-							class:reminded={!!it.reminded}
+							class:reminded={!!it.reminded && fadeReminded}
 							class:done={!!it.done}
-							class:offers={canLater}
-							class:answers={!!answer}
 							class:later-open={laterOpen(it.key)}
 							class:sweeping={sweeping === it.key}
+							class:finishing={finishing === it.key}
 							class:pulled={!!pulled}
 							class:settling={pulled?.settling}
 							style:--pull={pulled ? `${pulled.dx}px` : undefined}
@@ -573,7 +582,7 @@
 								swipeStart(e, it, canLater);
 							}}
 							onclick={(e) => !justDragged && !justSwiped() && onPick(it.key, e.currentTarget)}
-							transition:rowEase={{ triage: s.name === TRIAGE_SECTION, later: it.key === moving }}
+							transition:rowEase={{ triage: s.name === TRIAGE_SECTION, moving: it.key === moving?.key, aside: !!moving?.aside }}
 							use:cameBack={it}
 						>
 							{#if pulled}
@@ -587,97 +596,73 @@
 								</span>
 							{/if}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
-							<span class="mk" class:swap={mine && !phone} class:tick={mine && phone} style:--ring={color} onclick={(e) => mine && e.stopPropagation()}>
+							<span class="mk" class:tick={mine && phone} style:--ring={color} onclick={(e) => mine && e.stopPropagation()}>
 								{#if mine && it.done}
 									<!-- A finished task's check reopens it. -->
 									<TaskCheck done label={`Reopen ${it.title}`} glyph onclick={() => finish(it)} />
-								{:else if mine && phone}
-									<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => !justSwiped() && finish(it)} />
 								{:else if mine}
-									<span class="dot" style:background={color}></span>
-									<span class="check">
-										<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => finish(it)} />
-									</span>
-								{:else if it.task}
-									<span class="dot" style:background={color}></span>
+									<!-- Its check is drawn first, so you see it done before the row goes. -->
+									<TaskCheck done={finishing === it.key} label={`Complete ${it.title}`} glyph onclick={() => !justSwiped() && finish(it)} />
 								{:else}
 									<InboxMark kind={it.kind} glyph={it.glyph} />
 								{/if}
 							</span>
-							<button
-								type="button"
-								class="title"
-								aria-pressed={it.key === picked}
-								onkeydown={(e) => movable && nudge(e, { kind: 'task', key: it.key, section: s.key })}
-							>
-								{#if it.waiting}<span class="who">{it.waiting.who}</span>{/if}
-								{it.title}
-							</button>
-							<!-- A task your server suggested keeps saying so after you added it. -->
-							{#if it.task?.origin === 'assistant'}<span class="by-virtues"><VirtuesMark label="Suggested by Virtues" /></span>{/if}
-							{#if projectNames && project && !phone}<span class="proj">{project.name || 'Untitled project'}</span>{/if}
-							{#if answer}
-								<button
-									type="button"
-									class="answer"
-									onclick={(e) => {
-										e.stopPropagation();
-										onAnswer?.(it);
-									}}
-								>
-									{answer}
-								</button>
-							{/if}
-							{#if ghost}
-								<span class="when ghost">{ghost}</span>
-							{:else if phone && it.task}
-								{@const short = shortWhen(it, s.name)}
-								<!-- Under a project's own heading the icon would only repeat it. -->
-								{@const glyph = project && project.id !== s.project ? project : null}
-								{#if glyph || short}
-									<span class="end">
-										{#if glyph}<ProjectGlyph project={glyph} size={12} tinted />{/if}
-										{#if short}<span>{short}</span>{/if}
+								<div class="text">
+									{@render title(it, s.key, movable)}
+									<div class="why">
+										<span class="reason" class:ghost={!!ghost}>{ghost ? `Back ${remindPhrase(ghost, new Date())}` : reasonOf(it)}</span>
+										<!-- Under a project's own heading the name would only repeat it. -->
+										<!-- How it repeats, beside its day. -->
+										{#if again}<span class="again"><Icon icon="mynaui:refresh" width="12" />{again}</span>{/if}
+										{#if project && project.id !== s.project}
+											<span class="home"><span class="dot" style:background={color}></span>{project.name || 'Untitled project'}</span>
+										{/if}
+									</div>
+								</div>
+							{#if phone}
+								{#if canLater}
+									<!-- No pointer rests on a row here: a pull to the left opens these times. -->
+									<div class="later-at">
+										<Popover bind:open={() => laterOpen(it.key), (v) => setLaterOpen(it.key, v)} placement="bottom-end" offset={4}>
+											{#snippet trigger({ toggle })}
+												<button
+													type="button"
+													class="remind"
+													aria-label={`Set ${it.title} for later`}
+													onclick={(e) => {
+														e.stopPropagation();
+														toggle();
+													}}
+												>
+													<LaterClock sweep={sweeping === it.key} />
+												</button>
+											{/snippet}
+											{#snippet children()}{@render laterTimes(it)}{/snippet}
+										</Popover>
+									</div>
+								{/if}
+							{:else}
+								{#if offers || canLater}
+									<!-- svelte-ignore a11y_no_static_element_interactions -->
+									<span class="hv" onclick={(e) => e.stopPropagation()}>
+										{#each acts as act (act.label)}
+											<Chip variant="secondary" onclick={act.run}>{act.label}</Chip>
+										{/each}
+										{#if mine && it.done}
+											<Chip variant="secondary" onclick={() => finish(it)}>Not done</Chip>
+										{:else if mine || it.waiting}
+											<Chip variant="secondary" onclick={() => finish(it)}>Done</Chip>
+										{/if}
+										{#if canLater}
+											<Popover bind:open={() => laterOpen(it.key), (v) => setLaterOpen(it.key, v)} placement="bottom-end" offset={4}>
+												{#snippet trigger({ toggle })}
+													<Chip variant="secondary" onclick={() => toggle()}>Later</Chip>
+												{/snippet}
+												{#snippet children()}{@render laterTimes(it)}{/snippet}
+											</Popover>
+										{/if}
 									</span>
 								{/if}
-							{:else if when}
-								<span class="when">{when}</span>
-							{/if}
-							{#if canLater}
-								<div class="later-at">
-									<Popover
-										bind:open={() => laterOpen(it.key), (v) => setLaterOpen(it.key, v)}
-										placement="bottom-end"
-										offset={4}
-									>
-										{#snippet trigger({ toggle })}
-											<button
-												type="button"
-												class="remind"
-												aria-label={`Set ${it.title} for later`}
-												title="Later (H)"
-												onclick={(e) => {
-													e.stopPropagation();
-													toggle();
-												}}
-											>
-												<LaterClock sweep={sweeping === it.key} />
-											</button>
-										{/snippet}
-										{#snippet children()}
-											<div class="later-menu">
-												<RemindChoices
-													numbered={later?.keys ?? false}
-													onPreview={(w) => (preview = w ? { key: it.key, when: w } : preview?.key === it.key ? null : preview)}
-													onPick={(w) => {
-														later = null;
-														onLater?.(it.key, w);
-													}}
-												/>
-											</div>
-										{/snippet}
-									</Popover>
-								</div>
 							{/if}
 						</li>
 						{#if openUnder && under}
@@ -687,7 +672,12 @@
 				</ul>
 				{#if onShowAll && s.total > (s.cap ?? SECTION_SHOWN)}
 					{@const all = s.rows.length === s.total}
-					<p class="more"><TextAction quiet onclick={() => onShowAll?.(s.key, !all)}>{all ? 'Show less' : s.name ? 'Show all' : 'Show the rest'}</TextAction></p>
+					{@const note = !all && s.fold ? s.fold.note : ''}
+					<p class="more">
+						{#if note && s.fold?.noteFirst}<span>{note}</span>{/if}
+						<TextAction quiet onclick={() => onShowAll?.(s.key, !all)}>{all ? 'Show less' : (s.fold?.more ?? 'Show all')}</TextAction>
+						{#if note && !s.fold?.noteFirst}<span>{note}</span>{/if}
+					</p>
 				{/if}
 			</div>
 		{/if}
@@ -801,7 +791,7 @@
 		padding: 0;
 		list-style: none;
 	}
-	/* One line: what it is, the title, and when it is for at the far end. */
+	/* What it is, then its title over its reason. What it offers is at the far end. */
 	.row {
 		display: flex;
 		align-items: flex-start;
@@ -810,16 +800,49 @@
 		margin: 0 -12px;
 		padding: 8px 12px;
 		box-sizing: border-box;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-lg);
 		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			scale var(--motion-release) var(--ease-premium);
 	}
 	.row:hover {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
 	}
+	/* A row gives a little under the press. A press on a button inside it is that button's. */
+	.row:active:not(:has(button:active, a:active)) {
+		scale: 0.99;
+		transition-duration: var(--motion-press);
+	}
 	.row.on {
 		background: var(--active-bg);
+	}
+	/* The chosen row's fill, under the rows. While it is drawn the row has
+	   no fill of its own; a drag moves rows, so there the row keeps its own. */
+	.list {
+		position: relative;
+		isolation: isolate;
+	}
+	.sel {
+		position: absolute;
+		top: 0;
+		left: 0;
+		z-index: -1;
+		border-radius: var(--radius-lg);
+		background: var(--active-bg);
+		pointer-events: none;
+	}
+	.sel.gliding {
+		transition:
+			transform var(--spring-ms) var(--spring),
+			height var(--spring-ms) var(--spring);
+	}
+	.list.glides:not(.dragging) .row.on {
+		background: none;
+	}
+	.list.dragging .sel {
+		display: none;
 	}
 	/* A project's time on the calendar beside, at the far end of its heading. */
 	.total {
@@ -834,11 +857,90 @@
 	.row.reminded {
 		opacity: 0.55;
 	}
-	/* The reminder button takes the place of the row's last word while you
-	   point at the row or reach the button with the keyboard. */
 	.row {
 		position: relative;
 	}
+	/* The title over the reason. It gives up its end to the pills. */
+	.text {
+		display: flex;
+		flex: 1;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: 8px;
+		min-width: 0;
+	}
+	.why {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		min-width: 0;
+		margin-top: 2px;
+		font-size: var(--text-caption);
+		line-height: 18px;
+		white-space: nowrap;
+		color: var(--color-foreground-muted);
+	}
+	.reason {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-variant-numeric: tabular-nums;
+	}
+	/* The time you point at in the Later times, before you pick it. */
+	.reason.ghost {
+		color: var(--color-foreground-subtle);
+	}
+	/* How a task repeats: the turning arrows, then the words. */
+	.again {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+		white-space: nowrap;
+	}
+	/* The project a row sits in: its color, then its name. */
+	.home {
+		display: inline-flex;
+		flex: 0 1 auto;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--color-foreground-subtle);
+	}
+	.dot {
+		flex: none;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+	}
+	/* What a row offers, as pills at its end. They show while you point at
+	   the row, reach into it with the keyboard, or have its Later times open. */
+	.hv {
+		display: none;
+		flex: none;
+		align-items: center;
+		align-self: center;
+		gap: 4px;
+	}
+	.row:hover .hv,
+	.row:focus-within .hv,
+	.row.later-open .hv,
+	.row.sweeping .hv {
+		display: flex;
+	}
+	.hv :global(.chip) {
+		height: 24px;
+		padding: 0 10px;
+		background: var(--color-surface);
+	}
+	.hv :global(.chip:hover:not(:disabled)) {
+		background: color-mix(in srgb, var(--color-foreground) 5%, var(--color-surface));
+	}
+	/* The phone's clock: it shows only while its Later times are open. */
 	.later-at {
 		position: absolute;
 		top: 6px;
@@ -857,79 +959,20 @@
 		cursor: pointer;
 		opacity: 0;
 	}
-	.remind:hover {
-		color: var(--color-foreground);
-	}
-	.row.offers:hover .remind,
-	.remind:focus-visible {
-		opacity: 1;
-	}
-	.row.offers:hover .when,
-	.row.offers:focus-within .when {
-		visibility: hidden;
-	}
-	.row.offers:focus-within .remind {
-		opacity: 1;
-	}
-	/* While its Later times are open, the row keeps its clock and shows the
-	   time beside it: the one it has, or the one you point at. */
 	.row.later-open .remind,
 	.row.sweeping .remind {
 		opacity: 1;
 		color: var(--color-foreground);
 		background: var(--active-bg);
 	}
-	.row.offers.later-open .when,
-	.row.offers.sweeping .when {
-		visibility: visible;
-		margin-right: 28px;
-	}
-	.when.ghost {
-		color: var(--color-foreground-subtle);
-	}
 	/* Who a message or an email is from, before what they asked. */
+	/* A message's row: who it is from, then what they said, quieter. */
 	.who {
 		margin-right: 8px;
-		color: var(--color-foreground-muted);
-	}
-	/* A row's answer sits left of its clock, on the row you point at and the
-	   chosen row, where the row's last word was. */
-	.answer {
-		position: absolute;
-		top: 6px;
-		right: 36px;
-		height: 24px;
-		padding: 0 12px;
-		border: 1px solid var(--color-border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--color-surface);
-		font: inherit;
-		font-family: var(--font-sans);
-		font-size: var(--text-small);
 		color: var(--color-foreground);
-		cursor: pointer;
-		opacity: 0;
 	}
-	.answer:hover {
-		background: var(--hover-bg);
-	}
-	.row.answers:hover .answer,
-	.row.answers.on .answer,
-	.answer:focus-visible {
-		opacity: 1;
-	}
-	.row.answers:hover .when,
-	.row.answers.on .when {
-		visibility: hidden;
-	}
-	/* The title gives up its end to the answer and the clock, so neither
-	   sits on its words. */
-	.row.answers:hover .title,
-	.row.answers.on .title {
-		margin-right: 88px;
-	}
-	.row.answers.on .remind {
-		opacity: 1;
+	.title.from {
+		color: var(--color-foreground-muted);
 	}
 	.later-menu {
 		padding: 4px;
@@ -953,36 +996,6 @@
 		place-items: center;
 		width: 20px;
 		height: 20px;
-	}
-	/* A project's color, as the dot its tasks and results start with. */
-	.dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-	}
-	.check {
-		display: grid;
-		place-items: center;
-	}
-	/* A task shows its dot, in its project's color or gray with no project,
-	   until you point at its row or reach its check with the keyboard, and
-	   then the check takes the dot's place. */
-	.mk.swap .check {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-	}
-	.mk.swap .dot,
-	.mk.swap .check {
-		transition: opacity var(--motion-hover-out) var(--ease-premium);
-	}
-	.row:hover .mk.swap .check,
-	.mk.swap:focus-within .check {
-		opacity: 1;
-	}
-	.row:hover .mk.swap .dot,
-	.mk.swap:focus-within .dot {
-		opacity: 0;
 	}
 	/* On the phone a row's title is in the reading face at the lead size,
 	   so a list read with a thumb reads like the rest of the app's words. */
@@ -1010,41 +1023,31 @@
 	.under {
 		padding: 8px 0 16px 32px;
 	}
+	/* The line under a section that hides rows: what opens them, and what is
+	   true of the ones it hides. */
+	/* A label between two stretches of one list: "From earlier". */
+	.break {
+		margin: 12px 12px 4px;
+		font-size: var(--text-caption);
+		line-height: 18px;
+		color: var(--color-foreground-subtle);
+	}
 	.more {
-		margin: 4px 0 0 32px;
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		margin: 8px 0 0 32px;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-subtle);
 	}
 	/* The star on a task your server suggested, after its title. */
 	.by-virtues {
 		display: inline-flex;
 		flex: none;
 	}
-	/* Under All tasks and Done, each task names its project before its day. */
-	.proj {
-		flex: 0 1 auto;
-		min-width: 0;
-		max-width: 40%;
-		margin-left: auto;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-caption);
-		line-height: 20px;
+	.row.done .title,
+	.row.finishing .title {
 		color: var(--color-foreground-muted);
-	}
-	.proj ~ .when {
-		margin-left: 12px;
-	}
-	.row.done .title {
-		color: var(--color-foreground-muted);
-	}
-	.when {
-		flex: none;
-		margin-left: auto;
-		font-size: var(--text-caption);
-		line-height: 20px;
-		white-space: nowrap;
-		color: var(--color-foreground-muted);
-		font-variant-numeric: tabular-nums;
 	}
 
 	/* ── the phone ──────────────────────────────────────────────────────── */
@@ -1074,19 +1077,6 @@
 	.mk.tick :global(.check.glyph::after) {
 		inset: -16px -12px;
 	}
-	/* The end of a task's row: its project's icon, then its day. */
-	.end {
-		display: inline-flex;
-		flex: none;
-		align-items: center;
-		gap: 6px;
-		margin-left: auto;
-		font-size: var(--text-small);
-		line-height: 20px;
-		white-space: nowrap;
-		color: var(--color-foreground-muted);
-		font-variant-numeric: tabular-nums;
-	}
 	/* No pointer rests on a row here, so the clock shows only while its
 	   Later times are open, and takes no tap until then. */
 	.list.phone .later-at {
@@ -1100,11 +1090,9 @@
 		opacity: 0;
 		pointer-events: none;
 	}
-	.list.phone .row.offers .when {
-		visibility: visible;
-	}
-	.row.later-open .end,
-	.row.sweeping .end {
+	/* The clock stands at the row's end while it shows, so the words stop short of it. */
+	.list.phone .row.later-open .text,
+	.list.phone .row.sweeping .text {
 		margin-right: 28px;
 	}
 	/* A pulled row follows the finger. What letting go will do fills the
@@ -1152,12 +1140,11 @@
 		.row.settling .pull-back {
 			transition: none;
 		}
+		.sel.gliding,
 		.row,
 		.open,
 		.fold :global(svg),
-		.group :global(.chev svg),
-		.mk.swap .dot,
-		.mk.swap .check {
+		.group :global(.chev svg) {
 			transition: none;
 		}
 	}

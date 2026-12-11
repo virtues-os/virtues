@@ -29,6 +29,7 @@ metadata:
              LIMIT 1) p ON true
      WHERE n.source_table = 'stream_ios_microphone'
        AND n.text ~ '\w'
+       AND (n.metadata->>'voice')::boolean IS NOT TRUE
      ORDER BY n.started_at
   model: lite
   limit: $0.02 per run, $3 per day, 30 runs per hour, 6 steps

@@ -51,7 +51,8 @@ describe('describeChange', () => {
 
 	it('names an appearance choice in words', () => {
 		expect(describeChange(change('reading-font', 'sans'))).toBe('Changed to Sans serif');
-		expect(describeChange(change('glass', 'none'))).toBe('Changed to None');
+		expect(describeChange(change('glass', 'none'))).toBe('Changed to Off');
+		expect(describeChange(change('glass', false))).toBe('Turned off');
 	});
 
 	it('names the units', () => {

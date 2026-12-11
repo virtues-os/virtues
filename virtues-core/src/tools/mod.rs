@@ -38,6 +38,7 @@ pub(crate) mod notes;
 pub(crate) mod tasks;
 pub(crate) mod page_editor;
 mod semantic_search;
+pub mod spoken_yes;
 pub(crate) mod show;
 pub mod skill_schema;
 pub mod skill_setup;

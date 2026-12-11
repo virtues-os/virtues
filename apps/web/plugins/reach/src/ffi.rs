@@ -41,15 +41,21 @@ pub extern "C" fn virtues_enqueue(stream: *const c_char, record_json: *const c_c
   if !record.is_object() {
     return -3;
   }
-  // Silent chunks are ~1KB of metadata — not worth a dial of their own. Defer
-  // them to a wall-clock 30-min grid (all chunks in a window batch onto one
-  // dial) instead of nudging; overnight that's 2 dials/hour instead of 12.
+  // Silent audio and a still-phone location fix are not worth a dial of
+  // their own. Defer both onto one wall-clock 30-min grid so they share a
+  // dial. A fix taken while moving stays due at once. Overnight, with the
+  // recorder resting, that is about two dials an hour.
   let silent = stream == "microphone"
     && record
       .get("is_silent")
       .and_then(serde_json::Value::as_bool)
       .unwrap_or(false);
-  if silent {
+  let still = stream == "location"
+    && record
+      .pointer("/raw_data/still")
+      .and_then(serde_json::Value::as_bool)
+      .unwrap_or(false);
+  if silent || still {
     return match outbox::enqueue_deferred(stream, record, 30 * 60) {
       Ok(()) => {
         crate::widget::publish(false);

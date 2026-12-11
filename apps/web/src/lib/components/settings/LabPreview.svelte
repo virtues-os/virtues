@@ -31,6 +31,7 @@
 		{ label: 'New', glyph: 'plus' },
 		{ label: 'Inbox', glyph: 'inbox' },
 		{ label: 'Wiki', glyph: 'wiki' },
+		{ label: 'Skills', glyph: 'skills' },
 	];
 
 	/** Projects for the sidebar, each tile in one of the accent swatches. */

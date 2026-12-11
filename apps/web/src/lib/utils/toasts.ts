@@ -26,6 +26,7 @@ import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { pinsStore } from '$lib/stores/pins.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
+import { playSound } from '$lib/utils/sounds';
 
 /** Everything Recently deleted holds: the three record kinds, plus Drive files. */
 export type TrashedKind = TrashKind | 'file';
@@ -47,6 +48,7 @@ export const UNDO_DURATION = 8000;
  */
 export function deleteWithUndo(opts: { description?: string; hide: () => void; unhide: () => void; send: () => Promise<unknown> }): void {
 	opts.hide();
+	playSound('deleted');
 	let settled = false;
 	const send = () => {
 		if (settled) return;
@@ -65,6 +67,7 @@ export function deleteWithUndo(opts: { description?: string; hide: () => void; u
 			onClick: () => {
 				if (settled) return;
 				settled = true;
+				playSound('restored');
 				opts.unhide();
 			},
 		},
@@ -130,6 +133,7 @@ async function undoTrash(opts: TrashedOptions): Promise<void> {
 		if (opts.kind === 'file') await restoreDriveFile(opts.id);
 		else await restoreTrashed(opts.kind, opts.id);
 		await refreshAfterRestore(opts.kind);
+		playSound('restored');
 		await opts.onRestored?.();
 		if (opts.reopen) {
 			windowShellStore.openTabFromRoute(opts.reopen, { focusExisting: true });
@@ -154,6 +158,7 @@ async function undoTrash(opts: TrashedOptions): Promise<void> {
 export function notifyTrashed(opts: TrashedOptions): void {
 	// A pin never shows something in Recently deleted.
 	void pinsStore.load();
+	playSound('deleted');
 	toast(`Deleted ${quoted(opts.name)}`, {
 		description: 'In Recently deleted for 30 days',
 		duration: UNDO_DURATION,
@@ -174,6 +179,7 @@ export function notifyTrashedAll(all: TrashedOptions[]): void {
 		return;
 	}
 	const kind = all[0].kind;
+	playSound('deleted');
 	toast(`Deleted ${all.length} ${PLURAL[kind]}`, {
 		description: 'In Recently deleted for 30 days',
 		duration: UNDO_DURATION,
@@ -187,6 +193,7 @@ async function undoTrashAll(kind: TrashedKind, all: TrashedOptions[]): Promise<v
 		all.map((opts) => (opts.kind === 'file' ? restoreDriveFile(opts.id) : restoreTrashed(opts.kind, opts.id))),
 	);
 	await refreshAfterRestore(kind);
+	if (results.some((r) => r.status === 'fulfilled')) playSound('restored');
 	all.forEach((opts, i) => {
 		if (results[i].status === 'fulfilled' && opts.reopen) {
 			windowShellStore.openTabFromRoute(opts.reopen, { focusExisting: true });

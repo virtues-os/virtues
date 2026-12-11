@@ -495,8 +495,11 @@ export interface Skill {
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
 	 *  the row so the list does not fetch it per skill. */
 	pulse: SkillRun['status'][];
-	/** The last successful run's summary — what the skill last produced. */
+	/** What the latest run that left something said. For a prompt, the
+	 *  model's answer; for a program, the summary it wrote. */
 	last_success_summary: string | null;
+	/** The title of the page that run wrote, when it wrote one. */
+	last_success_page?: string | null;
 	/** LLM spend charged to this skill over the last 7 days, in micros-USD.
 	 *  0 for everything deterministic, which is most of them. `null` means the
 	 *  box could not read it — NOT that it was free; render those differently
@@ -3534,7 +3537,7 @@ export interface SettingsDraft {
 export interface AppearanceValues {
 	theme: string;
 	accent: string;
-	glass: string;
+	glass: boolean;
 	text_size: string;
 	reading_font: string;
 	reduce_motion: boolean;

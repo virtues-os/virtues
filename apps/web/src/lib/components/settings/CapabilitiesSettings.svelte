@@ -9,6 +9,7 @@
 	import LinkRow from './LinkRow.svelte';
 	import { getCapabilities, setCapability, type Capability } from '$lib/api/client';
 	import { GOOGLE_WORDS } from '$lib/sources/capabilities';
+	import { SKILLS_ROUTE } from '$lib/skills/routes';
 
 	let { assistantName }: { assistantName: string } = $props();
 
@@ -35,5 +36,6 @@
 	id="skills"
 	label="Skills"
 	help="What it knows how to do the same way each time. Turn one off, or change one you made."
-	href="/virtues/assistant/skills"
+	href={SKILLS_ROUTE}
+	tabLabel="Skills"
 />

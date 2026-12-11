@@ -19,7 +19,7 @@
  * runs and its state for live mode.
  */
 
-import type { TransportEvent, VoicePhase, VoiceSession, VoiceTransport } from './transport';
+import { NOT_STARTED, VoiceError, type TransportEvent, type VoicePhase, type VoiceSession, type VoiceTransport } from './transport';
 import { tellInstructions } from './wire';
 
 /** What `/api/voice/ask` and `/api/voice/wait` answer. */
@@ -143,9 +143,6 @@ export interface VoiceState {
 	error: string | null;
 }
 
-/** A failure with a sentence to show as it is. */
-export class VoiceError extends Error {}
-
 /**
  * After this long without speech from either side, the assistant asks
  * whether you are still there (decision 7). A session follows you around the
@@ -183,7 +180,6 @@ export const STEPS_MS = 600;
 /** How many caption lines are kept. Live mode shows the last three or so. */
 const CAPTION_LINES = 6;
 
-export const NOT_STARTED = "Voice didn't start. Try again in a moment.";
 const OLD_SERVER = 'Update your server to talk to your assistant here.';
 const STOPPED = 'Voice stopped. Start it again to keep talking.';
 const TOO_LONG = 'Voice ends after 10 minutes. Start it again to keep talking.';
@@ -203,8 +199,12 @@ export function sentenceFor(e: unknown, fallback = NOT_STARTED): string {
 
 export interface VoiceController {
 	readonly state: VoiceState;
-	/** Start talking in `chatId`. Ends any session already running. */
-	start(chatId: string, timezone: string, voice?: string): Promise<void>;
+	/**
+	 * Start talking in `chatId`. Ends any session already running. With
+	 * `within`, a session your server takes longer than that many
+	 * milliseconds to give is not opened: whoever asked has stopped waiting.
+	 */
+	start(chatId: string, timezone: string, voice?: string, within?: number): Promise<void>;
 	/** End the session now. */
 	end(): void;
 	/** Stop sending the microphone, or start again. */
@@ -575,9 +575,10 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		get state() {
 			return { ...state };
 		},
-		async start(chatId, timezone, voice) {
+		async start(chatId, timezone, voice, within) {
 			if (state.phase !== 'idle') finish(current, 'closed');
 			const id = ++current;
+			const began = Date.now();
 			heard = 'connecting';
 			base = null;
 			asking = 0;
@@ -605,16 +606,45 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			changed();
 			let session: VoiceSession;
 			let opened: VoiceTransport;
+			const opening = deps.transport();
+			// The device may already have answered a wake out loud, so it is
+			// told when the session never starts.
+			let told = false;
+			const closeUnopened = () => {
+				if (told) return;
+				told = true;
+				opening.then((unused) => unused.close()).catch(() => {});
+			};
+			// Whoever asked with `within` has stopped waiting by then, so this
+			// ends without an error to read.
+			const late =
+				within === undefined
+					? undefined
+					: setTimeout(() => {
+							if (id !== current) return;
+							closeUnopened();
+							finish(id, 'closed');
+						}, within);
 			try {
 				[session, opened] = await Promise.all([
 					deps.start({ chat_id: chatId, timezone, ...(voice ? { voice } : {}) }),
-					deps.transport(),
+					opening,
 				]);
 			} catch (e) {
+				clearTimeout(late);
+				closeUnopened();
 				if (id === current) finish(id, 'error', sentenceFor(e));
 				return;
 			}
+			clearTimeout(late);
 			if (id !== current) return;
+			// A page that was suspended runs its timers late, so the clock is
+			// read as well.
+			if (within !== undefined && Date.now() - began > within) {
+				closeUnopened();
+				finish(id, 'closed');
+				return;
+			}
 			transport = opened;
 			state.canMute = opened.canMute;
 			changed();

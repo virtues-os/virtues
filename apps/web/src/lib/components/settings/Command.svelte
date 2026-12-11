@@ -7,6 +7,7 @@
 	 * read as one line.
 	 */
 	import Button from '$lib/components/Button.svelte';
+	import { copyText } from '$lib/utils/clipboard';
 
 	let { command }: { command: string } = $props();
 
@@ -15,7 +16,7 @@
 
 	async function copy() {
 		try {
-			await navigator.clipboard.writeText(command);
+			await copyText(command);
 		} catch {
 			return;
 		}

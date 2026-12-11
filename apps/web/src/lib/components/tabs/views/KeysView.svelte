@@ -10,6 +10,7 @@
 	 * assistant can call reads one (`api/keys.rs`).
 	 */
 	import { onMount } from 'svelte';
+	import { copyText } from '$lib/utils/clipboard';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import { Button, Input } from '$lib';
@@ -98,7 +99,7 @@
 	async function copyShown() {
 		if (!shown) return;
 		try {
-			await navigator.clipboard.writeText(shown.value);
+			await copyText(shown.value);
 			copied = true;
 		} catch {
 			copied = false;

@@ -233,13 +233,25 @@ impl Scheduler {
                     }
 
                     // A window (`every day between 07:00 and 10:00`) starts
-                    // the run at a random moment inside it. The slot is
-                    // claimed already, so a restart during the wait skips
-                    // this run and the next window runs.
+                    // the run at a random moment inside it. The start is
+                    // written to the row first, so a restart during the wait
+                    // starts the run at the same moment (see `start`).
                     let wait = spread_wait(spread_minutes);
                     if !wait.is_zero() {
+                        use chrono::SubsecRound;
+                        let at = (chrono::Utc::now() + wait).trunc_subsecs(0);
                         tracing::info!(skill_id, minutes = wait.as_secs() / 60, "starting later inside the schedule's window");
-                        tokio::time::sleep(wait).await;
+                        match slots::set_pending_run(&deps.db, &skill_id, at).await {
+                            Ok(()) => run_when_due(deps, skill_id, at).await,
+                            Err(e) => {
+                                tracing::warn!(skill_id, error = %e, "could not save the window's start; a restart before it skips this run");
+                                tokio::time::sleep(wait).await;
+                                if let Err(e) = crate::skill_runner::run_skill(&deps, &skill_id, "cron", None).await {
+                                    tracing::error!(skill_id, error = %e, "scheduled cron run failed");
+                                }
+                            }
+                        }
+                        return;
                     }
 
                     if let Err(e) =
@@ -393,6 +405,13 @@ impl Scheduler {
         // Notices go to phones through Apple push once virtues-api can sign.
         crate::api::notices::push::spawn(crate::database::Database::from_pool(self.db.clone()));
 
+        // Runs that were waiting inside their window when the process stopped.
+        match resume_pending_runs(RunnerDeps { db: self.db.clone(), yjs: self.yjs_state.clone() }).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("Waiting again for {n} run(s) a restart interrupted inside their window"),
+            Err(e) => tracing::warn!(error = %e, "could not read the runs waiting inside their window"),
+        }
+
         // Answers to questions heard aloud that a restart cut off.
         match crate::tools::answers::resume_cut_off(RunnerDeps { db: self.db.clone(), yjs: self.yjs_state.clone() }).await {
             Ok(0) => {}
@@ -423,6 +442,45 @@ fn job_key(cron: &str, spread_minutes: u32) -> String {
     } else {
         format!("{cron} spread {spread_minutes}m")
     }
+}
+
+/// Wait until `at`, then start the skill's run if this task is the one that
+/// takes it. A run waiting from before a restart and one resumed after it
+/// both end here, and [`slots::take_pending_run`] lets only one through.
+async fn run_when_due(deps: RunnerDeps, skill_id: String, at: chrono::DateTime<chrono::Utc>) {
+    let wait = (at - chrono::Utc::now()).to_std().unwrap_or_default();
+    tokio::time::sleep(wait).await;
+    match slots::take_pending_run(&deps.db, &skill_id, at).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::info!(skill_id, "the window's run already started; skipping the repeat");
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(skill_id, error = %e, "could not take the window's run; skipping it");
+            return;
+        }
+    }
+    if let Err(e) = crate::skill_runner::run_skill(&deps, &skill_id, "cron", None).await {
+        tracing::error!(skill_id, error = %e, "scheduled cron run failed");
+    }
+}
+
+/// Start waiting again for each run a restart interrupted inside its window,
+/// and drop any that is more than an hour late. Returns how many it resumed.
+async fn resume_pending_runs(deps: RunnerDeps) -> Result<usize> {
+    let now = chrono::Utc::now();
+    let mut resumed = 0;
+    for (skill_id, at) in slots::pending_runs(&deps.db).await? {
+        if slots::pending_run_still_due(at, now) {
+            tokio::spawn(run_when_due(deps.clone(), skill_id, at));
+            resumed += 1;
+        } else {
+            tracing::info!(skill_id, start = %at, "a run a restart interrupted missed its window; the next window runs");
+            slots::take_pending_run(&deps.db, &skill_id, at).await?;
+        }
+    }
+    Ok(resumed)
 }
 
 /// A random wait inside a spread of `minutes`, to the second.
@@ -519,6 +577,45 @@ mod tests {
 
     // Requires a live Postgres: `#[sqlx::test]` provisions a scratch DB and
     // applies `core/migrations` automatically. Set DATABASE_URL when running.
+    /// A window's run is written down before the wait, so a restart finds it,
+    /// and two tasks reaching it start it once.
+    #[sqlx::test]
+    async fn a_waiting_run_survives_a_restart_and_starts_once(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, schedule, command) VALUES
+               ('win', 'win', 'system', '0 0 7 * * *', 'echo'),
+               ('off', 'off', 'system', '0 0 7 * * *', 'echo')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339("2031-11-03T08:51:00Z").unwrap().with_timezone(&chrono::Utc);
+        slots::set_pending_run(&pool, "win", at).await.unwrap();
+        slots::set_pending_run(&pool, "off", at).await.unwrap();
+        sqlx::query("UPDATE app_skills SET enabled = FALSE WHERE id = 'off'").execute(&pool).await.unwrap();
+
+        let waiting = slots::pending_runs(&pool).await.unwrap();
+        assert_eq!(waiting, vec![("win".to_string(), at)], "a disabled skill's run stays put");
+
+        assert!(slots::take_pending_run(&pool, "win", at).await.unwrap());
+        assert!(!slots::take_pending_run(&pool, "win", at).await.unwrap(), "the run started twice");
+        assert!(slots::pending_runs(&pool).await.unwrap().is_empty());
+    }
+
+    #[sqlx::test]
+    async fn a_restart_resumes_a_due_run_and_drops_a_late_one(pool: PgPool) {
+        insert_skill(&pool, "soon", "0 0 7 * * *").await;
+        insert_skill(&pool, "late", "0 0 7 * * *").await;
+        let soon = now_pg() + chrono::Duration::hours(2);
+        let late = now_pg() - chrono::Duration::hours(2);
+        slots::set_pending_run(&pool, "soon", soon).await.unwrap();
+        slots::set_pending_run(&pool, "late", late).await.unwrap();
+
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        assert_eq!(resume_pending_runs(deps).await.unwrap(), 1);
+        assert_eq!(slots::pending_runs(&pool).await.unwrap(), vec![("soon".to_string(), soon)]);
+    }
+
     #[sqlx::test]
     async fn test_scheduler_creation(pool: PgPool) {
         let yjs_state = YjsState::new(pool.clone());

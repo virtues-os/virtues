@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-request"
+description = "Enables the voice_request command without any pre-configured scope."
+commands.allow = ["voice_request"]
+
+[[permission]]
+identifier = "deny-voice-request"
+description = "Denies the voice_request command without any pre-configured scope."
+commands.deny = ["voice_request"]

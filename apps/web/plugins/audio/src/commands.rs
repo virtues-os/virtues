@@ -107,6 +107,43 @@ pub(crate) async fn stop_dictation<R: Runtime>(app: AppHandle<R>) -> Result<()> 
   app.audio().stop_dictation()
 }
 
+/// Turn talk back after the wake phrase on or off (default on): a wake opens
+/// a live voice session.
+#[command]
+pub(crate) async fn set_wake_talk_back<R: Runtime>(
+  app: AppHandle<R>,
+  enabled: bool,
+) -> Result<AudioStatus> {
+  app.audio().set_wake_talk_back(enabled)
+}
+
+/// The page's channel for wakes it may answer out loud. Each arrives as
+/// `{ type: "wake", id }`, and the page claims it with `wake_claim`.
+#[command]
+pub(crate) async fn wake_listen<R: Runtime>(
+  app: AppHandle<R>,
+  on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<()> {
+  app.audio().wake_listen(on_event)
+}
+
+/// The page is opening a voice session for wake `id`.
+#[command]
+pub(crate) async fn wake_claim<R: Runtime>(app: AppHandle<R>, id: u64) -> Result<()> {
+  app.audio().wake_claim(id)
+}
+
+/// Store the greetings your server wrote (audio files, base64), played the
+/// moment you pause after the wake phrase.
+#[command]
+pub(crate) async fn set_greetings<R: Runtime>(
+  app: AppHandle<R>,
+  version: String,
+  clips: Vec<String>,
+) -> Result<AudioStatus> {
+  app.audio().set_greetings(version, clips)
+}
+
 /// Start a live voice session with what `POST /api/voice/session` returned.
 /// The phone opens the gateway's socket, streams the microphone and plays
 /// the model's voice; events arrive over `on_event` in the shape of the web's

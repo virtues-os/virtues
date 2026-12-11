@@ -331,6 +331,18 @@
           "markdownDescription": "Denies the resume command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_greetings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-greetings",
+          "markdownDescription": "Enables the set_greetings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_greetings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-greetings",
+          "markdownDescription": "Denies the set_greetings command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_notify command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-notify",
@@ -401,6 +413,18 @@
           "type": "string",
           "const": "deny-set-wake-phrase",
           "markdownDescription": "Denies the set_wake_phrase command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_wake_talk_back command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-wake-talk-back",
+          "markdownDescription": "Enables the set_wake_talk_back command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_wake_talk_back command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-wake-talk-back",
+          "markdownDescription": "Denies the set_wake_talk_back command without any pre-configured scope."
         },
         {
           "description": "Enables the start_dictation command without any pre-configured scope.",
@@ -487,10 +511,34 @@
           "markdownDescription": "Denies the voice_tool_result command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-wake-phrase`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`\n- `allow-start-dictation`\n- `allow-stop-dictation`\n- `allow-voice-open`\n- `allow-voice-tool-result`\n- `allow-voice-tell`\n- `allow-voice-close`",
+          "description": "Enables the wake_claim command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-wake-claim",
+          "markdownDescription": "Enables the wake_claim command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the wake_claim command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-wake-claim",
+          "markdownDescription": "Denies the wake_claim command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the wake_listen command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-wake-listen",
+          "markdownDescription": "Enables the wake_listen command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the wake_listen command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-wake-listen",
+          "markdownDescription": "Denies the wake_listen command without any pre-configured scope."
+        },
+        {
+          "description": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-wake-phrase`\n- `allow-set-wake-talk-back`\n- `allow-wake-listen`\n- `allow-wake-claim`\n- `allow-set-greetings`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`\n- `allow-start-dictation`\n- `allow-stop-dictation`\n- `allow-voice-open`\n- `allow-voice-tool-result`\n- `allow-voice-tell`\n- `allow-voice-close`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-wake-phrase`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`\n- `allow-start-dictation`\n- `allow-stop-dictation`\n- `allow-voice-open`\n- `allow-voice-tool-result`\n- `allow-voice-tell`\n- `allow-voice-close`"
+          "markdownDescription": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-wake-phrase`\n- `allow-set-wake-talk-back`\n- `allow-wake-listen`\n- `allow-wake-claim`\n- `allow-set-greetings`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`\n- `allow-start-dictation`\n- `allow-stop-dictation`\n- `allow-voice-open`\n- `allow-voice-tool-result`\n- `allow-voice-tell`\n- `allow-voice-close`"
         }
       ]
     }

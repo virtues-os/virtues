@@ -13,6 +13,15 @@ import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import type { CheckpointMessage } from '$lib/types/chat';
 import { placeCheckpoint } from '$lib/components/chat/state/checkpoint';
 import { dropReplayedPartial } from '$lib/components/chat/state/rejoin';
+import { playSound } from '$lib/utils/sounds';
+import { isIOS, isPhoneBrowser } from '$lib/utils/platform';
+
+/**
+ * A phone, app or browser. There a page can lack focus while you read it
+ * (iOS gives it focus only while a text field has it), so whether you are
+ * looking is told by the page being hidden alone.
+ */
+const onPhone = isIOS || isPhoneBrowser;
 
 // --- Streaming reactivity helpers (see replaceMessage override below) ---------
 //
@@ -247,10 +256,15 @@ class ChatInstanceStore {
             };
         };
 
+        // Set when this page sends a turn, so a turn it only rejoined (one
+        // started on another device) finishes without a cue.
+        let sentHere = false;
+
         // Create new Chat instance with transport that uses the getters
         const transport = new DefaultChatTransport({
             api: '/api/chat',
             prepareSendMessagesRequest: async ({ messages, trigger }) => {
+                sentHere = true;
                 const inputs = turnInputs();
                 // The box owns the history and rebuilds it from its own
                 // store, reading only the last user turn off the wire; it
@@ -348,6 +362,20 @@ class ChatInstanceStore {
                         );
                     }
                 }
+            },
+            // A reply this page asked for that finished while you were in
+            // another tab or app plays a cue, since you went elsewhere while
+            // it worked; one you watched finish stays silent. A reply that
+            // failed plays the error cue either way. Stopping it yourself
+            // plays nothing. A dropped connection plays nothing yet: the page
+            // rejoins the turn, and its end plays the cue.
+            onFinish: ({ isAbort, isError, isDisconnect }) => {
+                if (isDisconnect) return;
+                const mine = sentHere;
+                sentHere = false;
+                if (isAbort || !mine) return;
+                if (isError) playSound('reply-failed');
+                else if (document.hidden || (!onPhone && !document.hasFocus())) playSound('reply-ready');
             },
             onError: (error) => {
                 console.error(`[ChatInstances] Error in chat ${conversationId}:`, error);

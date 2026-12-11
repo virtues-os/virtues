@@ -44,9 +44,6 @@ struct ShowArgs {
     mark: Option<String>,
     #[serde(default)]
     options: Option<Vec<String>>,
-    /// choices: why this next step comes up now, in one or two sentences.
-    #[serde(default)]
-    context: Option<String>,
     /// interrupted: the date of the change, and the change in a few words.
     #[serde(default)]
     split_at: Option<String>,
@@ -146,9 +143,8 @@ const MAX_TABLE_COLUMNS: usize = 8;
 const MAX_NUMBERS: usize = 4;
 const MAX_SERIES: usize = 3;
 const MAX_TITLE_CHARS: usize = 80;
-/// A button reads as 1-3 words; the question and context carry the detail.
+/// A next step's label reads as 1-3 words.
 const MAX_OPTION_CHARS: usize = 24;
-const MAX_CONTEXT_CHARS: usize = 240;
 
 fn invalid(msg: impl Into<String>) -> ToolError {
     ToolError::InvalidParameters(msg.into())
@@ -204,18 +200,15 @@ pub async fn execute(
 
     if kind == Kind::Choices {
         let options = choices(args.options.unwrap_or_default())?;
-        let title = title.ok_or_else(|| {
-            invalid("choices needs `title`: the question the buttons answer, such as \"Check prices and dates for all three?\"")
-        })?;
-        let context = trimmed(&args.context).map(|c| c.chars().take(MAX_CONTEXT_CHARS).collect::<String>());
+        // No title goes out: the buttons stand under the reply with nothing
+        // written above them (ReplyFoot.svelte), and a client that still
+        // draws the older card treats a title as optional.
         return Ok(ToolResult::success(json!({
             "kind": "choices",
-            "title": title,
-            "context": context,
             "options": options,
             // The agent loop ends the turn here (agent::turn::needs_user).
             "ends_turn": true,
-            "note": "shown as a card under your reply, the first option as its main button; \
+            "note": "shown as buttons under your reply, the first as the main one; \
                      the owner's tap arrives as their next message, and your turn ends here",
         })));
     }
@@ -1504,7 +1497,7 @@ fn choices(options: Vec<String>) -> Result<Vec<String>, ToolError> {
     }
     if let Some(long) = options.iter().find(|o| o.chars().count() > MAX_OPTION_CHARS) {
         return Err(invalid(format!(
-            "an option is a button label of 1-3 words, at most {MAX_OPTION_CHARS} characters; '{long}' is longer. Put the detail in `title` or `context`"
+            "an option is a button label of 1-3 words, at most {MAX_OPTION_CHARS} characters; '{long}' is longer. Say the rest in your reply"
         )));
     }
     Ok(options)
@@ -1937,15 +1930,13 @@ mod tests {
         assert_eq!((out["mark"].as_str(), out["purpose"].as_str()), (Some("line"), Some("change_over_time")), "{out}");
         let out = call(json!({ "chart": "share", "sql": days })).await.unwrap().data;
         assert_eq!(out["mark"], json!("share"), "{out}");
-        let out = call(json!({ "chart": "choices", "title": "Keep this?", "options": ["Save as page", "Not now"] }))
-            .await
-            .unwrap()
-            .data;
+        let out = call(json!({ "chart": "choices", "options": ["Save as page", "Research more"] })).await.unwrap().data;
         assert_eq!(out["kind"], json!("choices"), "{out}");
-        assert_eq!(out["title"], json!("Keep this?"), "{out}");
+        assert_eq!(out["options"], json!(["Save as page", "Research more"]), "{out}");
         assert_eq!(out["ends_turn"], json!(true), "the owner's tap answers it, so the turn ends: {out}");
-        // A card without its question has nothing for the buttons to answer.
-        assert!(call(json!({ "chart": "choices", "options": ["Yes", "No"] })).await.is_err());
+        // A title from a call written for the older card is not sent on.
+        let out = call(json!({ "chart": "choices", "title": "Keep this?", "options": ["Save as page"] })).await.unwrap().data;
+        assert!(out.get("title").is_none(), "{out}");
 
         let out = call(json!({ "kind": "share", "sql": days })).await.unwrap().data;
         assert_eq!((out["kind"].as_str(), out["mark"].as_str()), (Some("chart"), Some("share")), "a mark given as the kind: {out}");

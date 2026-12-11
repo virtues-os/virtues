@@ -3,18 +3,17 @@
 	 * The split page that two homes share: the Inbox and the Projects page's
 	 * Graph (`home`). Each home shows only its own views:
 	 *
-	 *   Inbox    List, Table, Calendar and Map. Tasks live here: the List's
-	 *            filter has All tasks
+	 *   Inbox    List, Table, Calendar and Map. Tasks live here
 	 *   Projects  Graph. The Projects page draws its own List.
 	 *
 	 * The page is always split. The left side is how you find a thing, and
 	 * the right side is the thing itself: a task's page, an insight's page or
 	 * a project. The views:
 	 *
-	 *   List     one row each, under a filter at its top: Waiting (what waits
-	 *            on you now, with kind pills: All, Tasks, Messages, Email,
-	 *            Invites and Virtues), Later (the tasks you set for later),
-	 *            All tasks, and Done. The page opens on Waiting.
+	 *   List     one row each, under three tabs: Now (what waits on you now,
+	 *            with kind pills: All, Tasks, Messages, Email, Invites and
+	 *            Virtues), Later (the tasks set for later or for a day to
+	 *            come), and Done. The page opens on Now.
 	 *   Table    every task of yours in one table, sorted by a column
 	 *   Calendar the List on the left and the week (or day, or month) on the
 	 *            right; choosing a thing opens a popover beside it, Open
@@ -24,7 +23,7 @@
 	 *   Graph    a field of points, laid out by projects, time, people or places
 	 *
 	 * The view and the List's filter are in the route (`/inbox?view=table`,
-	 * `/inbox?filter=tasks`), so a link can open any of them. J and K walk the things shown, Enter opens the chosen one on
+	 * `/inbox?filter=later`), so a link can open any of them. J and K walk the things shown, Enter opens the chosen one on
 	 * its own page, and Escape lets go.
 	 *
 	 * The sidebar's Inbox row opens it; ProjectsView draws this view with
@@ -34,7 +33,8 @@
 	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
-	import type { Note, ProjectSummary, Task } from '$lib/api/client';
+	import type { Note, ProjectSuggestion, ProjectSummary, Suggestion, Task } from '$lib/api/client';
+	import { SNAPPY } from '$lib/utils/springEasing';
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
@@ -49,6 +49,8 @@
 	import ProjectPreview from '$lib/components/projects/ProjectPreview.svelte';
 	import InsightDetail from '$lib/components/projects/InsightDetail.svelte';
 	import TaskDetail from '$lib/components/tasks/TaskDetail.svelte';
+	import CommandDock, { type NextStep } from '$lib/components/inbox/CommandDock.svelte';
+	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
 	import InboxTable from '$lib/components/inbox/InboxTable.svelte';
 	import InboxList from '$lib/components/inbox/InboxList.svelte';
@@ -62,20 +64,20 @@
 	import { calendarState } from '$lib/inbox/calendar-state.svelte';
 	import PaneDivider from '$lib/components/PaneDivider.svelte';
 	import {
-		ARRANGE_LABEL,
 		ARRANGEMENTS,
 		buildItems,
 		capSections,
-		listSections,
+		WAITING_OPEN,
 		questionItem,
 		suggestionItem,
 		changeItem,
 		waitingItem,
 		inboxItems,
-		INBOX_SHOWN,
+		earlierStart,
+		goneStart,
+		laterItems,
+		DONE_DAYS,
 		reorderValues,
-		RINGS,
-		allTaskItems,
 		doneItem,
 		FILTERS,
 		FILTER_LABEL,
@@ -86,6 +88,7 @@
 		type InboxFilter,
 		type InboxItem,
 		type InboxPill,
+		type RowAct,
 	} from '$lib/inbox/items';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { PlaceAnswer } from '$lib/inbox/questions';
@@ -128,6 +131,13 @@
 		inbox: ['list', 'table', 'calendar', 'map'],
 		threads: ['graph'],
 	};
+	const VIEW_ICON: Record<View, string> = {
+		list: 'mynaui:list',
+		table: 'mynaui:table',
+		calendar: 'mynaui:calendar',
+		graph: 'mynaui:git-branch',
+		map: 'mynaui:map',
+	};
 	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', threads: 'Projects' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
@@ -135,12 +145,18 @@
 	const homeLabel = HOME_LABEL[at];
 	/** A home with one view has no view menu. The Projects page's menu also holds its List. */
 	const pickView = at === 'threads' || VIEWS.length > 1;
+	/**
+	 * The Inbox's views sit side by side in the list's head, each an icon,
+	 * so the page bar names no view there. The phone keeps the menu.
+	 */
+	const viewOptions = VIEWS.map((v) => ({ value: v.id, label: v.label, icon: VIEW_ICON[v.id] }));
+	const viewInBar = at === 'threads';
 	const homeRoute = `/${at}`;
 	/** Where this home keeps a choice on your server: `inbox_arrange`, `threads_arrange`, and so on. */
 	const pref = (name: string) => `${at}_${name}`;
 	/**
 	 * The view a home opens on when its link names none: its first view until
-	 * you make another the default from the view menu. Your server keeps it
+	 * you pick another, which it then opens on. Your server keeps it
 	 * (`ui_preferences.inbox_default_view`, `tasks_default_view`), and this
 	 * browser keeps a copy so the first paint is already the right view.
 	 */
@@ -156,7 +172,10 @@
 			}
 		})(),
 	);
-	function makeDefault(next: View) {
+	function rememberView(next: View) {
+		// A view picked on a phone is for that visit: the choice your server
+		// keeps is the one for a wide window.
+		if (mobileLayout.isMobile || next === defaultView) return;
 		defaultView = next;
 		try {
 			localStorage.setItem(DEFAULT_VIEW_KEY, next);
@@ -164,32 +183,38 @@
 			// A browser that keeps nothing still has your server's copy.
 		}
 		updateUiPreferences({ [pref('default_view')]: next }).catch((e) => console.error('[InboxView] saving the default view failed:', e));
-		toast(`${homeLabel} opens on ${VIEWS.find((x) => x.id === next)?.label} now`);
 	}
 	const view = $derived.by<View>(() => {
 		const v = new URLSearchParams(tab.route.split('?')[1] ?? '').get('view');
-		return isView(v) ? v : defaultView;
+		if (isView(v)) return v;
+		// A phone opens on the first view. The others are drawn for a wide window.
+		return mobileLayout.isMobile ? VIEWS[0].id : defaultView;
 	});
 	function setView(next: View) {
 		// A search belongs to the List; another view has no field to clear it.
 		closeSearch();
-		windowShellStore.updateTab(tab.id, { route: `${homeRoute}?view=${next}` });
+		rememberView(next);
+		windowShellStore.updateTab(tab.id, { route: routeFor(next, filter) });
 	}
 
-	/** What the List shows: Waiting, Later, All tasks or Done. It is in the route, as the view is. */
+	/** The home's address for a view and a tab. The tab is the Inbox's alone. */
+	const routeFor = (v: View, f: InboxFilter) => `${homeRoute}?view=${v}${at === 'inbox' && f !== 'now' ? `&filter=${f}` : ''}`;
+	/** Which rows the Inbox shows, in every view: Now, Later or Done. It is in the route, as the view is. */
 	const filter = $derived.by<InboxFilter>(() => {
 		const f = new URLSearchParams(tab.route.split('?')[1] ?? '').get('filter');
-		return FILTERS.includes(f as InboxFilter) ? (f as InboxFilter) : 'waiting';
+		return FILTERS.includes(f as InboxFilter) ? (f as InboxFilter) : 'now';
 	});
-	/** The Inbox's List, where the filter and the pills apply. */
-	const filtered = $derived(at === 'inbox' && view === 'list');
+	/** The Inbox, where the tabs and the kinds choose the rows of every view. */
+	const filtered = at === 'inbox';
 	function setFilter(next: InboxFilter) {
 		closeSearch();
 		pill = 'all';
-		windowShellStore.updateTab(tab.id, { route: next === 'waiting' ? homeRoute : `${homeRoute}?filter=${next}` });
+		windowShellStore.updateTab(tab.id, { route: routeFor(view, next) });
 	}
-	/** Which kind Waiting shows. It starts at All, and again whenever the filter changes. */
+	/** Which kind Now shows. It starts at All, and again whenever the tab changes. */
 	let pill = $state<InboxPill>('all');
+	/** Which list is drawn: a tab and a kind of the Inbox's List, or the arranged list beside the Calendar and the Map. */
+	const listKind = $derived(filtered ? `${filter}:${pill}` : 'arranged');
 	$effect(() => {
 		// Done lists the finished tasks, which load only when asked for.
 		if (filtered && filter === 'done' && !tasksStore.closedLoaded) {
@@ -222,13 +247,8 @@
 	// ── what is shown ──────────────────────────────────────────────────────
 	const activeProjects = $derived(projectStore.projects);
 	const everyProject = $derived([...projectStore.projects, ...projectStore.archived]);
-	/**
-	 * Whether the tasks you asked to be reminded of later are listed too,
-	 * faint. The List's Later and All tasks list them; the other views ask
-	 * from their arrange menu.
-	 */
-	let remindedAsked = $state(false);
-	const showReminded = $derived(filtered ? filter === 'later' || filter === 'tasks' : remindedAsked);
+	/** Later lists the tasks set for later; the other tabs leave them out. */
+	const showReminded = $derived(filtered && filter === 'later');
 	/** Some task is out until a reminder, which an empty Inbox says, so it is not mistaken for a finished one. */
 	const anyReminded = $derived(tasksStore.open.some((t) => reminderState(t, now).hiddenUntil !== null));
 	/** When the next task set for later comes back. */
@@ -381,47 +401,63 @@
 
 	/** The sections you asked to see all of, by key. Each of the others shows its first few rows. */
 	const opened = new SvelteSet<string>();
-	/** What Waiting holds before the pills narrow it: only what waits on you now. */
-	const waitingRows = $derived(inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }));
-	/** The pills Waiting shows: All, and each kind it holds. The one chosen stays. */
-	const pills = $derived(PILLS.filter((p) => p === 'all' || p === pill || waitingRows.some((it) => pillOf(it) === p)));
-	const pillOptions = $derived(pills.map((p) => ({ value: p, label: PILL_LABEL[p] })));
-	/** The rows of the List's filter, one list with no headings. */
+	/**
+	 * What Now holds before the pills narrow it: what waits on you now, and
+	 * after it what left on its own overnight (`gone`), which is no longer
+	 * waiting and is not counted.
+	 */
+	const waitingRows = $derived(inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }, now));
+	/**
+	 * The pills over Now. The same kinds are there every day, so the row does
+	 * not move; a kind with nothing in it shows no number. Invites join when
+	 * there is one.
+	 */
+	const STEADY_PILLS: readonly InboxPill[] = ['all', 'tasks', 'messages', 'email', 'virtues'];
+	const pills = $derived(PILLS.filter((p) => STEADY_PILLS.includes(p) || p === pill || waitingRows.some((it) => pillOf(it) === p)));
+	const pillOptions = $derived(
+		pills.map((p) => ({
+			value: p,
+			label: PILL_LABEL[p],
+			count: waitingRows.filter((it) => !it.gone && (p === 'all' || pillOf(it) === p)).length || undefined,
+		})),
+	);
+	/** The rows of the List's tab, one list with no headings. */
 	function filterRows(f: InboxFilter): InboxItem[] {
-		if (f === 'later') return items.filter((it) => it.task && it.reminded);
-		if (f === 'tasks') return allTaskItems(items);
+		if (f === 'later') return laterItems(items);
 		if (f === 'done') return doneRows;
 		return pill === 'all' ? waitingRows : waitingRows.filter((it) => pillOf(it) === pill);
 	}
 	/**
-	 * The Inbox's List is one list with no headings: Waiting is folded after
-	 * its first rows, and the other filters show every row. The Inbox beside
-	 * its Calendar and Map arranges the list by time, projects, people or
-	 * places (`listSections`), since a day or a place needs every task to
-	 * choose from.
+	 * The one section of the List's tab, with where it folds. Now and Later
+	 * show every row: what does not belong in Now leaves by the rules in
+	 * `inbox/reason-ends.ts`, so nothing is hidden under a fold. Done folds after
+	 * the last `DONE_DAYS` days.
 	 */
-	const sectionsFor = (open: ReadonlySet<string>, search = q) =>
-		filtered
-			? capSections(
-					[
-						{
-							key: filter === 'waiting' ? 'inbox' : `filter:${filter}`,
-							name: '',
-							cap: filter === 'waiting' ? INBOX_SHOWN : Infinity,
-							rows: filterRows(filter).filter((it) => !search || matches(it)),
-						},
-					],
-					open,
-				)
-			: listSections({
-			items: search ? items.filter(matches) : items,
-			questions: search ? asks.filter(matches) : asks,
-			suggestions: search ? [...suggests, ...changes].filter(matches) : [...suggests, ...changes],
-			arrange,
-			projects: activeProjects.map((p) => ({ id: p.id, name: nameOf(p) })),
-			nameOf: subjectName,
-			open,
-		});
+	function tabSection(f: InboxFilter, search: string) {
+		const rows = filterRows(f).filter((it) => !search || matches(it));
+		if (f === 'later') return { key: 'filter:later', name: '', cap: Infinity, rows };
+		if (f === 'done') {
+			const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (DONE_DAYS - 1)).getTime();
+			const recent = rows.filter((it) => it.task?.closed_at && new Date(it.task.closed_at).getTime() >= since).length;
+			const note = recent > 0 ? `Last ${DONE_DAYS} days` : `Nothing in the last ${DONE_DAYS} days`;
+			return { key: 'filter:done', name: '', cap: recent, rows, fold: { more: 'See all', note, noteFirst: true } };
+		}
+		const earlier = earlierStart(rows, now);
+		const gone = goneStart(rows);
+		const breaks = { ...(earlier ? { [earlier]: 'From earlier' } : {}), ...(gone ? { [gone]: 'Since yesterday' } : {}) };
+		return { key: 'inbox', name: '', cap: Infinity, rows, breaks };
+	}
+	/**
+	 * The Inbox's list is one list with no headings (`tabSection`), in the
+	 * List and beside the Calendar and the Map. The Projects page draws no
+	 * list.
+	 */
+	// TODO(2026-12-10): `listSections`, the arrangement of a list and the
+	// project move handlers below have no list to draw them; remove them
+	// with their tests, and keep `arrange` for the Graph's lens.
+	const sectionsFor = (open: ReadonlySet<string>, search = q) => (filtered ? capSections([tabSection(filter, search)], open) : []);
+	/** The tab's rows with no fold, which the Table shows. What left Now overnight is in Later's table. */
+	const tabRows = $derived(filtered ? filterRows(filter).filter((it) => !it.gone) : items);
 	/** While you search, every section shows all its rows, folded or not. */
 	// `capSections` only asks `has`, so this answers yes for every key.
 	const allOpen = { has: () => true } as unknown as ReadonlySet<string>;
@@ -438,6 +474,11 @@
 	$effect(() => {
 		// A search hides rows; it sorts nothing.
 		if (q) return;
+		// The Inbox's List has no Triage section, so going to it empties none.
+		if (filtered) {
+			hadTriage = false;
+			return;
+		}
 		const has = sections.some((s) => s.key === 'triage');
 		if (hadTriage && !has && listReady) {
 			triageClear = true;
@@ -479,17 +520,49 @@
 	function askLater(key: string, keys = true) {
 		later = { key, keys };
 	}
-	/** The row whose clock hand turns, and the row that slides as it leaves or comes back. */
+	/**
+	 * The row whose clock hand turns, the task whose check is being drawn,
+	 * and the row that moves as it leaves or comes back.
+	 */
 	let sweeping = $state<string | null>(null);
-	let moving = $state<string | null>(null);
-	/** The hand turns before the row goes, so you see what happened to it. */
+	let finishing = $state<string | null>(null);
+	let moving = $state<{ key: string; aside: boolean } | null>(null);
+	/** The hand turns, or the check is drawn, before the row goes, so you see what happened to it. */
 	const SWEEP_MS = 300;
-	/** Mark a row to slide while it leaves or comes back, then stop. */
-	function slideRow(key: string) {
-		moving = key;
+	const CHECK_MS = 260;
+	/**
+	 * Mark a row to move while it leaves or comes back, then stop. A row set
+	 * for later slides aside. Any other answer fades it and the rows below
+	 * close up.
+	 */
+	function slideRow(key: string, aside = false) {
+		moving = { key, aside };
 		setTimeout(() => {
-			if (moving === key) moving = null;
+			if (moving?.key === key) moving = null;
 		}, 600);
+	}
+	/** Put a task away from the Inbox, with its row closing up. */
+	function putAway(task: Task) {
+		slideRow(`task:${task.id}`);
+		void putAwayTask(task);
+	}
+	/** Take or leave a change your server suggests, with its row closing up. */
+	function acceptChange(c: Suggestion) {
+		slideRow(`change:${c.id}`);
+		void suggestionsStore.accept(c);
+	}
+	function changeNotNow(c: Suggestion) {
+		slideRow(`change:${c.id}`);
+		void suggestionsStore.setAside(c);
+	}
+	/** Start or leave a project your server suggests, with its row closing up. */
+	function startSuggested(p: ProjectSuggestion) {
+		slideRow(`suggest:${p.id}`);
+		void projectSuggestionsStore.start(p);
+	}
+	function suggestedNotNow(p: ProjectSuggestion) {
+		slideRow(`suggest:${p.id}`);
+		void projectSuggestionsStore.setAside(p);
 	}
 	/** Set a task for later, at `when`. It leaves the list, and the toast is the way back. */
 	async function laterAt(it: InboxItem, when: Date) {
@@ -501,7 +574,7 @@
 			sweeping = it.key;
 			await new Promise((r) => setTimeout(r, SWEEP_MS));
 		}
-		slideRow(it.key);
+		slideRow(it.key, true);
 		try {
 			const saved = await tasksStore.remind(task.id, when);
 			const made = (saved.reminders ?? []).find((r) => new Date(r.remind_at).getTime() === when.getTime());
@@ -511,7 +584,7 @@
 					? {
 							label: 'Undo',
 							onClick: () => {
-								slideRow(it.key);
+								slideRow(it.key, true);
 								void tasksStore.unremind(task.id, made.id).catch((e) =>
 									toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined }),
 								);
@@ -527,11 +600,100 @@
 		}
 	}
 	/** The times on offer in the row menu's Later submenu, then the way to type one. */
-	function laterItems(it: InboxItem): ContextMenuItem[] {
+	function laterMenu(it: InboxItem): ContextMenuItem[] {
 		return [
 			...remindChoices(new Date()).map((c): ContextMenuItem => ({ id: `later:${c.name}`, label: c.name, shortcut: c.at, action: () => void laterAt(it, c.when) })),
 			{ id: 'later:pick', label: 'Pick a day or time…', shortcut: 'H', dividerBefore: true, action: () => askLater(it.key, false) },
 		];
+	}
+	/** The two nearest times to set a thing aside until, as steps. */
+	function laterSteps(it: InboxItem): NextStep[] {
+		return remindChoices(new Date())
+			.filter((c) => c.name !== 'In an hour')
+			.slice(0, 2)
+			.map((c) => ({
+				label: `Later, ${c.name === 'This evening' ? 'this evening' : c.name === 'Tomorrow' ? 'tomorrow' : c.name}`,
+				icon: 'later',
+				run: () => void laterAt(it, c.when),
+			}));
+	}
+	/**
+	 * The next steps under the thing on show, each one press. They come
+	 * from what the thing is and where it stands, so each one is a step
+	 * your server can take.
+	 *
+	 *   a task          a time on the calendar when it has none, then Later
+	 *   a message, mail or invite
+	 *                   where to answer it, Done, then Later
+	 *   a suggestion    its answer, then the way to turn it down
+	 *
+	 * A closed task, what your server noticed, a place question and what
+	 * your server needs have none: their page is their answer.
+	 */
+	function nextSteps(it: InboxItem): NextStep[] {
+		if (it.waiting) {
+			const w = it.waiting;
+			const url = w.open_url;
+			return [
+				...(url ? [{ label: WAITING_OPEN[w.kind], primary: true, run: () => void openExternal(url) }] : []),
+				{ label: 'Done', icon: 'mynaui:check', run: () => void finish(it) },
+				...(it.reminded ? [] : laterSteps(it)),
+			];
+		}
+		if (it.change) {
+			const c = it.change;
+			const notNow: NextStep = { label: 'Not now', run: () => changeNotNow(c) };
+			// A question about a name is answered by choosing a person on its page.
+			if (c.kind === 'who') return [notNow];
+			return [{ label: c.kind === 'task' ? 'Add task' : 'Stop adding them', primary: true, run: () => acceptChange(c) }, notNow];
+		}
+		if (it.suggestion) {
+			const p = it.suggestion;
+			return [
+				{ label: 'Start this project', primary: true, run: () => startSuggested(p) },
+				{ label: "Don't suggest this", run: () => suggestedNotNow(p) },
+			];
+		}
+		const task = it.task;
+		if (!task || it.kind !== 'task' || isClosed(task)) return [];
+		if (it.reminded) return [{ label: 'Bring it back now', icon: 'mynaui:inbox', run: () => void bringBack(task) }];
+		if (it.setAside) return [{ label: it.gone ? 'Bring back' : 'Bring to Now', icon: 'mynaui:inbox', primary: true, run: () => void bringToNow(task) }];
+		// It has come back three times: the answer is to keep it or to let it go.
+		if (it.asking) {
+			return [
+				{ label: 'Keep', primary: true, run: () => void keepAsking(task) },
+				{ label: 'Put away', icon: 'mynaui:archive', run: () => putAway(task) },
+			];
+		}
+		const tomorrow = remindChoices(new Date()).find((c) => c.name === 'Tomorrow' || c.name === 'Sunday');
+		const steps: NextStep[] = [];
+		if (!task.planned_at && tomorrow) {
+			steps.push({
+				label: `Plan ${tomorrow.name === 'Tomorrow' ? 'tomorrow' : tomorrow.name} ${tomorrow.at}`,
+				icon: 'mynaui:calendar-check',
+				run: () =>
+					void tasksStore
+						.update(task.id, { planned_at: tomorrow.when.toISOString() })
+						.catch((e) => toast.error("Your server couldn't plan that task", { description: e instanceof Error ? e.message : undefined })),
+			});
+		}
+		return [...steps, ...laterSteps(it)];
+	}
+	/** What the thing on show is, as the sentence that tells Virtues what you are talking about. */
+	function aboutOf(it: InboxItem): string {
+		const quoted = (text: string) => `"${text.replace(/"/g, "'")}"`;
+		if (it.task) return `This is about the task [${it.task.title.replace(/[[\]]/g, '')}](/task/${encodeURIComponent(it.task.id)}).`;
+		if (it.waiting) {
+			const w = it.waiting;
+			if (w.kind === 'email') return `This is about an email from ${w.who} with the subject ${quoted(w.title)}.`;
+			return `This is about ${w.kind === 'invite' ? 'an invite' : 'a message'} from ${w.who}: ${quoted(w.title)}.`;
+		}
+		if (it.change) return `This is about something you suggested: ${quoted(it.change.sentence)}.`;
+		return `This is about the project you suggested: ${quoted(it.title)}.`;
+	}
+	/** Hand what you typed about the thing on show to Virtues, in a new chat that says what it is. */
+	function sayAbout(it: InboxItem, text: string) {
+		askVirtues(`${text}\n\n${aboutOf(it)}`, it.projectId);
 	}
 	/**
 	 * Finish a task from its check in the list, with the way back. A task
@@ -539,54 +701,129 @@
 	 * you answered it where your server cannot see.
 	 */
 	async function finish(it: InboxItem) {
-		if (it.waiting) return waitingStore.done(it.waiting);
+		if (it.waiting) {
+			slideRow(it.key);
+			return waitingStore.done(it.waiting);
+		}
 		const task = it.task;
 		if (!task) return;
-		await toggleTaskDone(task);
+		// Its check is drawn first, so you see it done before the row goes.
+		if (!isClosed(task) && !reducedMotion() && inList(it.key)) {
+			finishing = it.key;
+			await new Promise((r) => setTimeout(r, CHECK_MS));
+		}
+		slideRow(it.key);
+		try {
+			await toggleTaskDone(task);
+		} finally {
+			if (finishing === it.key) finishing = null;
+		}
 		if (task.recur_every || tasksStore.find(task.id)?.status !== 'done') return;
-		toast('Done', { description: task.title, action: { label: 'Undo', onClick: () => void toggleTaskDone({ ...task, status: 'done' }) } });
+		toast('Done', {
+			description: task.title,
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					slideRow(it.key);
+					void toggleTaskDone({ ...task, status: 'done' });
+				},
+			},
+		});
 	}
 	/**
 	 * Take a task out of Triage as it is, with no project and no day. It goes
 	 * to Later, or to "No project" when the list is by project.
 	 */
 	async function keepAsIs(task: Task) {
+		slideRow(`task:${task.id}`);
 		try {
 			await tasksStore.update(task.id, { is_triaged: true });
 		} catch (e) {
 			toast.error("Your server couldn't change that", { description: e instanceof Error ? e.message : undefined });
 		}
 	}
+	/** Bring a task set for later back: its reminders still to come are dropped, and it goes where its day puts it. */
+	async function bringBack(task: Task) {
+		slideRow(`task:${task.id}`);
+		try {
+			for (const r of reminderState(task, new Date()).upcoming) await tasksStore.unremind(task.id, r.id);
+		} catch (e) {
+			toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined });
+		}
+	}
 	/**
-	 * The one answer an Inbox row offers beside Later. A task has none: its
-	 * dot is its check. What your server noticed has none: reading it is
-	 * the answer. A question about who a name means has none: its answer is
-	 * a choice among the people in its detail.
+	 * Bring a task that left Now on its own back to it. It goes first among
+	 * your tasks, as a new one does, and that change is what starts its days
+	 * in Now again (`leftOn`).
 	 */
-	function answerOf(it: InboxItem): string | null {
-		if (it.waiting) return it.waiting.open_url ? 'Open' : null;
-		if (it.question) return 'Answer';
-		if (it.suggestion) return 'Start';
-		if (it.change) return it.change.kind === 'who' ? null : it.change.kind === 'description' ? 'Stop' : 'Add';
-		if (it.attention) return 'Open';
-		return null;
+	async function bringToNow(task: Task) {
+		const top = Math.min(0, ...tasksStore.open.map((t) => t.sort_order)) - 1;
+		slideRow(`task:${task.id}`);
+		try {
+			await tasksStore.update(task.id, { sort_order: top });
+		} catch (e) {
+			toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined });
+		}
 	}
-	function answer(it: InboxItem) {
-		if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
-		else if (it.suggestion) void projectSuggestionsStore.start(it.suggestion);
-		else if (it.change && it.change.kind !== 'who') void suggestionsStore.accept(it.change);
-		else if (it.attention) openItem(it);
-		else pick(it.key);
+	/**
+	 * Keep a task that has come back `SET_ASIDES` times. The times before
+	 * the last are dropped, so it stays where it is and the count starts over.
+	 */
+	async function keepAsking(task: Task) {
+		const at = Date.now();
+		const back = (task.reminders ?? []).filter((r) => new Date(r.remind_at).getTime() <= at).sort((a, b) => a.remind_at.localeCompare(b.remind_at));
+		try {
+			for (const r of back.slice(0, -1)) await tasksStore.unremind(task.id, r.id);
+		} catch (e) {
+			toast.error("Your server couldn't save that", { description: e instanceof Error ? e.message : undefined });
+		}
 	}
+	/**
+	 * What an Inbox row offers besides Done and Later, the first one first.
+	 * A task has none: it has its check. What your server noticed has none:
+	 * reading it is the answer. A question about who a name means offers
+	 * only Not now: its answer is a choice among the people in its detail.
+	 */
+	function actsOf(it: InboxItem): RowAct[] {
+		if (it.reminded && it.task) {
+			const task = it.task;
+			return [{ label: 'Bring back', run: () => void bringBack(task) }];
+		}
+		if (it.setAside && it.task) {
+			const task = it.task;
+			return [{ label: it.gone ? 'Bring back' : 'Bring to Now', run: () => void bringToNow(task) }];
+		}
+		if (it.waiting) {
+			const url = it.waiting.open_url;
+			return url ? [{ label: 'Open', run: () => void openExternal(url) }] : [];
+		}
+		if (it.question) return [{ label: 'Answer', run: () => pick(it.key) }];
+		if (it.suggestion) {
+			const s = it.suggestion;
+			return [
+				{ label: 'Start', run: () => startSuggested(s) },
+				{ label: 'Not now', run: () => suggestedNotNow(s) },
+			];
+		}
+		if (it.change) {
+			const c = it.change;
+			const notNow = { label: 'Not now', run: () => changeNotNow(c) };
+			return c.kind === 'who' ? [notNow] : [{ label: c.kind === 'description' ? 'Stop' : 'Add', run: () => acceptChange(c) }, notNow];
+		}
+		if (it.attention) return [{ label: 'Open', run: () => openItem(it) }];
+		return [];
+	}
+	/** The first thing a row offers, which E gives. A question about who a name means has none. */
+	const answerOf = (it: InboxItem): RowAct | null => (it.change?.kind === 'who' || it.reminded ? null : (actsOf(it)[0] ?? null));
 
 	/** The menu a right-click on a row opens. */
 	function rowMenu(e: MouseEvent, it: InboxItem) {
 		const menu: ContextMenuItem[] = [];
 		/** "Don't bring…" closes the menu, under Open on its own. */
 		const dontBring: ContextMenuItem[] = [];
-		if ((it.task || it.waiting) && !it.reminded) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', submenu: laterItems(it) });
+		if ((it.task || it.waiting) && !it.reminded) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', submenu: laterMenu(it) });
 		if (it.waiting) {
-			if (it.waiting.open_url) menu.push({ id: 'open-app', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
+			if (it.waiting.open_url) menu.push({ id: 'open-app', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answerOf(it)?.run() });
 			menu.push({ id: 'done', label: 'Done', icon: 'mynaui:check', shortcut: 'X', action: () => void finish(it) });
 			const w = it.waiting;
 			const home = w.project_id ? (projectById(w.project_id)?.name ?? null) : null;
@@ -598,20 +835,20 @@
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
 		if (it.kind === 'task' && it.task && it.task.status !== 'dismissed') {
 			const t = it.task;
-			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => void putAwayTask(t) });
+			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => putAway(t) });
 		}
 		if (it.suggestion) {
 			const s = it.suggestion;
 			menu.push(
-				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => void projectSuggestionsStore.start(s) },
-				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void projectSuggestionsStore.setAside(s) },
+				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => startSuggested(s) },
+				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => suggestedNotNow(s) },
 				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => projectSuggestionsStore.remove(s) },
 			);
 		} else if (it.change) {
 			const c = it.change;
-			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
+			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => acceptChange(c) });
 			menu.push(
-				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
+				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => changeNotNow(c) },
 				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => suggestionsStore.remove(c) },
 			);
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
@@ -645,9 +882,19 @@
 			if (failed) orderFailed((failed as PromiseRejectedResult).reason);
 		});
 	}
-	/** A few things by how soon they matter, for the right side of a view that has no list of its own. */
-	const byRing = (rows: InboxItem[]) => capSections(RINGS.map((name, ring) => ({ key: `ring:${ring}`, name, rows: rows.filter((it) => it.ring === ring) })), opened);
-	const showAll = (key: string, all: boolean) => (all ? opened.add(key) : opened.delete(key));
+	function showAll(key: string, all: boolean) {
+		// Everything you ever finished is a table's worth: "See all" under
+		// Done opens the Table on Done. It is one look, so the view you
+		// last chose stays the one the Inbox opens on. A phone has no
+		// Table, so there the list opens in place.
+		if (all && key === 'filter:done' && !phone) {
+			closeSearch();
+			windowShellStore.updateTab(tab.id, { route: routeFor('table', 'done') });
+			return;
+		}
+		if (all) opened.add(key);
+		else opened.delete(key);
+	}
 	const projectById = (id: string) => everyProject.find((p) => p.id === id) ?? null;
 	/** The rows the list draws, in order. A folded section's rows are not drawn, so the keys skip them and the page does not open on one. */
 	const listOrder = $derived(sections.filter((s) => !shownFolded.has(s.key)).flatMap((s) => s.rows));
@@ -979,6 +1226,13 @@
 	 */
 	const currentTaskId = $derived(current?.task?.id ?? null);
 	/**
+	 * The thing on show that gets the steps and the command box under its
+	 * page: the kinds `nextSteps` answers for.
+	 */
+	const docked = $derived(
+		at === 'inbox' && current && (current.waiting || current.change || current.suggestion || (current.kind === 'task' && current.task && !isClosed(current.task))) ? current : null,
+	);
+	/**
 	 * The List is empty: nothing of yours is waiting at all, today or later.
 	 * Then the whole Inbox shows your background, with the capture line over
 	 * it. What your server needs to keep running is not yours to sort, so it
@@ -987,13 +1241,16 @@
 	 */
 	const upkeepRows = $derived(sections.find((s) => s.key === 'upkeep')?.rows ?? []);
 	const atEmpty = $derived(
-		filtered && filter === 'waiting' && pill === 'all' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
+		filtered && view === 'list' && filter === 'now' && pill === 'all' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
 	);
 	/**
 	 * Whether the right side is drawn. The Graph shows a chosen thing on its
 	 * own card, so it has none.
 	 */
-	const showReader = $derived(view !== 'graph');
+	/** The Table runs the page's width until you choose a row. */
+	const showReader = $derived(view !== 'graph' && !(view === 'table' && !current && !project));
+	/** The command box is on show: something that takes one is open beside the list. */
+	const commandShown = $derived(!!docked && wide && !atEmpty && showReader);
 	/** What D or T last asked the task page to open. It is for that task only. */
 	let ask = $state<{ prop: 'due' | 'project'; at: number } | null>(null);
 	$effect(() => {
@@ -1017,6 +1274,29 @@
 
 	/** The right side starts at the top for each thing. */
 	let readerEl = $state<HTMLElement | null>(null);
+	/**
+	 * The right side arrives with the highlight. When you move to another
+	 * row, what it shows comes in from the side you moved toward, on the
+	 * highlight's spring, so the list and the page read as one move. The
+	 * next-step chips and the command box stay put under it.
+	 */
+	let arrived: { key: string | null; at: number } = { key: null, at: -1 };
+	$effect(() => {
+		const key = current?.key ?? null;
+		const el = readerEl;
+		untrack(() => {
+			const at = key ? walked.findIndex((it) => it.key === key) : -1;
+			const from = arrived;
+			arrived = { key, at };
+			if (!el || !key || from.key === null || from.key === key || reducedMotion()) return;
+			const by = at < 0 || from.at < 0 ? 0 : Math.sign(at - from.at);
+			for (const part of el.children) {
+				if (part.classList.contains('command')) continue;
+				part.animate({ opacity: [0, 1] }, { duration: 140, easing: 'ease-out' });
+				if (by) part.animate({ transform: [`translateY(${by * 8}px)`, 'none'] }, { duration: SNAPPY.duration, easing: SNAPPY.easing });
+			}
+		});
+	});
 	const readerKey = $derived(current?.key ?? pickedProjectId ?? '');
 	$effect(() => {
 		void readerKey;
@@ -1053,9 +1333,9 @@
 			e.preventDefault();
 			ask = { prop: e.key === 'd' ? 'due' : 'project', at: Date.now() };
 		} else if (e.key === 'e' && at === 'inbox' && current && !current.task && answerOf(current)) {
-			// The chosen row's answer.
+			// The first thing the chosen row offers.
 			e.preventDefault();
-			answer(current);
+			answerOf(current)?.run();
 		} else if (e.key === 'e' && current?.task && current.triage && current.kind === 'task') {
 			// Keep a task in Triage as it is.
 			e.preventDefault();
@@ -1098,15 +1378,15 @@
 		});
 	}
 	/**
-	 * The page bar's path names the view, and the view's segment opens the
-	 * view menu: "Tasks / Calendar". The view changes the whole page, so its
-	 * control sits where the page says what it is, in every view alike.
+	 * The Projects page's path names the view, and the view's segment opens
+	 * the view menu: "Projects / Graph". The Inbox picks its view in the
+	 * list's head (`viewSwitch`).
 	 */
 	const crumbs = usePageCrumbs(() => ({
 		glyph: crumbsForRoute(homeRoute, homeLabel).glyph,
 		crumbs: [
 			{ label: homeLabel, route: homeRoute },
-			...(pickView ? [{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices' as const, items: viewItems } }] : []),
+			...(viewInBar ? [{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices' as const, items: viewItems } }] : []),
 		],
 	}));
 	/**
@@ -1117,43 +1397,18 @@
 	 * view menu and the list's controls.
 	 */
 	usePageActions(() => (phone ? phoneControls : pageControls), { phone: true });
-	/**
-	 * Each view, the default marked as such, then a way to make the one you
-	 * are on the default. On the Projects page the List is ProjectsView's own,
-	 * so it leads the menu and the Graph has no default to set.
-	 */
+	/** Each view. On the Projects page the List is ProjectsView's own, so it leads the menu. */
 	const viewItems = (): ContextMenuItem[] => [
 		...(at === 'threads'
 			? [{ id: 'projects-list', label: 'List', role: 'menuitemradio', checked: false, action: () => windowShellStore.updateTab(tab.id, { route: '/projects' }) } satisfies ContextMenuItem]
 			: []),
-		...VIEWS.map(
-			(v): ContextMenuItem => ({
-				id: v.id,
-				label: v.id === defaultView && VIEWS.length > 1 ? `${v.label} (default)` : v.label,
-				role: 'menuitemradio',
-				checked: v.id === view,
-				action: () => setView(v.id),
-			}),
-		),
-		...(view === defaultView || VIEWS.length < 2
-			? []
-			: [{ id: 'make-default', label: `Make ${VIEWS.find((x) => x.id === view)?.label} the default`, dividerBefore: true, action: () => makeDefault(view) } satisfies ContextMenuItem]),
+		...VIEWS.map((v): ContextMenuItem => ({ id: v.id, label: v.label, role: 'menuitemradio', checked: v.id === view, action: () => setView(v.id) })),
 	];
-	const arrangeItems = (): ContextMenuItem[] => [
-		...ARRANGEMENTS.map(
-			(a): ContextMenuItem => ({ id: a, label: ARRANGE_LABEL[a], role: 'menuitemradio', checked: a === arrange, action: () => setArrange(a) }),
-		),
-		{ id: 'reminded', label: 'Show tasks set for later', role: 'menuitemcheckbox', checked: remindedAsked, dividerBefore: true, action: () => void (remindedAsked = !remindedAsked) },
-	];
-	const filterItems = (): ContextMenuItem[] =>
-		FILTERS.map((f): ContextMenuItem => ({ id: f, label: FILTER_LABEL[f], role: 'menuitemradio', checked: f === filter, action: () => setFilter(f) }));
-	/** Waiting and All tasks start with the capture line; Later and Done list what is already there. */
-	const takesCapture = $derived(!filtered || filter === 'waiting' || filter === 'tasks');
-	/** What a filter or a pill with nothing in it says. */
-	const EMPTY_FILTER: Record<Exclude<InboxFilter, 'waiting'> | 'pill', string> = {
+	const filterOptions = FILTERS.map((f) => ({ value: f, label: FILTER_LABEL[f] }));
+	/** What a tab or a pill with nothing in it says. */
+	const EMPTY_FILTER: Record<Exclude<InboxFilter, 'now'> | 'pill', string> = {
 		pill: 'Nothing of this kind is waiting on you.',
-		later: 'Nothing is set for later.',
-		tasks: 'You have no open tasks.',
+		later: 'Nothing is waiting in Later.',
 		done: 'Tasks you finish show up here.',
 	};
 	const newItems = (): ContextMenuItem[] => [
@@ -1161,21 +1416,18 @@
 		{ id: 'project', label: 'New project', shortcut: '⇧C', action: () => newProject() },
 	];
 
-	const near = $derived(items.filter((it) => it.ring <= 1));
 	const loadFailed = $derived(!tasksStore.loaded && !!tasksStore.error);
+	/** The add box, which stands down while the command box is on show so the view has one box. */
+	const addShown = $derived(at === 'inbox' && listReady && !loadFailed && (!phone || view === 'list') && !commandShown);
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<!-- The capture line: one typed line becomes a task. `docked` draws it as
-     the phone's field at the bottom of the view. -->
-{#snippet captureLine(docked: boolean)}
-	<div class="capture" class:docked class:on-scene={atEmpty && !docked} class:lq={atEmpty}>
-		{#if docked}
-			<span class="capture-ring" aria-hidden="true"></span>
-		{:else}
-			<Icon icon="mynaui:plus" width="16" />
-		{/if}
+<!-- The add box: one typed line becomes a task. It is a field at the
+     bottom of the view, on glass over the empty Inbox's picture. -->
+{#snippet captureLine()}
+	<div class="capture docked" class:lq={atEmpty}>
+		<span class="capture-ring" aria-hidden="true"></span>
 		<input
 			bind:value={captureText}
 			placeholder="Add a task, like “laundry next week”"
@@ -1197,16 +1449,23 @@
 	</div>
 {/snippet}
 
-<!-- The head of the Inbox's List: the filter, then over Waiting the kind
-     pills, once there are two kinds to choose between. -->
+<!-- The Inbox's views, side by side as icons in the pill row the tabs use:
+     the same control in the same corner of every view. -->
+{#snippet viewSwitch()}
+	{#if at === 'inbox' && !phone}
+		<span class="views"><PillTabs value={view} options={viewOptions} label="View" onchange={setView} /></span>
+	{/if}
+{/snippet}
+
+<!-- The head of the Inbox, the same over every view: the tabs and the
+     views, then over Now the kinds, all in one kind of pill row. -->
 {#snippet listHead()}
 	{#if filtered}
 		<div class="filter-row">
-			<Button variant="ghost" class="filter" haspopup="menu" onclick={(e) => menuUnder(e, filterItems())}>
-				{FILTER_LABEL[filter]}<Icon icon="mynaui:chevron-down" width="12" />
-			</Button>
+			<PillTabs value={filter} options={filterOptions} label="Show" onchange={setFilter} />
+			{@render viewSwitch()}
 		</div>
-		{#if filter === 'waiting' && (pills.length > 2 || pill !== 'all')}
+		{#if filter === 'now'}
 			<div class="pills">
 				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} />
 			</div>
@@ -1238,10 +1497,10 @@
 		<QuestionDetail question={it.question} compact onAnswer={(a) => reply(it, a)} />
 	{:else if it.suggestion}
 		{@const s = it.suggestion}
-		<SuggestionDetail suggestion={s} compact onStart={() => void projectSuggestionsStore.start(s)} onNotNow={() => void projectSuggestionsStore.setAside(s)} />
+		<SuggestionDetail suggestion={s} compact onStart={() => startSuggested(s)} onNotNow={() => suggestedNotNow(s)} />
 	{:else if it.change}
 		{@const c = it.change}
-		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
+		<ChangeDetail change={c} compact onAccept={() => acceptChange(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => changeNotNow(c)} />
 	{:else if it.waiting}
 		<WaitingDetail waiting={it.waiting} compact onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
 	{/if}
@@ -1270,15 +1529,6 @@
 		{:else}
 			<IconButton icon="mynaui:search" label="Search" shortcut="/" onclick={openSearch} />
 		{/if}
-	{/if}
-	<!-- The Inbox's List is one list, so it has no arrangement to choose. -->
-	{#if listLeft && !(at === 'inbox' && view === 'list')}
-		<IconButton
-			icon="mynaui:sort"
-			label={`Arranged by ${ARRANGE_LABEL[arrange].toLowerCase()}`}
-			haspopup="menu"
-			onclick={(e) => menuUnder(e, arrangeItems(), 'bottom-end')}
-		/>
 	{/if}
 	<!-- The Graph puts New on its field. -->
 	{#if !(view === 'graph' && wide)}
@@ -1334,6 +1584,7 @@
 	<Page title={phone ? undefined : homeLabel} maxWidth="none" padding="none" scrollable={false} class="flex flex-col md:flex-row">
 		<div
 			class="main"
+			class:adds={addShown}
 			class:list={listLeft && wide && !atEmpty}
 			style:flex-basis={listLeft && wide && listW && !atEmpty ? `${listShown}px` : undefined}
 		>
@@ -1342,7 +1593,7 @@
 			     puts them in its top bar. -->
 			{#if !crumbs.inToolbar && !phone}
 				<div class="bar">
-					{#if pickView}
+					{#if viewInBar}
 						<Button variant="ghost" class="viewpick" haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
 							{VIEWS.find((v) => v.id === view)?.label}
 							<Icon icon="mynaui:chevron-down" width="14" />
@@ -1350,6 +1601,13 @@
 					{/if}
 					<span class="acts">{@render listControls()}</span>
 				</div>
+			{/if}
+
+			<!-- The Inbox's head is drawn once, over every view and at the list's
+			     width, so the tabs and the views stay where they are when the
+			     view under them changes. The phone's head scrolls with its list. -->
+			{#if at === 'inbox' && !phone}
+				<div class="head" style:width={wide ? `${listShown}px` : undefined}>{@render listHead()}</div>
 			{/if}
 
 			{#if loadFailed}
@@ -1382,7 +1640,11 @@
 			{:else if view === 'map' && !wide}
 				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {projectOf} />
 			{:else if view === 'table'}
-				<InboxTable {items} bind:order={tableOrder} picked={picked?.key ?? null} {projectOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
+				<InboxTable
+					items={tabRows}
+					none={filtered ? EMPTY_FILTER[filter === 'now' ? 'pill' : filter] : undefined}
+					done={filtered && filter === 'done'}
+					bind:order={tableOrder} picked={picked?.key ?? null} {projectOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
 			{:else if !listReady}
 				<div class="body" aria-hidden="true">
 					{#each [0, 1, 2, 3] as i (i)}<div class="placeholder"></div>{/each}
@@ -1391,30 +1653,31 @@
 				<!-- The background fills the Inbox (below the bar); the filter
 				     and the capture line stay, so there is always a way to the
 				     rest and a way to add one. -->
-				<div class="body">{@render listHead()}{#if !phone}{@render captureLine(false)}{/if}</div>
-			{:else if sections.length === 0 && tasksStore.loaded && !q && filtered && (filter !== 'waiting' || pill !== 'all')}
-				<!-- A filter or a pill with nothing in it says so where its rows
+				<div class="body">{#if phone}{@render listHead()}{/if}</div>
+			{:else if sections.length === 0 && tasksStore.loaded && !q && filtered && (filter !== 'now' || pill !== 'all')}
+				<!-- A tab or a pill with nothing in it says so where its rows
 				     would start, under the same head. -->
 				<div class="body listed">
-					{@render listHead()}
-					{#if !phone && takesCapture}{@render captureLine(false)}{/if}
-					<p class="clear">{EMPTY_FILTER[filter === 'waiting' ? 'pill' : filter]}</p>
+					{#if phone}{@render listHead()}{/if}
+					<p class="clear">{EMPTY_FILTER[filter === 'now' ? 'pill' : filter]}</p>
 				</div>
 			{:else if sections.length === 0 && tasksStore.loaded && !q}
 				{@render emptyInbox()}
 			{:else}
 				<div class="body listed">
-					{@render listHead()}
-					{#if view === 'list' && !phone && takesCapture}{@render captureLine(false)}{/if}
+					{#if phone}{@render listHead()}{/if}
 					{#if q && sections.every((s) => s.key === 'upkeep')}
 						<p class="clear">Nothing in the list matches “{query.trim()}”.</p>
 					{/if}
 					{#if triageClear}
 						<p class="clear" transition:slide><Icon icon="mynaui:check" width="14" /> Triage is clear</p>
 					{/if}
+					<!-- A new tab, kind or view is a new list: it is drawn in place,
+					     so its rows do not play leaving and arriving. -->
+					{#key listKind}
 					<InboxList
 						{sections}
-						projectNames={filtered && (filter === 'tasks' || filter === 'done')}
+						fadeReminded={!(filtered && filter === 'later')}
 						onShowAll={q ? undefined : showAll}
 						folded={shownFolded}
 						onFold={q ? undefined : setFolded}
@@ -1434,21 +1697,26 @@
 							const it = [...items, ...waits].find((x) => x.key === key);
 							if (it) void laterAt(it, when);
 						}}
-						answerOf={at === 'inbox' ? answerOf : undefined}
-						onAnswer={answer}
+						actsOf={at === 'inbox' ? actsOf : undefined}
 						bind:later
 						{sweeping}
+						{finishing}
 						{moving}
 						onDone={finish}
 						onMenu={rowMenu}
 						under={wide ? undefined : rowUnder}
 						minutes={linked ? calMinutes : undefined}
 					/>
+					{/key}
 				</div>
 			{/if}
 
-			{#if phone && view === 'list' && listReady && !loadFailed && takesCapture}
-				<div class="capture-dock">{@render captureLine(true)}</div>
+			<!-- One box at the bottom of every tab and view. It adds a task
+			     until something is open beside the list, and then the one
+			     box is that thing's command box. A phone's Calendar and Map
+			     fill the screen, so they have none. -->
+			{#if addShown}
+				<div class="capture-dock" class:wide={!listLeft}>{@render captureLine()}</div>
 			{/if}
 		</div>
 
@@ -1480,13 +1748,14 @@
 				aria-label="Chosen"
 				aria-live="polite"
 				class:mapped={!!current?.question}
+				class:docked={!!docked}
 			>
 				{#if current?.task}
 					<TaskDetail taskId={currentTaskId} {ask} />
 				{:else if current?.waiting}
 					{@const it = current}
 					{#key it.key}
-						<WaitingDetail waiting={it.waiting!} onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
+						<WaitingDetail waiting={it.waiting!} docked={!!docked} onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
 					{/key}
 				{:else if current?.note}
 					<InsightDetail key={currentNoteKey} layout="pane" />
@@ -1496,12 +1765,12 @@
 				{:else if current?.suggestion}
 					{@const s = current.suggestion}
 					<div class="block">
-						<SuggestionDetail suggestion={s} onStart={() => void projectSuggestionsStore.start(s)} onNotNow={() => void projectSuggestionsStore.setAside(s)} />
+						<SuggestionDetail suggestion={s} docked={!!docked} onStart={() => startSuggested(s)} onNotNow={() => suggestedNotNow(s)} />
 					</div>
 				{:else if current?.change}
 					{@const c = current.change}
 					<div class="block">
-						<ChangeDetail change={c} onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
+						<ChangeDetail change={c} docked={!!docked} onAccept={() => acceptChange(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => changeNotNow(c)} />
 					</div>
 				{:else if current?.attention}
 					{@const a = current.attention}
@@ -1541,14 +1810,17 @@
 					{:else if listReady && tasksStore.loaded && !q}
 						{@render emptyInbox()}
 					{/if}
-				{:else}
-					<div class="block">
-						<h2 class="h2">Closest to you</h2>
-						{#if near.length > 0}
-							<InboxList sections={byRing(near)} onShowAll={showAll} {folded} onFold={setFolded} {projectOf} {projectById} onPick={pick} onProject={pickProject} />
-						{:else if tasksStore.loaded}
-							<p class="para">Nothing needs you today.</p>
-						{/if}
+				{/if}
+				{#if docked}
+					{@const it = docked}
+					<!-- What to do with it next, floating at the bottom of its page. -->
+					<div class="command" class:left={!it.task} class:in-block={!!it.change || !!it.suggestion}>
+						<CommandDock
+							steps={nextSteps(it)}
+							placeholder="Say what to do with this, or press Return for the next"
+							onSend={(text) => sayAbout(it, text)}
+							onStep={step}
+						/>
 					</div>
 				{/if}
 			</section>
@@ -1701,22 +1973,28 @@
 			opacity: 0;
 		}
 	}
-	/* The List's head: the filter, a quiet button with its name, and under
-	   it the kind pills. */
+	/* The List's head: the tabs, and under them the kind pills. */
 	.filter-row {
 		display: flex;
 		align-items: center;
-		margin: -4px 0 8px;
+		margin: -4px 0 12px;
 	}
-	/* The filter's words line up with the kind pills under it: the margin
-	   takes back the padding and Button's 1px border. */
-	.filter-row :global(.v-btn.filter) {
-		margin-left: -9px;
-		padding: 0 8px;
-		color: var(--color-foreground);
+	.views {
+		margin-left: auto;
 	}
-	.filter-row :global(.v-btn.filter svg) {
-		color: var(--color-foreground-muted);
+	/* The Inbox's head, over every view. Its row keeps the phone's pull
+	   toward the bar only inside a scrolling list. */
+	.head {
+		flex: none;
+		box-sizing: border-box;
+		max-width: 100%;
+		padding: 12px 24px 0;
+	}
+	.head .filter-row {
+		margin-top: 0;
+	}
+	.head ~ .body {
+		padding-top: 4px;
 	}
 	.pills {
 		margin: 0 0 12px;
@@ -1725,7 +2003,7 @@
 	.capture {
 		display: flex;
 		align-items: center;
-		/* 16px after the plus, so what you type starts where the rows' titles do. */
+		/* 16px after the ring, so what you type starts where the rows' titles do. */
 		gap: 16px;
 		min-height: 36px;
 		margin: 0 -12px 16px;
@@ -1758,23 +2036,60 @@
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
 	}
-	/* On a phone the capture line is a field at the bottom of the view. The
-	   view ends at the door bar, or at the keys while they are up, so the
-	   field sits just above either. */
+	/* The add box is a round field that floats over the bottom of the view:
+	   the rows run under it and fade out before they reach it. */
+	.main {
+		position: relative;
+	}
 	.capture-dock {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		z-index: 1;
+		padding: 0 24px 16px;
+		pointer-events: none;
+	}
+	.capture-dock .capture {
+		pointer-events: auto;
+	}
+	.door:not(.phone) .main.adds .body.listed,
+	.door:not(.phone) .main.adds :global(.inbox-table) {
+		padding-bottom: 88px;
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 84px), transparent calc(100% - 44px));
+	}
+	/* A phone's view ends at the door bar, or at the keys while they are
+	   up, so there the field has its own strip just above either. */
+	.door.phone .capture-dock {
+		position: static;
 		flex: none;
 		padding: 8px 16px;
 	}
+	/* Under a view that fills the page (the Table), the box keeps a reading width. */
+	.capture-dock.wide .capture {
+		max-width: 560px;
+		margin: 0 auto;
+	}
 	.capture.docked {
-		height: 48px;
+		height: 44px;
 		margin: 0;
-		padding: 0 16px;
+		padding: 0 16px 0 14px;
 		box-sizing: border-box;
-		border-radius: var(--radius-xl);
+		border-radius: var(--radius-full);
+		gap: 12px;
+		transition: border-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.door.phone .capture.docked {
+		height: 48px;
 	}
 	/* Over the empty Inbox's picture the field is glass, which has its own edge. */
 	.capture.docked:not(.lq) {
 		border: 1px solid var(--color-border);
+		background: var(--color-surface);
+	}
+	.capture.docked:not(.lq):hover,
+	.capture.docked:not(.lq):focus-within {
+		border-color: var(--color-border-strong);
 		background: var(--color-surface);
 	}
 	/* Mobile Safari zooms the page when a field with smaller type takes focus. */
@@ -1889,13 +2204,6 @@
 			transform: translateY(8px);
 		}
 	}
-	/* Over the picture the capture line stands on glass. */
-	.capture.on-scene {
-		max-width: 560px;
-		margin: 0 auto 16px;
-		border-radius: var(--radius-full);
-		padding: 0 16px;
-	}
 	.zero-line {
 		position: absolute;
 		top: 28%;
@@ -1933,6 +2241,40 @@
 		box-sizing: border-box;
 		overflow-y: auto;
 		border-left: 1px solid var(--color-border-subtle);
+	}
+	/* A task's page with its command box: the box stays at the bottom of the
+	   side, under a short page and over a long one that scrolls beneath it.
+	   It is as wide as the page above and as far from the bottom as the
+	   list's add box. */
+	.reader.docked {
+		display: flex;
+		flex-direction: column;
+	}
+	.reader.docked > :global(:not(.command)) {
+		flex: none;
+		width: 100%;
+		box-sizing: border-box;
+	}
+	.command {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
+		flex: none;
+		width: 100%;
+		max-width: 720px;
+		margin: auto auto 0;
+		padding: 24px 48px 16px;
+		box-sizing: border-box;
+	}
+	/* A message's page and a suggestion's start at the side's left edge, so
+	   the box under them does too, at their inset. */
+	.command.left {
+		max-width: 640px;
+		margin-left: 0;
+	}
+	.command.in-block {
+		padding-right: 40px;
+		padding-left: 40px;
 	}
 	/* A place question is a map from edge to edge of the right side. */
 	.reader.mapped {

@@ -21,6 +21,7 @@
 
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
+	import { copyText } from '$lib/utils/clipboard';
 	import { Page } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
@@ -167,7 +168,7 @@
 				icon: 'mynaui:link',
 				action: async () => {
 					try {
-						await navigator.clipboard.writeText(`${location.origin}${conversationRoute(c.id)}`);
+						await copyText(`${location.origin}${conversationRoute(c.id)}`);
 						toast.success('Link copied');
 					} catch {
 						toast.error("Your browser didn't allow copying. Copy the address from the page bar instead.");

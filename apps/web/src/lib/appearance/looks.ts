@@ -13,7 +13,6 @@ import { isAccent, isValidTheme, type Accent, type ThemeChoice } from '$lib/util
 import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
 import { parseSetting } from '$lib/backgrounds/resolve';
 import type { FontMode, HeadingFont, TextSize } from '$lib/stores/pageDisplay.svelte';
-import type { GlassLevel } from '$lib/stores/glass.svelte';
 
 /** The choices a look sets. */
 export interface LookValues {
@@ -24,7 +23,8 @@ export interface LookValues {
 	textSize: TextSize;
 	/** The background setting (lib/backgrounds/resolve.ts); empty is the default. */
 	background: string;
-	glass: GlassLevel;
+	/** Whether the painting shows through the glass. */
+	glass: boolean;
 }
 
 export interface Look extends LookValues {
@@ -36,17 +36,28 @@ export interface Look extends LookValues {
 export const YOURS_ID = 'yours';
 
 export const BUILTIN_LOOKS: readonly Look[] = [
-	{ id: 'light', name: 'Light', theme: 'oxford', accent: 'navy', headingFont: 'serif', bodyFont: 'sans', textSize: 'm', background: '', glass: 'medium' },
-	{ id: 'dark', name: 'Dark', theme: 'asgard', accent: 'navy', headingFont: 'serif', bodyFont: 'sans', textSize: 'm', background: '', glass: 'medium' },
-	{ id: 'reading-room', name: 'Reading room', theme: 'oxford', accent: 'teal', headingFont: 'serif', bodyFont: 'serif', textSize: 'l', background: 'wash/dawn', glass: 'low' },
-	{ id: 'terminal', name: 'Terminal', theme: 'asgard', accent: 'graphite', headingFont: 'mono', bodyFont: 'mono', textSize: 'm', background: 'ascii', glass: 'none' },
+	{ id: 'light', name: 'Light', theme: 'oxford', accent: 'navy', headingFont: 'serif', bodyFont: 'sans', textSize: 'm', background: '', glass: true },
+	{ id: 'dark', name: 'Dark', theme: 'asgard', accent: 'navy', headingFont: 'serif', bodyFont: 'sans', textSize: 'm', background: '', glass: true },
+	{ id: 'reading-room', name: 'Reading room', theme: 'oxford', accent: 'teal', headingFont: 'serif', bodyFont: 'serif', textSize: 'l', background: 'wash/dawn', glass: true },
+	{ id: 'terminal', name: 'Terminal', theme: 'asgard', accent: 'graphite', headingFont: 'mono', bodyFont: 'mono', textSize: 'm', background: 'ascii', glass: false },
 ];
+
+/**
+ * Read a glass value from a look or a settings change. Glass had four
+ * levels before it became a switch, and saved looks and Changed lately
+ * still carry them: None is off, Low, Medium and High are on.
+ */
+export function glassOn(value: unknown): boolean | null {
+	if (typeof value === 'boolean') return value;
+	if (value === 'none') return false;
+	if (value === 'low' || value === 'medium' || value === 'high') return true;
+	return null;
+}
 
 const KEYS = ['theme', 'accent', 'headingFont', 'bodyFont', 'textSize', 'background', 'glass'] as const satisfies readonly (keyof LookValues)[];
 
 const FONTS: readonly string[] = ['serif', 'sans', 'mono'];
 const SIZES: readonly string[] = ['s', 'm', 'l'];
-const GLASS: readonly string[] = ['none', 'low', 'medium', 'high'];
 
 /** The look's choices alone, without its id and name. */
 export function valuesOf(look: LookValues): LookValues {
@@ -104,7 +115,8 @@ export function parseValues(raw: unknown): LookValues | null {
 	if (typeof textSize !== 'string' || !SIZES.includes(textSize)) return null;
 	const place = canonicalBackground(background);
 	if (place === null) return null;
-	if (typeof glass !== 'string' || !GLASS.includes(glass)) return null;
+	const glassIsOn = glassOn(glass);
+	if (glassIsOn === null) return null;
 	return {
 		theme,
 		accent,
@@ -112,7 +124,7 @@ export function parseValues(raw: unknown): LookValues | null {
 		bodyFont: bodyFont as FontMode,
 		textSize: textSize as TextSize,
 		background: place,
-		glass: glass as GlassLevel,
+		glass: glassIsOn,
 	};
 }
 

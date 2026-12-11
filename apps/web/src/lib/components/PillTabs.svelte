@@ -1,14 +1,22 @@
 <script lang="ts" generics="T extends string">
 	/**
-	 * A row of tabs drawn as fully rounded pills: the chosen one sits on a
-	 * soft fill, the rest are muted text that takes the hover fill. For
-	 * choosing what a list shows: a project's kinds (All, Tasks, Records,
-	 * Story) and the Projects page's Active and Archived.
+	 * A row of tabs as plain labels, with one fully rounded fill under the
+	 * chosen one. The fill slides to the next choice and takes its width, so
+	 * a change reads as one thing moving. For choosing what a list shows:
+	 * the Inbox's Now, Later and Done and its kinds, a project's kinds (All,
+	 * Tasks, Records, Story) and the Projects page's Active and Archived.
+	 * An option may carry an `icon`, which then stands in for the label (the
+	 * label stays its accessible name), as the Inbox's views do.
 	 *
 	 * Left and Right move the choice, as in a tablist. A setting's few
-	 * options, seen side by side with the pick sliding between them, are
-	 * `Segmented` instead.
+	 * options, held in a track, are `Segmented` instead.
+	 *
+	 * The fill is measured from the chosen tab, so a count that changes or a
+	 * row that wraps moves it too. The first placement lands without sliding.
 	 */
+	import Icon from '$lib/components/Icon.svelte';
+	import { SNAPPY_STYLE } from '$lib/utils/springEasing';
+
 	let {
 		value,
 		options,
@@ -16,7 +24,8 @@
 		onchange,
 	}: {
 		value: T;
-		options: readonly { value: T; label: string }[];
+		/** `count`, when given, is said after the label: how many the tab holds. */
+		options: readonly { value: T; label: string; count?: number; icon?: string }[];
 		/** The row's accessible name. */
 		label: string;
 		onchange: (value: T) => void;
@@ -32,23 +41,75 @@
 		const row = e.currentTarget as HTMLElement;
 		queueMicrotask(() => row.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
 	}
+
+	let row: HTMLDivElement | undefined = $state();
+	let fill = $state<{ x: number; y: number; w: number; h: number } | null>(null);
+	let sliding = $state(false);
+
+	function measure() {
+		const el = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+		fill = el ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight } : null;
+	}
+
+	// A new choice, or a label or count that changed, places the fill again.
+	$effect(() => {
+		void value;
+		void options;
+		measure();
+	});
+
+	$effect(() => {
+		const el = row;
+		if (!el) return;
+		// A resize (the row wraps, a font arrives) re-measures in place.
+		const sized = new ResizeObserver(() => {
+			if (!sliding) return measure();
+			sliding = false;
+			measure();
+			requestAnimationFrame(() => (sliding = true));
+		});
+		sized.observe(el);
+		for (const tab of el.querySelectorAll('[role="tab"]')) sized.observe(tab);
+		// Only placements after the first one slide.
+		const frame = requestAnimationFrame(() => (sliding = true));
+		return () => {
+			cancelAnimationFrame(frame);
+			sized.disconnect();
+		};
+	});
 </script>
 
-<div class="pill-tabs" role="tablist" aria-label={label} tabindex="-1" {onkeydown}>
+<div bind:this={row} class="pill-tabs" role="tablist" aria-label={label} tabindex="-1" style={SNAPPY_STYLE} {onkeydown}>
+	{#if fill}
+		<span
+			class="fill"
+			class:sliding
+			aria-hidden="true"
+			style:width="{fill.w}px"
+			style:height="{fill.h}px"
+			style:transform="translate({fill.x}px, {fill.y}px)"
+		></span>
+	{/if}
 	{#each options as o (o.value)}
 		<button
 			type="button"
 			role="tab"
 			class="pill"
+			class:icon={!!o.icon}
 			aria-selected={value === o.value}
+			aria-label={o.icon ? o.label : undefined}
+			title={o.icon ? o.label : undefined}
 			tabindex={value === o.value ? 0 : -1}
-			onclick={() => onchange(o.value)}>{o.label}</button
+			onclick={() => onchange(o.value)}
+			>{#if o.icon}<Icon icon={o.icon} width={16} />{:else}{o.label}{/if}{#if o.count !== undefined}<span class="count">{o.count}</span>{/if}</button
 		>
 	{/each}
 </div>
 
 <style>
 	.pill-tabs {
+		position: relative;
+		isolation: isolate;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -56,8 +117,25 @@
 		min-width: 0;
 		outline: none;
 	}
+	/* The chosen tab's fill, under the labels. */
+	.fill {
+		position: absolute;
+		top: 0;
+		left: 0;
+		z-index: -1;
+		border-radius: var(--radius-full);
+		background: var(--fill-bg);
+		pointer-events: none;
+	}
+	/* A spring carries it, so it lands with a little weight and turns
+	   around cleanly when you pick again before it has settled. */
+	.fill.sliding {
+		transition:
+			transform var(--spring-ms) var(--spring),
+			width var(--spring-ms) var(--spring);
+	}
 	.pill {
-		height: 24px;
+		height: 28px;
 		padding: 0 12px;
 		border: 0;
 		border-radius: var(--radius-full);
@@ -66,20 +144,40 @@
 		font-size: var(--text-small);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
+		transition:
+			color var(--motion-hover-out) var(--ease-premium),
+			transform var(--motion-release) var(--ease-premium);
+	}
+	/* A label gives under the press, as a key does. */
+	.pill:active {
+		transform: scale(var(--press-scale));
+		transition-duration: var(--motion-press);
+	}
+	.pill.icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0 8px;
 	}
 	.pill:hover {
-		background: var(--hover-bg);
 		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
 	}
+	.count {
+		margin-left: 6px;
+		color: var(--color-foreground-subtle);
+		font-variant-numeric: tabular-nums;
+	}
 	.pill[aria-selected='true'] {
-		background: var(--fill-bg);
 		color: var(--color-foreground);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.pill {
+		.pill,
+		.fill.sliding {
 			transition: none;
+		}
+		.pill:active {
+			transform: none;
 		}
 	}
 </style>

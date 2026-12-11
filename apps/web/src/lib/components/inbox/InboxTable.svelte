@@ -1,19 +1,21 @@
 <script lang="ts">
 	/**
-	 * The Inbox's Table: your tasks, one to a row across the page, so their
-	 * projects, days and durations can be read down a column. A heading sorts
-	 * by its column. A row opens its task beside the table, and its check
-	 * finishes it, as in the List.
+	 * The Inbox's Table: the rows of the tab you are on, one to a row across
+	 * the page, so their projects, days and durations can be read down a
+	 * column. A heading sorts by its column. A row opens beside the table,
+	 * and a task's check finishes it, as in the List. Over Done (`done`) the
+	 * columns are the item, its project and the day it was finished.
 	 */
 	import type { ProjectSummary } from '$lib/api/client';
 	import type { InboxItem } from '$lib/inbox/items';
-	import { COLUMN_LABEL, DEFAULT_SORT, pressSort, TABLE_COLUMNS, tableRows, type TableSort } from '$lib/inbox/table';
+	import { COLUMN_LABEL, DEFAULT_SORT, DONE_COLUMNS, DONE_SORT, pressSort, TABLE_COLUMNS, tableRows, type TableSort } from '$lib/inbox/table';
 	import Icon from '$lib/components/Icon.svelte';
+	import InboxMark from '$lib/components/inbox/InboxMark.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { toggleTaskDone } from '$lib/tasks/actions';
-	import { taskWhen } from '$lib/tasks/due';
+	import { dueLabel, isoDay, taskWhen } from '$lib/tasks/due';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { recurLabel, recurrenceOf } from '$lib/tasks/recur';
 
@@ -21,6 +23,8 @@
 		items,
 		order = $bindable([]),
 		picked = null,
+		none = 'No tasks are waiting for you.',
+		done = false,
 		projectOf,
 		nameOf,
 		onPick,
@@ -31,6 +35,10 @@
 		/** The rows as sorted, for a host whose keys walk them. */
 		order?: InboxItem[];
 		picked?: string | null;
+		/** What the table says when it has no rows. */
+		none?: string;
+		/** The rows are finished things: the columns say when, and nothing about a day to come. */
+		done?: boolean;
 		/** The project a task sits in, when it sits in one. */
 		projectOf: (it: InboxItem) => ProjectSummary | null;
 		nameOf: (p: ProjectSummary) => string;
@@ -41,7 +49,12 @@
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
 	} = $props();
 
+	const columns = $derived(done ? DONE_COLUMNS : TABLE_COLUMNS);
 	let sort = $state<TableSort>(DEFAULT_SORT);
+	// Each set of columns opens in its own order.
+	$effect.pre(() => {
+		sort = done ? DONE_SORT : DEFAULT_SORT;
+	});
 	const projectName = (it: InboxItem) => {
 		const p = projectOf(it);
 		return p ? nameOf(p) : null;
@@ -52,14 +65,14 @@
 	});
 </script>
 
-<div class="wrap">
+<div class="wrap inbox-table">
 	{#if rows.length === 0}
-		<p class="none">No tasks are waiting for you.</p>
+		<p class="none">{none}</p>
 	{:else}
 	<table>
 		<thead>
 			<tr>
-				{#each TABLE_COLUMNS as col (col)}
+				{#each columns as col (col)}
 					<th scope="col" class={col} aria-sort={sort.by === col ? (sort.down ? 'descending' : 'ascending') : 'none'}>
 						<button type="button" class="sort" class:on={sort.by === col} onclick={() => (sort = pressSort(sort, col))}>
 							{COLUMN_LABEL[col]}
@@ -67,28 +80,39 @@
 						</button>
 					</th>
 				{/each}
-				<th scope="col" class="repeats">Repeats</th>
+				{#if !done}<th scope="col" class="repeats">Repeats</th>{/if}
 			</tr>
 		</thead>
 		<tbody>
 			{#each rows as it (it.key)}
-				{@const task = it.task!}
+				{@const task = it.task}
 				{@const project = projectOf(it)}
-				{@const mine = it.kind === 'task'}
-				{@const recurs = recurrenceOf(task)}
+				{@const mine = it.kind === 'task' && !!task}
+				{@const recurs = task ? recurrenceOf(task) : null}
 				<tr data-inbox-key={it.key} class:on={it.key === picked} class:reminded={!!it.reminded} oncontextmenu={(e) => onMenu?.(e, it)} onclick={() => onPick(it.key)}>
 					<td class="task">
 						<span class="cell">
-							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-							<span class="mk" class:swap={mine} onclick={(e) => mine && e.stopPropagation()}>
-								<span class="dot" style:background={project ? projectColor(project) : 'var(--color-foreground-subtle)'}></span>
-								{#if mine}
-									<span class="check">
-										<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => (onDone ? onDone(it) : void toggleTaskDone(task))} />
-									</span>
-								{/if}
-							</span>
-							<button type="button" class="title" aria-pressed={it.key === picked}>{it.title}</button>
+							{#if task}
+								<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+								<span class="mk" class:swap={mine} onclick={(e) => mine && e.stopPropagation()}>
+									<span class="dot" style:background={project ? projectColor(project) : 'var(--color-foreground-subtle)'}></span>
+									{#if mine}
+										<span class="check">
+											<TaskCheck
+												done={!!it.done}
+												label={it.done ? `Reopen ${it.title}` : `Complete ${it.title}`}
+												glyph
+												onclick={() => (onDone && !it.done ? onDone(it) : void toggleTaskDone(task))}
+											/>
+										</span>
+									{/if}
+								</span>
+							{:else}
+								<span class="mk"><InboxMark kind={it.kind} glyph={it.glyph} /></span>
+							{/if}
+							<button type="button" class="title" class:from={!!it.waiting} aria-pressed={it.key === picked}
+								>{#if it.waiting}<span class="who">{it.waiting.who}</span>{/if}{it.title}</button
+							>
 						</span>
 					</td>
 					<td class="project">
@@ -96,9 +120,13 @@
 							<span class="cell"><ProjectGlyph project={project} size={14} tinted /><span class="clip">{nameOf(project)}</span></span>
 						{/if}
 					</td>
-					<td class="due">{it.reminded ? it.reminded.label : it.kind === 'needs' ? it.meta : taskWhen(task)}</td>
-					<td class="duration">{task.duration_minutes ? `${task.is_duration_estimated ? 'About ' : ''}${durationLabel(task.duration_minutes)}` : ''}</td>
-					<td class="repeats">{recurs ? recurLabel(recurs.every, recurs.unit) : ''}</td>
+					{#if done}
+						<td class="due">{task?.closed_at ? dueLabel(isoDay(new Date(task.closed_at)), null) : ''}</td>
+					{:else}
+						<td class="due">{it.reminded ? it.reminded.label : !task ? '' : it.kind === 'needs' ? it.meta : taskWhen(task)}</td>
+						<td class="duration">{task?.duration_minutes ? `${task.is_duration_estimated ? 'About ' : ''}${durationLabel(task.duration_minutes)}` : ''}</td>
+						<td class="repeats">{recurs ? recurLabel(recurs.every, recurs.unit) : ''}</td>
+					{/if}
 				</tr>
 			{/each}
 		</tbody>
@@ -246,6 +274,14 @@
 		cursor: pointer;
 	}
 	/* The project's dot, which becomes the check while you point at the row. */
+	/* A message's row: who it is from, then what they said, quieter. */
+	.title.from {
+		color: var(--color-foreground-muted);
+	}
+	.who {
+		margin-right: 6px;
+		color: var(--color-foreground);
+	}
 	.mk {
 		position: relative;
 		display: grid;

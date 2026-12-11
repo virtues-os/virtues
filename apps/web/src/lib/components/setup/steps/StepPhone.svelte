@@ -242,7 +242,7 @@
 					</li>
 					<li class="phone-row">
 						{@render rowHead("Microphone", micOn ? "On" : "Off")}
-						<p class="phone-row-line">The sound of your day, which your server writes down.</p>
+						<p class="phone-row-line">A recording when there is sound. Quiet time is noted without the audio.</p>
 						{#if micOn}
 							<!-- On. -->
 						{:else if mic === "denied"}
@@ -251,8 +251,9 @@
 						{:else if consent}
 							<!-- The consent this one stream earns, as Settings asks it. -->
 							<p class="phone-row-note">
-								The microphone stays on while your phone is with you. It records the sound of your day, and everyone in
-								the room. Recordings go to your server, which sends them to an AI model to write them down.
+								The microphone stays on while your phone is with you. Virtues keeps a recording when there is sound,
+								and notes quiet time without keeping the audio. Everyone in the room is included. Recordings go to
+								your server, which sends them to an AI model to write them down.
 							</p>
 							<p class="phone-row-note">In some places, recording a conversation needs everyone's consent. Getting it is up to you.</p>
 							<div class="phone-row-act phone-row-acts">

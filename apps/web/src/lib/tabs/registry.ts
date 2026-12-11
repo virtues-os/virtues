@@ -21,7 +21,7 @@ export function browserLabel(url: string | null): string {
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
 import { PROJECT_ICON } from '$lib/utils/iconHelpers';
-import { SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
+import { SKILLS_ROUTE, homeRoute, opensSkillsPage, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
 // tab of that kind opens. Chat and home stay eager — a session opens on them.
@@ -44,14 +44,15 @@ const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignVi
 const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView.svelte');
 
 /**
- * The Inbox's address for a view and a filter, each left out at its
- * default: the List, and Waiting. A filter belongs to the List, so another
- * view drops it.
+ * The Inbox's address for a view and a tab, each left out at its default:
+ * the List, and Now. Every view shows the tab's rows, so the two go
+ * together: `/inbox?view=table&filter=later`.
  */
 function inboxRoute(view: string | null | undefined, filter: string | null | undefined): string {
 	const v = view && ['table', 'calendar', 'map'].includes(view) ? view : null;
-	const f = !v && filter && ['later', 'tasks', 'done'].includes(filter) ? filter : null;
-	return v ? `/inbox?view=${v}` : f ? `/inbox?filter=${f}` : '/inbox';
+	const f = filter && ['later', 'done'].includes(filter) ? filter : null;
+	const query = [v && `view=${v}`, f && `filter=${f}`].filter(Boolean).join('&');
+	return query ? `/inbox?${query}` : '/inbox';
 }
 const AssetView: ViewLoader = () => import('$lib/components/tabs/views/AssetView.svelte');
 const PagesView: ViewLoader = () => import('$lib/components/tabs/views/PagesView.svelte');
@@ -604,7 +605,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASK: /task/{id}, one task's page. It sits under the Inbox's All tasks.
+	// TASK: /task/{id}, one task's page. It sits under the Inbox.
 	// ========================================================================
 	task: {
 		match: (path) => /^\/task\/[^/]+$/.test(path),
@@ -618,7 +619,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		// `task_task_…`, and the type prefix comes off whole.
 		serialize: (id) => (id ? `task_${id}` : 'task'),
 		deserialize: (serialized) =>
-			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/inbox?filter=tasks',
+			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/inbox',
 		icon: 'atlas:tasks',
 		defaultLabel: 'Task',
 		component: TaskView,
@@ -786,20 +787,21 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// SITES: /sites, the door for what you set up.
+	// SKILLS: /skills, the door for what you set up and what came with your
+	// server. It also answers the addresses it replaced (`opensSkillsPage`).
 	// ========================================================================
 	skills: {
-		match: (path) => path === SITES_ROUTE,
+		match: opensSkillsPage,
 		parse: () => ({
 			type: 'skills',
-			label: 'Sites',
+			label: 'Skills',
 			icon: 'atlas:skills',
-			normalizedRoute: SITES_ROUTE,
+			normalizedRoute: SKILLS_ROUTE,
 		}),
 		serialize: () => 'skills',
-		deserialize: () => SITES_ROUTE,
+		deserialize: () => SKILLS_ROUTE,
 		icon: 'atlas:skills',
-		defaultLabel: 'Sites',
+		defaultLabel: 'Skills',
 		component: SkillsView,
 	},
 
@@ -824,7 +826,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		serialize: (id) => (id ? `skill_${id}` : 'skill'),
 		deserialize: (serialized) => {
 			const id = serialized.startsWith('skill_') ? serialized.slice('skill_'.length) : '';
-			return id ? homeRoute(id) : SITES_ROUTE;
+			return id ? homeRoute(id) : SKILLS_ROUTE;
 		},
 		icon: 'atlas:skills',
 		defaultLabel: 'Site',
@@ -1014,8 +1016,8 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
 	// list. The sidebar's Inbox row opens it. It also has the Table, Calendar
-	// and Map (`?view=table`), and its List has four filters (`?filter=later`,
-	// `tasks`, `done`; Waiting is the default).
+	// and Map (`?view=table`), and every view has three tabs (`?filter=later`,
+	// `done`; Now is the default).
 	// ========================================================================
 	inbox: {
 		match: (path) => path === '/inbox',
@@ -1035,13 +1037,13 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// TIMELINE: the address the Timeline page had (`/timeline`,
 	// `/timeline/YYYY-MM-DD`) opens the Inbox's Map. A tab saved as Tasks
-	// comes back as the Inbox's All tasks.
+	// comes back as the Inbox.
 	// ========================================================================
 	tasks: {
 		match: (path) => path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
 		parse: () => ({ type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: inboxRoute('map', null) }),
 		serialize: () => 'inbox',
-		deserialize: () => '/inbox?filter=tasks',
+		deserialize: () => '/inbox',
 		icon: 'mynaui:inbox',
 		defaultLabel: 'Inbox',
 		component: InboxView,
@@ -1127,7 +1129,7 @@ export function parseRoute(route: string): ParsedRoute {
 		// Specific patterns first
 		'browser', // /browser?url=…
 		'source', // Source list and detail views
-		'skills', // The Sites door
+		'skills', // The Skills page; before 'virtues', which holds one of its earlier addresses
 		'skill', // A site's, a skill's or a server task's page
 		'record', // /record/<record_type>/<id> — single raw record
 		'query', // /chat/<chat>/tool/<call> — must precede 'chat'

@@ -15,6 +15,7 @@
 	 * where your data went, not a score.
 	 */
 	import { onMount } from 'svelte';
+	import { copyText } from '$lib/utils/clipboard';
 	import Icon from '$lib/components/Icon.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import Modal from '$lib/components/Modal.svelte';
@@ -98,7 +99,7 @@
 	async function copy(p: Publication) {
 		if (!p.link) return;
 		try {
-			await navigator.clipboard.writeText(p.link);
+			await copyText(p.link);
 			copied = p.id;
 		} catch {
 			copied = null;

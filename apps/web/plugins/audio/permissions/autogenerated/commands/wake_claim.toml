@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-wake-claim"
+description = "Enables the wake_claim command without any pre-configured scope."
+commands.allow = ["wake_claim"]
+
+[[permission]]
+identifier = "deny-wake-claim"
+description = "Denies the wake_claim command without any pre-configured scope."
+commands.deny = ["wake_claim"]

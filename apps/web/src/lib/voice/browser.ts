@@ -11,8 +11,7 @@
 
 import captureWorkletUrl from '$lib/dictation/captureWorklet.js?url';
 import { resampler } from '$lib/dictation/pcm';
-import { VoiceError } from './session';
-import type { TransportEvent, VoiceSession, VoiceTransport } from './transport';
+import { VoiceError, type TransportEvent, type VoiceSession, type VoiceTransport } from './transport';
 import {
 	AUTH_SUBPROTOCOL_PREFIX,
 	CHUNK_MS,

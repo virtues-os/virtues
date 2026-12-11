@@ -116,6 +116,14 @@ pub mod web_bundle;
 /// | 27 | `plugin:audio|voice_open` / `voice_tool_result` / `voice_tell` /
 /// |   | `voice_close` (iOS): a live voice session on the phone, with events
 /// |   | sent to the page over a channel (`VoiceSession.swift`, `voice/native.ts`) |
+/// | 28 | `plugin:audio|wake_listen` / `wake_claim` / `set_wake_talk_back` /
+/// |   | `set_greetings` (iOS): talk back after "Hey Virtues", where a checked
+/// |   | wake opens a live voice session (`WakeTalk.swift`, `voice/wake.ts`) |
+/// | 29 | (iOS) the phone plays the sound that ends a voice session itself,
+/// |   | so the page plays none there, and `voice_close` with no session
+/// |   | open reports a start the page gave up on (`VoiceCue.swift`,
+/// |   | `voice/native.ts`); `voice_request` sends a voice session's
+/// |   | requests to your server over the app's own connection |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -123,7 +131,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 27;
+pub const COMMAND_SURFACE_VERSION: u32 = 29;
 
 /// What the native shell knows about itself.
 ///
@@ -270,6 +278,115 @@ pub fn update_ready<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 /// never cold-started would never check again. The UI calls this when it comes
 /// back to the foreground.
 ///
+/// The requests a voice session makes, under `/api`.
+#[cfg(mobile)]
+const VOICE_PATHS: &[&str] = &[
+  "/voice/session",
+  "/voice/ask",
+  "/voice/wait",
+  "/voice/steps",
+  "/voice/transcript",
+];
+
+#[cfg(mobile)]
+const VOICE_NOT_REACHED: &str = "Your server didn't answer. Try again in a moment.";
+
+/// How long one voice request keeps the endpoint up. Longer than the longest
+/// request, and long enough that a conversation with a request every minute
+/// or two never waits for a dial.
+#[cfg(mobile)]
+const VOICE_HOLD: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// A line for the phone's diagnostics log (`virtues_diag_note`, in the
+/// location plugin's Swift).
+#[cfg(target_os = "ios")]
+fn diag_note(line: &str) {
+  extern "C" {
+    fn virtues_diag_note(text: *const std::ffi::c_char);
+  }
+  if let Ok(text) = std::ffi::CString::new(line) {
+    unsafe { virtues_diag_note(text.as_ptr()) }
+  }
+}
+
+#[cfg(all(mobile, not(target_os = "ios")))]
+fn diag_note(_line: &str) {}
+
+/// One of a voice session's requests, sent by the app over its own
+/// connection to your server.
+///
+/// The page's `fetch` goes to the reach loopback, and in the background the
+/// reach plugin parks the endpoint behind it between uploads, so the page's
+/// request gets no answer on a locked phone. The app itself keeps running
+/// there for the recorder. "Hey Virtues" on a locked phone needs the session
+/// request to get through, and a conversation on a locked phone needs the
+/// assistant's requests to. So this builds the connection when it is parked,
+/// and each request holds it up for `VOICE_HOLD`. The request that saves the
+/// transcript is a session's last, and lets the endpoint park again.
+///
+/// Answers `{status, body}` for the page to read as it reads a `fetch`. An
+/// error is a sentence for the person.
+#[cfg(mobile)]
+#[tauri::command]
+async fn voice_request(
+  app: tauri::AppHandle,
+  path: String,
+  body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+  use tauri_plugin_reach::ReachExt;
+  if !VOICE_PATHS.contains(&path.as_str()) {
+    return Err(format!("{path} is not a voice request."));
+  }
+  // Only the request that starts a session is logged: the others repeat.
+  let starts = path == "/voice/session";
+  let ends = path == "/voice/transcript";
+  tauri_plugin_reach::hold_endpoint(VOICE_HOLD);
+  let asked = std::time::Instant::now();
+  let Some(client) = app.reach().client_now().await else {
+    if starts {
+      diag_note(&format!(
+        "audio: voice: no connection to your server for the session request after {:.1}s",
+        asked.elapsed().as_secs_f32()
+      ));
+    }
+    return Err(VOICE_NOT_REACHED.into());
+  };
+  let dialed = asked.elapsed().as_secs_f32();
+  let body = body.to_string();
+  let raw = format!(
+    "POST /api{path} HTTP/1.1\r\nHost: box\r\nContent-Type: application/json\r\n\
+     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+    body.len()
+  );
+  let answer = client
+    .request(raw.as_bytes())
+    .await
+    .and_then(|bytes| virtues_reach_client::http::parse_response(&bytes));
+  let took = asked.elapsed().as_secs_f32();
+  if ends {
+    tauri_plugin_reach::release_endpoint().await;
+  }
+  match answer {
+    Ok(reply) => {
+      if starts {
+        diag_note(&format!(
+          "audio: voice: your server answered the session request with {} in {took:.1}s ({dialed:.1}s to connect)",
+          reply.status
+        ));
+      }
+      // An answer with no JSON in it has no body to pass on.
+      let body = serde_json::from_slice::<serde_json::Value>(&reply.body).unwrap_or(serde_json::Value::Null);
+      Ok(serde_json::json!({ "status": reply.status, "body": body }))
+    }
+    Err(e) => {
+      if starts {
+        diag_note(&format!("audio: voice: the session request failed after {took:.1}s: {e:#}"));
+      }
+      Err(VOICE_NOT_REACHED.into())
+    }
+  }
+}
+
 /// Returns immediately; the work runs on its own thread so a slow or
 /// unreachable box cannot block the webview.
 #[cfg(mobile)]
@@ -568,7 +685,8 @@ pub fn run() {
       bundle_boot_ok,
       bundle_update_ready,
       shell_identity_cmd,
-      ota_check_now
+      ota_check_now,
+      voice_request
     ])
     .setup(|app| {
       // Collector resume — iOS only, mirroring the plugin registrations above.

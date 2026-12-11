@@ -242,12 +242,12 @@ describe('Connect this iPhone', () => {
 		button('Turn on', row('Microphone'))!.click();
 		flushSync();
 		expect(perms.enableAudio).not.toHaveBeenCalled();
-		expect(rowText('Microphone')).toContain('everyone in the room');
+		expect(rowText('Microphone')).toContain('Everyone in the room is included');
 		expect(rowText('Microphone')).toContain("recording a conversation needs everyone's consent");
 
 		button('Not now', row('Microphone'))!.click();
 		flushSync();
-		expect(rowText('Microphone')).not.toContain('everyone in the room');
+		expect(rowText('Microphone')).not.toContain('Everyone in the room is included');
 
 		button('Turn on', row('Microphone'))!.click();
 		flushSync();

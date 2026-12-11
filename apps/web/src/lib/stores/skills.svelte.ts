@@ -1,12 +1,12 @@
 /**
  * The skills list, held once for every surface that shows it: the Skills
- * table, the Home sidebar's list under Skills, and the problem badge on the
- * Home rail tile. Each used to fetch on its own, and three copies of one list
- * can disagree about whether something is broken.
+ * page, the Server tasks page in Settings, a skill's own page and the
+ * sidebar's Recents. One copy, so no two of them disagree about whether
+ * something is broken.
  */
 import { listSkills, type Skill } from '$lib/api/client';
 import { needsYou } from '$lib/skills/standing';
-import { inSitesDoor, isYours } from '$lib/skills/kind';
+import { cameWithServer, inYours } from '$lib/skills/kind';
 
 class SkillsStore {
 	list = $state<Skill[]>([]);
@@ -14,16 +14,18 @@ class SkillsStore {
 	error = $state<string | null>(null);
 	private inflight: Promise<void> | null = null;
 
-	/** Skills you made, newest problems first, then by name. The built-in and
-	 *  source skills stay in Settings > Skills. */
+	/** What you set up (`inYours`), the ones that need you first, then by name. */
 	mine = $derived(
 		this.list
-			.filter((a) => isYours(a) && !a.archived_at)
+			.filter(inYours)
 			.sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || a.name.localeCompare(b.name))
 	);
 
-	/** What the Sites door lists: the sites you set up (`inSitesDoor`). */
-	sites = $derived(this.mine.filter(inSitesDoor));
+	/** The sites among them, which Recents lists. */
+	sites = $derived(this.mine.filter((a) => a.kind === 'site'));
+
+	/** The skills that came with your server (`cameWithServer`), by name. */
+	shipped = $derived(this.list.filter(cameWithServer).sort((a, b) => a.name.localeCompare(b.name)));
 
 	/** Load, or join the load already in flight. */
 	load(): Promise<void> {

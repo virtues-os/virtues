@@ -260,6 +260,7 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
             -- facts that the database can hand over in the same pass.
             p.pulse,
             s.summary AS last_success_summary,
+            s.page AS last_success_page,
             w.cost_micros AS spend_week_micros
            FROM app_skills t
            LEFT JOIN LATERAL (
@@ -268,11 +269,23 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                         WHERE skill_id = t.id
                         ORDER BY started_at DESC LIMIT 10) recent
            ) p ON TRUE
+           -- The latest run that left something to show: what it said, and
+           -- the page it wrote when it wrote one. A run that wrote several
+           -- names the one it made over one it changed, then the newest.
            LEFT JOIN LATERAL (
-               SELECT result_summary AS summary FROM app_skill_runs
-                WHERE skill_id = t.id AND status = 'success'
-                  AND result_summary IS NOT NULL AND btrim(result_summary) <> ''
-                ORDER BY started_at DESC LIMIT 1
+               SELECT sr.result_summary AS summary, pg.title AS page
+                 FROM app_skill_runs sr
+                 LEFT JOIN LATERAL (
+                     SELECT p.title
+                       FROM app_skill_run_outputs o
+                       JOIN app_pages p ON p.id = o.ref_id AND p.deleted_at IS NULL
+                      WHERE o.run_id = sr.id AND o.kind = 'page'
+                      ORDER BY (o.change = 'made') DESC, o.created_at DESC
+                      LIMIT 1
+                 ) pg ON TRUE
+                WHERE sr.skill_id = t.id AND sr.status = 'success'
+                  AND (btrim(coalesce(sr.result_summary, '')) <> '' OR pg.title IS NOT NULL)
+                ORDER BY sr.started_at DESC LIMIT 1
            ) s ON TRUE
            -- What this skill has actually spent on AI in the last week.
            -- Deterministic skills (every sync, every indexer) sum to zero,
@@ -358,6 +371,7 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                         .unwrap_or_default();
                     let last_success_summary: Option<String> =
                         r.try_get("last_success_summary").unwrap_or(None);
+                    let last_success_page: Option<String> = r.try_get("last_success_page").unwrap_or(None);
                     // The SQL COALESCEs to 0, so a real "spent nothing" arrives
                     // as 0 and NULL can only mean the decode failed. Those must
                     // not collapse into each other: this is a money figure, and
@@ -414,6 +428,7 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                         "has_face": has_face,
                         "pulse": pulse,
                         "last_success_summary": last_success_summary,
+                        "last_success_page": last_success_page,
                         "spend_week_micros": spend_week_micros,
                         "created_at": created,
                         "updated_at": updated,
@@ -1177,5 +1192,73 @@ mod sql_console_tests {
             req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
             assert_eq!(app.call(req).await.unwrap().status(), StatusCode::NOT_FOUND, "{uri}");
         }
+    }
+
+    /// The list says what each skill's latest run left: what it said, and
+    /// the page it wrote. A run that wrote a page and said nothing counts,
+    /// a failed run and a deleted page do not.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_list_says_what_a_skill_last_made(pool: sqlx::PgPool) {
+        let mac = virtues_iroh::SecretKey::from_bytes(&[45; 32]);
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
+             VALUES ('dev_made_mac', $1, 'desktop_app', 'Mac', $2)",
+        )
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .bind(mac.public().to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent) VALUES \
+             ('trail-notes', 'Trail notes', 'ai', 'x'), ('tide-watch', 'Tide watch', 'ai', 'x'), \
+             ('seed-list', 'Seed list', 'ai', 'x'), ('never-ran', 'Never ran', 'ai', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skill_runs (id, skill_id, status, trigger, result_summary, started_at) VALUES \
+             ('run_page_old', 'trail-notes', 'success', 'cron', 'Wrote the first page.', now() - interval '3 days'), \
+             ('run_page_new', 'trail-notes', 'success', 'cron', NULL, now() - interval '2 days'), \
+             ('run_page_failed', 'trail-notes', 'error', 'cron', NULL, now() - interval '1 day'), \
+             ('run_said', 'tide-watch', 'success', 'cron', 'High tide at 6:40.', now() - interval '2 days'), \
+             ('run_quiet', 'tide-watch', 'success', 'cron', '  ', now() - interval '1 day'), \
+             ('run_gone', 'seed-list', 'success', 'cron', NULL, now() - interval '1 day')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_pages (id, title, deleted_at) VALUES \
+             ('page_ridge', 'Ridge loop', NULL), ('page_creek', 'Creek trail', NULL), ('page_gone', 'Old list', now())",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skill_run_outputs (run_id, kind, ref_id, change) VALUES \
+             ('run_page_new', 'page', 'page_ridge', 'changed'), ('run_page_new', 'page', 'page_creek', 'made'), \
+             ('run_gone', 'page', 'page_gone', 'made')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut app = crate::server::test_app(&pool);
+        let mut req = Request::builder().uri("/api/skills").header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
+        req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
+        let res = app.call(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let list: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        let made = |id: &str| {
+            let skill = list.iter().find(|s| s["id"] == id).unwrap_or_else(|| panic!("{id} is in the list"));
+            (skill["last_success_page"].as_str().map(str::to_string), skill["last_success_summary"].as_str().map(str::to_string))
+        };
+        assert_eq!(made("trail-notes"), (Some("Creek trail".into()), None), "the newest run, and the page it made");
+        assert_eq!(made("tide-watch"), (None, Some("High tide at 6:40.".into())), "a run that said nothing is passed over");
+        assert_eq!(made("seed-list"), (None, None), "its only page is deleted");
+        assert_eq!(made("never-ran"), (None, None));
     }
 }

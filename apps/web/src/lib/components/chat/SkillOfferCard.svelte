@@ -1,15 +1,18 @@
 <!--
-	A next step under the reply: the question, why it comes up now, and one to
-	three buttons, the first filled. A tap sends the button's words as your
-	next message, exactly as if you had written them.
+	A skill the assistant offers under its reply (`offer_skill`): the question,
+	why it comes up now, and one button. A tap sends the skill's `/name` and
+	the request as your next message, exactly as if you had written them.
 
 	The card shows only on the newest finished turn. It goes away when you tap
-	a button or close it, and your next message then shows what you chose, so
-	an older turn draws nothing here.
+	the button or close it, and your next message then shows what you chose,
+	so an older turn draws nothing here.
 
 	It sits on the resting fill a sent message uses (design.md, "Grays"), so the
 	card and your own messages share one gray. The ∴ leads the context line and
 	marks the step to take.
+
+	The assistant's own next steps are not a card: they are the pills in the
+	row under the reply (ReplyFoot.svelte).
 -->
 <script lang="ts">
 	import { slide } from "svelte/transition";
@@ -17,30 +20,32 @@
 	import IconButton from "$lib/components/IconButton.svelte";
 
 	interface Props {
-		/** The question the buttons answer. */
+		/** The question the button answers. */
 		title?: string | null;
-		/** Why this step comes up now. */
+		/** Why the skill comes up now. */
 		context?: string | null;
-		options: string[];
+		/** The button's words. */
+		button: string;
 		active: boolean;
-		onChoose?: (text: string) => Promise<boolean>;
+		/** Start the skill; false when the chat could not take the message. */
+		onChoose?: () => Promise<boolean>;
 	}
-	let { title, context, options, active, onChoose }: Props = $props();
+	let { title, context, button, active, onChoose }: Props = $props();
 
-	let chosen = $state<string | null>(null);
+	let chosen = $state(false);
 	let closed = $state(false);
 
-	async function choose(text: string) {
+	async function choose() {
 		if (!active || chosen || !onChoose) return;
 		// Held while it sends, so a second tap cannot send twice; let go if
 		// the chat could not take it, so the card comes back.
-		chosen = text;
-		if (!(await onChoose(text))) chosen = null;
+		chosen = true;
+		if (!(await onChoose())) chosen = false;
 	}
 </script>
 
-{#if active && !closed && !chosen && options.length > 0}
-	<aside class="next" aria-label="Next step" transition:slide={{ duration: 220 }}>
+{#if active && !closed && !chosen && button}
+	<aside class="next" aria-label="Skill offer" transition:slide={{ duration: 220 }}>
 		<div class="close">
 			<IconButton icon="mynaui:x" label="Close" size="nested" onclick={() => (closed = true)} />
 		</div>
@@ -57,9 +62,7 @@
 			</p>
 		{/if}
 		<div class="actions">
-			{#each options as option, i}
-				<Button variant={i === 0 ? "primary" : "secondary"} onclick={() => choose(option)}>{option}</Button>
-			{/each}
+			<Button variant="primary" onclick={choose}>{button}</Button>
 		</div>
 	</aside>
 {/if}

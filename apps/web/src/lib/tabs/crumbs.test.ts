@@ -72,3 +72,15 @@ describe('the path menu', () => {
 		expect(hasParentPages({ glyph: 'tasks', crumbs: [{ label: 'Tasks' }] })).toBe(false);
 	});
 });
+
+describe("the Skills page's crumbs", () => {
+	it('put a site and a skill under Skills, and name the page alone on the door', () => {
+		expect(crumbsForRoute('/skills', 'Skills').crumbs).toEqual([{ label: 'Skills' }]);
+		expect(crumbsForRoute('/site/water-log', 'Water log').crumbs).toEqual([{ label: 'Skills', route: '/skills' }, { label: 'Water log' }]);
+		expect(crumbsForRoute('/skill/meeting-prep', 'Meeting prep').crumbs).toEqual([{ label: 'Skills', route: '/skills' }, { label: 'Meeting prep' }]);
+	});
+
+	it("leave a server task's page out of them", () => {
+		expect(crumbsForRoute('/server-task/embedding-index', 'Embedding index').crumbs[0]).not.toEqual({ label: 'Skills', route: '/skills' });
+	});
+});

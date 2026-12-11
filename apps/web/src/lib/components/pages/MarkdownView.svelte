@@ -8,6 +8,7 @@
 -->
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import type * as Y from "yjs";
 	import Button from "$lib/components/Button.svelte";
 	import { getPageMarkdown } from "$lib/api/client";
@@ -57,7 +58,7 @@
 	async function copy() {
 		if (markdown === null) return;
 		try {
-			await navigator.clipboard.writeText(markdown);
+			await copyText(markdown);
 			copied = true;
 			if (copiedTimer) clearTimeout(copiedTimer);
 			copiedTimer = setTimeout(() => (copied = false), 2000);

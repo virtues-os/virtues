@@ -7,7 +7,8 @@
  */
 import type { AppearanceValues } from '$lib/api/client';
 import { applyAccent, applyTheme, getAccent, getThemeChoice, isAccent, isValidTheme, setAccent, setTheme } from '$lib/utils/theme';
-import { glass, type GlassLevel } from '$lib/stores/glass.svelte';
+import { glass } from '$lib/stores/glass.svelte';
+import { glassOn } from '$lib/appearance/looks';
 import { pageDisplay, type FontMode, type TextSize } from '$lib/stores/pageDisplay.svelte';
 import { motion } from '$lib/stores/motion.svelte';
 
@@ -15,7 +16,7 @@ export function appearanceNow(): AppearanceValues {
 	return {
 		theme: getThemeChoice(),
 		accent: getAccent(),
-		glass: glass.level,
+		glass: glass.on,
 		text_size: pageDisplay.textSize,
 		reading_font: pageDisplay.fontMode,
 		reduce_motion: motion.setting === 'reduce',
@@ -37,7 +38,7 @@ export async function applyAppearance(field: string, value: unknown, save: boole
 			if (isAccent(value)) await (save ? setAccent(value) : applyAccent(value));
 			return;
 		case 'glass':
-			glass.set(value as GlassLevel);
+			glass.set(glassOn(value) ?? true);
 			return;
 		case 'text_size':
 			pageDisplay.setTextSize(value as TextSize);

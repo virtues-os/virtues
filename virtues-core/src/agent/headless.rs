@@ -40,7 +40,8 @@ pub struct HeadlessJob<'a> {
 #[derive(Debug, Default)]
 pub struct HeadlessOutcome {
     pub steps: u32,
-    /// The model's reply, when it said anything.
+    /// The model's answer, when it said anything: what it wrote after its
+    /// last tool call (`Reply`).
     pub message: Option<String>,
     /// What the run spent with the model, in micros-USD: the sum of the
     /// gateway's per-call figures, never an estimate. Zero on BYO, where the
@@ -133,11 +134,13 @@ pub async fn run_headless_with(
         }
     };
 
+    let slot = crate::api::ai_calls::slot_of(pool, &job.model).await;
+
     tracing::info!(label, model = %job.model, chat_id = ?chat_id, "starting headless run");
     let mut stream = agent_loop.run(job.model.clone(), llm_messages, job.tools, job.tool_context, None);
 
     let mut out = HeadlessOutcome::default();
-    let mut reply = String::new();
+    let mut reply = Reply::default();
     // Tool results name only the call's id, so the name is kept from the
     // call's start.
     let mut tool_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -145,6 +148,7 @@ pub async fn run_headless_with(
     while let Some(event) = stream.next().await {
         match event {
             crate::agent::AgentEvent::ToolCallStart { id, name, .. } => {
+                reply.tool_called();
                 tool_names.insert(id, name);
             }
             crate::agent::AgentEvent::ToolCallResult { id, result, success, .. } => {
@@ -154,7 +158,7 @@ pub async fn run_headless_with(
                     }
                 }
             }
-            crate::agent::AgentEvent::TextDelta { content } => reply.push_str(&content),
+            crate::agent::AgentEvent::TextDelta { content } => reply.wrote(&content),
             crate::agent::AgentEvent::StepComplete { step, .. } => out.steps = step,
             // One model call, one `app_ai_calls` row: the table's contract,
             // and how headless spend reaches the Usage tab and the ceilings.
@@ -175,6 +179,7 @@ pub async fn run_headless_with(
                     reasoning_tokens: reasoning_tokens.unwrap_or(0) as i64,
                     cost_micros: cost,
                     route: answered.route,
+                    slot,
                     chat_id: chat_id.clone(),
                     skill_run_id: job.skill_run_id.clone(),
                 };
@@ -221,18 +226,53 @@ pub async fn run_headless_with(
         }
     }
 
-    if !reply.is_empty() {
+    if !reply.all.is_empty() {
         if let Some(cid) = &chat_id {
-            let msg = chat_message("assistant", &reply, Some(job.model.clone()), Some("autonomous"));
+            let msg = chat_message("assistant", &reply.all, Some(job.model.clone()), Some("autonomous"));
             if let Err(e) = append_message(pool, cid.clone(), msg).await {
                 tracing::warn!(label, error = %e, "failed to post a run's reply to its chat");
             }
         }
-        out.message = Some(reply);
+        out.message = Some(reply.answer().to_string());
     }
 
     tracing::info!(label, steps = out.steps, cost_micros = out.cost_micros, failed = out.error.is_some(), "headless run complete");
     Ok(out)
+}
+
+/// The text a run writes, gathered as it streams.
+///
+/// A model often writes a line before each tool call saying what it is about
+/// to do. Those lines are notes on the way to the answer. A run's summary,
+/// the Inbox line and a spoken answer all open with the run's first words,
+/// so they take `answer`. The run's chat keeps `all`.
+#[derive(Debug, Default)]
+struct Reply {
+    /// Everything it wrote, in order.
+    all: String,
+    /// Where the text after the last tool call starts in `all`.
+    after_last_call: usize,
+}
+
+impl Reply {
+    fn wrote(&mut self, text: &str) {
+        self.all.push_str(text);
+    }
+
+    fn tool_called(&mut self) {
+        self.after_last_call = self.all.len();
+    }
+
+    /// What it wrote after its last tool call. A run that ended on a tool
+    /// call wrote its answer before it, so that run's answer is everything.
+    fn answer(&self) -> &str {
+        let closing = self.all[self.after_last_call..].trim();
+        if closing.is_empty() {
+            self.all.trim()
+        } else {
+            closing
+        }
+    }
 }
 
 fn chat_message(role: &str, content: &str, model: Option<String>, agent_id: Option<&str>) -> ChatMessage {
@@ -383,6 +423,29 @@ mod tests {
         m.iter()
             .map(|x| (x["role"].as_str().unwrap().to_string(), x["content"].as_str().unwrap_or("").to_string()))
             .collect()
+    }
+
+    /// The notes a model writes before its tool calls are left out of its
+    /// answer, and a run that ends on a tool call keeps what it wrote.
+    #[test]
+    fn the_answer_is_what_follows_the_last_tool_call() {
+        let mut r = Reply::default();
+        r.wrote("I'll look at this week's runs first.");
+        r.tool_called();
+        r.wrote("Now the weather.");
+        r.tool_called();
+        r.wrote("\n\nThree runs this week, 14 miles in all.");
+        assert_eq!(r.answer(), "Three runs this week, 14 miles in all.");
+        assert!(r.all.starts_with("I'll look"), "the chat keeps every word");
+
+        let mut ended_on_a_call = Reply::default();
+        ended_on_a_call.wrote("Saved the list of trails.");
+        ended_on_a_call.tool_called();
+        assert_eq!(ended_on_a_call.answer(), "Saved the list of trails.");
+
+        let mut no_tools = Reply::default();
+        no_tools.wrote("Nothing new today.");
+        assert_eq!(no_tools.answer(), "Nothing new today.");
     }
 
     #[test]

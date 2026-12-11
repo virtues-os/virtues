@@ -12,6 +12,7 @@
 	 * since it cannot be revealed or edited.
 	 */
 	import { onMount } from 'svelte';
+	import { copyText } from '$lib/utils/clipboard';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import { Button, Input, Page, Textarea } from '$lib';
@@ -99,7 +100,7 @@
 	async function copy(what: 'username' | 'password') {
 		if (!opened) return;
 		try {
-			await navigator.clipboard.writeText(what === 'username' ? opened.login.username : opened.password);
+			await copyText(what === 'username' ? opened.login.username : opened.password);
 			copied = what;
 		} catch {
 			copied = null;

@@ -62,6 +62,8 @@ const APP_COMMANDS: &[&str] = &[
     "bundle_update_ready",
     "set_appearance",
     "ota_check_now",
+    // A voice session's requests over the app's own connection (mobile).
+    "voice_request",
     // App updater (desktop).
     "update_state_cmd",
     "apply_update_cmd",

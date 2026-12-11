@@ -9,6 +9,7 @@
 -->
 <script lang="ts">
 	import { tick } from "svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import Select from "$lib/components/Select.svelte";
 	import { LANGUAGE_CHOICES, OTHER_LANGUAGE, languageLabel, typedLanguage } from "$lib/document/languages";
@@ -84,7 +85,7 @@
 
 	async function copy() {
 		try {
-			await navigator.clipboard.writeText(view.text());
+			await copyText(view.text());
 			copied = true;
 			setTimeout(() => (copied = false), 1200);
 		} catch {

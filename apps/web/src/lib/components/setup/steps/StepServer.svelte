@@ -66,6 +66,8 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from "svelte";
+	import { copyText } from "$lib/utils/clipboard";
+	import { playSound } from "$lib/utils/sounds";
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import Icon from "$lib/components/Icon.svelte";
@@ -234,7 +236,7 @@
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 	async function copyInstallLine() {
 		try {
-			await navigator.clipboard.writeText(INSTALL_LINE);
+			await copyText(INSTALL_LINE);
 		} catch (e) {
 			console.error("[setup] could not copy the install line", e);
 			return;
@@ -530,6 +532,7 @@
 				pairedName = nameFor(address.trim());
 				pairedNote = failure.text;
 				phase = "paired";
+				playSound("connected");
 				return;
 			}
 			if (fromInstall) {
@@ -551,6 +554,7 @@
 		// fingerprint, and Setup waits for them.
 		fingerprint = !fromInstall && !serverId ? (paired?.fingerprint ?? null) : null;
 		phase = "paired";
+		playSound("connected");
 		if (fingerprint) return;
 		// Long enough to read the name.
 		await new Promise((r) => setTimeout(r, 1500));

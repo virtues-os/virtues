@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
+	import { copyText } from '$lib/utils/clipboard';
 	import { highlightCode, getThemeFromCSS } from '$lib/shiki/highlighter';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import { languageLabel } from '$lib/document/languages';
@@ -54,7 +55,7 @@
 
 	async function copy() {
 		try {
-			await navigator.clipboard.writeText(code);
+			await copyText(code);
 			copied = true;
 			setTimeout(() => (copied = false), 1500);
 		} catch {

@@ -464,8 +464,9 @@ public final class LocationProbe: NSObject, CLLocationManagerDelegate {
 
   /// Log one fix locally, enqueue it for the box, and ride its wake.
   private func record(_ l: CLLocation, still: Bool) {
-    // A still fix is proof of presence, not news: it rides the next upload
-    // (the audio chunk's nudge, or the drain timer) instead of calling one.
+    // A still fix is proof of presence, not news. virtues_enqueue defers it
+    // onto the same 30-minute grid as a silent audio row, so the next drain
+    // tick does not dial for it. A fix taken while moving stays due at once.
     let now = Date()
     lastFixAt = now
     lastFix = l

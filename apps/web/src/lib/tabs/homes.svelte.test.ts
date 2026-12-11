@@ -14,11 +14,13 @@ describe('the three homes route to their own tabs', () => {
 		expect(parseRoute('/inbox?view=graph')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
 	});
 
-	it('keeps the List filter in the address, and drops it for another view', () => {
+	it('keeps the tab in the address, beside the view when there is one', () => {
 		expect(parseRoute('/inbox?filter=later')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?filter=later' });
 		expect(parseRoute('/inbox?filter=waiting')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
 		expect(parseRoute('/inbox?filter=soon')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
-		expect(parseRoute('/inbox?view=table&filter=done')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=table' });
+		expect(parseRoute('/inbox?filter=tasks')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
+		expect(parseRoute('/inbox?view=table&filter=done')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=table&filter=done' });
+		expect(parseRoute('/inbox?filter=later&view=calendar')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=calendar&filter=later' });
 	});
 
 	it('opens the old Timeline address in the Inbox Map', () => {

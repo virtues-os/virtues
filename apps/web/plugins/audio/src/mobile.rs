@@ -121,6 +121,40 @@ impl<R: Runtime> Audio<R> {
       .map_err(Into::into)
   }
 
+  /// Turn talk back after the wake phrase on or off.
+  pub fn set_wake_talk_back(&self, enabled: bool) -> crate::Result<AudioStatus> {
+    self
+      .0
+      .run_mobile_plugin("setWakeTalkBack", SetNotifyRequest { enabled })
+      .map_err(Into::into)
+  }
+
+  /// Register the page's channel for wakes.
+  pub fn wake_listen(&self, on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("wakeListen", StartDictationRequest { on_event })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Claim one wake for a voice session.
+  pub fn wake_claim(&self, id: u64) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("wakeClaim", WakeClaimRequest { id })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Replace the greetings stored on the phone.
+  pub fn set_greetings(&self, version: String, clips: Vec<String>) -> crate::Result<AudioStatus> {
+    self
+      .0
+      .run_mobile_plugin("setGreetings", GreetingsRequest { version, clips })
+      .map_err(Into::into)
+  }
+
   /// Start a voice session; events arrive over `on_event`.
   pub fn voice_open(
     &self,

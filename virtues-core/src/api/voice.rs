@@ -473,6 +473,7 @@ fn turn_request(
         agent_mode: "chat".to_string(),
         chat_mode: "open".to_string(),
         temporary: false,
+        spoken: true,
     }
 }
 
@@ -968,6 +969,7 @@ Help {user_name} by talking with them. ask_virtues is how you look something up 
 - A line starting "Looking at:" at the end of these instructions says what {user_name} has open in the app. When a request is about it ("this task", "this page", "what am I looking at"), name it in the request, such as "Move my task Order the cake to Friday".
 - ask_virtues returns `reply`, the words to say, and sometimes `notes`, your fuller notes on the same answer, written for the page. Say `reply`, as it is or shorter. Use `notes` only when {user_name} asks a follow-up, and then say only the part they asked about. With no `reply`, say the one thing in `notes` that answers the question.
 - When it says the work is still going, say you'll let them know, and stop.
+- Before a message is sent or something is deleted, `reply` asks {user_name} to confirm. Ask it as it is. Pass their answer on with ask_virtues, with what it is about: "Yes, send that message to Nick" or "No, don't send it".
 - When a request is unclear, ask one short question.
 - When {user_name} says goodbye, thanks you to finish, or says they're done, say a short goodbye and call end_session.
 

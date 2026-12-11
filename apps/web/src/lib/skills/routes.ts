@@ -9,8 +9,18 @@
  */
 import type { SkillKind } from '$lib/api/client';
 
-/** The Sites door. */
-export const SITES_ROUTE = '/sites';
+/** The Skills page, which the sidebar's Skills door opens. */
+export const SKILLS_ROUTE = '/skills';
+/**
+ * The two addresses that page replaced: the Sites page, and the Skills page
+ * in Settings. Saved tabs and links still name them, so they open it.
+ */
+const EARLIER_SKILLS_ROUTES = ['/sites', '/virtues/assistant/skills'];
+
+/** Whether a path is the Skills page's, under its address or an earlier one. */
+export function opensSkillsPage(path: string): boolean {
+	return path === SKILLS_ROUTE || EARLIER_SKILLS_ROUTES.includes(path);
+}
 /** The Server tasks page in Settings. */
 export const SERVER_TASKS_ROUTE = '/virtues/server-tasks';
 

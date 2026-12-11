@@ -714,6 +714,10 @@ pub struct BearerClient {
     /// arrives in the SSE trailer), so this drives the non-streaming `post_json`
     /// capture.
     feature: Option<String>,
+    /// The role this client's calls are made for, when its caller asks by
+    /// slot. Recorded on each `app_ai_calls` row; without it the row's role
+    /// is read off the model asked for (`ai_calls::slot_of`).
+    slot: Option<virtues_registry::models::ModelSlot>,
     /// Where a ChatGPT plan's sign-in and API live: OpenAI's, except in tests.
     chatgpt: crate::api::chatgpt_plan::Endpoints,
 }
@@ -732,6 +736,7 @@ impl BearerClient {
             // No-op now (single wallet); just the default telemetry tag.
             purpose: Purpose::User,
             feature: None,
+            slot: None,
             chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         }
     }
@@ -750,6 +755,7 @@ impl BearerClient {
             atlas_url: String::new(),
             purpose: Purpose::User,
             feature: None,
+            slot: None,
             chatgpt,
         }
     }
@@ -771,6 +777,23 @@ impl BearerClient {
     pub fn with_feature(mut self, feature: impl Into<String>) -> Self {
         self.feature = Some(feature.into());
         self
+    }
+
+    /// Name the role this client's calls are made for (see the `slot` field).
+    pub fn with_slot(mut self, slot: virtues_registry::models::ModelSlot) -> Self {
+        self.slot = Some(slot);
+        self
+    }
+
+    /// The role a call with `body` is made for: this client's slot, else the
+    /// one slot using the model the body asks for. Read from the body as the
+    /// caller built it, before a fork swaps in another address for the model.
+    async fn slot_asked(&self, path: &str, body: &Value) -> Option<virtues_registry::models::ModelSlot> {
+        if self.slot.is_some() || !is_ai_path(path) {
+            return self.slot;
+        }
+        let model = body.get("model").and_then(|m| m.as_str())?;
+        crate::api::ai_calls::slot_of(&self.pool, model).await
     }
 
     /// POST JSON to a virtues-api route, attaching the api_key. On a
@@ -802,6 +825,7 @@ impl BearerClient {
             }
         }
         let bearer = self.ensure_bearer().await?;
+        let slot = self.slot_asked(path, body).await;
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -809,7 +833,7 @@ impl BearerClient {
             let resp = self.handle_402_and_retry_post(path, body, resp).await?;
             // Every attempt is billed, so every attempt is recorded — a retry
             // that vanished from `app_ai_calls` would make the wallet lie.
-            self.record_ai_usage(path, body, &resp, crate::api::ai_calls::Route::Wallet)
+            self.record_ai_usage(path, body, &resp, crate::api::ai_calls::Route::Wallet, slot)
                 .await;
             if attempt < EMPTY_COMPLETION_ATTEMPTS && is_empty_completion(&resp) {
                 tracing::warn!(
@@ -861,6 +885,7 @@ impl BearerClient {
         body: &Value,
         byo: &crate::api::settings_byo::ByoCredential,
     ) -> Result<ApiResponse> {
+        let slot = self.slot_asked(path, body).await;
         let body = apply_byo_model(body, byo)?;
         // Always a chat completion (only `diverts_to_byo` routes reach here),
         // so it gets the completion timeout like the wallet path in `send`.
@@ -885,7 +910,7 @@ impl BearerClient {
         // `app_ai_calls` measures what the *wallet* spent, which for a BYO call
         // is nothing. Presenting that as the user's total AI cost would be the
         // lie; showing tokens instead is `agents/plan/byo-ai-plan.md` phase 5.
-        self.record_ai_usage(path, &body, &resp, crate::api::ai_calls::Route::Byo)
+        self.record_ai_usage(path, &body, &resp, crate::api::ai_calls::Route::Byo, slot)
             .await;
         Ok(resp)
     }
@@ -1018,7 +1043,8 @@ impl BearerClient {
         };
         // Tokens, the plan's model, and a cost of 0 meaning unknown: the
         // plan reports none, and this call spent nothing from the wallet.
-        self.record_ai_usage(path, &json!({ "model": model }), &resp, crate::api::ai_calls::Route::ChatgptPlan)
+        let slot = self.slot_asked(path, body).await;
+        self.record_ai_usage(path, &json!({ "model": model }), &resp, crate::api::ai_calls::Route::ChatgptPlan, slot)
             .await;
         Ok(resp)
     }
@@ -1046,6 +1072,7 @@ impl BearerClient {
         req_body: &Value,
         resp: &ApiResponse,
         route: crate::api::ai_calls::Route,
+        slot: Option<virtues_registry::models::ModelSlot>,
     ) {
         if !is_ai_path(path) || !resp.is_success() {
             return;
@@ -1085,6 +1112,7 @@ impl BearerClient {
             reasoning_tokens: reasoning,
             cost_micros,
             route,
+            slot,
             chat_id: None,
             // absent-ok: only a skill subprocess has a run; the server has none.
             skill_run_id: skill_run_id(),
@@ -1538,6 +1566,7 @@ mod byo_fork_tests {
             atlas_url: String::new(),
             purpose: Purpose::User,
             feature: None,
+            slot: None,
             chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
@@ -1581,6 +1610,7 @@ mod byo_fork_tests {
             atlas_url: String::new(),
             purpose: Purpose::User,
             feature: None,
+            slot: None,
             chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
@@ -1974,6 +2004,7 @@ mod payment_refusal_tests {
             atlas_url: atlas_url.clone(),
             purpose,
             feature: None,
+            slot: None,
             chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 

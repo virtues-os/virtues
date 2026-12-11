@@ -8,8 +8,8 @@
 	 *
 	 * Doors first, then groups, and the order is the order of reach:
 	 *
-	 *   doors     New, Inbox, Wiki. The verb, then the two places. Each
-	 *             place is one row that opens its overview; neither lists
+	 *   doors     New, Inbox, Wiki, Skills. The verb, then the three places.
+	 *             Each place is one row that opens its overview; none lists
 	 *             its contents here. Search is an icon in the top row
 	 *             (WindowHeader). Tasks are in the Inbox, with their Table,
 	 *             Calendar and Map; pages are under Recents.
@@ -75,6 +75,7 @@
 	import type { Pin } from '$lib/api/client';
 	import { createMenuItems } from '$lib/utils/newActions';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
+	import { SKILLS_ROUTE } from '$lib/skills/routes';
 	import { notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -714,15 +715,20 @@
 		windowShellStore.openTabFromRoute('/wiki', { label: 'Wiki', focusExisting: true });
 	}
 
+	function openSkills() {
+		windowShellStore.openTabFromRoute(SKILLS_ROUTE, { label: 'Skills', focusExisting: true });
+	}
+
 	/**
-	 * What each door does. New opens its menu; the Inbox and the Wiki open
-	 * their front pages. No door shows a count: what
+	 * What each door does. New opens its menu; the Inbox, the Wiki and
+	 * Skills open their front pages. No door shows a count: what
 	 * is on a page does not nag from the sidebar.
 	 */
 	const doorActions: Record<DoorId, { open: () => void; key?: string }> = {
 		'new-chat': { open: openCreateMenu },
 		threads: { open: openInbox },
 		wiki: { open: openWiki },
+		skills: { open: openSkills },
 	};
 
 	// ── arranging the doors ────────────────────────────────────────────────

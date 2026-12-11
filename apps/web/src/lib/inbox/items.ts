@@ -7,8 +7,10 @@
  * the one list.
  */
 import type { AttentionItem, Note, Suggestion, Task, TaskLink, ProjectSuggestion, Waiting } from '$lib/api/client';
-import { dueGroup, taskDay, taskWhen } from '$lib/tasks/due';
-import { remindLabel, reminderState } from '$lib/tasks/reminders';
+import { dueGroup, fromIsoDay, isoDay, taskDay, taskWhen } from '$lib/tasks/due';
+import { recurrenceOf } from '$lib/tasks/recur';
+import { remindLabel, reminderState, sameDay } from '$lib/tasks/reminders';
+import { leftOn, SET_ASIDES, timesBack } from './reason-ends';
 import type { Question } from './questions';
 
 /** How soon a thing matters, nearest first. */
@@ -54,6 +56,18 @@ export interface InboxItem {
 	cameBackAt?: Date;
 	/** When you set it for later, before it came back. */
 	cameBackFrom?: Date;
+	/**
+	 * Set on a task that asked from Now with no answer and went to Later on
+	 * its own (`leftOn`): the day it left.
+	 */
+	setAside?: string;
+	/**
+	 * Set on the copy of such a task that Now lists under "Since
+	 * yesterday", on the day it left.
+	 */
+	gone?: boolean;
+	/** Set on a task in Now that has come back `SET_ASIDES` times, and asks what to do with it. */
+	asking?: boolean;
 	note?: Note;
 	attention?: AttentionItem;
 	question?: Question;
@@ -65,6 +79,9 @@ export interface InboxItem {
 	/** A task you finished, listed under Done. */
 	done?: boolean;
 }
+
+/** Where a message, an email and an invite are answered, as the words on the way there. */
+export const WAITING_OPEN: Record<Waiting['kind'], string> = { message: 'Open in Messages', email: 'Open in Mail', invite: 'Open in Calendar' };
 
 /** The mark a message, an email and an invite wear. */
 const WAITING_GLYPH: Record<Waiting['kind'], string> = {
@@ -90,34 +107,89 @@ export function waitingItem(w: Waiting, active: ReadonlySet<string>): InboxItem 
 	};
 }
 
-/** How many rows the Inbox shows before "Show the rest". */
-export const INBOX_SHOWN = 10;
+/** A task that repeats every day is for today on any day it is open, with nothing counted as missed. */
+export function startsFresh(t: Task): boolean {
+	const recurs = recurrenceOf(t);
+	return !!recurs && recurs.every === 1 && recurs.unit === 'day';
+}
 
 /**
- * The Inbox: only what waits on you now, in one list with no headings.
- * Each thing leaves once you act on it, and lives on in its home.
+ * Whether a task in Now is left from a day gone by: its day has passed, a
+ * reminder did not bring it back today, and it is not waiting to be sorted.
+ */
+function fromEarlier(it: InboxItem, now: Date): boolean {
+	if (!it.task || it.triage || startsFresh(it.task)) return false;
+	const day = taskDay(it.task);
+	if (day === isoDay(now) || (it.cameBackAt && sameDay(it.cameBackAt, now))) return false;
+	return !!it.cameBackAt || (!!day && day < isoDay(now));
+}
+
+/**
+ * Now: only what waits on you now, in one list with no headings. Each thing
+ * leaves once you act on it, and lives on in its home.
  *
- *   1. Your tasks for today or before, a task a reminder brought back, and
- *      a task you typed with no place yet (Triage), once.
+ *   1. Your tasks for today: one a reminder brought back today, one planned
+ *      or due today, and one you typed with no place yet (Triage).
  *   2. People waiting on you: messages, mail and invites.
  *   3. What your server raised: what it noticed, what it asks, what it
  *      suggests.
- *   4. What your server needs to keep running, last.
+ *   4. Your tasks from a day gone by, the most recent day first.
+ *   5. What your server needs to keep running.
+ *   6. The tasks that left Now on their own overnight (`setAside`), listed
+ *      for the one day as copies marked `gone`. They are in Later.
  *
- * Inside each group the order is the one `buildItems` gives (nearest
- * first) for tasks, and newest first for the rest. A thing set for later is
- * out until it comes back.
+ * Today's tasks keep the order `buildItems` gives, and the rest are newest
+ * first. A thing set for later, or for a day still to come, is in Later.
  */
-export function inboxItems(src: {
-	items: InboxItem[];
-	questions: InboxItem[];
-	suggestions: InboxItem[];
-	waiting: InboxItem[];
-}): InboxItem[] {
-	const tasks = src.items.filter((it) => it.task && !it.reminded && (it.ring <= 1 || it.triage));
+export function inboxItems(
+	src: {
+		items: InboxItem[];
+		questions: InboxItem[];
+		suggestions: InboxItem[];
+		waiting: InboxItem[];
+	},
+	now: Date = new Date(),
+): InboxItem[] {
+	const tasks = src.items.filter((it) => it.task && !it.reminded && !it.setAside && (it.ring <= 1 || it.triage));
+	const left = src.items.filter((it) => it.setAside === isoDay(now)).map((it) => ({ ...it, gone: true }));
+	const earlier = tasks.filter((it) => fromEarlier(it, now)).reverse();
+	const today = tasks.filter((it) => !fromEarlier(it, now));
 	const noticed = src.items.filter((it) => it.note);
 	const upkeep = src.items.filter((it) => it.attention);
-	return [...tasks, ...src.waiting, ...noticed, ...src.questions, ...src.suggestions, ...upkeep];
+	return [...today, ...src.waiting, ...noticed, ...src.questions, ...src.suggestions, ...earlier, ...upkeep, ...left];
+}
+
+/** The first row of Now left from a day gone by, which "From earlier" sits above. */
+export function earlierStart(rows: InboxItem[], now: Date = new Date()): string | null {
+	return rows.find((it) => !it.gone && fromEarlier(it, now))?.key ?? null;
+}
+
+/** The first row of Now that left it overnight, which "Since yesterday" sits above. */
+export function goneStart(rows: InboxItem[]): string | null {
+	return rows.find((it) => it.gone)?.key ?? null;
+}
+
+/**
+ * Later: the tasks that are not for now. That is one you set for later,
+ * until it comes back, one whose day has not come, and one that asked from
+ * Now with no answer (`setAside`). The soonest is first. A task with no day
+ * and one that left Now on its own have no time to come, and are last.
+ * `items` must hold the tasks set for later (`buildItems` with
+ * `showReminded`).
+ */
+export function laterItems(items: InboxItem[]): InboxItem[] {
+	const at = (it: InboxItem): number => {
+		if (it.reminded) return it.reminded.until.getTime();
+		if (it.setAside) return Infinity;
+		if (it.task?.planned_at) return new Date(it.task.planned_at).getTime();
+		const day = it.task ? taskDay(it.task) : null;
+		return day ? fromIsoDay(day).getTime() : Infinity;
+	};
+	return items
+		.filter((it) => it.task && (it.reminded || it.setAside || (it.ring >= 2 && !it.triage)))
+		.map((it, i) => ({ it, i, at: at(it) }))
+		.sort((a, b) => (a.at === b.at ? a.i - b.i : a.at < b.at ? -1 : 1))
+		.map((x) => x.it);
 }
 
 /**
@@ -132,20 +204,22 @@ function attentionGlyph(a: AttentionItem): string {
 }
 
 /**
- * What the Inbox's List shows, chosen from the button at its top:
- *   waiting   what waits on you now (`inboxItems`), the List's default
- *   later     the tasks you set for later, until they come back
- *   tasks     every open task, with its project and its day
- *   done      the tasks you finished, newest first
- * It is in the route (`/inbox?filter=tasks`), so a link can open any of
+ * What the Inbox's List shows, chosen from the tabs at its top:
+ *   now     what waits on you now (`inboxItems`), the List's default
+ *   later   the tasks that are not for now (`laterItems`)
+ *   done    the tasks you finished, newest first
+ * It is in the route (`/inbox?filter=later`), so a link can open any of
  * them.
  */
-export const FILTERS = ['waiting', 'later', 'tasks', 'done'] as const;
+export const FILTERS = ['now', 'later', 'done'] as const;
 export type InboxFilter = (typeof FILTERS)[number];
-export const FILTER_LABEL: Record<InboxFilter, string> = { waiting: 'Waiting', later: 'Later', tasks: 'All tasks', done: 'Done' };
+export const FILTER_LABEL: Record<InboxFilter, string> = { now: 'Now', later: 'Later', done: 'Done' };
+
+/** How many days back Done lists before "See all". */
+export const DONE_DAYS = 7;
 
 /**
- * The kind pills over Waiting and Later. Virtues holds what your server
+ * The kind pills over Now. Virtues holds what your server
  * raises: what it noticed, what it asks, what it suggests, and what only
  * you can fix.
  */
@@ -165,16 +239,6 @@ export function pillOf(it: InboxItem): Exclude<InboxPill, 'all'> {
 	if (it.task) return 'tasks';
 	if (it.waiting) return it.waiting.kind === 'message' ? 'messages' : it.waiting.kind === 'email' ? 'email' : 'invites';
 	return 'virtues';
-}
-
-/**
- * The rows for All tasks: every open task, the ones with a day first in
- * the order of their day, then the rest in the order `buildItems` gave.
- */
-export function allTaskItems(items: InboxItem[]): InboxItem[] {
-	const tasks = items.filter((it) => it.task);
-	const day = (it: InboxItem) => (it.task ? taskDay(it.task) : null);
-	return [...tasks.filter((it) => day(it)).sort((a, b) => day(a)!.localeCompare(day(b)!)), ...tasks.filter((it) => !day(it))];
 }
 
 /** A finished task as a row under Done. It says the day you finished it. */
@@ -213,14 +277,14 @@ export function suggestionItem(s: ProjectSuggestion): InboxItem {
 
 /** The mark a suggested change wears, by what accepting it does. */
 const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
-	task: 'mynaui:plus',
+	task: 'virtues:star',
 	who: 'mynaui:question-circle',
 	description: 'mynaui:x-circle',
 };
 
 /**
  * A change your server suggests, as a thing in the list. A suggested task
- * shows only the task's title: its plus mark already says it is a suggestion,
+ * shows only the task's title: its star already says it is a suggestion,
  * and the detail keeps the sentence that says where it came from. Other kinds
  * show their sentence. Where a task says when it is for, it names its project;
  * a suggestion about no project says nothing there. Only the List draws it.
@@ -276,9 +340,25 @@ export const NO_PLACE = 'No place';
  * it holds in all. `project` is set when the heading is a project, and
  * `subject` when it is a person or a place. Each opens from its heading.
  * `cap` is how many rows it shows before "Show all", when that is not
- * `SECTION_SHOWN`.
+ * `SECTION_SHOWN`. `fold` gives the line under a capped section its own
+ * words: what opens the rest (`more`), and what is true of the rows it
+ * hides (`note`), which is said first when `noteFirst` is set.
  */
-export type ListSection = { key: string; name: string; rows: InboxItem[]; total: number; project?: string; subject?: TaskLink; cap?: number };
+export type ListSection = {
+	key: string;
+	name: string;
+	rows: InboxItem[];
+	total: number;
+	project?: string;
+	subject?: TaskLink;
+	cap?: number;
+	fold?: { more: string; note: string; noteFirst?: boolean };
+	/** A small label drawn above the row with this key: "From earlier". */
+	breaks?: Record<string, string>;
+};
+
+/** Something a row offers when you point at it, in a word or two: "Open", "Add", "Not now". */
+export type RowAct = { label: string; run: () => void };
 
 /**
  * Each section's first rows (`cap`, or `SECTION_SHOWN`), or all of them for
@@ -482,15 +562,21 @@ export function buildItems(src: {
 		const reminders = reminderState(t, now);
 		if (reminders.hiddenUntil && !src.showReminded) continue;
 		const ring = taskRing(t, now);
+		const triage = needsTriage(t);
+		// Only a task that is in Now can run out of days there, or ask what to do with it.
+		const inNow = !reminders.hiddenUntil && (ring <= 1 || !!reminders.cameBackAt || triage);
+		const setAside = inNow ? leftOn(t, reminders.cameBackAt, now) : null;
 		items.push({
 			key: `task:${t.id}`,
 			kind: 'task',
 			// A task a reminder brought back is for today.
 			ring: reminders.cameBackAt && ring > 1 ? 1 : ring,
 			reminded: reminders.hiddenUntil ? { until: reminders.hiddenUntil, label: remindLabel(reminders.hiddenUntil, now) } : undefined,
-			triage: needsTriage(t) || undefined,
+			triage: triage || undefined,
 			cameBackAt: reminders.cameBackAt ?? undefined,
 			cameBackFrom: reminders.cameBackFrom ?? undefined,
+			setAside: setAside ?? undefined,
+			asking: (inNow && !setAside && !!reminders.cameBackAt && timesBack(t, now) >= SET_ASIDES) || undefined,
 			title: t.title,
 			meta: taskWhen(t, now) || 'No date',
 			projectId: home(t.project_id),

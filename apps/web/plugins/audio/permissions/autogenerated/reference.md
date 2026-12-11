@@ -10,6 +10,10 @@ Default permissions for the audio plugin
 - `allow-status`
 - `allow-set-notify`
 - `allow-set-wake-phrase`
+- `allow-set-wake-talk-back`
+- `allow-wake-listen`
+- `allow-wake-claim`
+- `allow-set-greetings`
 - `allow-set-quiet-hours`
 - `allow-set-schedule`
 - `allow-set-places`
@@ -104,6 +108,32 @@ Enables the resume command without any pre-configured scope.
 <td>
 
 Denies the resume command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-set-greetings`
+
+</td>
+<td>
+
+Enables the set_greetings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-set-greetings`
+
+</td>
+<td>
+
+Denies the set_greetings command without any pre-configured scope.
 
 </td>
 </tr>
@@ -260,6 +290,32 @@ Enables the set_wake_phrase command without any pre-configured scope.
 <td>
 
 Denies the set_wake_phrase command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-set-wake-talk-back`
+
+</td>
+<td>
+
+Enables the set_wake_talk_back command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-set-wake-talk-back`
+
+</td>
+<td>
+
+Denies the set_wake_talk_back command without any pre-configured scope.
 
 </td>
 </tr>
@@ -442,6 +498,58 @@ Enables the voice_tool_result command without any pre-configured scope.
 <td>
 
 Denies the voice_tool_result command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-wake-claim`
+
+</td>
+<td>
+
+Enables the wake_claim command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-wake-claim`
+
+</td>
+<td>
+
+Denies the wake_claim command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-wake-listen`
+
+</td>
+<td>
+
+Enables the wake_listen command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-wake-listen`
+
+</td>
+<td>
+
+Denies the wake_listen command without any pre-configured scope.
 
 </td>
 </tr>

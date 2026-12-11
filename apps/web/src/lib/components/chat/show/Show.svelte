@@ -7,8 +7,9 @@
 	wrote as markup, and every figure on it came out of the record.
 
 	Unframed, like the rest of the box's turn (design.md, "Framed and unframed blocks"): no border
-	and no ground of its own, a chart at the full width of the column. The
-	next-step card (choices) is the one framed kind; see ShowChoices.
+	and no ground of its own, a chart at the full width of the column. A
+	next step (choices) draws nothing here: the row under the reply shows it
+	(ReplyFoot.svelte).
 -->
 <script lang="ts">
 	import { isKitMark, isShowOutput, type ShowOutput } from "./show";
@@ -22,18 +23,16 @@
 
 	interface Props {
 		part: { state?: string; input?: Record<string, unknown>; output?: unknown };
-		/** The newest turn, finished: its reply buttons can be pressed. */
-		active: boolean;
+		/** Read by nothing. TODO(2026-12-10): remove once DayFigure and ChartBlock stop passing it. */
+		active?: boolean;
 		/** The turn is still running, so a call without a result is in progress. */
 		working: boolean;
-		/** Send a reply button's words; false when the chat could not take them. */
-		onChoose?: (text: string) => Promise<boolean>;
 		/** Open the rows a figure was drawn from, where the chat can. */
 		onOpenRows?: (ref: string) => void;
 		/** Draw the line under the figure. A page's chart block draws its own. */
 		foot?: boolean;
 	}
-	let { part, active, working, onChoose, onOpenRows, foot = true }: Props = $props();
+	let { part, working, onOpenRows, foot = true }: Props = $props();
 
 	const out = $derived(part.state === "output-available" && isShowOutput(part.output) ? (part.output as ShowOutput) : null);
 	// A call the turn ended without answering (stopped, cut off) draws
@@ -45,7 +44,7 @@
 	// While a call runs, its kind comes from the call: `chart` (the field the
 	// tool offers, virtues_registry::chart_marks), or `kind` and `purpose` from
 	// calls written before it. Numbers hold the short placeholder, so the
-	// reply doesn't jump, and choices draw no placeholder at all.
+	// reply doesn't jump.
 	function kindOfCall(input: Record<string, unknown> | undefined): string | undefined {
 		const chart = input?.chart ?? input?.purpose;
 		// Figures with series stay in the sentence, so nothing holds space here.
@@ -64,9 +63,9 @@
 
 {#if out && inSentence}
 	<ShowSeries {out} {working} {onOpenRows} onUnplaced={() => (unplaced = true)} />
-{:else if out || (drawing && kind !== "choices" && kind !== "series")}
-	<figure class="show" class:choices={kind === "choices"} aria-busy={drawing}>
-		{#if title && kind !== "choices"}
+{:else if kind !== "choices" && (out || (drawing && kind !== "series"))}
+	<figure class="show" aria-busy={drawing}>
+		{#if title}
 			<figcaption class="title">{title}</figcaption>
 		{/if}
 
@@ -84,14 +83,9 @@
 			<ShowMap {rows} />
 		{:else if out.kind === "timeline"}
 			<ShowMark out={{ ...out, mark: "timeline" }} {onOpenRows} />
-		{:else if out.kind === "choices"}
-			<!-- Loaded when a reply ends with one, so the chat home doesn't carry it before its first paint. -->
-			{#await import("./ShowChoices.svelte") then { default: ShowChoices }}
-				<ShowChoices title={out.title} context={out.context} options={out.options ?? []} {active} {onChoose} />
-			{/await}
 		{/if}
 
-		{#if foot && out && out.kind !== "choices"}
+		{#if foot && out}
 			<div class="source">
 				<span>{out.kind === "numbers" ? "From your records" : `From ${rows.length === 1 ? "1 row" : `${rows.length} rows`} of your records`}</span>
 				{#if out.ref && onOpenRows && out.kind !== "table"}
@@ -106,10 +100,6 @@
 	.show {
 		margin: 1.25rem 0 1.5rem;
 		min-width: 0;
-	}
-	/* The next-step card spaces itself, so an older turn whose card is gone leaves no gap. */
-	.show.choices {
-		margin: 0;
 	}
 	.title {
 		font-family: var(--font-serif);

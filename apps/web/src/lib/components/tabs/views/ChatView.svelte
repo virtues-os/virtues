@@ -19,6 +19,7 @@
 	import { notifyTrashed, routeIfOpen } from "$lib/utils/toasts";
 	import { toast } from "svelte-sonner";
 	import Background from "$lib/components/Background.svelte";
+	import { portal } from "$lib/actions/portal";
 	import { background } from "$lib/stores/background.svelte";
 	import ChatInput from "$lib/components/ChatInput.svelte";
 	import { voice } from "$lib/voice/voice.svelte";
@@ -111,6 +112,7 @@
 		setChatTitle,
 		declineProjectSuggestion,
 		cancelChat,
+		createPage,
 	} from "$lib/api/client";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import type { Chat } from "@ai-sdk/svelte";
@@ -130,6 +132,8 @@
 	import TaskCard from "$lib/components/chat/TaskCard.svelte";
 	import ConnectionReceiptCard from "$lib/components/chat/ConnectionReceiptCard.svelte";
 	import Show from "$lib/components/chat/show/Show.svelte";
+	import ReplyFoot from "$lib/components/chat/ReplyFoot.svelte";
+	import { canTryAgain, nextSteps, replyMarkdown } from "$lib/components/chat/state/replyFoot";
 	import SkillProposalCard from '$lib/components/chat/SkillProposalCard.svelte';
 	import CompactionCheckpoint from "$lib/components/chat/CompactionCheckpoint.svelte";
 	import MessageFile from "$lib/components/chat/MessageFile.svelte";
@@ -1887,6 +1891,31 @@
 		}
 	}
 
+	/**
+	 * Keep a reply as a page of its own, named after the chat, and open it
+	 * as a page the assistant made opens: beside the chat in split view,
+	 * otherwise in a new tab.
+	 */
+	async function saveReplyAsPage(markdown: string) {
+		try {
+			const page = await createPage(chatTitle || "From a chat", markdown);
+			windowShellStore.openRouteInSplitOrActive(`/page/${page.id}`);
+		} catch (error) {
+			console.error("[ChatView] could not save the reply as a page:", error);
+			toast.error("Your server couldn't save the page. Try again in a moment.");
+		}
+	}
+
+	/**
+	 * Ask for the newest reply again. Offered only for a reply whose tools
+	 * all read (state/replyFoot.ts), because the turn runs again in full.
+	 */
+	function tryReplyAgain() {
+		if (chat.status !== "ready" || turnPhase.working) return;
+		danglingTurn = false;
+		void chat.regenerate();
+	}
+
 	// Track C: drain the queue when the assistant goes idle.
 	$effect(() => {
 		if (
@@ -2246,20 +2275,18 @@
 												     one falls through to the error branch below. -->
 												<Show
 													part={part as any}
-													active={isLastMessage && !isStreaming}
 													working={isStreaming}
-													onChoose={sendChoice}
 													onOpenRows={(ref) => windowShellStore.openRouteBeside(ref, (part as any).output?.title || "Query")}
 												/>
 											{:else if part.type === "tool-offer_skill" && (part as any).state === "output-available" && (part as any).output?.message}
 												<!-- A skill chat suggests: one button, which sends the
 												     skill's `/name` and the request as your next message. -->
 												{@const offerOut = (part as any).output}
-												{#await import("$lib/components/chat/show/ShowChoices.svelte") then { default: ShowChoices }}
-													<ShowChoices
+												{#await import("$lib/components/chat/SkillOfferCard.svelte") then { default: SkillOfferCard }}
+													<SkillOfferCard
 														title={offerOut.title}
 														context={offerOut.context}
-														options={[offerOut.button]}
+														button={offerOut.button}
 														active={isLastMessage && !isStreaming}
 														onChoose={() => sendChoice(offerOut.message)}
 													/>
@@ -2376,6 +2403,23 @@
 											{@const stop = stopReason(messageMetadata.get(message.id))}
 											{#if stop}
 												<StoppedNotice reason={stop} />
+											{/if}
+											<!-- The newest reply, once it has finished: its next
+											     steps and what you can do with it. The interview
+											     shows none of the assistant's workings, so not there. -->
+											{#if isLastMessage && !turnPhase.working && !inInterview && !chat.error}
+												{@const replyText = replyMarkdown(message.parts)}
+												{@const next = nextSteps(message.parts)}
+												{#if replyText || next}
+													<ReplyFoot
+														steps={next?.options}
+														question={next?.question}
+														text={replyText}
+														onStep={sendChoice}
+														onSavePage={replyText ? () => saveReplyAsPage(replyText) : undefined}
+														onTryAgain={canTryAgain(message.parts) ? tryReplyAgain : undefined}
+													/>
+												{/if}
 											{/if}
 
 										{:else}
@@ -2499,6 +2543,19 @@
 							<div class="home-scene" aria-hidden="true" transition:fade={{ duration: 500 }}>
 								<Background position="70% 100%" />
 							</div>
+							<!-- The same painting under the keyboard. The view ends at
+							     the top of the keys, and iOS clips everything inside it
+							     there, fixed or not, so the keyboard's rounded corners
+							     and its see-through glass showed the bare page. This
+							     copy hangs from <body> and shows only the part the keys
+							     cover. On <body> it would also lie over the menu, so it
+							     leaves while the menu is open: search there opens the
+							     keyboard over the menu, not over home. -->
+							{#if !mobileLayout.drawerOpen}
+								<div class="home-scene under-keys" aria-hidden="true" use:portal transition:fade={{ duration: 500 }}>
+									<Background position="70% 100%" />
+								</div>
+							{/if}
 						{/if}
 						<!-- A site of yours as the background fills the pane behind
 						     home and takes clicks wherever home has nothing of its
@@ -3102,16 +3159,32 @@
 		.home-nav {
 			display: none;
 		}
-		/* The painting stays put on the screen when the keyboard opens. The
-		   keyboard shrinks main from the bottom (--keyboard-inset) and the
-		   door bar leaves, so both terms are added back: the keys cover the
-		   painting's foot instead of pushing it up. */
+		/* The painting is pinned to the screen, so the keyboard covers it
+		   and does not move it. Its foot is the door bar's height
+		   (--shell-dock-height, the same whether or not the bar shows) and
+		   40px more above the bottom edge. The height uses 100vh, which the
+		   keyboard does not change in the phone's web view, and not 100%,
+		   because a dragged drawer transforms the view, which then becomes
+		   the containing block. */
 		.home-scene {
+			--scene-height: calc((100vh - env(safe-area-inset-top)) * 0.48);
+			--scene-foot: calc(var(--shell-dock-height, 0px) + 40px);
+			position: fixed;
 			top: auto;
-			bottom: calc(var(--shell-dock-height, 0px) + 40px - var(--keyboard-inset, 0px));
-			height: calc((100% + var(--keyboard-inset, 0px)) * 0.48);
+			bottom: var(--scene-foot);
+			height: var(--scene-height);
 			-webkit-mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
 			mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+		}
+		/* The copy on <body> lies over the whole shell, so it is cut down
+		   to the band the keys cover, from the top of the keyboard down.
+		   The band follows --keyboard-inset as it animates, and is empty
+		   while the keyboard is closed. */
+		.home-scene.under-keys {
+			z-index: 1;
+			clip-path: inset(
+				max(0px, calc(var(--scene-height) + var(--scene-foot) - var(--keyboard-inset, 0px))) 0 0 0
+			);
 		}
 		.messages-container {
 			padding-top: calc(1.5rem + var(--shell-bar-inset, 0px));
@@ -3355,9 +3428,7 @@
 	.page-container.essay .message-wrapper[data-role="assistant"] :global(.page-edit-result .result-label) {
 		color: var(--color-foreground-muted);
 	}
-	/* Not around a choice card: it draws its own panel, and a frame around
-	   it made three nested boxes. */
-	.page-container.essay .message-wrapper[data-role="assistant"] :global(> .show:not(.choices)) {
+	.page-container.essay .message-wrapper[data-role="assistant"] :global(> .show) {
 		background: var(--color-surface);
 		border-radius: var(--radius-xl);
 		padding: 1rem 1.125rem 0.75rem;

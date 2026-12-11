@@ -194,9 +194,11 @@ With talk back on, the wake goes like this:
    greeting. The audio in memory is sent when the session opens, and the
    model answers the request.
 5. The conversation continues until it ends (step 5 above).
-6. The recording chunk is still cut and uploaded as it is today. The time
-   span of the conversation is marked on it, so `skills/spoken-requests`
-   skips that span and the request is not acted on twice (gap 8).
+6. The recording chunk is still cut and uploaded as it is today. A chunk a
+   conversation ran in is marked `voice`, the mark is copied to its
+   transcript, and `skills/spoken-requests` skips that transcript, so the
+   request is not acted on twice. The whole chunk is skipped, up to five
+   minutes, and not only the conversation's span (gap 8).
 
 With talk back off, nothing changes from today's silent path.
 
@@ -231,11 +233,12 @@ ready.
 The wake model false-wakes now and then while listening all day
 (`train-wake-word/findings.md` in virtues-skills has the measured rate).
 Today that costs a buzz. With talk back on, a false wake followed by a
-pause would make the phone speak to nobody. Proposed: before greeting, the
-phone checks the second around the wake with Apple's on-device recognizer
-(already used for dictation, `requiresOnDeviceRecognition`) and greets only
-if it heard "Virtues". If the check fails, the phone buzzes as today and
-says nothing. The measured rate of spoken false greetings decides whether
+pause would make the phone speak to nobody. Before greeting, the phone
+checks the two seconds around the wake with Apple's on-device recognizer
+(already used for dictation, `requiresOnDeviceRecognition`). If it heard
+three words or more with nothing like the name among them, the phone
+buzzes as today and says nothing. Requiring it to hear "Virtues" dropped
+too many real wakes from a locked phone (see the changes on 2026-12-10). The measured rate of spoken false greetings decides whether
 this is enough (gap 9).
 
 ## In the chat
@@ -459,8 +462,152 @@ started from the composer talks in the open chat (`chat_id` on
   of the speech model, voice, name and style notes, and it is rewritten the
   next time a phone asks after one changes. A new `Speech` slot names the
   model. The gateway rendered a one-second MP3 in about half a second, and
-  refused `openai/tts-1` with zero retention pinned. The phone does not
-  download or play them yet; that is slice 4.
+  refused `openai/tts-1` with zero retention pinned. The phone downloads
+  and plays them (slice 4).
+
+## What slice 4 built
+
+Written 2026-12-09. Command surface 28.
+
+- **The switch.** "Answer out loud" under "Listen for \"Hey Virtues\"" in the
+  phone's recording settings, on by default (decision 4). The first page to
+  listen for wakes asks for speech recognition and copies the greetings to
+  the phone.
+- **The hand-over** (`WakeTalk.swift`). On a wake, Apple's on-device
+  recognizer reads the two seconds before it and must hear "Virtues" (gap 9).
+  The phone then sends `{type: "wake", id}` on the channel the page
+  registered (`wake_listen`). The page claims it (`wake_claim`) and opens a
+  session in a new chat (`voice/wake.ts`). A wake the page does not claim
+  within a second stays on the silent path: buzz, cut, upload.
+- **Audio from the wake on** is kept in memory, up to ten seconds, and
+  `VoiceSession` sends it first when the session opens. Audio under a
+  greeting played on the speaker is left out.
+- **Greetings.** The page copies your server's clips to the phone
+  (`set_greetings`, stored under Application Support) when the stored
+  version differs. The phone plays one, never one of the last two, after
+  0.4 seconds of quiet after the tap fades (about 0.8 seconds after the wake), once the page has claimed it.
+  Speech above -38 dBFS after the name means no greeting.
+- **The span** (gap 8). A claimed wake is not cut and uploaded as a spoken
+  request, and every chunk a voice session ran in carries `voice: true`,
+  which `ios-ingest` copies into the stream row's metadata.
+  `skills/spoken-requests` does not read it yet.
+
+What is not built: a native session request over reach (gap 10), so a
+locked phone whose web view is asleep keeps the silent path.
+
+### Changes on 2026-12-10
+
+Command surface 29. A wake with the app in the background played a greeting
+and then nothing happened, a quick answer to a greeting could be lost, and a
+session that failed to start was silent. The phone's log showed the first:
+a backgrounded page claims the wake within the second, and its request to
+your server then gets no answer until the app is opened. Two things are
+behind that. The reach plugin parks its endpoint between uploads while the
+app is in the background, so the loopback the page talks to has no
+connection behind it. And iOS suspends the web view's processes soon after
+the app leaves the screen: a message from the app wakes the page only while
+its handler runs.
+
+Built and compiled for the simulator:
+
+- **The page is kept running for a wake and for a session.** `PageAwake`
+  keeps one call into the page waiting for its answer, which is what makes
+  WebKit keep the page's processes running in the background. `WakeTalk`
+  holds it from the wake until a session opens or the wake is let go, and
+  `VoiceSession` holds it for the whole session, since the page answers the
+  assistant's requests. The phone's log showed the page's timers running
+  on a locked phone with this in place.
+- **The app sends a session's requests itself.** The page hands
+  `/voice/session`, `/voice/ask`, `/voice/wait`, `/voice/steps` and
+  `/voice/transcript` to the app (`voice_request` in
+  `src-tauri/src/lib.rs`, `postViaPhone` in `voice/native.ts`), which sends
+  them over its own connection to your server. The session request's
+  status and time go to the phone's log.
+- **The endpoint comes up at the wake and stays up for the session.**
+  `WakeTalk` calls `virtues_reach_warm` when the phrase is heard, so the
+  dial runs while the on-device check does. `voice_request` builds the
+  connection if it is still parked, and each request holds the endpoint for
+  three minutes (`hold_endpoint` in the reach plugin). The transcript
+  request lets it park again.
+- **A wake that got no greeting is not left silent.** When the level after
+  the name looks like talking, no greeting plays, and room noise can look
+  like that. If your server hears nobody for two seconds after the session
+  is ready, the greeting plays then (`WakeTalk.nobodySpoke`).
+- **The on-device check drops a wake only for other speech.** The
+  recognizer gets about two seconds of audio holding a rare word. On a
+  locked phone lying away from the speaker it wrote a similar-sounding
+  common word, or nothing, for about a quarter of real wakes, and each of
+  those was dropped. The check now drops a wake only when the transcript is
+  three words or more and none of it sounds like the name
+  (`WakeTalk.endsLikeVirtues`, `otherSpeechWords`). A short transcript, an
+  empty one and a recognizer that does not answer in time all let the wake
+  go ahead. The log line says how each wake passed, so false greetings can
+  be counted (gap 9).
+- **In the background the greeting waits for the session.** With the app
+  open, the greeting plays once the page has claimed the wake, as before.
+  In the background it plays when the session opens (`takePreroll`).
+- **A wake no session takes goes back to the silent path.** The request is
+  held until a session opens, not until the page claims. After 6 seconds
+  with no session, the wake is let go and the request is cut and uploaded
+  as a spoken request. The page gives up on its own session request after 4
+  seconds (`WAKE_SESSION_MS`) without an error message, so a page that wakes
+  up minutes later does not open a microphone nobody expects.
+- **The microphone opens when the greeting's sound ends.** The gate used the
+  clip's file length plus 0.3 seconds. The clips end in 0.2 to 0.5 seconds
+  of silence, so the microphone stayed shut for up to 0.8 seconds after the
+  last word. `WakeTalk` now finds the last sample above -40 dBFS in each
+  clip and opens the microphone 0.2 seconds after it.
+- **The speaker is wired in when the assistant first speaks.** Putting the
+  player on the recorder's engine moves the recorder to a new engine, and
+  the microphone delivers nothing while that happens. That used to happen
+  when the session opened, which is often while you answer the greeting.
+  The session now reads the recorder's tap from the start and attaches the
+  player on the first audio from the model (`VoiceSession.play`).
+- **The close sound.** `VoiceCue.swift` plays two falling notes in the
+  voice of cuelume's Press theme, rendered with cuelume from our own recipe
+  (`WakeWord/close.wav`), when a session ends for any reason, a failed start
+  included. A wake that led you to expect a voice, by a greeting or by the
+  app being open, and got no session ends with it too. The page closes a
+  transport it never opened (`session.ts`), which reaches `WakeTalk.gaveUp`.
+  On surface 29 the page leaves its own mic-off cue out on the phone.
+
+- **A request made out loud is read back before it sends or deletes.** A
+  voice turn is marked `spoken` (`ChatRequest`, `ToolContext`). In one,
+  `send_imessage` and a connected service's deleting tools run only when
+  an earlier turn of the same chat asked for the same thing
+  (`tools/spoken_yes.rs`). The first call is refused with a sentence telling
+  the chat model to say what it would do and ask. Your yes arrives as the
+  next turn and the same call runs. The words reach the chat through speech
+  recognition, and a session the wake phrase opened may hold anyone in the
+  room, with nobody looking at the chat's undo card. Everything else a voice
+  turn does can be undone in the app and runs as before.
+- **Spoken requests skip a recording a conversation ran in.** The phone
+  already marked the chunk and your server stored the mark; nothing read
+  it. Transcription now copies it to the transcript row and the
+  spoken-requests gate leaves that row out. A session still running when a
+  chunk is cut marks the next chunk too.
+- **The phrase does nothing during a session.** `WakePhrase` used to tap,
+  buzz and cut a spoken request when it heard the phrase mid-session, the
+  assistant's own voice from the speaker included.
+- **One wake at a time.** The phrase said again while the first wake is
+  being handed over no longer starts over and drops the audio kept so far.
+- **A wake survives a page that iOS shut down.** On a phone locked for
+  about an hour the page's process is gone, Tauri loads it again, and the
+  first wake found nobody listening. The page now has three seconds to
+  claim a wake, a page that starts listening during a wake is told about
+  it (`WakeTalk.listen`), and the wake event says how long the page has to
+  get a session (`ms`), which the page uses as its limit. Not yet seen on a
+  phone: whether a reloaded page is ready inside the six seconds.
+- **The hidden reload waits for a voice session.** The app reloads itself
+  while hidden to take up a new UI (`quietReload.ts`). A locked phone is
+  hidden for a whole conversation, so an open session now counts as
+  something a reload would lose.
+
+Not changed: after the assistant speaks during a session, the microphone
+still stays shut for 0.3 seconds on the speaker. A live conversation from
+the background still depends on the page being awake to run the session's
+rules. If `PageAwake` does not hold up over a long conversation, those
+rules move into the app (gap 10).
 
 ## Live mode, as built on 2026-12-09
 
@@ -509,9 +656,8 @@ Each has a proposed answer.
 3. **Which chat a wake session writes into.** Proposed: a new chat each
    time, titled by your server like any chat. Alternative: continue the
    last voice chat if it is under ten minutes old.
-4. **Talk back on by default?** Proposed: a switch, "Talk back after 'Hey
-   Virtues'", off by default until slices 4 and 5 pass on a phone, then on
-   by default.
+4. **Talk back on by default?** Decided 2026-12-09: on by default, with a
+   switch, "Answer out loud", to turn it off. The owner: "On by default".
 5. **Speaker or headphones.** Proposed: answer on whatever the phone is
    playing to, the speaker included, with a second switch, "Only through
    headphones", for people who use the phone in shared spaces.
@@ -567,13 +713,15 @@ Each has a proposed answer.
    counts as watched until it finishes, and its reply becomes an `answer`
    notice when no session is waiting for it.
 8. **The same request twice.** The recorder keeps recording during a
-   conversation, and the chunk then holds both sides of it. Mark the
-   conversation's span on the chunk. `skills/spoken-requests` skips the
-   span, and transcription labels the assistant's voice so the day page does
-   not quote it as yours.
+   conversation, and the chunk then holds both sides of it. Built
+   2026-12-10 for the whole chunk: it is marked, and
+   `skills/spoken-requests` skips its transcript. Still to do: mark the
+   conversation's span, so a request said outside the conversation in the
+   same chunk is still read, and have transcription label the assistant's
+   voice so the day page does not quote it as yours.
 9. **False greetings.** Count spoken false greetings per hour of ordinary
-   audio with the on-device check in place, and agree a limit with the
-   owner before talk back is on by default.
+   audio with the on-device check in place. Talk back is on by default
+   (decision 4), so a high rate means tightening the check.
 10. **Native requests to your server.** Reach exposes no request and reply
     call to Swift today (`apps/web/plugins/reach/src/ffi.rs` has enqueue,
     drain, push address and notices). The wake path runs with the web view
@@ -646,11 +794,11 @@ Each has a proposed answer.
    plugin, reading the recorder's tap like dictation, the native call over
    reach (gap 10), the composer button and the status bar. In the
    foreground only.
-4. **Talk back after "Hey Virtues".** The wake flow above, the on-device
-   check (gap 9), the span marked on the chunk and skipped by
-   `spoken-requests` (gap 8), and the Settings switch.
-5. **Greetings.** Built 2026-12-09 on your server and `api.virtues.com`;
-   the phone's download is slice 4. Written and rendered on your server, downloaded to the
+4. **Talk back after "Hey Virtues".** Written 2026-12-09 ("What slice 4
+   built"). Left: `spoken-requests` skipping chunks marked `voice`, and
+   the locked phone (gap 10).
+5. **Greetings.** Built 2026-12-09 on your server, `api.virtues.com` and
+   the phone (slice 4). Written and rendered on your server, downloaded to the
    phone, and rewritten when the name, style notes or voice change.
 6. **Lock Screen and Dynamic Island** (gap 13).
 7. **Mac and browser**, over a browser WebSocket. Built 2026-12-09.

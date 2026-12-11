@@ -40,7 +40,7 @@
 	}
 
 	function openTasks() {
-		windowShellStore.openTabFromRoute("/inbox?filter=tasks", { label: "Inbox", focusExisting: true });
+		windowShellStore.openTabFromRoute("/inbox", { label: "Inbox", focusExisting: true });
 	}
 </script>
 

@@ -12,7 +12,8 @@ import Foundation
 /// phrase is heard, the phone taps and buzzes at once, then waits for the
 /// request to end and asks the recorder to cut the recording and upload it,
 /// so the request reaches the server in seconds instead of at the next
-/// five-minute cut.
+/// five-minute cut. With talk back on, `WakeTalk` also hands the wake to a
+/// live voice session.
 ///
 /// Nothing here leaves the phone. Muted audio never reaches `feed`.
 final class WakePhrase {
@@ -26,8 +27,10 @@ final class WakePhrase {
   private static let warmup = 16
   /// A wake needs the score at or above this for `hold` chunks in a row.
   /// Holding for 4 chunks (320 ms) cut false wakes on 11 hours of ordinary
-  /// audio about threefold against 2 chunks, for a few points of recall.
-  private static let threshold: Float = 0.9
+  /// audio about threefold against 2 chunks, for a few points of recall. The
+  /// bundled model scores high on most speech near the phrase, so 0.99 is what
+  /// brings its false wakes down to about one every two hours of talk.
+  private static let threshold: Float = 0.99
   private static let hold = 4
   private static let debounce: TimeInterval = 2
   /// The request ends after this much quiet, at least `minRequest` after the
@@ -51,6 +54,9 @@ final class WakePhrase {
   private var featArr: MLMultiArray?
 
   private var pending: [Float] = []
+  /// The last two seconds, for talk back's on-device check (`WakeTalk`).
+  private var history: [Float] = []
+  private static let historyLen = 32000
   private var raw = [Float](repeating: 0, count: rawLen)
   private var melBuf = [Float](repeating: 1, count: 76 * 32)
   private var feat = [Float](repeating: 0, count: 16 * 96)
@@ -59,6 +65,9 @@ final class WakePhrase {
   private var lastWake: Date?
   private var requestStart: Date?
   private var quietSince: Date?
+  /// Mirrored off the wake queue so the tap thread can read it.
+  private let openLock = NSLock()
+  private var _requestOpen = false
 
   private var tapSound: SystemSoundID = 0
   private var haptics: CHHapticEngine?
@@ -73,6 +82,19 @@ final class WakePhrase {
 
   func isEnabled() -> Bool { cachedEnabled }
 
+  /// A spoken request is open. The recorder will not rest while this is set.
+  var requestOpen: Bool {
+    openLock.lock()
+    defer { openLock.unlock() }
+    return _requestOpen
+  }
+
+  private func setRequestOpen(_ on: Bool) {
+    openLock.lock()
+    _requestOpen = on
+    openLock.unlock()
+  }
+
   func setEnabled(_ on: Bool) {
     cachedEnabled = on
     UserDefaults.standard.set(on, forKey: Self.enabledKey)
@@ -84,7 +106,18 @@ final class WakePhrase {
   func feed(_ buf: AVAudioPCMBuffer) {
     guard cachedEnabled, !loadFailed, let ch = buf.floatChannelData?[0] else { return }
     let samples = Array(UnsafeBufferPointer(start: ch, count: Int(buf.frameLength)))
+    WakeTalk.shared.collect(buf)
     q.async { [weak self] in self?.consume(samples) }
+  }
+
+  /// Talk back took the wake: the request is a voice session now, so it is
+  /// not cut and uploaded as a spoken request.
+  func handedOver() {
+    q.async { [weak self] in
+      self?.requestStart = nil
+      self?.quietSince = nil
+      self?.setRequestOpen(false)
+    }
   }
 
   /// The recorder stopped or muted: the next audio starts a fresh stream.
@@ -93,7 +126,9 @@ final class WakePhrase {
   }
 
   private func reset() {
+    setRequestOpen(false)
     pending.removeAll()
+    history.removeAll()
     raw = [Float](repeating: 0, count: Self.rawLen)
     melBuf = [Float](repeating: 1, count: 76 * 32)
     feat = [Float](repeating: 0, count: 16 * 96)
@@ -112,6 +147,8 @@ final class WakePhrase {
     guard cachedEnabled else { return }
     if models == nil && !load() { return }
     pending.append(contentsOf: samples)
+    history.append(contentsOf: samples)
+    if history.count > Self.historyLen { history.removeFirst(history.count - Self.historyLen) }
     while pending.count >= Self.chunk {
       let c = Array(pending[0..<Self.chunk])
       pending.removeFirst(Self.chunk)
@@ -139,12 +176,21 @@ final class WakePhrase {
   }
 
   private func wake(score: Float, at now: Date) {
+    // During a voice session the phrase is part of the conversation, or the
+    // assistant's own voice from the speaker. A tap, a buzz and a spoken
+    // request cut from the middle of it would act on words already answered.
+    guard !VoiceSession.shared.isActive else {
+      diag?("wake: heard the phrase during a voice session, left alone")
+      return
+    }
     playTap()
     playBuzz()
     diag?(String(format: "wake: heard the phrase (%.2f)", score))
+    WakeTalk.shared.heard(before: history, at: now)
     // A second wake inside an open request extends it.
     requestStart = now
     quietSince = nil
+    setRequestOpen(true)
   }
 
   private func trackRequest(_ c: [Float], now: Date) {
@@ -160,9 +206,13 @@ final class WakePhrase {
     }
     let long = now.timeIntervalSince(start)
     let quietLongEnough = quietSince.map { now.timeIntervalSince($0) >= Self.quietToEnd } ?? false
+    // While talk back is handing the wake over, the request waits: it either
+    // becomes a voice session (`handedOver`) or ends here once dropped.
+    if WakeTalk.shared.handingOver, long < Self.maxRequest { return }
     if long >= Self.maxRequest || (long >= Self.minRequest && quietLongEnough) {
       requestStart = nil
       quietSince = nil
+      setRequestOpen(false)
       diag?(String(format: "wake: request ended after %.1fs", long))
       onRequestEnded?()
     }

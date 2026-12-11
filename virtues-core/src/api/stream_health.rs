@@ -38,6 +38,10 @@ pub struct StreamHealth {
     /// Registry name, e.g. `communication_message`.
     pub name: String,
     pub display_name: String,
+    /// The registry's `domain` for this record type (`health`, `location`,
+    /// ...), so a page can total streams by domain without a second list of
+    /// which stream belongs where.
+    pub domain: String,
     /// `never` | `live` | `stalled` | `idle` | `blocked`.
     ///
     /// `blocked` outranks every freshness verdict: it means the skill that
@@ -112,12 +116,23 @@ pub struct StreamDays {
 /// weekdays is healthy, a heart rate that only fills on weekdays is a phone left
 /// at home.
 pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse> {
+    stream_days_in(db, days, chrono_tz::UTC).await
+}
+
+/// [`stream_days`] with each day cut in `zone`, for a page that says "today"
+/// to the owner. In UTC a server in the Americas starts its next day in the
+/// owner's evening, and the page's today would empty hours before midnight.
+pub async fn stream_days_in(
+    db: &Database,
+    days: i64,
+    zone: chrono_tz::Tz,
+) -> Result<StreamDaysResponse> {
     let days = days.clamp(7, 365);
     let streams: Vec<_> = virtues_registry::record_types::registered_record_types()
         .into_iter()
         .filter(|o| o.table_name.starts_with("data_"))
         .collect();
-    let today = chrono::Utc::now().date_naive();
+    let today = chrono::Utc::now().with_timezone(&zone).date_naive();
     let start = today - chrono::Duration::days(days - 1);
     if streams.is_empty() {
         return Ok(StreamDaysResponse { start, days, streams: vec![] });
@@ -139,10 +154,10 @@ pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse>
             format!(
                 "SELECT '{name}' AS name, \
                         source_provider AS provider, \
-                        (created_at AT TIME ZONE 'UTC')::date AS day, \
+                        (created_at AT TIME ZONE $2)::date AS day, \
                         count(*)::int8 AS n \
                    FROM {table} \
-                  WHERE created_at >= (($1::date)::timestamptz) \
+                  WHERE created_at >= (($1::date)::timestamp AT TIME ZONE $2) \
                   GROUP BY 1, 2, 3",
                 name = o.name,
                 table = o.table_name,
@@ -151,7 +166,11 @@ pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse>
         .collect::<Vec<_>>()
         .join(" UNION ALL ");
 
-    let rows = sqlx::query(&sql).bind(start).fetch_all(db.pool()).await?;
+    let rows = sqlx::query(&sql)
+        .bind(start)
+        .bind(zone.name())
+        .fetch_all(db.pool())
+        .await?;
 
     let width = days as usize;
 
@@ -231,6 +250,9 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
 
     let rows = sqlx::query(&sql).fetch_all(db.pool()).await?;
 
+    let domains: std::collections::HashMap<&str, &str> =
+        streams.iter().map(|o| (o.name, o.domain)).collect();
+
     let mut out: Vec<StreamHealth> = rows
         .into_iter()
         .map(|r| {
@@ -251,6 +273,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
             let writers = crate::skill_templates::sources_writing(&name);
             StreamHealth {
                 display_name: r.get("display_name"),
+                domain: domains.get(name.as_str()).copied().unwrap_or_default().to_string(),
                 status: status.to_string(),
                 total,
                 count_24h: c24,
@@ -365,4 +388,19 @@ async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    /// `stream_health` sends each stream's registry domain, and the Data
+    /// dashboard groups by it. A record type registered without one would
+    /// show as a stop of its own on every line.
+    #[test]
+    fn every_stream_has_a_domain() {
+        for o in virtues_registry::record_types::registered_record_types() {
+            if o.table_name.starts_with("data_") {
+                assert!(!o.domain.is_empty(), "{} has no domain", o.name);
+            }
+        }
+    }
 }

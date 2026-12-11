@@ -25,7 +25,6 @@
 	import AccentPicker from '$lib/components/AccentPicker.svelte';
 	import BackgroundPicker from '$lib/components/backgrounds/BackgroundPicker.svelte';
 	import LabPreview from './LabPreview.svelte';
-	import Slider from './Slider.svelte';
 	import Switch from './Switch.svelte';
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import {
@@ -41,9 +40,9 @@
 		type ThemeChoice,
 	} from '$lib/utils/theme';
 	import { pageDisplay, type FontMode, type HeadingFont, type TextSize } from '$lib/stores/pageDisplay.svelte';
-	import { glass, type GlassLevel } from '$lib/stores/glass.svelte';
-	import { pageBackground } from '$lib/stores/pageBackground.svelte';
+	import { glass } from '$lib/stores/glass.svelte';
 	import { motion } from '$lib/stores/motion.svelte';
+	import { sounds } from '$lib/stores/sounds.svelte';
 	import { background } from '$lib/stores/background.svelte';
 	import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
 	import { parseSetting } from '$lib/backgrounds/resolve';
@@ -89,13 +88,6 @@
 		{ value: 'l', label: 'Large' },
 	] as const satisfies readonly { value: TextSize; label: string }[];
 
-	const GLASS = [
-		{ value: 'none', label: 'None' },
-		{ value: 'low', label: 'Low' },
-		{ value: 'medium', label: 'Medium' },
-		{ value: 'high', label: 'High' },
-	] as const satisfies readonly { value: GlassLevel; label: string }[];
-
 	const YOURS_KEY = 'virtues-look-yours';
 
 	let theme = $state<ThemeChoice>(getThemeChoice());
@@ -111,7 +103,7 @@
 		bodyFont: pageDisplay.fontMode,
 		textSize: pageDisplay.textSize,
 		background: canonicalBackground(background.setting) ?? '',
-		glass: glass.level,
+		glass: glass.on,
 	});
 
 	const looks = $derived<Look[]>([...BUILTIN_LOOKS, ...saved]);
@@ -407,18 +399,23 @@
 				<div class="block" id="setting-background" data-setting="background">
 					<BackgroundPicker />
 				</div>
-				<div class="row" id="setting-page-background" data-setting="page-background">
-					<span>On pages</span>
-					<div class="ctl">
-						<Slider value={pageBackground.percent} label={title('page-background')} onchange={(v) => pageBackground.set(v)} />
-					</div>
-				</div>
 				<div class="row" id="setting-glass" data-setting="glass">
 					<span>Glass</span>
 					<div class="ctl">
-						<Segmented label={title('glass')} value={glass.level} options={GLASS} onchange={(v) => glass.set(v)} />
+						<Switch checked={glass.on} label={title('glass')} onchange={(on) => glass.set(on)} />
 					</div>
 				</div>
+			</section>
+
+			<section>
+				<h2 class="label">Sound</h2>
+				<div class="row" id="setting-sounds" data-setting="sounds">
+					<span>{title('sounds')}</span>
+					<div class="ctl">
+						<Switch checked={sounds.on} label={title('sounds')} onchange={(on) => sounds.set(on)} />
+					</div>
+				</div>
+				<p class="help">A quiet cue when you copy, finish a task or delete, and when a reply finishes while you're in another tab or app.</p>
 			</section>
 
 			<section>
@@ -437,7 +434,7 @@
 				{#if motionHelp}<p class="help">{motionHelp}</p>{/if}
 			</section>
 
-			<p class="help where">Your theme, accent, background and looks follow you to every device. Type, glass and motion stay on this one.</p>
+			<p class="help where">Your theme, accent, background and looks follow you to every device. Type, glass, motion and sounds stay on this one.</p>
 		</div>
 	</div>
 </div>

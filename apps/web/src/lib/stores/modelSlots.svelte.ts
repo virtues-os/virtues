@@ -260,6 +260,18 @@ function nameOf(id: string | null | undefined): string {
 	return catalogName(id) ?? id.slice(id.lastIndexOf('/') + 1);
 }
 
+/** The model a role runs on now: the one you chose, else the recommendation. */
+function inUse(key: SlotKey): string | undefined {
+	return chosen[key] ?? recommended[key] ?? undefined;
+}
+
+/** The name of the model a role runs on now: the ChatGPT plan's while the
+ *  plan answers the role. Empty when the role has no model yet. */
+function nameInUse(key: SlotKey): string {
+	const onPlan = plan === 'answering' ? planModels[key] : undefined;
+	return onPlan ? onPlan.name : nameOf(inUse(key));
+}
+
 /** The models a role's select suggests: every language role's
  *  recommendation, plus any the catalog flags. The flag can miss a role's
  *  own pick (the cloud's slot map and the catalog's flag are set apart), so
@@ -326,5 +338,7 @@ export const modelSlots = {
 	choose,
 	catalogName,
 	nameOf,
+	inUse,
+	nameInUse,
 	suggestedFor,
 };

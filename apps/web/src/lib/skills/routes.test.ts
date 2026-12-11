@@ -1,6 +1,6 @@
 // The addresses of sites, skills and server tasks. Every name here is invented.
 import { describe, expect, it } from 'vitest';
-import { homeRoute, optionsRoute, readAddress } from './routes';
+import { SKILLS_ROUTE, homeRoute, opensSkillsPage, optionsRoute, readAddress } from './routes';
 
 describe('a site, skill or server task address', () => {
 	it('says the word for its kind when the kind is known, and site when it is not', () => {
@@ -32,8 +32,20 @@ describe('a site, skill or server task address', () => {
 	});
 
 	it('is null for anything else', () => {
+		expect(readAddress(SKILLS_ROUTE)).toBeNull();
 		expect(readAddress('/sites')).toBeNull();
 		expect(readAddress('/site/water-log/runs')).toBeNull();
 		expect(readAddress('/page/page_1')).toBeNull();
+	});
+});
+
+describe('the Skills page', () => {
+	it('opens from its address and from the two it replaced', () => {
+		expect(opensSkillsPage('/skills')).toBe(true);
+		expect(opensSkillsPage('/sites')).toBe(true);
+		expect(opensSkillsPage('/virtues/assistant/skills')).toBe(true);
+		// A skill's own page and the rest of Settings are other pages.
+		expect(opensSkillsPage('/skill/meeting-prep')).toBe(false);
+		expect(opensSkillsPage('/virtues/assistant/tools')).toBe(false);
 	});
 });

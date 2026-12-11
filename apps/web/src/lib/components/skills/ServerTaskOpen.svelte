@@ -11,6 +11,7 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { describeTriggers, hostsReached, runLine } from '$lib/skills/palette';
 	import { canRun } from '$lib/skills/standing';
+	import { mayTurnOff } from '$lib/skills/turnOff';
 	import { optionsOf } from '$lib/skills/kind';
 	import { formatMicrosPrecise } from '$lib/utils/currency';
 	import { whenInWords } from '$lib/utils/dateUtils';
@@ -56,6 +57,7 @@
 	}
 
 	async function setEnabled(on: boolean) {
+		if (!on && !(await mayTurnOff(task))) return;
 		busy = true;
 		err = null;
 		try {

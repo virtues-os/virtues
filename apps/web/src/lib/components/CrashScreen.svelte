@@ -36,6 +36,8 @@
 
 	async function copy() {
 		try {
+			// The one copy that skips copyText: this screen shows after the app
+			// failed, so it imports as little as it can.
 			await navigator.clipboard.writeText(details);
 			copied = true;
 			setTimeout(() => (copied = false), 1600);

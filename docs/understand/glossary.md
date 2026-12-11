@@ -116,16 +116,17 @@ shared.
 
 **Site** - a page the assistant makes with you from your own data: a chart, a
 tracker, a reading list. Ask for one in chat. It opens as a tab, and the
-Sites door keeps every one you have made. A site can keep records of its own
-and can refresh on a schedule. Its Options say when it runs, what it may
+Skills page lists every one you have made under Yours. A site can keep records
+of its own and can refresh on a schedule. Its Options say when it runs, what it may
 spend and how its last runs went. A site is private until you share it.
 
 **Skill** - written instructions your assistant follows to do a task the same
 way each time, such as preparing you for a meeting or planning a trip. Type
 `/` in a chat to start one. Your assistant also picks one up on its own when
-what you ask calls for it. Skills, under What it can do in Settings, lists
-the ones that came with your server and the ones you made. Open one there to
-turn it off, change it or delete it.
+what you ask calls for it. The Skills page, which the Skills door in the
+sidebar opens, lists the ones you made under Yours and the ones that came with
+your server under Virtues. Turn one that came with your server off there, or
+open one you made to change it or delete it.
 
 ## Terms with specific meanings
 

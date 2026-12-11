@@ -5,9 +5,7 @@ import {
 	CHECK_IN_MS,
 	IDLE_MS,
 	LONGEST_MS,
-	NOT_STARTED,
 	STEPS_MS,
-	VoiceError,
 	addCaption,
 	createVoiceController,
 	finishCaption,
@@ -17,6 +15,7 @@ import {
 	type VoiceReply,
 	type VoiceState,
 } from './session';
+import { NOT_STARTED, VoiceError } from './transport';
 import { tellInstructions } from './wire';
 import type { TransportEvent, VoiceSession, VoiceTransport } from './transport';
 
@@ -123,6 +122,45 @@ describe('starting', () => {
 		await controller.start('chat_abc123', 'UTC');
 		expect(controller.state.phase).toBe('idle');
 		expect(controller.state.error).toBe('Your server has no AI connected.');
+	});
+
+	it('closes the transport it never opened when the session is refused', async () => {
+		const { controller, transport } = setup({ start: vi.fn(async () => Promise.reject(new Error('x'))) });
+		await controller.start('chat_abc123', 'UTC');
+		await flush();
+		expect(transport.opened).toBe(false);
+		expect(transport.closed).toBe(1);
+		expect(controller.state.phase).toBe('idle');
+	});
+
+	it('does not open a session that arrives after its deadline', async () => {
+		const session = deferred<VoiceSession>();
+		const { controller, transport } = setup({ start: vi.fn(() => session.promise) });
+		const started = controller.start('chat_abc123', 'UTC', undefined, 4_000);
+		await vi.advanceTimersByTimeAsync(5_000);
+		session.resolve(SESSION);
+		await started;
+		expect(transport.opened).toBe(false);
+		expect(transport.closed).toBe(1);
+		expect(controller.state.phase).toBe('idle');
+		expect(controller.state.error).toBeNull();
+	});
+
+	it('gives up at the deadline when the session never answers', async () => {
+		const session = deferred<VoiceSession>();
+		const { controller, transport } = setup({ start: vi.fn(() => session.promise) });
+		void controller.start('chat_abc123', 'UTC', undefined, 4_000);
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(transport.opened).toBe(false);
+		expect(transport.closed).toBe(1);
+		expect(controller.state.phase).toBe('idle');
+		expect(controller.state.error).toBeNull();
+	});
+
+	it('opens a session that arrives inside its deadline', async () => {
+		const { controller, transport } = setup();
+		await controller.start('chat_abc123', 'UTC', undefined, 4_000);
+		expect(transport.opened).toBe(true);
 	});
 
 	it('shows the transport sentence when the microphone is refused', async () => {

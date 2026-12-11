@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Task } from '$lib/api/client';
 import type { InboxItem } from './items';
-import { DEFAULT_SORT, pressSort, tableRows } from './table';
+import { DEFAULT_SORT, DONE_SORT, pressSort, tableRows } from './table';
 
 const row = (id: string, over: Partial<Task>, project: string | null = null): InboxItem =>
 	({ key: `task:${id}`, kind: 'task', ring: 3, title: over.title ?? id, meta: '', projectId: project, task: { id, title: id, due_on: null, planned_at: null, ...over } as Task }) as InboxItem;
@@ -18,18 +18,23 @@ describe('the Inbox table', () => {
 		{ key: 'note:n', kind: 'insight', ring: 2, title: 'Two things overlap', meta: '', projectId: null },
 	];
 
-	it('lists only tasks, by day with the soonest first, and undated ones last', () => {
-		expect(keys(tableRows(items, DEFAULT_SORT, name))).toEqual(['task:trays', 'task:wheel', 'task:knives']);
+	it('lists every row, by day with the soonest first, and the ones with no day last', () => {
+		expect(keys(tableRows(items, DEFAULT_SORT, name))).toEqual(['task:trays', 'task:wheel', 'task:knives', 'note:n']);
 	});
 
-	it('keeps a task with no value last when the order is turned around', () => {
-		expect(keys(tableRows(items, { by: 'due', down: true }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives']);
-		expect(keys(tableRows(items, { by: 'duration', down: false }, name))).toEqual(['task:trays', 'task:wheel', 'task:knives']);
+	it('keeps a row with no value last when the order is turned around', () => {
+		expect(keys(tableRows(items, { by: 'due', down: true }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives', 'note:n']);
+		expect(keys(tableRows(items, { by: 'duration', down: false }, name))).toEqual(['task:trays', 'task:wheel', 'task:knives', 'note:n']);
 	});
 
 	it('sorts by title and by project name', () => {
-		expect(keys(tableRows(items, { by: 'task', down: false }, name))).toEqual(['task:trays', 'task:knives', 'task:wheel']);
-		expect(keys(tableRows(items, { by: 'project', down: false }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives']);
+		expect(keys(tableRows(items, { by: 'task', down: false }, name))).toEqual(['task:trays', 'task:knives', 'task:wheel', 'note:n']);
+		expect(keys(tableRows(items, { by: 'project', down: false }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives', 'note:n']);
+	});
+
+	it('opens Done with the newest finished first', () => {
+		const done = [row('old', { closed_at: '2026-03-02T10:00:00Z' }), row('new', { closed_at: '2026-03-09T10:00:00Z' })];
+		expect(keys(tableRows(done, DONE_SORT, name))).toEqual(['task:new', 'task:old']);
 	});
 
 	it('turns the order around on a second press, and starts a new column upward', () => {

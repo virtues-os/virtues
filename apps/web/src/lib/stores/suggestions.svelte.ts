@@ -7,6 +7,7 @@
 import { toast } from 'svelte-sonner';
 import { acceptSuggestion, answerSuggestion, deleteSuggestion, dismissSuggestion, listSuggestions, type Suggestion } from '$lib/api/client';
 import { deleteWithUndo } from '$lib/utils/toasts';
+import { suggestionEnded } from '$lib/inbox/reason-ends';
 import { projectStore } from '$lib/stores/project.svelte';
 
 class SuggestionsStore {
@@ -15,7 +16,9 @@ class SuggestionsStore {
 
 	async load(): Promise<void> {
 		try {
-			this.items = (await listSuggestions()).filter((s) => !this.#deleting.has(s.id));
+			// One you did not take in time is not kept on any screen (`suggestionEnded`).
+			const now = new Date();
+			this.items = (await listSuggestions()).filter((s) => !this.#deleting.has(s.id) && !suggestionEnded(s, now));
 		} catch (e) {
 			// A server older than suggestions has no route, and a failed read
 			// keeps the last list. The Inbox still shows everything else.

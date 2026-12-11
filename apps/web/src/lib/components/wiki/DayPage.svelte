@@ -23,6 +23,7 @@
 
 <script lang="ts">
 	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import { subjectHref } from "$lib/wiki/links";
 	import { units } from "$lib/stores/units.svelte";
 	import { formatTemperature } from "$lib/utils/units";
@@ -1206,7 +1207,7 @@
 
 	async function copyLink() {
 		try {
-			await navigator.clipboard.writeText(`${window.location.origin}${subjectHref(`day_${currentDateSlug}`)}`);
+			await copyText(`${window.location.origin}${subjectHref(`day_${currentDateSlug}`)}`);
 			linkCopy = "copied";
 		} catch {
 			// No clipboard: an insecure origin (a box over plain http) or a refused permission.

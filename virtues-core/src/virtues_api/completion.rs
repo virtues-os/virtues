@@ -111,7 +111,8 @@ pub async fn system_completion_content(
 
     let client = BearerClient::from_env(pool.clone())
         .with_purpose(Purpose::System)
-        .with_feature(feature);
+        .with_feature(feature)
+        .with_slot(slot);
 
     // An empty system prompt is no system message at all (a title asks in
     // one user turn), not an empty block some providers reject.

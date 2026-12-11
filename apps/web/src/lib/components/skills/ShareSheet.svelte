@@ -14,6 +14,7 @@
 	 * file, and says it in the same words.
 	 */
 	import Modal from '$lib/components/Modal.svelte';
+	import { copyText } from '$lib/utils/clipboard';
 	import Button from '$lib/components/Button.svelte';
 	import Select from '$lib/components/Select.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -165,7 +166,7 @@
 
 	async function copy(link: string) {
 		try {
-			await navigator.clipboard.writeText(link);
+			await copyText(link);
 			copied = link;
 		} catch {
 			copied = null;

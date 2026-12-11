@@ -19,6 +19,15 @@ import Tauri
 /// is not, this runs a small engine of its own for as long as the session
 /// lasts, as dictation does.
 ///
+/// Putting the player on the recorder's engine moves the recorder to a new
+/// engine, and the microphone delivers nothing while that happens. So the
+/// player goes on when the assistant first speaks (`play`), which is after
+/// you have stopped talking, and not when the session opens, which is often
+/// while you answer a wake's greeting.
+///
+/// Every session ends with the close sound (`VoiceCue`), a failed start
+/// included.
+///
 /// Echo cancellation (`setVoiceProcessingEnabled`) is not used: it takes
 /// AirPods off the route. On the speaker the microphone is not sent while
 /// the assistant speaks, so you wait for it to finish. With headphones the
@@ -45,6 +54,8 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   /// On the speaker, how long the microphone stays shut after the assistant's
   /// last sound, so the room's echo of it is not sent.
   private static let echoTail: CFTimeInterval = 0.3
+  /// How long a session opened by a wake may stay silent before the greeting plays.
+  private static let quietBeforeGreeting: TimeInterval = 2
   /// Audio kept from before the session is ready, at most.
   private static let pendingSeconds = 10
 
@@ -74,6 +85,8 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   /// Buffers scheduled on the player and not yet played.
   private var queued = 0
   private var responseActive = false
+  /// Your server has heard someone speak in this session.
+  private var heardSpeech = false
   /// The page answered a tool call with "working" and holds a wait for the
   /// reply, which arrives through `tell`.
   private var awaitingReply = false
@@ -105,6 +118,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     defer { lock.unlock() }
     return body()
   }
+
+  /// Whether a session holds the microphone now. A wake during one is not handed over again.
+  var isActive: Bool { locked { _capturing } }
 
   // MARK: Commands
 
@@ -153,9 +169,17 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     }
   }
 
-  /// Stop the microphone and playback and close the socket.
+  /// Stop the microphone and playback and close the socket. With no session
+  /// open, the page gave up before it had one, which a claimed wake needs to
+  /// hear about (`WakeTalk.gaveUp`).
   func close() {
-    q.async { [self] in finish(reason: "closed", message: nil) }
+    q.async { [self] in
+      if task == nil, channel == nil {
+        WakeTalk.shared.gaveUp()
+        return
+      }
+      finish(reason: "closed", message: nil)
+    }
   }
 
   // MARK: Start, on `q`
@@ -184,6 +208,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     self.config = config
     self.channel = channel
     self.opened = done
+    // The page answers the assistant's requests for the whole session, and
+    // you may lock the phone part way through.
+    PageAwake.hold("session")
     startedAt = CACurrentMediaTime()
     lastActivity = startedAt
     // From the start, so a socket that opens but never configures the
@@ -212,6 +239,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   private func reset() {
     ended = false
     ready = false
+    heardSpeech = false
     pending = Data()
     outbox = Data()
     phase = ""
@@ -248,6 +276,8 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       _headphones = Self.headphonesRoute()
       _capturing = true
     }
+    // The recording this session falls in says a voice session ran in it.
+    AudioRecorder.shared.markVoice()
     routeObserver = NotificationCenter.default.addObserver(
       forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
     ) { [weak self] _ in
@@ -256,17 +286,33 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       self.locked { self._headphones = on }
     }
 
+    // A session a wake started sends what you said since the wake first
+    // (`WakeTalk`); it waits in `pending` until the session is configured.
+    // WakeTalk already left out the audio under its greeting. The tap's
+    // buffers reach `pending` from blocks that queue behind this one, so
+    // they follow it.
+    sendPreroll(WakeTalk.shared.takePreroll(), as: send)
+
     if AudioRecorder.shared.recording {
-      // A second engine on the microphone beside a running recorder fights
-      // it for the shared session, so a refused attach ends the session here.
-      guard AudioRecorder.shared.attachVoicePlayer(player, format: playFormat) else {
-        return "Talking couldn't use the microphone. Try again in a moment."
-      }
+      // The recorder's tap is already running, so the microphone is read
+      // from here on with no gap. The player joins when there is something
+      // to play (`play`).
       AudioRecorder.shared.setTapSink("voice") { [weak self] buffer in self?.feed(buffer) }
       onRecorder = true
       return nil
     }
     return startOwnEngine()
+  }
+
+  /// Queue the audio kept since a wake, converted with a converter of its
+  /// own: the tap's buffers arrive in another format on another thread.
+  private func sendPreroll(_ buffers: [AVAudioPCMBuffer], as target: AVAudioFormat) {
+    guard let first = buffers.first, let conv = AVAudioConverter(from: first.format, to: target) else { return }
+    for buffer in buffers where buffer.format == first.format {
+      if let data = Self.pcm(buffer, with: conv, to: target) { pending.append(data) }
+    }
+    let cap = Int(rate) * 2 * Self.pendingSeconds
+    if pending.count > cap { pending.removeFirst(pending.count - cap) }
   }
 
   private func startOwnEngine() -> String? {
@@ -309,7 +355,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     return nil
   }
 
-  private func stopAudio() {
+  /// `closing` is how long the close sound plays: an audio session this
+  /// class activated stays active that long, or the sound would be cut.
+  private func stopAudio(closing: TimeInterval) {
     locked { _capturing = false }
     if let routeObserver {
       NotificationCenter.default.removeObserver(routeObserver)
@@ -325,8 +373,10 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       engine.inputNode.removeTap(onBus: 0)
       engine.stop()
       ownEngine = nil
-      // Leave the session to the recorder if it armed meanwhile.
-      if !AudioRecorder.shared.recording {
+      q.asyncAfter(deadline: .now() + closing) { [self] in
+        // Leave the session to the recorder if it armed meanwhile, and to a
+        // new voice session if one started.
+        guard ownEngine == nil, !isActive, !AudioRecorder.shared.recording else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       }
     }
@@ -343,8 +393,12 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   private func feed(_ buf: AVAudioPCMBuffer) {
     lock.lock()
     guard _capturing else { lock.unlock(); return }
-    // On the speaker, nothing is sent while the assistant speaks.
-    if !_headphones, _speaking || CACurrentMediaTime() < _quietSince + Self.echoTail {
+    // On the speaker, nothing is sent while the assistant speaks, a wake's
+    // greeting included.
+    let now = CACurrentMediaTime()
+    if !_headphones,
+      _speaking || now < _quietSince + Self.echoTail || now < WakeTalk.shared.greetingGateEnds()
+    {
       lock.unlock()
       return
     }
@@ -356,22 +410,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     let target = sendFormat
     lock.unlock()
 
-    guard let conv, buf.format.sampleRate > 0 else { return }
-    let cap = AVAudioFrameCount(Double(buf.frameLength) * target.sampleRate / buf.format.sampleRate) + 64
-    guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return }
-    var fed = false
-    var err: NSError?
-    conv.convert(to: out, error: &err) { _, status in
-      if fed {
-        status.pointee = .noDataNow
-        return nil
-      }
-      fed = true
-      status.pointee = .haveData
-      return buf
-    }
-    guard err == nil, out.frameLength > 0, let ch = out.int16ChannelData else { return }
-    let data = Data(bytes: ch[0], count: Int(out.frameLength) * 2)
+    guard let conv, let data = Self.pcm(buf, with: conv, to: target) else { return }
     q.async { [self] in
       guard !ended else { return }
       if ready {
@@ -383,6 +422,27 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
         if pending.count > cap { pending.removeFirst(pending.count - cap) }
       }
     }
+  }
+
+  /// One buffer as 16-bit mono PCM in the session's format, or nil when the
+  /// converter gave nothing.
+  private static func pcm(_ buf: AVAudioPCMBuffer, with conv: AVAudioConverter, to target: AVAudioFormat) -> Data? {
+    guard buf.format.sampleRate > 0 else { return nil }
+    let cap = AVAudioFrameCount(Double(buf.frameLength) * target.sampleRate / buf.format.sampleRate) + 64
+    guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return nil }
+    var fed = false
+    var err: NSError?
+    conv.convert(to: out, error: &err) { _, status in
+      if fed {
+        status.pointee = .noDataNow
+        return nil
+      }
+      fed = true
+      status.pointee = .haveData
+      return buf
+    }
+    guard err == nil, out.frameLength > 0, let ch = out.int16ChannelData else { return nil }
+    return Data(bytes: ch[0], count: Int(out.frameLength) * 2)
   }
 
   private func flush() {
@@ -404,10 +464,26 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       let s = src.bindMemory(to: Int16.self)
       for i in 0..<frames { dst[i] = Float(Int16(littleEndian: s[i])) / 32768 }
     }
+    // The first sound of a session on the recorder's engine puts the player
+    // on it. A second engine on the microphone beside a running recorder
+    // fights it for the shared session, so a refused attach ends the session.
+    let first = onRecorder && player.engine == nil
+    let moved = first && VoiceCue.toSpeaker()
+    if first, !AudioRecorder.shared.attachVoicePlayer(player, format: playFormat) {
+      finish(reason: "error", message: "Talking couldn't use the speaker. Try again in a moment.")
+      return
+    }
     // Starting a player whose engine is not running raises an exception
     // Swift cannot catch. The recorder's engine can be down for a moment
     // while it re-arms; that audio is dropped.
-    guard let engine = player.engine, engine.isRunning else { return }
+    guard let engine = player.engine, engine.isRunning else {
+      if first { WakeTalk.shared.diag?("voice: the first sound was dropped, the engine is not running") }
+      return
+    }
+    if first {
+      WakeTalk.shared.diag?(
+        "voice: first sound (\(VoiceCue.outputNote())" + (moved ? ", moved off the earpiece)" : ")"))
+    }
     queued += 1
     locked { _speaking = true }
     let node = player
@@ -533,7 +609,18 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       pending = Data()
       flush()
       startWatchdog()
+      // A wake gets no greeting when you seem to keep talking, and room
+      // noise can look like that. If your server then hears nobody, the
+      // greeting plays after all, so the session does not open in silence.
+      let mine = startedAt
+      q.asyncAfter(deadline: .now() + Self.quietBeforeGreeting) { [weak self] in
+        guard let self, self.startedAt == mine, self.ready, !self.ended,
+          !self.heardSpeech, !self.responseActive
+        else { return }
+        WakeTalk.shared.nobodySpoke()
+      }
     case "speech-started":
+      heardSpeech = true
       lastActivity = now
       // Only reaches here while the assistant speaks when the microphone is
       // open, which is with headphones: the person is talking over it.
@@ -592,11 +679,13 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       guard let self else { return }
       let now = CACurrentMediaTime()
       if now - self.startedAt > Self.limit {
+        WakeTalk.shared.diag?("voice: the session reached its time limit")
         self.finish(reason: "closed", message: nil)
         return
       }
       let waiting = self.responseActive || self.queued > 0 || self.awaitingReply
       if !waiting, now - self.lastActivity > Self.idleEnd {
+        WakeTalk.shared.diag?("voice: nobody spoke for a while, so the session ends")
         self.finish(reason: "closed", message: nil)
       }
     }
@@ -609,9 +698,11 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   private func finish(reason: String, message: String?, emit: Bool = true) {
     guard task != nil || channel != nil, !ended else { return }
     ended = true
+    WakeTalk.shared.diag?("voice: the session ended (\(reason))" + (message.map { ": \($0)" } ?? ""))
+    PageAwake.release("session")
     watchdog?.cancel()
     watchdog = nil
-    stopAudio()
+    stopAudio(closing: VoiceCue.playClose() + 0.1)
     let t = task
     task = nil
     t?.cancel(with: .normalClosure, reason: nil)

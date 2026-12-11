@@ -56,6 +56,18 @@ impl<R: Runtime> Audio<R> {
   pub fn stop_dictation(&self) -> crate::Result<()> {
     Ok(())
   }
+  pub fn set_wake_talk_back(&self, _enabled: bool) -> crate::Result<AudioStatus> {
+    Ok(unavailable())
+  }
+  pub fn wake_listen(&self, _on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn wake_claim(&self, _id: u64) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn set_greetings(&self, _version: String, _clips: Vec<String>) -> crate::Result<AudioStatus> {
+    Ok(unavailable())
+  }
   pub fn voice_open(
     &self,
     _session: serde_json::Value,

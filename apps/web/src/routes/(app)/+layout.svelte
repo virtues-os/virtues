@@ -10,6 +10,7 @@
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { ContextMenuProvider } from "$lib/components/contextMenu";
 	import { listenForWebLinks } from "$lib/utils/webLinks";
+	import { voice } from "$lib/voice/voice.svelte";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import Background from "$lib/components/Background.svelte";
@@ -140,6 +141,7 @@
 		return reloadLosesNothing({
 			temporaryChat: tabs.some((t) => isTemporaryRoute(t.route)),
 			replying: chatInstances.debug().some((c) => c.status === "streaming" || c.status === "submitted"),
+			talking: voice.state.phase !== "idle" && voice.state.phase !== "ended",
 			focused: document.activeElement,
 		});
 	}
@@ -195,6 +197,18 @@
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks());
+	// "Hey Virtues" is the iPhone app's, so its listener loads after the first paint.
+	onMount(() => {
+		let stop: (() => void) | undefined;
+		let gone = false;
+		void import("$lib/voice/wake").then(({ listenForWake }) => {
+			if (!gone) stop = listenForWake();
+		});
+		return () => {
+			gone = true;
+			stop?.();
+		};
+	});
 
 	// Time spent on a project's tabs, for its week (`lib/projects/timeTracker`).
 	onMount(() => startProjectTime());
@@ -836,10 +850,9 @@
 		   settles the opacity below can transition. */
 		transform-origin: 70% 100%;
 		animation: scene-settle 1100ms var(--ease-premium) backwards;
-		/* Behind a page or a chat the painting fades to the strength set in
-		   Settings · Appearance (stores/pageBackground), and comes back in
-		   full when a pane shows home. */
-		opacity: var(--page-scene-opacity, 0.5);
+		/* Behind a page or a chat the painting fades to half, and comes back
+		   in full when a pane shows home. */
+		opacity: 0.5;
 		transition: opacity 700ms var(--ease-premium);
 	}
 

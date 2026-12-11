@@ -9,8 +9,8 @@
 	 * they are for: the ones that keep an account or a device current, one
 	 * row per account, and the ones that build and keep your record. A task
 	 * that needs you stays in its place. A row opens in place
-	 * (`ServerTaskOpen.svelte`). What you set up yourself is in Sites, and
-	 * skills are under your assistant in Settings.
+	 * (`ServerTaskOpen.svelte`). What you set up yourself, and the skills
+	 * that came with your server, are on the Skills page.
 	 */
 	import { onMount } from 'svelte';
 	import SettingsPage from './SettingsPage.svelte';
@@ -38,6 +38,7 @@
 		type SkillAction,
 	} from '$lib/skills/standing';
 	import { optionsOf, pageOf } from '$lib/skills/kind';
+	import { SKILLS_ROUTE } from '$lib/skills/routes';
 
 	let loaded = $state(false);
 	let now = $state(Date.now());
@@ -225,7 +226,7 @@
 				<button
 					type="button"
 					class="settings-link"
-					onclick={() => windowShellStore.openTabFromRoute('/sites', { label: 'Sites', focusExisting: true })}>Sites</button
+					onclick={() => windowShellStore.openTabFromRoute(SKILLS_ROUTE, { label: 'Skills', focusExisting: true })}>Skills</button
 				>.
 			</p>
 		{/if}
@@ -293,7 +294,7 @@
 			Tasks and sites sign in with the
 			<button type="button" class="settings-link" onclick={() => openSettingsPage('/virtues/data/keys', DEFAULT_ASSISTANT_NAME)}
 				>keys</button
-			> on Your data. What you set up yourself is in Sites.
+			> on Your data. What you set up yourself is on the Skills page.
 		</p>
 	{/if}
 </SettingsPage>

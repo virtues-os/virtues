@@ -123,6 +123,12 @@
 		href="/virtues/data/deleted"
 	/>
 	<LinkRow
+		id="data-dashboard"
+		label="Data dashboard"
+		help="Each source as a line into your server, with what arrived and what your server keeps."
+		href="/virtues/data/dashboard"
+	/>
+	<LinkRow
 		id="streams"
 		label="Streams"
 		help="Everything your devices and accounts sent, exactly as it arrived."

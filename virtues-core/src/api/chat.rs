@@ -257,6 +257,11 @@ pub struct ChatRequest {
     /// token counts, no content, no chat id.
     #[serde(default)]
     pub temporary: bool,
+    /// The request was said out loud in a live voice session. Set only by
+    /// `api::voice`, never read from a client's request, so the turn's tools
+    /// that send or delete wait for a yes (`tools::spoken_yes`).
+    #[serde(skip)]
+    pub spoken: bool,
 }
 
 /// A ghost chat's history, as the client sent it. The box stores nothing for
@@ -2400,6 +2405,7 @@ fn create_agent_stream(
             turn: Some(turn_key),
             console: false,
             owner_confirmed: false,
+            spoken: request.spoken,
         };
 
         // Less what the owner turned off in Settings (api::capabilities). If
@@ -2479,7 +2485,7 @@ fn create_agent_stream(
         if let (Some(message), Some(id)) = (message.as_mut(), reply_id) {
             message.id = Some(id);
         }
-        persist_turn(&pool, &chat_id, &model, mode.wire_name(), temporary, message, usage, &delegated, sent_media, Some(started_at)).await;
+        persist_turn(&pool, &chat_id, &model, mode.wire_name(), mode.slot(), temporary, message, usage, &delegated, sent_media, Some(started_at)).await;
 
         // Clean up cancellation token when stream ends
         cancel_state.remove(&chat_id, &cancel_token);
@@ -2499,6 +2505,7 @@ async fn persist_turn(
     chat_id: &str,
     model: &str,
     agent_mode: &str,
+    slot: virtues_registry::models::ModelSlot,
     temporary: bool,
     message: Option<ChatMessage>,
     usage: TurnUsage,
@@ -2567,6 +2574,9 @@ async fn persist_turn(
         .record(
             model,
             agent_mode,
+            // The turn's own role is its mode's slot, whatever model the
+            // person picked for it.
+            Some(slot),
             sent_media,
             UsageData {
                 input_tokens: usage.input_tokens as i64,
@@ -2586,6 +2596,7 @@ async fn persist_turn(
             .record(
                 &spent.model,
                 spent.feature.as_deref().unwrap_or(agent_mode),
+                crate::api::ai_calls::slot_of(pool, &spent.model).await,
                 false,
                 UsageData {
                     input_tokens: spent.input_tokens as i64,
@@ -2610,7 +2621,14 @@ struct Spend<'a> {
 impl Spend<'_> {
     /// One model's share of the turn: its row in the chat's usage, and its
     /// line in the cost log. `media` says its messages carried audio or video.
-    async fn record(&self, model: &str, feature: &str, media: bool, usage: UsageData) {
+    async fn record(
+        &self,
+        model: &str,
+        feature: &str,
+        slot: Option<virtues_registry::models::ModelSlot>,
+        media: bool,
+        usage: UsageData,
+    ) {
         let (pool, chat_id) = (self.pool, self.chat_id);
         let (prompt_tokens, completion_tokens, reasoning_tokens) =
             (usage.input_tokens, usage.output_tokens, usage.reasoning_tokens);
@@ -2685,6 +2703,7 @@ impl Spend<'_> {
                 // 0-as-unknown there and the Usage tab must show tokens
                 // instead of "$0.00".
                 route: answered.route,
+                slot,
                 chat_id: (!self.temporary).then(|| chat_id.to_string()),
                 skill_run_id: None,
             },
@@ -3472,6 +3491,7 @@ mod ui_stream_fixture {
 #[cfg(test)]
 mod persist_turn_tests {
     use super::*;
+    use virtues_registry::models::ModelSlot;
 
     /// A turn as the stream would record it: `text` said (if any), one
     /// step's usage reported.
@@ -3519,7 +3539,7 @@ mod persist_turn_tests {
             cost_micros: 3_500,
             ..Default::default()
         };
-        persist_turn(&pool, "chat_b", "anthropic/claude-x", "chat", false, message, usage, &[browsing], false, None).await;
+        persist_turn(&pool, "chat_b", "anthropic/claude-x", "chat", ModelSlot::Standard, false, message, usage, &[browsing], false, None).await;
 
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT model, input_tokens FROM app_chat_usage WHERE chat_id = 'chat_b' ORDER BY model",
@@ -3547,7 +3567,7 @@ mod persist_turn_tests {
             .unwrap();
         let began = crate::types::Timestamp::now();
         let (message, usage) = recorded_turn("Hello.");
-        persist_turn(&pool, "chat_p", "anthropic/claude-x", "chat", false, message, usage, &[], false, Some(began)).await;
+        persist_turn(&pool, "chat_p", "anthropic/claude-x", "chat", ModelSlot::Standard, false, message, usage, &[], false, Some(began)).await;
 
         let (role, content, model): (String, String, Option<String>) =
             sqlx::query_as("SELECT role, content, model FROM app_chat_messages WHERE chat_id = 'chat_p'")
@@ -3594,7 +3614,7 @@ mod persist_turn_tests {
     async fn a_temporary_turn_writes_only_its_ai_call(pool: PgPool) {
         let (message, usage) = recorded_turn("Off the record.");
         assert!(message.is_some(), "the turn said something; only `temporary` keeps it out");
-        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "chat", true, message, usage, &[], false, None).await;
+        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "chat", ModelSlot::Standard, true, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_ghost").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_ghost").await, 0);
@@ -3634,12 +3654,12 @@ mod persist_turn_tests {
             output_tokens: 1,
             ..Default::default()
         };
-        persist_turn(&pool, "chat_ghost", &chat, "chat", true, message, usage, &[painting], false, None).await;
+        persist_turn(&pool, "chat_ghost", &chat, "chat", ModelSlot::Standard, true, message, usage, &[painting], false, None).await;
         assert_eq!(route_and_model("chat").await, ("chatgpt_plan".into(), "plan-sol".into()));
         assert_eq!(route_and_model("paint").await, ("wallet".into(), image));
 
         let (message, usage) = recorded_turn("I heard it.");
-        persist_turn(&pool, "chat_ghost", &chat, "voice", true, message, usage, &[], true, None).await;
+        persist_turn(&pool, "chat_ghost", &chat, "voice", ModelSlot::Standard, true, message, usage, &[], true, None).await;
         assert_eq!(
             route_and_model("voice").await,
             ("wallet".into(), chat.clone()),
@@ -3657,11 +3677,19 @@ mod persist_turn_tests {
             .unwrap();
         let (message, usage) = recorded_turn("");
         assert!(message.is_none(), "no text and no tools is no message");
-        persist_turn(&pool, "chat_e", "anthropic/claude-x", "deep_research", false, message, usage, &[], false, None).await;
+        persist_turn(&pool, "chat_e", "anthropic/claude-x", "deep_research", ModelSlot::Deep, false, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_e").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_e").await, 1);
         assert_eq!(count(&pool, AI_CALLS, "deep_research").await, 1);
+        // The call's role is the mode's slot. The model here fills no slot,
+        // so the role could not have been read off it.
+        let slot: Option<String> =
+            sqlx::query_scalar("SELECT model_slot FROM app_ai_calls WHERE feature = 'deep_research'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(slot.as_deref(), Some("deep"));
     }
 }
 

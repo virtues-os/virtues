@@ -676,6 +676,7 @@ mod tests {
         crate::api::stream_health::StreamHealth {
             name: name.into(),
             display_name: name.into(),
+            domain: String::new(),
             status: status.into(),
             total: 10,
             count_24h: 0,
