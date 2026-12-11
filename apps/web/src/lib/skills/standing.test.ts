@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Skill } from '$lib/api/client';
 import { whenInWords } from '$lib/utils/dateUtils';
-import { actionOf, skillLine, skillsLead, groupServerTasks, lastRunLine, needsYou, problemOf, troubleOf } from './standing';
+import { actionOf, skillLine, skillsLead, groupServerTasks, lastMade, lastRunLine, needsYou, problemOf, troubleOf } from './standing';
 
 const NOW = new Date('2026-10-06T12:00:00').getTime();
 const at = (local: string) => new Date(local).toISOString();
@@ -115,6 +115,28 @@ describe('actionOf', () => {
 
 	it('offers nothing for a skill that is fine', () => {
 		expect(actionOf(skill(), NOW)).toBeNull();
+	});
+});
+
+describe('lastMade', () => {
+	it('names the page a run wrote before what the run said', () => {
+		expect(lastMade({ last_success_page: 'Ridge loop', last_success_summary: 'I wrote the page.' })).toBe('Wrote Ridge loop');
+	});
+
+	it('gives the first line of what the run said, without heading or list marks', () => {
+		expect(lastMade({ last_success_summary: '\n## Three runs this week\n\n14 miles in all.' })).toBe('Three runs this week');
+		expect(lastMade({ last_success_summary: '- **High tide** at 6:40' })).toBe('High tide at 6:40');
+	});
+
+	it('is empty when no run has left anything', () => {
+		expect(lastMade({ last_success_page: null, last_success_summary: null })).toBe('');
+		expect(lastMade({ last_success_summary: '  \n' })).toBe('');
+	});
+
+	it('is empty when the first line is a paragraph', () => {
+		const paragraph = 'The ridge loop is open again after the storm, and the creek trail is still closed past the second bridge. '.repeat(2);
+		expect(lastMade({ last_success_summary: paragraph })).toBe('');
+		expect(lastMade({ last_success_summary: `Trails this week\n\n${paragraph}` })).toBe('Trails this week');
 	});
 });
 

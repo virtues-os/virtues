@@ -84,6 +84,28 @@ export function sentence(text: string): string {
 	return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
+/** The first line of what a run said, without the marks a heading or a list item starts with. */
+function firstLine(text: string | null | undefined): string {
+	const line = (text ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+	return line.replace(/^(?:#+|[-*>])\s+/, '').replace(/\*\*/g, '');
+}
+
+/** The longest first line a card shows. A longer one is a paragraph, which the card would cut off. */
+const CARD_LINE_MAX = 120;
+
+/**
+ * What a skill's latest run left, for the card of a skill with no page of
+ * its own: the page it wrote, else the first line of what it said when
+ * that is short enough to read as a line. Empty otherwise, and the card
+ * says what the skill is for. The Inbox words a run the same two ways
+ * (`new_skill_items` on the server).
+ */
+export function lastMade(a: Pick<Skill, 'last_success_page' | 'last_success_summary'>): string {
+	if (a.last_success_page) return `Wrote ${a.last_success_page}`;
+	const line = firstLine(a.last_success_summary);
+	return line.length <= CARD_LINE_MAX ? line : '';
+}
+
 /**
  * The line under a skill's name: when it runs, then how its last run went.
  * "Daily at 7am. Ran today at 7:00 AM."

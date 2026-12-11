@@ -7,11 +7,10 @@
 	 * today's data. It loads when the card comes into view, because each one
 	 * opens a frame and runs the page's queries.
 	 *
-	 * A skill with no page shows words in the reading face. One that runs a
-	 * program shows the first line of what its last run made, which the
-	 * program wrote as a summary. Every other skill shows what it is for: a
-	 * prompt's run keeps the model's whole reply as its summary, which opens
-	 * with working notes, and a skill started in a chat records no run.
+	 * A skill with no page shows words in the reading face: what its latest
+	 * run left (`lastMade`), and what it is for when no run has left a line
+	 * to show. A skill started in a chat records no run, so one that is
+	 * only ever started there shows what it is for.
 	 *
 	 * The picture and the name both open the skill. `end` is a control on the
 	 * name's row, such as the switch a skill that came with your server has.
@@ -20,6 +19,7 @@
 	import type { Skill } from '$lib/api/client';
 	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
 	import { isPlainSite } from '$lib/skills/kind';
+	import { lastMade } from '$lib/skills/standing';
 
 	let {
 		skill,
@@ -59,13 +59,7 @@
 		return () => watch.disconnect();
 	});
 
-	/** The first line of a run's summary, without the marks a heading or a list item starts with. */
-	function firstLine(text: string | null | undefined): string {
-		const line = (text ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
-		return line.replace(/^(?:#+|[-*>])\s+/, '').replace(/\*\*/g, '');
-	}
-
-	const made = $derived(skill.has_face || !skill.command?.length ? '' : firstLine(skill.last_success_summary));
+	const made = $derived(skill.has_face ? '' : lastMade(skill));
 	// One that has something to run and is turned off is drawn at half strength.
 	const off = $derived(!skill.enabled && !isPlainSite(skill));
 </script>
