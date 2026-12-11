@@ -132,10 +132,6 @@ To install differently, run one of these instead of the recommended command:
   `virtues.local`. It sets the system locale to `C.UTF-8` when it isn't UTF-8
   already. Installing again without `--appliance` keeps these settings.
 
-  ```bash
-  curl -sSL https://virtues.com/sh | sudo sh -s -- --appliance
-  ```
-
 - **Unattended.** To answer **How should search run?** ahead of time, add
   `VIRTUES_INFERENCE=bundled` for **On this computer's CPU (recommended)**,
   or `VIRTUES_INFERENCE=manual VIRTUES_EMBED_URL=<URL>` for
