@@ -11,6 +11,11 @@
 //! state as of that request. A collector that reported only its changes
 //! would leave the last one standing after a restart that failed.
 //!
+//! A stream with rows still on the phone (being sent, due, or waiting to be
+//! sent again) is marked `waiting`: `microphone=recording waiting`. Rows that
+//! have not arrived then mean nothing to the server, and it judges a stream
+//! only from a request that left the mark off.
+//!
 //! Most streams say `on` or `off`. The microphone says more
 //! (`AudioRecorder.streamState` in the audio plugin lists its words).
 //!
@@ -50,15 +55,27 @@ pub(crate) fn set_provider(stream: &str, provider: Option<Provider>) {
   }
 }
 
-/// The header's value, `microphone=recording; location=on`, or `None` when no
-/// collector has registered.
+/// The header's value, `location=on; microphone=recording waiting`, or `None`
+/// when no collector has registered.
 pub(crate) fn header_value() -> Option<String> {
+  // A queue that cannot be read marks every stream: the server must not take
+  // "unknown" for "nothing is waiting".
+  value(virtues_reach_client::outbox::waiting_streams().ok().as_deref())
+}
+
+/// `waiting` lists the streams with rows still on the phone. `None` is
+/// unknown, and marks them all.
+fn value(waiting: Option<&[String]>) -> Option<String> {
   // Copied out first: a provider runs Swift, which must not run under the lock.
   let providers: Vec<(String, Provider)> =
     PROVIDERS.lock().ok()?.iter().map(|(stream, p)| (stream.clone(), *p)).collect();
   let parts: Vec<String> = providers
     .into_iter()
-    .filter_map(|(stream, provider)| ask(provider).map(|state| format!("{stream}={state}")))
+    .filter_map(|(stream, provider)| {
+      let state = ask(provider)?;
+      let mark = if waiting.is_none_or(|w| w.contains(&stream)) { " waiting" } else { "" };
+      Some(format!("{stream}={state}{mark}"))
+    })
     .collect();
   (!parts.is_empty()).then(|| parts.join("; "))
 }
@@ -114,21 +131,27 @@ mod tests {
   // One test, because the providers are one process-wide map.
   #[test]
   fn the_header_lists_each_stream_that_answers() {
-    assert_eq!(header_value(), None);
+    let none: &[String] = &[];
+    assert_eq!(value(Some(none)), None);
 
     set_provider("microphone", Some(says_recording));
     set_provider("location", Some(says_on));
     set_provider("contacts", Some(says_nothing));
     set_provider("photos", Some(says_two_headers));
     set_provider("bad name", Some(says_on));
-    assert_eq!(header_value().as_deref(), Some("location=on; microphone=recording"));
+    assert_eq!(value(Some(none)).as_deref(), Some("location=on; microphone=recording"));
+
+    // Rows still on the phone mark their stream, and an unreadable queue marks all.
+    let mic = ["microphone".to_string(), "healthkit".to_string()];
+    assert_eq!(value(Some(&mic)).as_deref(), Some("location=on; microphone=recording waiting"));
+    assert_eq!(value(None).as_deref(), Some("location=on waiting; microphone=recording waiting"));
 
     set_provider("microphone", None);
-    assert_eq!(header_value().as_deref(), Some("location=on"));
+    assert_eq!(value(Some(none)).as_deref(), Some("location=on"));
 
     for stream in ["location", "contacts", "photos"] {
       set_provider(stream, None);
     }
-    assert_eq!(header_value(), None);
+    assert_eq!(value(Some(none)), None);
   }
 }

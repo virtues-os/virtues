@@ -2,41 +2,61 @@
 //!
 //! Counting what arrives cannot tell a stream that is off from one that
 //! broke: both are an empty hour. So the phone says what each collector is
-//! doing with every upload, in the `X-Virtues-Streams` header
-//! (`apps/web/plugins/reach/src/stream_state.rs`):
+//! doing with every upload and every request for the notice list, in the
+//! `X-Virtues-Streams` header (`apps/web/plugins/reach/src/stream_state.rs`):
 //!
 //! ```text
-//! X-Virtues-Streams: location=on; microphone=recording
+//! X-Virtues-Streams: location=on; microphone=recording waiting
 //! ```
 //!
-//! [`record`] keeps the newest report on the phone's `app_device` row, under
-//! `device_info.streams`:
+//! `waiting` marks a stream with rows still on the phone: being sent, due, or
+//! waiting to be sent again. [`record`] keeps the newest report on the
+//! phone's `app_device` row, under `device_info.streams`:
 //!
 //! ```json
-//! { "at": "…", "states": { "microphone": { "state": "down", "since": "…", "changed": "…" } } }
+//! { "states": { "microphone": {
+//!     "state": "down", "since": "…", "changed": "…", "said": "…", "clear": "…" } } }
 //! ```
 //!
-//! `changed` is when the stream first reported this state. `since` is when it
-//! entered its current condition (see [`condition`]), so a recorder that was
-//! paused for the car and then found down has been stopped since the pause
-//! began. A stream a request does not list keeps its last state: a collector
-//! answers only once it has started in the app's current process.
+//! - `changed` is when the stream first reported this state, and `said` is
+//!   when it last did.
+//! - `since` is when it entered its current condition (see [`condition`]),
+//!   so a recorder that was paused for the car and then found down has been
+//!   stopped since the pause began.
+//! - `clear` is the last report with nothing waiting. Everything the stream
+//!   made before then is stored here.
 //!
-//! [`items`] reads the microphone's state. A recorder that stopped without
+//! A stream a request does not list keeps its last entry: a collector answers
+//! only once it has started in the app's current process.
+//!
+//! [`items`] reads the microphone's entry. A recorder that stopped without
 //! being turned off, muted or put on a call is one item, which the notice
 //! list sends to the phone (`api::notices`). Opening the app starts the
 //! recorder again, so the notice says to do that. The other streams are
 //! stored and not judged here: they arrive too sparsely for a clock to say
 //! one is late.
 //!
-//! The server learns a state only when the phone next sends a request. In
-//! the background on cellular the phone holds its uploads for up to fifteen
-//! minutes (`CONSTRAINED_DRAIN_SECS` in the reach plugin) and its drain timer
-//! runs every five, so a state here can be twenty minutes behind the phone.
-//! [`BEHIND`] is that, with a margin, and every wait below is at least as long.
+//! The server learns a state only when the phone next sends a request, and
+//! in a quiet room on cellular that can be more than an hour later. A
+//! recorder that restarts a second after it reported `down` is still `down`
+//! here for all that time. So every rule in [`stopped_at`] measures between
+//! two things the phone said, and none waits on the server's clock: an
+//! outage is an item once the phone has repeated it, and missing rows count
+//! only as of a report that had nothing waiting.
 //!
-//! Audio rows and location fixes do not name their phone. With two phones,
-//! one that records or moves can hide the other's stopped recorder.
+//! The phone posts a notice of its own five minutes into an outage
+//! (`checkGapAndNudge` in the audio plugin). It leaves out a pause for the
+//! car, so for a pause that outlives the drive this item is the only word.
+//! For any other outage this item follows the phone's notice if the outage
+//! is still open when the phone next reports.
+//!
+//! What this cannot see:
+//!
+//! - An app that was closed on a phone that then stays where it is sends
+//!   nothing, and that looks the same as a phone that is off. The day-scale
+//!   items for a quiet stream (`super::stream_items`) say it later.
+//! - Audio rows and location fixes do not name their phone. With two phones,
+//!   one that records or moves can hide the other's stopped recorder.
 
 use std::collections::BTreeMap;
 
@@ -51,61 +71,76 @@ use crate::Result;
 
 pub(crate) const HEADER: &str = "x-virtues-streams";
 
+/// The stream this module judges.
+const MICROPHONE: &str = "microphone";
+/// The mark on a stream with rows still on the phone.
+const WAITING: &str = "waiting";
+/// `app_device.kind` for a phone. Other devices are not judged, whatever
+/// they send.
+const PHONE: &str = "mobile_app";
+
 /// The longest stream name or state accepted, and the most streams in one
 /// header.
 const WORD_MAX: usize = 32;
 const STREAMS_MAX: usize = 16;
 
 /// A report that changes nothing is written again only after this long, to
-/// keep `at` current without a write per upload.
+/// keep `said` and `clear` current without a write per upload.
 const REFRESH: Duration = Duration::seconds(60);
 
-/// The longest a stored state may trail the phone (see the module doc).
-const BEHIND: Duration = Duration::minutes(25);
-/// How long a recorder may say `down` before it is an item. A restart takes
-/// seconds, and the next request, which may be this long away, says
-/// `recording`.
-const DOWN_GRACE: Duration = BEHIND;
+/// A recorder is down once it has said `down` again this long after it
+/// first did. A restart takes seconds.
+const DOWN_CONFIRM: Duration = Duration::minutes(10);
 /// How long another app may hold the microphone before the recorder counts
 /// as stopped. iOS does not always say when an interruption ended.
 const INTERRUPTION_MAX: Duration = Duration::hours(1);
-/// A drive is over when no fix has shown the phone moving for this long.
-/// On the road the newest fix the server has can be this old.
-const STILL: Duration = BEHIND;
+/// A drive is over when the phone, still paused for the car, reports this
+/// long after its last fix that showed it moving. Longer than a wait in
+/// stopped traffic.
+const STILL: Duration = Duration::minutes(25);
 /// Metres per second. Faster than a walk.
 const MOVING_SPEED: f64 = 3.0;
-/// With location off the server cannot see the drive end, so a pause for
-/// the car this long is treated as over.
+/// When no fix shows the drive (location is off, or its fixes carry no
+/// speed), a pause for the car this long is treated as over.
 const DRIVE_MAX: Duration = Duration::hours(2);
-/// A running recorder sends a row at least every hour: a chunk every five
-/// minutes, or a quiet or muted row that the phone may keep for half an hour
-/// before it uploads. No row for this long means it is not running.
+/// A running recorder ends a row at least every half hour (a chunk every
+/// five minutes, or a quiet or muted row), and the phone may hold a quiet or
+/// muted row for another half hour before it is due. A recorder with
+/// nothing waiting whose newest row ended this long ago is not running.
 const SILENT: Duration = Duration::minutes(90);
-/// The phone must have reached the server this long after the last row, or
-/// it may only be offline with the rows waiting on it.
-const SEEN_AFTER: Duration = Duration::minutes(5);
-/// And that request must be this old. A phone back from hours offline is
-/// seen before its waiting rows are stored, and for those minutes it looks
-/// like a recorder that runs and sends nothing.
-const SETTLED: Duration = Duration::minutes(5);
 /// Past this the day-scale items for a quiet stream or source
 /// (`super::stream_items`) say it, and this one stops.
 const STOPPED_MAX: Duration = Duration::days(3);
 
-/// The states in a request's header, by stream. `None` without the header,
-/// or when any part of it is not `word=word`.
-pub(crate) fn parse(headers: &axum::http::HeaderMap) -> Option<BTreeMap<String, String>> {
+/// What one stream said in a request.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Said {
+    state: String,
+    /// Rows of this stream are still on the phone.
+    waiting: bool,
+}
+
+/// What each stream said in a request's header. `None` without the header,
+/// or when any part of it is not `word=word` or `word=word waiting`.
+pub(crate) fn parse(headers: &axum::http::HeaderMap) -> Option<BTreeMap<String, Said>> {
     parse_value(headers.get(HEADER)?.to_str().ok()?)
 }
 
-fn parse_value(raw: &str) -> Option<BTreeMap<String, String>> {
+fn parse_value(raw: &str) -> Option<BTreeMap<String, Said>> {
     let mut states = BTreeMap::new();
     for part in raw.split(';').map(str::trim).filter(|p| !p.is_empty()) {
-        let (stream, state) = part.split_once('=')?;
-        if !is_word(stream) || !is_word(state) {
+        let (stream, said) = part.split_once('=')?;
+        let mut words = said.split(' ');
+        let state = words.next()?;
+        let waiting = match words.next() {
+            None => false,
+            Some(WAITING) => true,
+            Some(_) => return None,
+        };
+        if words.next().is_some() || !is_word(stream) || !is_word(state) {
             return None;
         }
-        states.insert(stream.to_string(), state.to_string());
+        states.insert(stream.to_string(), Said { state: state.to_string(), waiting });
     }
     (!states.is_empty() && states.len() <= STREAMS_MAX).then_some(states)
 }
@@ -118,8 +153,8 @@ fn is_word(s: &str) -> bool {
 
 /// States that are one condition for `since`: a recorder that goes from
 /// recording to muted is still running, and one that goes from paused (for
-/// the car, a call, another app) to down is still stopped. So is one that
-/// was down, took a call, and is down again: that is one outage and one
+/// the car, a call, a mute, another app) to down is still stopped. So is one
+/// that was down, took a call, and is down again: that is one outage and one
 /// notice. Any other state is its own condition.
 fn condition(state: &str) -> &str {
     match state {
@@ -132,7 +167,7 @@ fn condition(state: &str) -> &str {
 }
 
 /// Keep a phone's report. Never fails the request it rode on.
-pub(crate) async fn record(pool: &PgPool, device_id: &str, states: &BTreeMap<String, String>) {
+pub(crate) async fn record(pool: &PgPool, device_id: &str, states: &BTreeMap<String, Said>) {
     if let Err(e) = record_at(pool, device_id, states, Utc::now()).await {
         tracing::warn!(device_id, error = %e, "a phone's stream report was not stored");
     }
@@ -141,7 +176,7 @@ pub(crate) async fn record(pool: &PgPool, device_id: &str, states: &BTreeMap<Str
 async fn record_at(
     pool: &PgPool,
     device_id: &str,
-    states: &BTreeMap<String, String>,
+    states: &BTreeMap<String, Said>,
     now: DateTime<Utc>,
 ) -> Result<()> {
     // absent-ok: the device was revoked between the auth check and here.
@@ -154,11 +189,20 @@ async fn record_at(
         return Ok(());
     };
     let before = before.unwrap_or(Value::Null);
-    let after = merged(&before, states, now);
-    let unchanged = before.get("states") == after.get("states");
-    if unchanged && time(&before, "at").is_some_and(|at| now - at < REFRESH) {
+    let current = states.iter().all(|(stream, said)| {
+        let was = &before["states"][stream];
+        let recent = |key: &str| time(was, key).is_some_and(|t| now - t < REFRESH);
+        was["state"].as_str() == Some(said.state.as_str()) && recent("said") && (said.waiting || recent("clear"))
+    });
+    if current {
         return Ok(());
     }
+    // A recorder that was running and now is not stopped when its last row
+    // ended, which can be hours before the phone says so.
+    let was_running = before["states"][MICROPHONE]["state"].as_str().is_some_and(|s| condition(s) == "running");
+    let stops = states.get(MICROPHONE).is_some_and(|said| condition(&said.state) == "stopped");
+    let captured = if was_running && stops { newest_captured(pool).await? } else { None };
+    let after = merged(&before, states, now, captured);
     sqlx::query("UPDATE app_device SET device_info = jsonb_set(device_info, '{streams}', $2) WHERE id = $1")
         .bind(device_id)
         .bind(&after)
@@ -167,28 +211,60 @@ async fn record_at(
     Ok(())
 }
 
+/// When the newest microphone row from a phone ends: the last moment a
+/// recorder is known to have run. The phone's clock, so a row that waited on
+/// the phone still says when it was made.
+async fn newest_captured(pool: &PgPool) -> Result<Option<DateTime<Utc>>> {
+    // absent-ok: no phone has sent a microphone row yet.
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(ended_at, started_at) FROM data_audio_recording \
+         WHERE source_provider = 'ios' ORDER BY started_at DESC LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// The stored report after `states` arrives at `now`. A stream keeps
 /// `changed` while its state is the same and `since` while its condition is.
 /// A stream that `states` leaves out is kept as it was.
-fn merged(before: &Value, states: &BTreeMap<String, String>, now: DateTime<Utc>) -> Value {
+///
+/// `mic_stopped` is the end of the newest microphone row, given when the
+/// recorder goes from running to stopped. It is when the outage began, as
+/// long as it falls inside the stretch the recorder was running.
+fn merged(
+    before: &Value,
+    states: &BTreeMap<String, Said>,
+    now: DateTime<Utc>,
+    mic_stopped: Option<DateTime<Utc>>,
+) -> Value {
     let mut out = before["states"].as_object().cloned().unwrap_or_default();
-    for (stream, state) in states {
+    for (stream, said) in states {
         let was = &before["states"][stream];
         let old = was["state"].as_str();
         let changed = match time(was, "changed") {
-            Some(changed) if old == Some(state.as_str()) => changed,
+            Some(changed) if old == Some(said.state.as_str()) => changed,
             _ => now,
         };
         let since = match time(was, "since") {
-            Some(since) if old.is_some_and(|old| condition(old) == condition(state)) => since,
+            Some(since) if old.is_some_and(|old| condition(old) == condition(&said.state)) => since,
+            Some(ran_from) if stream == MICROPHONE => {
+                mic_stopped.filter(|end| (ran_from..=now).contains(end)).unwrap_or(now)
+            }
             _ => now,
         };
-        out.insert(
-            stream.clone(),
-            json!({ "state": state, "since": since.to_rfc3339(), "changed": changed.to_rfc3339() }),
-        );
+        let mut entry = json!({
+            "state": said.state,
+            "since": since.to_rfc3339(),
+            "changed": changed.to_rfc3339(),
+            "said": now.to_rfc3339(),
+        });
+        let clear = if said.waiting { time(was, "clear") } else { Some(now) };
+        if let Some(clear) = clear {
+            entry["clear"] = json!(clear.to_rfc3339());
+        }
+        out.insert(stream.clone(), entry);
     }
-    json!({ "at": now.to_rfc3339(), "states": out })
+    json!({ "states": out })
 }
 
 fn time(v: &Value, key: &str) -> Option<DateTime<Utc>> {
@@ -203,17 +279,21 @@ struct Recorder {
     since: DateTime<Utc>,
     /// When it first reported this state.
     changed: DateTime<Utc>,
-    /// The phone's location collector is on, so fixes show a drive.
+    /// When it last reported this state.
+    said: DateTime<Utc>,
+    /// Its last report with no microphone row waiting on the phone.
+    clear: Option<DateTime<Utc>>,
+    /// The phone's location collector is on, so fixes can show a drive.
     location_on: bool,
-    /// The phone's last request of any kind.
-    last_seen: Option<DateTime<Utc>>,
+    /// The phone's last report with no fix waiting on it.
+    location_clear: Option<DateTime<Utc>>,
 }
 
-/// What has arrived, across phones: audio rows do not name theirs.
+/// What is stored, across phones: the rows do not name theirs.
 #[derive(Debug, Clone, Copy, Default)]
 struct Arrived {
-    /// The newest microphone row of any kind: audio, quiet or muted.
-    audio: Option<DateTime<Utc>>,
+    /// When the newest microphone row of any kind ends: audio, quiet or muted.
+    captured: Option<DateTime<Utc>>,
     /// The newest fix that shows a phone moving faster than a walk.
     moving: Option<DateTime<Utc>>,
 }
@@ -222,28 +302,31 @@ struct Arrived {
 /// mute, a call and a missing permission are all someone's choice or already
 /// reported elsewhere (`device_info.permissions`).
 ///
-/// The two graces count from `changed`, when this state was first reported,
-/// because `since` may be older: a recorder found down as a drive ends has
-/// been stopped since the drive began, and is about to try again.
+/// `down` and an interruption count from `changed`, when the state was first
+/// reported, because `since` may be older: a recorder found down as a drive
+/// ends has been stopped since the drive began, and is about to try again.
 fn stopped_at(r: &Recorder, arrived: Arrived, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     let at = match r.state.as_str() {
-        "down" => (now - r.changed >= DOWN_GRACE).then_some(r.since),
-        "paused:interruption" => (now - r.changed >= INTERRUPTION_MAX).then_some(r.since),
+        "down" => (r.said - r.changed >= DOWN_CONFIRM).then_some(r.since),
+        "paused:interruption" => (r.said - r.changed >= INTERRUPTION_MAX).then_some(r.since),
         "paused:carplay" => {
-            let over = if r.location_on {
-                now - r.since >= STILL && arrived.moving.is_none_or(|m| now - m >= STILL)
-            } else {
-                now - r.since >= DRIVE_MAX
+            // A fix from this drive, if the phone sends fixes that carry speed.
+            let drove = arrived.moving.filter(|m| r.location_on && *m >= r.since - STILL);
+            let over = match drove {
+                // With no fix waiting on the phone, the newest moving fix
+                // stored here is the newest there is.
+                Some(moving) => r.location_clear.is_some_and(|clear| clear - moving.max(r.since) >= STILL),
+                None => r.said - r.since >= DRIVE_MAX,
             };
             over.then_some(r.since)
         }
-        // It last said it was running. If the rows stopped and the phone has
-        // been here since, it is not.
+        // It says it is running. With no row waiting on the phone, the
+        // newest row stored here is the newest it made. Counted from when it
+        // started running, so a recorder just restarted after a long outage
+        // has its time to make a row.
         s if condition(s) == "running" => {
-            let last = arrived.audio?;
-            let seen_since =
-                r.last_seen.is_some_and(|seen| seen - last >= SEEN_AFTER && now - seen >= SETTLED);
-            (now - last >= SILENT && seen_since).then_some(last)
+            let last = arrived.captured?;
+            r.clear.is_some_and(|clear| clear - last.max(r.since) >= SILENT).then_some(last)
         }
         _ => None,
     }?;
@@ -254,40 +337,36 @@ fn stopped_at(r: &Recorder, arrived: Arrived, now: DateTime<Utc>) -> Option<Date
 /// one outage is one notification and the next outage is a new one.
 pub(super) async fn items(db: &Database) -> Result<Vec<AttentionItem>> {
     let pool = db.pool();
-    let phones: Vec<(String, String, Option<DateTime<Utc>>, Value)> = sqlx::query_as(
-        "SELECT id, label, last_seen_at, device_info->'streams'->'states' \
+    let phones: Vec<(String, String, Value)> = sqlx::query_as(
+        "SELECT id, label, device_info->'streams'->'states' \
          FROM app_device \
-         WHERE revoked_at IS NULL AND device_info->'streams'->'states' ? 'microphone' \
+         WHERE revoked_at IS NULL AND kind = $1 AND device_info->'streams'->'states' ? $2 \
          ORDER BY id",
     )
+    .bind(PHONE)
+    .bind(MICROPHONE)
     .fetch_all(pool)
     .await?;
     if phones.is_empty() {
         return Ok(Vec::new());
     }
     let now = Utc::now();
-    // Two index lookups: `(is_silent, created_at)` answers each half.
-    let audio: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT GREATEST((SELECT max(created_at) FROM data_audio_recording WHERE is_silent), \
-                         (SELECT max(created_at) FROM data_audio_recording WHERE NOT is_silent))",
-    )
-    .fetch_one(pool)
-    .await?;
+    let captured = newest_captured(pool).await?;
     let moving: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT max(occurred_at) FROM data_location_point WHERE occurred_at > $1 AND speed >= $2",
     )
-    .bind(now - DRIVE_MAX)
+    .bind(now - STOPPED_MAX - STILL)
     .bind(MOVING_SPEED)
     .fetch_one(pool)
     .await?;
-    let arrived = Arrived { audio, moving };
+    let arrived = Arrived { captured, moving };
     let tz = home_tz(pool, now).await;
 
     let mut out = Vec::new();
-    for (id, label, last_seen, states) in phones {
-        let mic = &states["microphone"];
-        let (Some(state), Some(since), Some(changed)) =
-            (mic["state"].as_str(), time(mic, "since"), time(mic, "changed"))
+    for (id, label, states) in phones {
+        let (mic, location) = (&states[MICROPHONE], &states["location"]);
+        let (Some(state), Some(since), Some(changed), Some(said)) =
+            (mic["state"].as_str(), time(mic, "since"), time(mic, "changed"), time(mic, "said"))
         else {
             continue;
         };
@@ -295,11 +374,13 @@ pub(super) async fn items(db: &Database) -> Result<Vec<AttentionItem>> {
             state: state.to_string(),
             since,
             changed,
-            location_on: states["location"]["state"].as_str() == Some("on"),
-            last_seen,
+            said,
+            clear: time(mic, "clear"),
+            location_on: location["state"].as_str() == Some("on"),
+            location_clear: time(location, "clear"),
         };
         if let Some(at) = stopped_at(&recorder, arrived, now) {
-            out.push(item(&id, &label, at, shown_stop(at, arrived.audio), now, tz));
+            out.push(item(&id, &label, at, now, tz));
         }
     }
     Ok(out)
@@ -312,33 +393,12 @@ async fn home_tz(pool: &PgPool, now: DateTime<Utc>) -> Tz {
     zone.parse().unwrap_or(Tz::UTC)
 }
 
-/// The time the notice names. The server learns of a stop from the phone's
-/// next request, which can be hours after an app that was closed in the
-/// night made its last row. That row's arrival is the better time when it
-/// is the earlier one and within a day; older than that, the rows are from
-/// before recording was last turned on.
-fn shown_stop(at: DateTime<Utc>, last_audio: Option<DateTime<Utc>>) -> DateTime<Utc> {
-    match last_audio {
-        Some(last) if last < at && at - last <= Duration::days(1) => last,
-        _ => at,
-    }
-}
-
-/// `at` keys the item and stays put for the whole outage; `shown` is the
-/// time in the sentence.
-fn item(
-    device_id: &str,
-    label: &str,
-    at: DateTime<Utc>,
-    shown: DateTime<Utc>,
-    now: DateTime<Utc>,
-    tz: Tz,
-) -> AttentionItem {
+fn item(device_id: &str, label: &str, at: DateTime<Utc>, now: DateTime<Utc>, tz: Tz) -> AttentionItem {
     let phone = match label.trim() {
         "" => "Your phone",
         l => l,
     };
-    let (then, today) = (shown.with_timezone(&tz), now.with_timezone(&tz).date_naive());
+    let (then, today) = (at.with_timezone(&tz), now.with_timezone(&tz).date_naive());
     let clock = then.format("%-I:%M %p");
     let when = match (today - then.date_naive()).num_days() {
         0 => format!("at {clock}"),
@@ -362,8 +422,18 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().to_utc()
     }
 
-    fn states(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    /// A report with nothing waiting on the phone.
+    fn states(pairs: &[(&str, &str)]) -> BTreeMap<String, Said> {
+        pairs.iter().map(|(k, v)| (k.to_string(), Said { state: v.to_string(), waiting: false })).collect()
+    }
+
+    /// The same report with rows of every stream still on the phone.
+    fn waiting(pairs: &[(&str, &str)]) -> BTreeMap<String, Said> {
+        states(pairs).into_iter().map(|(k, said)| (k, Said { waiting: true, ..said })).collect()
+    }
+
+    fn mic(v: &Value, key: &str) -> Option<DateTime<Utc>> {
+        time(&v["states"][MICROPHONE], key)
     }
 
     #[test]
@@ -373,7 +443,19 @@ mod tests {
             Some(states(&[("location", "on"), ("microphone", "muted:schedule")]))
         );
         assert_eq!(parse_value("microphone=recording;"), Some(states(&[("microphone", "recording")])));
-        for bad in ["", "microphone", "microphone=", "micro phone=on", "microphone=on\u{e9}"] {
+        let marked = parse_value("location=on; microphone=recording waiting").unwrap();
+        assert_eq!((marked["location"].waiting, marked["microphone"].waiting), (false, true));
+        for bad in [
+            "",
+            "microphone",
+            "microphone=",
+            "micro phone=on",
+            "microphone=on\u{e9}",
+            "microphone=on later",
+            "microphone=on waiting waiting",
+            "microphone=on  waiting",
+            "microphone= waiting",
+        ] {
             assert_eq!(parse_value(bad), None, "{bad:?}");
         }
         assert_eq!(parse_value(&format!("microphone={}", "x".repeat(WORD_MAX + 1))), None);
@@ -386,65 +468,126 @@ mod tests {
         let t0 = at("2030-01-09T08:00:00Z");
         let t1 = at("2030-01-09T08:30:00Z");
         let t2 = at("2030-01-09T09:00:00Z");
-        let since = |v: &Value| time(&v["states"]["microphone"], "since").unwrap();
+        let since = |v: &Value| mic(v, "since").unwrap();
 
-        let first = merged(&Value::Null, &states(&[("microphone", "recording")]), t0);
+        let first = merged(&Value::Null, &states(&[("microphone", "recording")]), t0, None);
         assert_eq!(since(&first), t0);
         // Muted is still running.
-        let muted = merged(&first, &states(&[("microphone", "muted:schedule")]), t1);
+        let muted = merged(&first, &states(&[("microphone", "muted:schedule")]), t1, None);
         assert_eq!(since(&muted), t0);
         // The pause is where the stop began, and down after it is the same stop.
-        let paused = merged(&muted, &states(&[("microphone", "paused:carplay")]), t1);
-        let down = merged(&paused, &states(&[("microphone", "down")]), t2);
+        let paused = merged(&muted, &states(&[("microphone", "paused:carplay")]), t1, None);
+        let down = merged(&paused, &states(&[("microphone", "down")]), t2, None);
         assert_eq!((since(&paused), since(&down)), (t1, t1));
         assert_eq!(down["states"]["microphone"]["state"], "down");
         // `changed` moves with each new word and holds while the word repeats.
-        let changed = |v: &Value| time(&v["states"]["microphone"], "changed").unwrap();
+        let changed = |v: &Value| mic(v, "changed").unwrap();
         assert_eq!((changed(&muted), changed(&paused), changed(&down)), (t1, t1, t2));
-        let again = merged(&down, &states(&[("microphone", "down")]), t2 + Duration::minutes(5));
+        let again = merged(&down, &states(&[("microphone", "down")]), t2 + Duration::minutes(5), None);
         assert_eq!(changed(&again), t2);
+        // `said` is the latest report.
+        assert_eq!(mic(&again, "said"), Some(t2 + Duration::minutes(5)));
         // A relaunched app uploads a fix before its recorder has started, so
-        // the request lists only location. The recorder's state is kept.
-        let relaunched = merged(&down, &states(&[("location", "on")]), t2 + Duration::minutes(5));
+        // the request lists only location. The recorder's entry is kept.
+        let relaunched = merged(&down, &states(&[("location", "on")]), t2 + Duration::minutes(5), None);
         assert_eq!(relaunched["states"]["microphone"], down["states"]["microphone"]);
         assert_eq!(relaunched["states"]["location"]["state"], "on");
     }
 
+    #[test]
+    fn clear_is_the_last_report_with_nothing_waiting() {
+        let t0 = at("2030-01-09T08:00:00Z");
+        let (t1, t2) = (t0 + Duration::minutes(5), t0 + Duration::minutes(10));
+        let running = [("microphone", "recording")];
+        // The first word comes with the rows it is uploading.
+        let first = merged(&Value::Null, &waiting(&running), t0, None);
+        assert_eq!(mic(&first, "clear"), None);
+        let drained = merged(&first, &states(&running), t1, None);
+        assert_eq!(mic(&drained, "clear"), Some(t1));
+        // The next upload does not take it back.
+        let next = merged(&drained, &waiting(&running), t2, None);
+        assert_eq!((mic(&next, "clear"), mic(&next, "said")), (Some(t1), Some(t2)));
+    }
+
+    /// The phone says `down` hours after the app was closed. The outage
+    /// began when the last row ended, and that is what keys the item, so the
+    /// notice already sent for the silence is not sent again.
+    #[test]
+    fn a_recorder_found_stopped_stopped_when_its_last_row_ended() {
+        let t0 = at("2030-01-09T20:00:00Z");
+        let last_row = at("2030-01-09T23:15:00Z");
+        let morning = at("2030-01-10T08:00:00Z");
+        let running = merged(&Value::Null, &states(&[("microphone", "recording")]), t0, None);
+        let down = [("microphone", "down")];
+        assert_eq!(mic(&merged(&running, &states(&down), morning, Some(last_row)), "since"), Some(last_row));
+        // No row from the stretch it was running, or none at all: when it said so.
+        for none in [Some(t0 - Duration::hours(1)), Some(morning + Duration::minutes(1)), None] {
+            assert_eq!(mic(&merged(&running, &states(&down), morning, none), "since"), Some(morning));
+        }
+        // Turned on and never started: no row says when.
+        let off = merged(&Value::Null, &states(&[("microphone", "off")]), t0, None);
+        assert_eq!(mic(&merged(&off, &states(&down), morning, None), "since"), Some(morning));
+    }
+
+    /// A recorder that has said `state` once, at `since`, with rows waiting.
     fn recorder(state: &str, since: DateTime<Utc>) -> Recorder {
-        Recorder { state: state.into(), since, changed: since, location_on: true, last_seen: None }
+        Recorder {
+            state: state.into(),
+            since,
+            changed: since,
+            said: since,
+            clear: None,
+            location_on: true,
+            location_clear: None,
+        }
+    }
+
+    /// The same recorder after it said the same thing again, `minutes` later.
+    fn repeated(r: &Recorder, minutes: i64) -> Recorder {
+        Recorder { said: r.changed + Duration::minutes(minutes), ..r.clone() }
     }
 
     #[test]
-    fn a_recorder_that_is_down_is_an_item_after_the_grace() {
+    fn a_recorder_is_down_once_it_has_said_so_again() {
         let since = at("2030-01-09T08:00:00Z");
         let r = recorder("down", since);
-        assert_eq!(stopped_at(&r, Arrived::default(), since + DOWN_GRACE - Duration::minutes(1)), None);
-        assert_eq!(stopped_at(&r, Arrived::default(), since + DOWN_GRACE), Some(since));
+        // Said once. It may have restarted a second later, and the next
+        // report can be an hour away, so no wait on the server's clock counts.
+        assert_eq!(stopped_at(&r, Arrived::default(), since + Duration::hours(2)), None);
+        assert_eq!(stopped_at(&repeated(&r, 9), Arrived::default(), since + Duration::hours(2)), None);
+        assert_eq!(stopped_at(&repeated(&r, 10), Arrived::default(), since + Duration::minutes(10)), Some(since));
         // Later the day-scale items say it.
-        assert_eq!(stopped_at(&r, Arrived::default(), since + Duration::days(4)), None);
+        assert_eq!(stopped_at(&repeated(&r, 10), Arrived::default(), since + Duration::days(4)), None);
 
         // Found down as a drive ends: stopped since the drive began, and the
-        // grace still runs from the first `down`, while the restart is tried.
+        // repeat still counts from the first `down`, while the restart is tried.
         let arrived_at = since + Duration::minutes(30);
-        let after_drive = Recorder { changed: arrived_at, ..r };
-        assert_eq!(stopped_at(&after_drive, Arrived::default(), arrived_at + Duration::minutes(1)), None);
-        assert_eq!(stopped_at(&after_drive, Arrived::default(), arrived_at + DOWN_GRACE), Some(since));
+        let after_drive = Recorder { changed: arrived_at, said: arrived_at, ..r };
+        assert_eq!(stopped_at(&after_drive, Arrived::default(), arrived_at + Duration::hours(1)), None);
+        assert_eq!(
+            stopped_at(&repeated(&after_drive, 10), Arrived::default(), arrived_at + Duration::hours(1)),
+            Some(since)
+        );
     }
 
     #[test]
     fn an_interruption_is_waited_out_for_an_hour() {
         let since = at("2030-01-09T08:00:00Z");
         let r = recorder("paused:interruption", since);
-        assert_eq!(stopped_at(&r, Arrived::default(), since + Duration::minutes(59)), None);
-        assert_eq!(stopped_at(&r, Arrived::default(), since + Duration::hours(1)), Some(since));
+        let now = since + Duration::hours(3);
+        // It ended a minute in and the phone has not reported since.
+        assert_eq!(stopped_at(&r, Arrived::default(), now), None);
+        assert_eq!(stopped_at(&repeated(&r, 59), Arrived::default(), now), None);
+        assert_eq!(stopped_at(&repeated(&r, 60), Arrived::default(), now), Some(since));
     }
 
     #[test]
     fn a_choice_is_never_an_item() {
         let since = at("2030-01-09T08:00:00Z");
         let now = since + Duration::hours(5);
-        for state in ["off", "denied", "paused:call", "a-word-from-a-newer-app"] {
-            assert_eq!(stopped_at(&recorder(state, since), Arrived::default(), now), None, "{state}");
+        for state in ["off", "denied", "paused:call", "paused:mute", "a-word-from-a-newer-app"] {
+            let r = Recorder { clear: Some(now), location_clear: Some(now), ..repeated(&recorder(state, since), 240) };
+            assert_eq!(stopped_at(&r, Arrived::default(), now), None, "{state}");
         }
     }
 
@@ -455,115 +598,148 @@ mod tests {
     fn a_call_in_the_middle_of_an_outage_does_not_start_a_new_one() {
         let t0 = at("2030-01-09T08:00:00Z");
         let (t1, t2) = (t0 + Duration::hours(1), t0 + Duration::hours(2));
-        let down = merged(&Value::Null, &states(&[("microphone", "down")]), t0);
-        let call = merged(&down, &states(&[("microphone", "paused:call")]), t1);
-        let after = merged(&call, &states(&[("microphone", "down")]), t2);
-        let mic = |v: &Value| (time(&v["states"]["microphone"], "since"), time(&v["states"]["microphone"], "changed"));
-        assert_eq!(mic(&call), (Some(t0), Some(t1)));
-        assert_eq!(mic(&after), (Some(t0), Some(t2)));
+        let down = merged(&Value::Null, &states(&[("microphone", "down")]), t0, None);
+        let call = merged(&down, &states(&[("microphone", "paused:call")]), t1, None);
+        let after = merged(&call, &states(&[("microphone", "down")]), t2, None);
+        let times = |v: &Value| (mic(v, "since"), mic(v, "changed"));
+        assert_eq!(times(&call), (Some(t0), Some(t1)));
+        assert_eq!(times(&after), (Some(t0), Some(t2)));
+        // Down through the night under a mute schedule: the same outage when the mute ends.
+        let muted = merged(&after, &states(&[("microphone", "paused:mute")]), t2, None);
+        let morning = merged(&muted, &states(&[("microphone", "down")]), t2 + Duration::hours(8), None);
+        assert_eq!(times(&morning), (Some(t0), Some(t2 + Duration::hours(8))));
         // Turned off and on again is a choice, and what follows is new.
-        let off = merged(&after, &states(&[("microphone", "off")]), t2);
-        let later = merged(&off, &states(&[("microphone", "down")]), t2 + Duration::hours(1));
-        assert_eq!(mic(&later).0, Some(t2 + Duration::hours(1)));
+        let off = merged(&after, &states(&[("microphone", "off")]), t2, None);
+        let later = merged(&off, &states(&[("microphone", "down")]), t2 + Duration::hours(1), None);
+        assert_eq!(times(&later).0, Some(t2 + Duration::hours(1)));
     }
 
     #[test]
-    fn a_pause_for_the_car_is_an_item_once_the_phone_is_still() {
+    fn a_pause_for_the_car_is_an_item_once_the_phone_reports_after_the_drive() {
         let since = at("2030-01-09T08:00:00Z");
         let r = recorder("paused:carplay", since);
-        let driving = |minutes: i64| Arrived { audio: None, moving: Some(since + Duration::minutes(minutes)) };
+        let moving = |minutes: i64| Arrived { captured: None, moving: Some(since + Duration::minutes(minutes)) };
+        // The phone's last report with no fix left on it, `minutes` into the pause.
+        let clear = |r: &Recorder, minutes: i64| Recorder {
+            location_clear: Some(since + Duration::minutes(minutes)),
+            ..repeated(r, minutes)
+        };
+        let late = since + Duration::hours(6);
 
-        // On the road: a fix five minutes ago shows the phone moving.
-        assert_eq!(stopped_at(&r, driving(35), since + Duration::minutes(40)), None);
-        // On cellular the fixes come in batches, so the newest can be twenty minutes old.
-        assert_eq!(stopped_at(&r, driving(35), since + Duration::minutes(55)), None);
-        // Parked at 8:40, and still paused once that fix is `STILL` old.
-        let parked = since + Duration::minutes(40);
-        assert_eq!(stopped_at(&r, driving(40), parked + STILL - Duration::minutes(1)), None);
-        assert_eq!(stopped_at(&r, driving(40), parked + STILL), Some(since));
-        // A short hop: the pause itself must be that old too.
-        assert_eq!(stopped_at(&r, Arrived::default(), since + STILL - Duration::minutes(1)), None);
+        // On the road at 8:35, with everything uploaded then.
+        assert_eq!(stopped_at(&clear(&r, 35), moving(35), since + Duration::minutes(40)), None);
+        // A long stretch with no signal: nothing new from the phone, so
+        // nothing says the drive is over, however old the last fix is.
+        assert_eq!(stopped_at(&clear(&r, 35), moving(35), late), None);
+        // Parked at 8:40. The phone, still paused, reports at 9:04 and 9:05.
+        assert_eq!(stopped_at(&clear(&r, 64), moving(40), late), None);
+        assert_eq!(stopped_at(&clear(&r, 65), moving(40), late), Some(since));
+        // It reported at 9:05 with fixes still to send. They may show it moving.
+        let uploading = Recorder { location_clear: Some(since + Duration::minutes(35)), ..repeated(&r, 65) };
+        assert_eq!(stopped_at(&uploading, moving(40), late), None);
+        // Connected in the driveway and never drove: counted from the pause.
+        let before = Arrived { captured: None, moving: Some(since - Duration::minutes(10)) };
+        assert_eq!(stopped_at(&clear(&r, 24), before, late), None);
+        assert_eq!(stopped_at(&clear(&r, 25), before, late), Some(since));
 
-        // With location off the drive's end is not seen, so only its length is.
-        let blind = Recorder { location_on: false, ..r };
-        assert_eq!(stopped_at(&blind, Arrived::default(), since + Duration::minutes(119)), None);
-        assert_eq!(stopped_at(&blind, Arrived::default(), since + Duration::hours(2)), Some(since));
+        // No fix shows the drive: location is off, or its fixes carry no
+        // speed, or the last moving fix is from an earlier day. Only the
+        // length of the pause is left.
+        let blind = Recorder { location_on: false, ..r.clone() };
+        let old = Arrived { captured: None, moving: Some(since - Duration::days(1)) };
+        for (r, arrived) in [(&blind, moving(40)), (&r, Arrived::default()), (&r, old)] {
+            assert_eq!(stopped_at(&repeated(r, 119), arrived, late), None);
+            assert_eq!(stopped_at(&repeated(r, 120), arrived, late), Some(since));
+        }
     }
 
     #[test]
-    fn a_recorder_that_says_it_runs_and_sends_nothing_is_an_item() {
+    fn a_recorder_that_says_it_runs_and_made_nothing_is_an_item() {
         let since = at("2030-01-09T06:00:00Z");
         let last = at("2030-01-09T08:00:00Z");
-        let arrived = Arrived { audio: Some(last), moving: None };
-        let now = last + SILENT;
-        let seen = |minutes: i64| Recorder {
-            last_seen: Some(last + Duration::minutes(minutes)),
+        let arrived = Arrived { captured: Some(last), moving: None };
+        let now = last + Duration::hours(4);
+        // Its last report with no microphone row left on the phone, `minutes` after the last row.
+        let clear = |minutes: i64| Recorder {
+            clear: Some(last + Duration::minutes(minutes)),
             ..recorder("recording", since)
         };
 
-        assert_eq!(stopped_at(&seen(30), arrived, now), Some(last));
-        assert_eq!(stopped_at(&seen(30), arrived, now - Duration::minutes(1)), None);
-        // Not seen since the last row: the phone may be offline with rows waiting.
-        assert_eq!(stopped_at(&seen(0), arrived, now), None);
+        assert_eq!(stopped_at(&clear(90), arrived, now), Some(last));
+        assert_eq!(stopped_at(&clear(89), arrived, now), None);
+        // Rows are still on the phone: offline for hours, or a send that
+        // keeps failing. The last report with none left was at 8:00.
+        assert_eq!(stopped_at(&clear(0), arrived, now), None);
         assert_eq!(stopped_at(&recorder("recording", since), arrived, now), None);
-        // Seen a minute ago, after hours offline: its rows are still on their way in.
-        assert_eq!(stopped_at(&seen(89), arrived, now), None);
-        // A muted recorder sends muted rows, so the same holds for it.
-        let muted = Recorder { state: "muted:place".into(), ..seen(30) };
+        // Restarted at 9:00 after the outage. By 10:29 it has not had the time.
+        let restarted = |minutes: i64| Recorder { since: last + Duration::hours(1), ..clear(minutes) };
+        assert_eq!(stopped_at(&restarted(149), arrived, now), None);
+        assert_eq!(stopped_at(&restarted(150), arrived, now), Some(last));
+        // A muted recorder makes muted rows, so the same holds for it.
+        let muted = Recorder { state: "muted:place".into(), ..clear(90) };
         assert_eq!(stopped_at(&muted, arrived, now), Some(last));
-        // Nothing ever arrived, so nothing stopped.
-        assert_eq!(stopped_at(&seen(30), Arrived::default(), now), None);
+        // Nothing was ever made, so nothing stopped.
+        assert_eq!(stopped_at(&clear(90), Arrived::default(), now), None);
     }
 
     #[test]
     fn the_item_says_which_phone_and_when() {
         let tz: Tz = "America/Chicago".parse().unwrap();
         let stopped = at("2030-01-09T14:02:00Z");
-        let same_day = item("dev_1", "Nick's iPhone", stopped, stopped, stopped + Duration::hours(1), tz);
+        let same_day = item("dev_1", "Nick's iPhone", stopped, stopped + Duration::hours(1), tz);
         assert_eq!(same_day.key, format!("recorder:dev_1:{}", stopped.timestamp()));
         assert_eq!(
             same_day.body,
             "Nick's iPhone stopped recording at 8:02 AM. Open Virtues on it to start again."
         );
-        let next_day = item("dev_1", " ", stopped, stopped, stopped + Duration::hours(20), tz);
+        let next_day = item("dev_1", " ", stopped, stopped + Duration::hours(20), tz);
         assert_eq!(
             next_day.body,
             "Your phone stopped recording yesterday at 8:02 AM. Open Virtues on it to start again."
         );
-        let later = item("dev_1", "", stopped, stopped, stopped + Duration::days(2), tz);
+        let later = item("dev_1", "", stopped, stopped + Duration::days(2), tz);
         assert!(later.body.starts_with("Your phone stopped recording on January 9 at 8:02 AM."), "{}", later.body);
+    }
 
-        // An app closed in the night is first heard from in the morning. The
-        // sentence names its last row, and the key stays on the report.
-        let heard = stopped + Duration::hours(5);
-        let shown = shown_stop(heard, Some(stopped));
-        let morning = item("dev_1", "iPhone", heard, shown, heard + Duration::minutes(10), tz);
-        assert_eq!(morning.key, format!("recorder:dev_1:{}", heard.timestamp()));
-        assert!(morning.body.starts_with("iPhone stopped recording at 8:02 AM."), "{}", morning.body);
-        // Rows after the report are another phone's, and week-old rows are
-        // from before recording was turned back on.
-        assert_eq!(shown_stop(heard, Some(heard + Duration::minutes(3))), heard);
-        assert_eq!(shown_stop(heard, Some(heard - Duration::days(7))), heard);
-        assert_eq!(shown_stop(heard, None), heard);
+    async fn phone(pool: &PgPool, id: &str, kind: &str) {
+        sqlx::query("INSERT INTO app_device (id, user_id, kind, label) VALUES ($1, $2, $3, 'iPhone')")
+            .bind(id)
+            .bind(crate::middleware::http::OWNER_USER_ID)
+            .bind(kind)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// A microphone row that ends at `ended`.
+    async fn audio_row(pool: &PgPool, id: &str, ended: DateTime<Utc>) {
+        sqlx::query(
+            "INSERT INTO data_audio_recording (id, source_stream_id, started_at, ended_at, source_table, source_provider)
+             VALUES ($1, $1, $2, $3, 'stream_ios_microphone', 'ios')",
+        )
+        .bind(id)
+        .bind(ended - Duration::minutes(5))
+        .bind(ended)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     #[sqlx::test(migrations = "./migrations")]
     async fn a_report_is_stored_and_a_stopped_recorder_is_listed(pool: PgPool) {
-        sqlx::query("INSERT INTO app_device (id, user_id, kind, label) VALUES ('dev_phone', $1, 'mobile_app', 'iPhone')")
-            .bind(crate::middleware::http::OWNER_USER_ID)
-            .execute(&pool)
-            .await
-            .unwrap();
+        phone(&pool, "dev_phone", PHONE).await;
         let db = Database::from_pool(pool.clone());
         let now = Utc::now();
 
-        // Recording two hours ago, then down forty minutes ago.
+        // Recording two hours ago, then down forty minutes ago and again at twenty.
         let running = states(&[("location", "on"), ("microphone", "recording")]);
         record_at(&pool, "dev_phone", &running, now - Duration::hours(2)).await.unwrap();
         assert!(items(&db).await.unwrap().is_empty());
 
         let down = states(&[("location", "on"), ("microphone", "down")]);
         record_at(&pool, "dev_phone", &down, now - Duration::minutes(40)).await.unwrap();
+        assert!(items(&db).await.unwrap().is_empty());
+        record_at(&pool, "dev_phone", &down, now - Duration::minutes(20)).await.unwrap();
         let listed = items(&db).await.unwrap();
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0].title, "Recording stopped");
@@ -581,55 +757,90 @@ mod tests {
         record_at(&pool, "dev_gone", &running, now).await.unwrap();
     }
 
+    /// Only a phone is judged. A Mac or an agent that sends the header is
+    /// stored and never listed.
     #[sqlx::test(migrations = "./migrations")]
-    async fn an_unchanged_report_is_written_again_only_after_a_minute(pool: PgPool) {
-        sqlx::query("INSERT INTO app_device (id, user_id, kind, label) VALUES ('dev_phone', $1, 'mobile_app', 'iPhone')")
-            .bind(crate::middleware::http::OWNER_USER_ID)
-            .execute(&pool)
-            .await
-            .unwrap();
-        async fn stored_at(pool: &PgPool) -> DateTime<Utc> {
-            let v: Value = sqlx::query_scalar("SELECT device_info->'streams' FROM app_device WHERE id = 'dev_phone'")
-                .fetch_one(pool)
-                .await
-                .unwrap();
-            time(&v, "at").unwrap()
-        }
-        let t0 = at("2030-01-09T08:00:00Z");
-        let running = states(&[("microphone", "recording")]);
-        record_at(&pool, "dev_phone", &running, t0).await.unwrap();
-        record_at(&pool, "dev_phone", &running, t0 + Duration::seconds(30)).await.unwrap();
-        assert_eq!(stored_at(&pool).await, t0);
-        record_at(&pool, "dev_phone", &running, t0 + Duration::seconds(90)).await.unwrap();
-        assert_eq!(stored_at(&pool).await, t0 + Duration::seconds(90));
-        // A change is written at once.
-        let down = states(&[("microphone", "down")]);
-        record_at(&pool, "dev_phone", &down, t0 + Duration::seconds(100)).await.unwrap();
-        assert_eq!(stored_at(&pool).await, t0 + Duration::seconds(100));
-    }
-
-    /// The two things `items` reads from the data: a fix that shows the phone
-    /// moving keeps a pause for the car quiet, and the last audio row's
-    /// arrival is the time the sentence names.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_drive_is_read_from_the_fixes_and_the_stop_from_the_audio(pool: PgPool) {
-        sqlx::query("INSERT INTO app_device (id, user_id, kind, label) VALUES ('dev_phone', $1, 'mobile_app', 'iPhone')")
-            .bind(crate::middleware::http::OWNER_USER_ID)
-            .execute(&pool)
-            .await
-            .unwrap();
+    async fn a_device_that_is_not_a_phone_is_never_listed(pool: PgPool) {
+        phone(&pool, "dev_mac", "desktop_app").await;
         let db = Database::from_pool(pool.clone());
         let now = Utc::now();
+        let down = states(&[("microphone", "down")]);
+        record_at(&pool, "dev_mac", &down, now - Duration::minutes(40)).await.unwrap();
+        record_at(&pool, "dev_mac", &down, now - Duration::minutes(20)).await.unwrap();
+        assert!(items(&db).await.unwrap().is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_unchanged_report_is_written_again_only_after_a_minute(pool: PgPool) {
+        phone(&pool, "dev_phone", PHONE).await;
+        async fn stored(pool: &PgPool) -> Value {
+            sqlx::query_scalar("SELECT device_info->'streams' FROM app_device WHERE id = 'dev_phone'")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        }
+        let t0 = at("2030-01-09T08:00:00Z");
+        let after = |seconds: i64| t0 + Duration::seconds(seconds);
+        let running = [("microphone", "recording")];
+        record_at(&pool, "dev_phone", &waiting(&running), t0).await.unwrap();
+        record_at(&pool, "dev_phone", &waiting(&running), after(30)).await.unwrap();
+        assert_eq!(mic(&stored(&pool).await, "said"), Some(t0));
+        // The upload finished: that is news, and it is written at once.
+        record_at(&pool, "dev_phone", &states(&running), after(40)).await.unwrap();
+        assert_eq!(mic(&stored(&pool).await, "clear"), Some(after(40)));
+        record_at(&pool, "dev_phone", &states(&running), after(70)).await.unwrap();
+        assert_eq!(mic(&stored(&pool).await, "said"), Some(after(40)));
+        record_at(&pool, "dev_phone", &states(&running), after(130)).await.unwrap();
+        assert_eq!(mic(&stored(&pool).await, "said"), Some(after(130)));
+        // A change is written at once.
+        record_at(&pool, "dev_phone", &states(&[("microphone", "down")]), after(140)).await.unwrap();
+        assert_eq!(mic(&stored(&pool).await, "said"), Some(after(140)));
+    }
+
+    /// The app was closed in the night. The silence is an item first, and
+    /// the phone's `down` in the morning is the same outage under the same
+    /// key, named for when the last row ended.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn silence_and_the_down_that_follows_are_one_outage(pool: PgPool) {
+        phone(&pool, "dev_phone", PHONE).await;
+        let db = Database::from_pool(pool.clone());
+        let now = Utc::now();
+        let ended = now - Duration::hours(9);
+        audio_row(&pool, "rec_last", ended).await;
+        let running = [("microphone", "recording")];
+        record_at(&pool, "dev_phone", &states(&running), now - Duration::hours(12)).await.unwrap();
+
+        // Its rows were all in by then, and a report two hours on still says
+        // it records with nothing to send.
+        record_at(&pool, "dev_phone", &states(&running), ended + Duration::hours(2)).await.unwrap();
+        let silent = items(&db).await.unwrap();
+        assert_eq!(silent.len(), 1, "{silent:?}");
+        assert_eq!(silent[0].key, format!("recorder:dev_phone:{}", ended.timestamp()));
+
+        // Relaunched in the morning, it says it is down, twice.
+        let down = states(&[("microphone", "down")]);
+        record_at(&pool, "dev_phone", &down, now - Duration::minutes(30)).await.unwrap();
+        record_at(&pool, "dev_phone", &down, now - Duration::minutes(15)).await.unwrap();
+        let found = items(&db).await.unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].key, silent[0].key);
+        let tz = home_tz(&pool, now).await;
+        let clock = ended.with_timezone(&tz).format("%-I:%M %p").to_string();
+        assert!(found[0].body.contains(&clock), "{} should name {clock}", found[0].body);
+    }
+
+    /// A fix that shows the phone moving keeps a pause for the car quiet
+    /// until the phone reports, with no fix left to send, long after it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_drive_is_read_from_the_fixes(pool: PgPool) {
+        phone(&pool, "dev_phone", PHONE).await;
+        let db = Database::from_pool(pool.clone());
+        let now = Utc::now();
+        // Paused for the car an hour ago, and the phone said so again ten
+        // minutes ago with every fix uploaded.
         let paused = states(&[("location", "on"), ("microphone", "paused:carplay")]);
         record_at(&pool, "dev_phone", &paused, now - Duration::hours(1)).await.unwrap();
-        sqlx::query(
-            "INSERT INTO data_audio_recording (id, source_stream_id, started_at, is_silent, source_table, source_provider, created_at)
-             VALUES ('rec_last', 'rec_last', $1, false, 'microphone', 'ios', $1)",
-        )
-        .bind(now - Duration::minutes(61))
-        .execute(&pool)
-        .await
-        .unwrap();
+        record_at(&pool, "dev_phone", &paused, now - Duration::minutes(10)).await.unwrap();
         let fix = |id: &'static str, minutes: i64, speed: f64| {
             sqlx::query(
                 "INSERT INTO data_location_point (id, latitude, longitude, speed, occurred_at, source_stream_id, source_table, source_provider)
@@ -640,8 +851,8 @@ mod tests {
             .bind(now - Duration::minutes(minutes))
         };
 
-        // Still on the road five minutes ago.
-        fix("fix_moving", 5, 20.0).execute(&pool).await.unwrap();
+        // On the road until just before that report.
+        fix("fix_moving", 12, 20.0).execute(&pool).await.unwrap();
         assert!(items(&db).await.unwrap().is_empty());
 
         // Parked: the last moving fix is forty minutes old, and a slow one since does not count.
@@ -653,8 +864,12 @@ mod tests {
         fix("fix_walking", 2, 1.2).execute(&pool).await.unwrap();
         let listed = items(&db).await.unwrap();
         assert_eq!(listed.len(), 1, "{listed:?}");
-        let tz = home_tz(&pool, now).await;
-        let clock = (now - Duration::minutes(61)).with_timezone(&tz).format("%-I:%M %p").to_string();
-        assert!(listed[0].body.contains(&clock), "{} should name {clock}", listed[0].body);
+
+        // The same report with fixes still on the phone says nothing yet.
+        sqlx::query("UPDATE app_device SET device_info = device_info #- '{streams,states,location,clear}'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(items(&db).await.unwrap().is_empty());
     }
 }

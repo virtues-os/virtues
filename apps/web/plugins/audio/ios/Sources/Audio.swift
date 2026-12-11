@@ -844,6 +844,9 @@ public final class AudioRecorder: NSObject {
   /// - `denied`: turned on, and the microphone permission is not granted.
   /// - `recording`: the microphone is open. A quiet room counts.
   /// - `muted:pause`, `muted:schedule`, `muted:place`: open, keeping nothing.
+  /// - `paused:mute`: not running, during a mute the person chose. Nothing
+  ///   would be kept, so the gap notice waits for the mute to end
+  ///   (`checkGapAndNudge`) and the server does the same.
   /// - `paused:carplay`: released for the car.
   /// - `paused:call`: a call has the microphone.
   /// - `paused:interruption`: something else has it, and iOS has not handed
@@ -858,6 +861,7 @@ public final class AudioRecorder: NSObject {
       if let why = mutedBy() { return "muted:\(why)" }
       return "recording"
     }
+    if gate(at: Date()).mute != nil { return "paused:mute" }
     if carPlayPaused { return "paused:carplay" }
     if callActive() { return "paused:call" }
     if interrupted { return "paused:interruption" }

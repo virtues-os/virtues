@@ -269,6 +269,22 @@ pub fn due_streams() -> Result<Vec<String>> {
     Ok(streams)
 }
 
+/// Streams with rows the drain is sending, should have sent by now, or will
+/// send again after a send that failed. A row held back on purpose
+/// (`enqueue_deferred`) is none of those until its time comes. The upload's
+/// stream report sends this, so the server does not read "nothing arrived"
+/// while the rows are still on the phone.
+pub fn waiting_streams() -> Result<Vec<String>> {
+    let conn = conn()?;
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT stream FROM outbox
+         WHERE next_attempt_at <= ?1 OR attempts > 0 OR claimed_at IS NOT NULL
+         ORDER BY stream",
+    )?;
+    let rows = stmt.query_map(params![now()], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
 /// The `skill_key` (ingest binary name) for a stream's queued rows.
 pub fn skill_key_for(stream: &str) -> Result<Option<String>> {
     let conn = conn()?;
@@ -604,6 +620,26 @@ mod tests {
 
     /// A stream in backoff drops out of the order until it is due again, and
     /// takes its place back once it is.
+    #[test]
+    fn waiting_streams_are_due_in_flight_or_retrying_and_never_deferred() {
+        let _db = test_db();
+        enqueue("location", json!({"id": "fix-1"})).unwrap();
+        enqueue("microphone", json!({"id": "chunk-1"})).unwrap();
+        enqueue("contacts", json!({"id": "contact-1"})).unwrap();
+        enqueue_deferred("healthkit", json!({"id": "quiet-1"}), 1800).unwrap();
+        // In flight, and then waiting out the backoff of a send that failed.
+        let sending = claim_batch("microphone", 1 << 20, 10).unwrap();
+        assert_eq!(waiting_streams().unwrap(), ["contacts", "location", "microphone"]);
+        nack(&sending.ids).unwrap();
+        assert!(!due_streams().unwrap().contains(&"microphone".to_string()));
+        assert_eq!(waiting_streams().unwrap(), ["contacts", "location", "microphone"]);
+        // Delivered.
+        for stream in ["location", "contacts"] {
+            ack(&claim_batch(stream, 1 << 20, 10).unwrap().ids).unwrap();
+        }
+        assert_eq!(waiting_streams().unwrap(), ["microphone"]);
+    }
+
     #[test]
     fn due_streams_skips_a_stream_in_backoff() {
         let _db = test_db();
