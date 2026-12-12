@@ -184,34 +184,29 @@ history beyond a local file.
 3. **Passwords.** Save and fill against the server's `login` rows, Touch ID
    before fill, sign-in popups as small windows. Done when the spike's 18
    sign-in checks and 5 Touch ID checks pass against a dev server.
-4. **Clips.** ⌘D over any page: the piece, the sentence, the project. Waits
-   on decision 3.
+4. **Clips.** ⌘D over any page: the piece, an optional sentence, a
+   proposed project (decision 2), kept as a bookmark (decision 5).
 5. **Suspending quiet pages** as they move to Earlier.
 6. **Extensions.** DuckDuckGo's `WebExtensions` package with the Chrome Web
    Store, behind a setting first. DuckDuckGo's privacy blocklists are under
    a non-commercial license and are not used.
-7. **Passkeys.** After Apple grants the browser entitlement.
+7. **Default browser and passkeys.** Web links can open in the app as the
+   default browser; passkeys switch on after Apple grants the browser
+   entitlement (decision 3).
 
 ## Decisions
 
-Open:
+Decided by the owner on 2026-12-11, choosing from offered options:
 
-1. **Where the fill offer appears.** The spike put "Sign in as …" in the
-   header row. For a popup window that is far from the form. A small native
-   popover pointing at the username field, as Safari does, is the other
-   option.
-2. **What a clip holds.** Piece, why and where were discussed on 2026-12-11
-   and not decided: whether the sentence is required, whether a project is
-   asked for every time or proposed, and what the clip shows in the day page.
-3. **Whether to file for Apple's web browser entitlement now.** It is
-   needed for passkeys on websites in this browser, and box browser
-   decision 5 already relies on a real browser in the Mac app for passkey
-   forwarding. Apple also expects a browser to be offered as a default
-   browser (it must be able to open web links as the default browser).
-4. **Extensions in the first release, or later.** They work in the spike.
-   They add a review step for each extension's permissions and a dependency
-   on DuckDuckGo's package.
-5. **The word for a kept piece.** "Clip" is the working word in this plan
-   and is not in [ontology.md](../build/ontology.md). The app calls saved
-   links Bookmarks. A clip could be a kind of bookmark, or its own word.
-   The owner names it before any UI copy is written.
+1. **The fill offer is a native popover at the username field**, as
+   Safari's is, so it works the same in a sign-in popup window.
+2. **Keeping a piece asks for little.** ⌘D keeps the piece at once; a line
+   for why is offered and may stay empty; a project is proposed and can be
+   changed.
+3. **Default browser support is built now, and the owner applies for
+   Apple's web browser entitlement.** Passkeys stay off until it is granted.
+4. **Extensions ship behind a setting that starts off.** The owner asked
+   for slices 3 to 7 together.
+5. **A kept piece is a kind of bookmark.** No new word: it is a bookmark
+   (`data_content_bookmark`) that holds a piece and a why, and it shows
+   under Bookmarks. "Clip" in this plan means that.
