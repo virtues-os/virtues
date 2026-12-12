@@ -23,6 +23,7 @@ export async function canWebPages(): Promise<boolean> {
 export type WebPageCommand =
 	| { cmd: 'show'; id: string; url: string; x: number; y: number; w: number; h: number; r?: number; focus?: boolean }
 	| { cmd: 'hide'; id?: string }
+	| { cmd: 'freeze'; id: string }
 	| { cmd: 'close'; id: string }
 	| { cmd: 'go'; id: string; url: string }
 	| { cmd: 'back' | 'forward' | 'reload' | 'stop' | 'focus' | 'find_clear'; id: string }
@@ -36,6 +37,7 @@ export type WebPageEvent =
 	| { type: 'visit'; id: string; url: string; title: string; at: number }
 	| { type: 'opened'; id: string; opener: string; url: string; background: boolean }
 	| { type: 'closed'; id: string }
+	| { type: 'frozen'; id: string; image: string }
 	| { type: 'nav_error'; id: string; url: string; error: string }
 	| { type: 'find'; id: string; text: string; found: boolean }
 	| { type: 'permission'; rid: string; id: string; site: string; kind: string }
@@ -78,6 +80,13 @@ const onScreen = new Set<string>();
 export function showWebPage(command: Extract<WebPageCommand, { cmd: 'show' }>): void {
 	onScreen.add(command.id);
 	place(command.id, command);
+}
+
+/** Swap the page `id` for a picture of itself (a `frozen` event), if it is
+ *  on screen. The next `show` brings the page back. */
+export function freezeWebPage(id: string): void {
+	if (!onScreen.delete(id)) return;
+	place(id, { cmd: 'freeze', id });
 }
 
 /** Hide the page `id`, if it is on screen. */

@@ -68,6 +68,7 @@
 	import { dndManager } from "$lib/stores/dndManager.svelte";
 	import { mentionableUrl, targetForTab } from "$lib/utils/projectActions";
 	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
+	import WebBar from "./WebBar.svelte";
 	import { quintOut } from "svelte/easing";
 	import { motionMs } from "$lib/utils/motion";
 
@@ -542,9 +543,11 @@
 
 	{#if inSide}
 		<!-- The tab above already names the page, so the side toolbar says
-		     only how it stands. -->
+		     only how it stands. A web page puts its address here. -->
 		<div class="side-status" data-tauri-drag-region>
-			{#if status}
+			{#if web}
+				<WebBar id={web.id} />
+			{:else if status}
 				<svelte:element
 					this={status.run ? "button" : "span"}
 					class="status"

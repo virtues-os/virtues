@@ -233,6 +233,22 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
            let ui { window?.makeFirstResponder(ui) }
     }
 
+    /// Swap a page for a picture of itself. The app's menus are HTML, under
+    /// every native page; while one is open over a page, the app shows this
+    /// picture in the page's place, and `show` brings the page back.
+    func freeze(_ id: String) {
+        guard let wv = pages[id], !wv.isHidden else { return }
+        wv.takeSnapshot(with: nil) { [weak self] image, _ in
+            if let image, let tiff = image.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff),
+               let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) {
+                emit(["type": "frozen", "id": id,
+                      "image": "data:image/jpeg;base64," + jpeg.base64EncodedString()])
+            }
+            self?.hide(id)
+        }
+    }
+
     func close(_ id: String) {
         guard let wv = pages.removeValue(forKey: id) else { return }
         observers.removeValue(forKey: id)
@@ -250,6 +266,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         switch cmd {
         case "show": show(id, m)
         case "hide": hide(m["id"] as? String)
+        case "freeze": freeze(id)
         case "close": close(id)
         case "go": if let wv, let s = m["url"] as? String { load(wv, s) }
         case "back": wv?.goBack()

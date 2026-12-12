@@ -42,7 +42,9 @@ mod core {
         let text = unsafe { CStr::from_ptr(json) }.to_string_lossy();
         let Some(app) = APP.get() else { return };
         if super::tracing() {
-            eprintln!("[web_page] event {text}");
+            // A frozen page's picture is a long data URL.
+            let short: String = text.chars().take(400).collect();
+            eprintln!("[web_page] event {short}");
         }
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
             let _ = app.emit_to(super::MAIN, "web-page", value);

@@ -57,6 +57,15 @@ class WebPagesStore {
 	download = $state<WebDownload | null>(null);
 	/** The last find result for each page. */
 	found = $state<Record<string, boolean>>({});
+	/** A picture of each frozen page, shown in its place while a menu is open over it. */
+	frozen = $state<Record<string, string>>({});
+	/** What each page with the find bar open is looking for. A closed bar has no entry. */
+	finding = $state<Record<string, string>>({});
+	/** A request to put the cursor in a page's address (`id`) or find field
+	 *  (`find`); `n` changes with each request, so a repeat still lands. */
+	cursor = $state<{ id: string; field: 'address' | 'find'; n: number } | null>(null);
+	/** A page whose next `show` takes the keyboard: one just sent to its first address. */
+	focusOnShow: string | null = null;
 
 	#started = false;
 
@@ -108,6 +117,27 @@ class WebPagesStore {
 		if (!page) return;
 		page.seenAt = Date.now();
 		this.#save();
+	}
+
+	focusAddress(id: string): void {
+		this.cursor = { id, field: 'address', n: (this.cursor?.n ?? 0) + 1 };
+	}
+
+	openFind(id: string): void {
+		this.finding[id] ??= '';
+		this.cursor = { id, field: 'find', n: (this.cursor?.n ?? 0) + 1 };
+	}
+
+	/** Find the next match, or the previous one. */
+	find(id: string, backwards = false): void {
+		const text = this.finding[id];
+		if (text) void webPage({ cmd: 'find', id, text, backwards });
+	}
+
+	closeFind(id: string): void {
+		delete this.finding[id];
+		void webPage({ cmd: 'find_clear', id });
+		void webPage({ cmd: 'focus', id });
 	}
 
 	go(id: string, url: string): void {
@@ -190,6 +220,9 @@ class WebPagesStore {
 			}
 			case 'find':
 				this.found[e.id] = e.found;
+				return;
+			case 'frozen':
+				this.frozen[e.id] = e.image;
 				return;
 			case 'permission':
 				this.prompts = [...this.prompts, { rid: e.rid, id: e.id, site: e.site, kind: e.kind }];
