@@ -1,21 +1,23 @@
 <script lang="ts">
 	/**
-	 * Settings — the native collector dashboard (iOS/Android shell only).
+	 * This iPhone (or iPad): the iOS half of `devices/this`, the way
+	 * DeviceView is the computer's half. It reads the phone's own plugins,
+	 * which exist only on the phone: its streams, its link to the server, its
+	 * sync queue and its notifications.
 	 *
-	 * This phone as a data collector. The list keeps every stream to one line
-	 * — name, state, a chevron — and each stream's controls (enable, stop,
-	 * when, where, notify) live on its own page (`MobileStreamPage`). The
-	 * page and the list read the same status objects, so they cannot
-	 * disagree.
+	 * One component draws the list and every page under it, so the list and
+	 * the pages read the same status objects and cannot disagree, and opening
+	 * a page reads nothing again. `page` is the route's last segment:
+	 * nothing for the list, a stream's key for that stream's page
+	 * (`/virtues/devices/this/audio`), or `activity` for Recent activity.
+	 * Each is an ordinary Settings page, so the phone's top bar and door bar
+	 * stay, and the way back is the bar's chip.
 	 *
-	 * Around the streams: the link to the server, Sync with Recent activity
-	 * as a row beneath it (the full log is its own page — it used to sit
-	 * inline as three runs and a strip of dots, which made the settings list
-	 * scroll past a log nobody had asked to read), the profile, and About.
-	 * The radio counters that used to headline the Sync card are the battery
-	 * bench's instruments, not settings; they sit under About now.
+	 * The list keeps every stream to one row: its name, its state, a
+	 * chevron. What a stream can be told (enable, stop, when, where, notify)
+	 * is on its page. The radio counters are the battery bench's
+	 * instruments, not settings, so they sit in a fold under The app.
 	 */
-	import Icon from "$lib/components/Icon.svelte";
 	import { copyText } from "$lib/utils/clipboard";
 	import Button from "$lib/components/Button.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
@@ -23,7 +25,8 @@
 	import { invoke } from "@tauri-apps/api/core";
 	import { getVersion } from "@tauri-apps/api/app";
 	import { onMount } from "svelte";
-	import MobileStreamPage from "./MobileStreamPage.svelte";
+	import SettingsPage from "$lib/components/settings/SettingsPage.svelte";
+	import LinkRow from "$lib/components/settings/LinkRow.svelte";
 	import MobileAudioSettings from "./MobileAudioSettings.svelte";
 	import Fold from "$lib/components/settings/Fold.svelte";
 	import { scrollToPendingSetting } from "$lib/settings/scroll";
@@ -40,6 +43,12 @@
 		type StreamKey,
 		type StreamStatus,
 	} from "$lib/mobile/deviceTypes";
+
+	let { page = "" }: { page?: string } = $props();
+
+	const word = isIPad ? "iPad" : "iPhone";
+	/** Where every page under the list goes back to. */
+	const home = { route: "/virtues/devices/this", label: `This ${word}` };
 
 	interface ProbeRow {
 		ts: string;
@@ -113,10 +122,6 @@
 	let enablingPhotos = $state(false);
 	let enablingFinance = $state(false);
 	let error = $state<string | null>(null);
-	/** Which stream's page is open, if any. */
-	let open = $state<StreamKey | null>(null);
-	/** The Recent activity page. */
-	let activityOpen = $state(false);
 
 	/** Location fixes only — the probe also writes 0,0 marker rows (start,
 	 * mode changes, regions) for the field log, which are not places. */
@@ -853,7 +858,25 @@
 	}
 
 	const shownStreams = $derived(STREAMS.filter((s) => s.key !== "cycle" || cycleRowShown));
+	/** The stream whose page is open, if any. */
+	const open = $derived<StreamKey | null>(STREAMS.some((s) => s.key === page) ? (page as StreamKey) : null);
 	const openMeta = $derived(open ? STREAMS.find((s) => s.key === open)! : null);
+	const activityOpen = $derived(page === "activity");
+
+	/** How a stream's copies stand, under its state on its page. */
+	function streamSyncLine(k: StreamKey): string | null {
+		const s = streamSync(k);
+		if (!s) return null;
+		if (s.failing > 0) return `${s.failing} retrying`;
+		if (s.queued > 0) return `${s.queued} waiting to sync`;
+		return "Synced to your server";
+	}
+
+	// Leaving the Audio page closes its consent beat, so it is not still open
+	// the next time.
+	$effect(() => {
+		if (open !== "audio") audioConsentOpen = false;
+	});
 
 	onMount(load);
 	// The landing page's This device links name a part of this page.
@@ -869,167 +892,55 @@
 	});
 </script>
 
-<div class="device">
-	<h2 class="settings-label">Reaching your server</h2>
-	<div class="card">
-		<div class="stream">
-			<div class="s-icon" class:on={conn.tone === "on"}>
-				<Icon icon="mynaui:link" width={18} />
-			</div>
-			<div class="s-body">
-				<div class="s-title">{conn.label}</div>
-				<div class="s-sub">{conn.sub}</div>
-			</div>
-			<span class="dot" class:on={conn.tone === "on"} class:off={conn.tone === "off"}></span>
-		</div>
-		{#if notif}
-			<div class="stream" id="setting-notifications">
-				<div class="s-icon" class:on={notif.tone === "on"}>
-					<Icon icon="mynaui:bell" width={18} />
-				</div>
-				<div class="s-body">
-					<div class="s-title">{notif.label}</div>
-					<div class="s-sub">{notif.sub}</div>
-				</div>
-				{#if notif.action}
-					<Button variant="secondary" onclick={allowPush} disabled={allowingPush}>
-						{allowingPush ? "Asking…" : notif.action}
-					</Button>
-				{:else}
-					<span class="dot" class:on={notif.tone === "on"} class:off={notif.tone === "off"}></span>
-				{/if}
-			</div>
-		{/if}
+{#snippet fact(label: string, value: string, note = "")}
+	<div class="fact">
+		<span class="words">
+			<span class="name">{label}</span>
+			{#if note}<span class="note">{note}</span>{/if}
+		</span>
+		<span class="value">{value}</span>
 	</div>
-
-	<h2 class="settings-label">What it sends</h2>
-	<div class="card" id="setting-what-it-sends">
-		{#each shownStreams as s (s.key)}
-			{@const on = streamOn(s.key)}
-			<button class="stream link" type="button" onclick={() => (open = s.key)}>
-				<div class="s-icon" class:on>
-					<Icon icon={s.icon} width={18} />
-				</div>
-				<div class="s-body">
-					<div class="s-title">{s.title}</div>
-					<div class="s-sub">{streamStatus(s.key)}</div>
-				</div>
-				{#if on}
-					<span class="dot on" class:hollow={s.key === "audio" && !!audio?.mutedBy}></span>
-				{/if}
-				<Icon icon="mynaui:chevron-right" width={18} class="chev" />
-			</button>
-		{/each}
-	</div>
-
-	<h2 class="settings-label">Sending</h2>
-	<div class="card">
-		<div class="stream">
-			<div class="s-icon" class:on={!!sync && sync.queued === 0}>
-				<Icon icon="mynaui:refresh" width={18} />
-			</div>
-			<div class="s-body">
-				<div class="s-title">
-					{#if !sync}—{:else if sync.queued === 0}Synced to your server{:else}{sync.queued} waiting to sync{/if}
-				</div>
-				<div class="s-sub">
-					{#if sync && sync.failing > 0}{sync.failing} retrying{:else}Uploaded over your private link{/if}
-				</div>
-			</div>
-			<Button variant="secondary" onclick={syncNow} disabled={syncingNow}>
-				{syncingNow ? "Syncing…" : "Sync now"}
-			</Button>
-		</div>
-		<!-- What the phone has recorded lately, as a door (VIR-348). It sits
-		     under Sync because that is the question it answers: is anything
-		     being kept, and when was the last of it. -->
-		<button class="stream link" type="button" onclick={() => (activityOpen = true)}>
-			<div class="s-icon" class:on={enabled}>
-				<Icon icon="mynaui:clock-circle" width={18} />
-			</div>
-			<div class="s-body">
-				<div class="s-title">Recent activity</div>
-				<div class="s-sub">{loading ? "Loading…" : activityLine}</div>
-			</div>
-			<Icon icon="mynaui:chevron-right" width={18} class="chev" />
-		</button>
-	</div>
-
-	<h2 class="settings-label">The app</h2>
-	<div class="card" id="setting-the-app">
-		<div class="about">
-			<span>App</span><span class="v">{version || "Not known"}</span>
-		</div>
-		<p class="about-note">New versions come from Apple.</p>
-		<div class="about">
-			<span>Screens</span><span class="v">{buildLabel(BUILD)}</span>
-		</div>
-		<p class="about-note">They update with your server.</p>
-	</div>
-
-	<!-- Counters for working out a sync problem, out of the way of everyone else. -->
-	<div class="trouble">
-		<Fold label="For troubleshooting" sub="Recorded points and the radio's counters.">
-			<div class="card">
-				<div class="about">
-					<span>Recorded points</span><span class="v">{fixes.length}</span>
-				</div>
-				{#if radio}
-					<div class="about">
-						<span>{radio.parked ? "Radio resting" : "Link active"}</span>
-						<span class="v">{radio.drains} uploads · {fmtBytes(radio.bytes)}</span>
-					</div>
-				{/if}
-			</div>
-		</Fold>
-	</div>
-
-	<h2 class="settings-label">Unpair</h2>
-	<p class="unpair-note">
-		This {isIPad ? "iPad" : "iPhone"} stops reaching your server at once, and the app goes back to setup. What it already sent stays.
-	</p>
-	<div class="card">
-		<button class="danger-row" onclick={unpairDevice} disabled={forgetting} type="button">
-			{forgetting ? "Unpairing…" : `Unpair this ${isIPad ? "iPad" : "iPhone"}`}
-		</button>
-	</div>
-</div>
+{/snippet}
 
 {#if open && openMeta}
-	<MobileStreamPage
-		title={openMeta.title}
-		icon={openMeta.icon}
-		status={streamStatus(open)}
-		on={streamOn(open)}
-		live={open === "audio" && audio?.authorized ? !!audioNow?.live : null}
-		statusNote={open === "audio" ? audioNow?.explain : null}
-		description={openMeta.description}
-		note={openMeta.note}
-		action={streamAction(open)}
-		sync={streamSync(open)}
-		{error}
-		onBack={() => {
-			open = null;
-			audioConsentOpen = false;
-		}}
-	>
+	{@const action = streamAction(open)}
+	<SettingsPage title={openMeta.title} lede={openMeta.description} back={home}>
+		<section class="group">
+			<div class="row">
+				<span class="words">
+					<span class="name">{streamStatus(open)}</span>
+					{#if open === "audio" && audioNow?.explain}
+						<span class="note">{audioNow.explain}</span>
+					{:else if streamSyncLine(open)}
+						<span class="note">{streamSyncLine(open)}</span>
+					{/if}
+				</span>
+				{#if action}
+					<Button variant="secondary" onclick={action.onclick} disabled={action.disabled}>{action.label}</Button>
+				{/if}
+			</div>
+			{#if openMeta.note}<p class="lead-note">{openMeta.note}</p>{/if}
+			{#if error}<p class="lead-note warn">{error}</p>{/if}
+		</section>
+
 		{#if open === "audio"}
 			{#if audioConsentOpen && !audio?.authorized}
 				<!-- The consent beat this one stream earns. -->
-				<div class="consent">
-					<p>
+				<section class="group">
+					<h2 class="settings-label">Before the microphone goes on</h2>
+					<p class="lead-note body">
 						The microphone stays on while your phone is with you. Virtues keeps a recording
 						when there is sound, and notes quiet time without keeping the audio. Everyone
 						in the room is included. Your server has a cloud AI model transcribe the
 						recordings and keeps the transcripts in your record.
 					</p>
-					<p>
+					<p class="lead-note body">
 						Recording hours can silence any part of the week, and a place can be marked
 						"never record here". Other people's voices will still be in your recordings. In
 						some places, recording a conversation needs everyone's consent. That part is
 						yours to honor.
 					</p>
-					<div class="consent-actions">
+					<div class="choice">
 						<Button
 							variant="secondary"
 							onclick={() => {
@@ -1042,7 +953,7 @@
 						</Button>
 						<Button variant="ghost" onclick={() => (audioConsentOpen = false)}>Not now</Button>
 					</div>
-				</div>
+				</section>
 			{/if}
 			{#if audio?.authorized}
 				<MobileAudioSettings
@@ -1053,290 +964,221 @@
 				/>
 			{/if}
 		{/if}
-	</MobileStreamPage>
-{/if}
-
-{#if activityOpen}
-	<!-- Every run, newest first, in the stream page's frame: the same back
-	     header and status card the streams get, no primary action beyond a
-	     refresh. Consecutive fixes at one spot are one run with a count, so
-	     a phone that sat on a desk all afternoon is one line, not forty. -->
-	<MobileStreamPage
+	</SettingsPage>
+{:else if activityOpen}
+	<!-- Every run, newest first. Consecutive fixes at one spot are one run
+	     with a count, so a phone that sat on a desk all afternoon is one
+	     line, not forty. -->
+	<SettingsPage
 		title="Recent activity"
-		icon="mynaui:clock-circle"
-		status={activityLine}
-		on={enabled}
-		description="Location fixes this phone has recorded, newest first. This list collapses fixes at the same spot into one run with a count; a filled dot means the app was in the background when it recorded."
-		action={{ label: loading ? "Loading…" : "Refresh", onclick: load, disabled: loading }}
-		{error}
-		onBack={() => (activityOpen = false)}
+		lede="Location fixes this phone has recorded, newest first, with fixes at one spot counted as one."
+		back={home}
 	>
-		<!-- For a bug report: what the recorder and the location probe did
-		     lately, as a text file. Above the list so it is never 300 runs
-		     down. -->
-		<div class="card share">
-			<button class="stream link" type="button" onclick={shareLog} disabled={sharing}>
-				<div class="s-icon">
-					<Icon icon="mynaui:file-text" width={18} />
-				</div>
-				<div class="s-body">
-					<div class="s-title">{sharing ? "Preparing…" : "Share the log"}</div>
-					<div class="s-sub">{shareNote ?? "What recording and location did lately, without your locations or places"}</div>
-				</div>
-			</button>
-		</div>
-		<div class="card activity">
+		<section class="group">
+			<div class="row">
+				<span class="words"><span class="name">{activityLine}</span></span>
+				<Button variant="secondary" onclick={load} disabled={loading}>{loading ? "Loading…" : "Refresh"}</Button>
+			</div>
+			<!-- For a bug report: what the recorder and the location probe did
+			     lately, as a text file. Above the list so it is never 300 runs
+			     down. -->
+			<div class="row">
+				<span class="words">
+					<span class="name">Share the log</span>
+					<span class="note">{shareNote ?? "What recording and location did lately, without your locations or places."}</span>
+				</span>
+				<Button variant="secondary" onclick={shareLog} disabled={sharing}>{sharing ? "Preparing…" : "Share"}</Button>
+			</div>
+			{#if error}<p class="lead-note warn">{error}</p>{/if}
+		</section>
+
+		<section class="group">
+			<h2 class="settings-label">Fixes</h2>
 			{#if loading && runs.length === 0}
-				<div class="empty">Loading…</div>
+				<p class="lead-note">Loading…</p>
 			{:else if runs.length === 0}
-				<div class="empty">No location fixes yet. Turn on Location to see them here.</div>
+				<p class="lead-note">No location fixes yet. Turn on Location to see them here.</p>
 			{:else}
 				{#each runs as r, i (i)}
-					<div class="log">
-						<span class="l-dot" class:bg={r.appState !== "active"}></span>
-						<div class="l-body">
-							<div class="l-top">
-								<span class="l-time">{rel(r.ts)}</span>
-								<span class="l-state">{r.appState === "active" ? "in use" : "background"}</span>
-								{#if r.count > 1}<span class="l-count">×{r.count}</span>{/if}
-							</div>
-							<div class="l-sub">
-								{r.lat.toFixed(4)}, {r.lon.toFixed(4)}
-								{#if r.launchReason && r.launchReason !== "none"}· {r.launchReason}{/if}
-							</div>
-						</div>
-					</div>
+					{@render fact(
+						rel(r.ts),
+						`${r.appState === "active" ? "In use" : "Background"}${r.count > 1 ? ` · ${r.count} fixes` : ""}`,
+						`${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}${r.launchReason && r.launchReason !== "none" ? ` · ${r.launchReason}` : ""}`,
+					)}
 				{/each}
 			{/if}
-		</div>
-	</MobileStreamPage>
+		</section>
+	</SettingsPage>
+{:else}
+	<SettingsPage title="This {word}" lede="What it sends, how it reaches your server, and the app.">
+		<section class="group">
+			<h2 class="settings-label">Reaching your server</h2>
+			<div class="row">
+				<span class="words">
+					<span class="name">{conn.label}</span>
+					{#if conn.sub}<span class="note" class:warn={conn.tone === "off"}>{conn.sub}</span>{/if}
+				</span>
+			</div>
+			{#if notif}
+				<div class="row" id="setting-notifications">
+					<span class="words">
+						<span class="name">{notif.label}</span>
+						<span class="note" class:warn={notif.tone === "off"}>{notif.sub}</span>
+					</span>
+					{#if notif.action}
+						<Button variant="secondary" onclick={allowPush} disabled={allowingPush}>
+							{allowingPush ? "Asking…" : notif.action}
+						</Button>
+					{/if}
+				</div>
+			{/if}
+		</section>
+
+		<section class="group" id="setting-what-it-sends">
+			<h2 class="settings-label">What it sends</h2>
+			{#each shownStreams as s (s.key)}
+				<LinkRow
+					id="stream-{s.key}"
+					label={s.title}
+					help={streamStatus(s.key)}
+					value=""
+					href="/virtues/devices/this/{s.key}"
+					tabLabel="Settings · {s.title}"
+				/>
+			{/each}
+		</section>
+
+		<section class="group">
+			<h2 class="settings-label">Sending</h2>
+			<div class="row">
+				<span class="words">
+					<span class="name">
+						{#if !sync}{loading ? "Checking…" : "Not known"}{:else if sync.queued === 0}Synced to your server{:else}{sync.queued} waiting to sync{/if}
+					</span>
+					<span class="note">
+						{#if sync && sync.failing > 0}{sync.failing} retrying{:else}Uploaded over your private link{/if}
+					</span>
+				</span>
+				<Button variant="secondary" onclick={syncNow} disabled={syncingNow}>
+					{syncingNow ? "Syncing…" : "Sync now"}
+				</Button>
+			</div>
+			{#if error}<p class="lead-note warn">{error}</p>{/if}
+			<!-- What the phone has recorded lately, as a door (VIR-348). It sits
+			     under Sync because that is the question it answers: is anything
+			     being kept, and when was the last of it. -->
+			<LinkRow
+				id="recent-activity"
+				label="Recent activity"
+				help={loading ? "Loading…" : activityLine}
+				value=""
+				href="/virtues/devices/this/activity"
+				tabLabel="Settings · Recent activity"
+			/>
+		</section>
+
+		<section class="group" id="setting-the-app">
+			<h2 class="settings-label">The app</h2>
+			{@render fact("App", version || "Not known", "New versions come from Apple.")}
+			{@render fact("Screens", buildLabel(BUILD), "They update with your server.")}
+			<!-- Counters for working out a sync problem, out of the way of everyone else. -->
+			<Fold label="For troubleshooting" sub="Recorded points and the radio's counters.">
+				{@render fact("Recorded points", String(fixes.length))}
+				{#if radio}
+					{@render fact(radio.parked ? "Radio resting" : "Link active", `${radio.drains} uploads · ${fmtBytes(radio.bytes)}`)}
+				{/if}
+			</Fold>
+		</section>
+
+		<section class="group">
+			<h2 class="settings-label">Unpair</h2>
+			<p class="lead-note body">
+				This {word} stops reaching your server at once, and the app goes back to setup. What it already sent stays.
+			</p>
+			<Button variant="danger" class="unpair" onclick={unpairDevice} disabled={forgetting}>
+				{forgetting ? "Unpairing…" : `Unpair this ${word}`}
+			</Button>
+		</section>
+	</SettingsPage>
 {/if}
 
 <style>
-	.device {
-		padding-bottom: 8px;
-	}
-	/* Section headings take the Settings page's serif (.settings-label, set
-	   by SettingsPage); this adds the space above each. */
-	.device h2 {
-		margin-top: 32px;
+	/* A section of the page, as on the computer's device page (DeviceView):
+	   the serif heading SettingsPage sets, then rows with no box around them. */
+	.group {
+		padding: 24px 0 8px;
 	}
 
-	.device h2:first-child {
-		margin-top: 8px;
+	/* Where something stands, with its one action at the right. */
+	.row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 16px;
+		min-height: 56px;
+		padding: 8px 0;
 	}
 
-	.about-note,
-	.unpair-note {
-		margin: 0;
-		padding: 0 14px 12px;
-		font-size: 12px;
+	/* A fact: its name, one line under it, and its value at the right. */
+	.fact {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: baseline;
+		gap: 16px;
+		padding: 8px 0;
+	}
+
+	.words {
+		min-width: 0;
+	}
+
+	/* The names and lines read as LinkRow's do, beside them in the list. */
+	.name {
+		display: block;
+		font-size: 15px;
+		color: var(--color-foreground);
+	}
+
+	.note {
+		display: block;
+		margin-top: 4px;
+		font-size: var(--text-small);
 		line-height: 1.45;
 		color: var(--color-foreground-muted);
 	}
 
-	.about-note {
-		margin-top: -8px;
-		border-bottom: 1px solid var(--color-border);
-	}
-
-	.unpair-note {
-		padding: 0 4px 12px;
-		font-size: 13px;
-	}
-
-	.trouble {
-		margin-top: 16px;
-	}
-	.card {
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-xl);
-		overflow: hidden;
-	}
-
-	.stream {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 12px 14px;
-		border-bottom: 1px solid var(--color-border);
-	}
-	.stream:last-child {
-		border-bottom: 0;
-	}
-	.stream.link {
-		width: 100%;
-		border-left: 0;
-		border-right: 0;
-		border-top: 0;
-		background: transparent;
-		color: inherit;
-		text-align: left;
-		cursor: pointer;
-	}
-	.stream.link:last-child {
-		border-bottom: 0;
-	}
-	.stream :global(.chev) {
-		color: var(--color-foreground-muted);
-		flex: none;
-		margin-right: -4px;
-	}
-	.s-icon {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 30px;
-		height: 30px;
-		flex: none;
-		border-radius: var(--radius-lg);
-		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
-		color: var(--color-foreground-muted);
-	}
-	.s-icon.on {
-		background: color-mix(in srgb, var(--color-primary) 16%, transparent);
-		color: var(--color-primary);
-	}
-	.s-body {
-		flex: 1;
-		min-width: 0;
-	}
-	.s-title {
-		font-size: 15px;
-		font-weight: 550;
-	}
-	.s-sub {
-		font-size: 12px;
-		color: var(--color-foreground-muted);
-		margin-top: 1px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.dot {
-		width: 8px;
-		height: 8px;
-		flex: none;
-		border-radius: 50%;
-		background: var(--color-foreground-muted);
-	}
-	.dot.on {
-		background: var(--color-success);
-	}
-	/* On, but deliberately keeping nothing right now (a muted place or hour). */
-	.dot.on.hollow {
-		background: transparent;
-		box-shadow: inset 0 0 0 2px var(--color-success);
-	}
-
-	/* The consent interstitial on the Audio page: plain sentences, then the choice. */
-	.consent {
-		margin-top: 16px;
-		padding: 14px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-xl);
-	}
-	.consent p {
-		margin: 0 0 10px;
-		font-size: 13px;
-		line-height: 1.5;
-		color: var(--color-foreground-muted);
-	}
-	.consent-actions {
-		display: flex;
-		gap: 10px;
-		margin-top: 2px;
-	}
-
-	/* Recent activity: one run per line, on its own page. */
-	.card.share,
-	.card.activity {
-		margin-top: 16px;
-	}
-	.log {
-		display: flex;
-		align-items: flex-start;
-		gap: 10px;
-		padding: 10px 14px;
-		border-bottom: 1px solid var(--color-border);
-		color: var(--color-foreground-muted);
-	}
-	.log:last-child {
-		border-bottom: 0;
-	}
-	.l-dot {
-		width: 8px;
-		height: 8px;
-		flex: none;
-		border-radius: 50%;
-		margin-top: 6px;
-		background: color-mix(in srgb, var(--color-foreground) 22%, transparent);
-	}
-	.l-dot.bg {
-		background: var(--color-success);
-	}
-	.l-body {
-		flex: 1;
-		min-width: 0;
-	}
-	.l-top {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-	.l-time {
-		font-size: 13px;
-		color: var(--color-foreground);
-		font-weight: 400;
-	}
-	.l-state {
-		font-size: 11px;
-		color: var(--color-foreground-muted);
-	}
-	.l-count {
-		font-size: 11px;
-		font-weight: 400;
-		color: var(--color-foreground-muted);
-		font-variant-numeric: tabular-nums;
-	}
-	.l-sub {
-		font-size: 12px;
-		font-variant-numeric: tabular-nums;
-		margin-top: 1px;
-	}
-	.about {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 12px 14px;
-		border-bottom: 1px solid var(--color-border);
-		font-size: 14px;
-	}
-	.about .v {
+	.value {
+		font-size: var(--text-label);
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
 		text-align: right;
 	}
-	.danger-row {
-		display: block;
-		width: 100%;
-		padding: 12px 14px;
-		border: none;
-		background: transparent;
-		color: var(--color-error);
-		font-size: 14px;
-		font-weight: 400;
-		text-align: left;
-		cursor: pointer;
+
+	.note.warn,
+	.lead-note.warn {
+		color: var(--color-warning);
 	}
-	.danger-row:disabled {
-		opacity: 0.5;
-	}
-	.empty {
-		padding: 14px;
-		font-size: 13px;
+
+	.lead-note {
+		margin: 4px 0 0;
+		max-width: 60ch;
+		font-size: var(--text-small);
+		line-height: 1.5;
 		color: var(--color-foreground-muted);
+	}
+
+	.lead-note.body {
+		margin-bottom: 12px;
+		font-size: var(--text-label);
+	}
+
+	.choice {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.group :global(.unpair) {
+		margin-top: 4px;
 	}
 </style>

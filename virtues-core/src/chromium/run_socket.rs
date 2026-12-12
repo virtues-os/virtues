@@ -11,8 +11,10 @@
 //!   The program never handles the cookie values for this.
 //! - `{"op": "fetch", "page": URL, "url": URL, "headers": {..}}` makes a GET
 //!   from a side tab on `page`'s website ([`super::fetch`]).
-//! - `{"op": "visit", "page": URL}` opens `page` in that side tab and
-//!   reads it as a person does ([`super::visit`]).
+//! - `{"op": "read", "page": URL, "capture": TEXT, "more": bool}` opens
+//!   `page` in that side tab, or with `more` reads further down the page it
+//!   is on, as a person does, and answers the responses the page itself
+//!   loaded meanwhile whose address holds `capture` ([`super::read`]).
 //!
 //! An answer is `{"ok": ..}` or `{"error": "sentence"}`.
 
@@ -146,13 +148,18 @@ async fn answer(req: &Value, websites: &[String], jar: &[Value], sent: &Mutex<Ve
             }
             Ok(out)
         }
-        Some("visit") => {
-            let (out, requests) = super::visit(page, websites).await?;
+        Some("read") => {
+            let capture = s("capture").filter(|c| !c.is_empty());
+            if capture.is_some_and(|c| c.len() > 200) {
+                return Err("`capture` is at most 200 characters.".into());
+            }
+            let more = req.get("more").and_then(Value::as_bool) == Some(true);
+            let (out, requests) = super::read(page, capture, more, websites).await?;
             if let Ok(mut kept) = sent.lock() {
                 kept.extend(requests);
             }
             Ok(out)
         }
-        _ => Err("`op` must be `seed`, `fetch` or `visit`.".into()),
+        _ => Err("`op` must be `seed`, `fetch` or `read`.".into()),
     }
 }

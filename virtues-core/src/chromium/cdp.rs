@@ -169,8 +169,10 @@ fn dispatch(msg: Value, pending: &Pending, events: &broadcast::Sender<Event>) {
 /// several `Network` events per request, some carrying every header, and the
 /// channel holds the last 1024 until a step reads them: kept whole, a page
 /// could fill the server's memory with them and push target events out of
-/// the channel. A request keeps only its host; every other `Network` and
-/// `Page` event except a dialog opening is dropped.
+/// the channel. A request keeps only its host, and the response to a page's
+/// own data request (`fetch` or XHR) only its id, address and status, for a
+/// skill's read (`super::read`). Every other `Network` and `Page` event
+/// except a dialog opening is dropped.
 fn kept(ev: Value) -> Option<Value> {
     let method = ev.get("method").and_then(Value::as_str).unwrap_or_default();
     match method {
@@ -180,6 +182,14 @@ fn kept(ev: Value) -> Option<Value> {
                 .and_then(|u| url::Url::parse(u).ok())
                 .and_then(|u| u.host_str().map(str::to_ascii_lowercase))?;
             Some(json!({ "method": method, "sessionId": ev["sessionId"], "params": { "host": host } }))
+        }
+        "Network.responseReceived" if matches!(ev["params"]["type"].as_str(), Some("Fetch" | "XHR")) => {
+            let r = &ev["params"]["response"];
+            Some(json!({
+                "method": method,
+                "sessionId": ev["sessionId"],
+                "params": { "requestId": ev["params"]["requestId"], "url": r["url"], "status": r["status"] },
+            }))
         }
         "Page.javascriptDialogOpening" => Some(ev),
         m if m.starts_with("Network.") || m.starts_with("Page.") => None,
@@ -282,6 +292,11 @@ mod tests {
         });
         assert_eq!(kept(big).unwrap(), json!({ "method": "Network.requestWillBeSent", "sessionId": "S1", "params": { "host": "cdn.example.com" } }));
         assert!(kept(json!({ "method": "Network.dataReceived", "params": {} })).is_none());
+        let data = json!({ "method": "Network.responseReceived", "sessionId": "S1", "params": {
+            "requestId": "R1", "type": "Fetch", "response": { "url": "https://example.com/api", "status": 200, "headers": { "a": "b" } } } });
+        assert_eq!(kept(data).unwrap(), json!({ "method": "Network.responseReceived", "sessionId": "S1",
+            "params": { "requestId": "R1", "url": "https://example.com/api", "status": 200 } }));
+        assert!(kept(json!({ "method": "Network.responseReceived", "params": { "type": "Image", "response": {} } })).is_none());
         assert!(kept(json!({ "method": "Page.frameNavigated", "params": {} })).is_none());
         assert!(kept(json!({ "method": "Page.javascriptDialogOpening", "params": { "type": "confirm" } })).is_some());
         assert!(kept(json!({ "method": "Target.targetCreated", "params": {} })).is_some());

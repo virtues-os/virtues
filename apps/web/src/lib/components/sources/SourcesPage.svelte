@@ -34,8 +34,14 @@
 	import { isImportSource } from '$lib/imports';
 	import { reloadOnReturn } from './connectDispatch';
 	import type { Tab } from '$lib/tabs/types';
+	import { usePhoneTitle } from '$lib/stores/paneActions.svelte';
+	import BackChip from '$lib/components/settings/BackChip.svelte';
 
 	let { tab }: { tab: Tab } = $props();
+
+	// The Settings landing is the phone's way in, so the phone's top bar
+	// holds the way back to it, as on a Settings page.
+	usePhoneTitle(() => backChip);
 
 	const store = sourcesStore;
 
@@ -345,6 +351,10 @@
 	}
 </script>
 
+
+{#snippet backChip()}
+	<BackChip label="Settings" onclick={() => windowShellStore.open('/virtues', { label: 'Settings' })} />
+{/snippet}
 
 <Page title="Sources" description="What your server reads from, and the tools your assistant can use for you." maxWidth="medium">
 	{#if notice}

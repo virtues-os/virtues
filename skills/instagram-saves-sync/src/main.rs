@@ -23,23 +23,22 @@
 //! findability survives even when the image cannot be fetched: the row is
 //! written either way.
 //!
-//! When the server runs its own browser, the request is made from a
-//! side tab on instagram.com there instead (`virtues_skills::browser`):
-//! the site sees its own page asking, with the tab's cookies, its own
-//! `x-ig-www-claim` and Chrome's headers. The stored sign-in starts the
-//! browser's session, and the browser keeps whatever the site changes in it.
-//! Replay stays for servers without a browser.
-//!
-//! In the browser, a run first opens Instagram's home page and reads it as
-//! a person does, with a pause and a few scrolls, then asks for the saves
-//! from that page. It makes no other request to Instagram's API. Pages
-//! after the first wait a few seconds, never the same number twice in a row.
+//! When the server runs its own browser, the run reads your Saved page
+//! there instead (`virtues_skills::browser::read`): it opens
+//! `instagram.com/<username>/saved/all-posts/` in a tab, scrolls as a person
+//! does, and keeps the saved-feed answers Instagram's own page loaded. The
+//! run sends no request of its own, so every request Instagram sees comes
+//! from its page, with its headers. Reading further down loads the next
+//! page of saves the same way. The username is the skill's `username`
+//! setting. Replay stays for servers without a browser.
 //!
 //! Saves are an EVENT source, not a snapshot: a post's absence from a page
 //! means nothing, so there is no tombstoning. Un-saves are a known gap, as with
 //! X un-bookmarks and GitHub un-stars.
 
 mod transform;
+
+use std::collections::VecDeque;
 
 use anyhow::{Context, Result};
 use virtues_skills::CheckStatus;
@@ -50,8 +49,11 @@ use virtues_helpers::{connect_from_env, output, read_input};
 const ACTION: &str = "instagram_saves_sync";
 const SAVED_URL: &str = "https://www.instagram.com/api/v1/feed/saved/posts/";
 
-/// The page the browser asks from.
+/// Instagram's own site, where the browser's sign-in is put.
 const HOME: &str = "https://www.instagram.com/";
+
+/// What the saved-feed answers' addresses hold, so a read keeps them.
+const SAVED_PATH: &str = "/api/v1/feed/saved/posts/";
 
 /// The config key for the sign-in the browser last started from: a digest
 /// of its session cookie, never the cookie.
@@ -119,6 +121,25 @@ async fn main() -> Result<()> {
         .and_then(Value::as_str)
         .map(str::to_string);
 
+    // The Saved page's address needs your username.
+    let saved_page = if browser {
+        let username = input
+            .settings
+            .as_ref()
+            .and_then(|s| s.get("username"))
+            .and_then(Value::as_str)
+            .map(|u| u.trim().trim_start_matches('@').to_string())
+            .unwrap_or_default();
+        if !is_username(&username) {
+            anyhow::bail!("Set your Instagram username in this skill's settings: letters, digits, periods and underscores, up to 30.");
+        }
+        format!("{HOME}{username}/saved/all-posts/")
+    } else {
+        String::new()
+    };
+    let mut loaded: VecDeque<Value> = VecDeque::new();
+    let mut opened = false;
+
     let last_seen = virtues_skills::config_str(&input, "newest_id").map(String::from);
 
     let storage = lake::storage_from_env()?;
@@ -140,25 +161,20 @@ async fn main() -> Result<()> {
     let mut hit_page_cap = true;
     let mut items_seen = 0usize;
 
-    // A visit that lands on the login page ends the run before any request
-    // to Instagram's API: a session Instagram ended is never asked again.
-    if browser && visit_home().await {
-        virtues_skills::needs_reconnect(&pool, &input, "Instagram ended this session. Log in again to reconnect.").await;
-        anyhow::bail!("instagram sent the server's browser to its login page. Reconnect Instagram.");
-    }
-
     for page in 0..MAX_PAGES {
-        // Pace multi-page runs — Instagram flags rapid automated access, and a
-        // flagged session costs the whole credential. Only a first backfill
-        // pages at all; a steady-state run is one page and never sleeps.
-        if page > 0 {
+        // Pace multi-page replay — Instagram flags rapid automated access, and
+        // a flagged session costs the whole credential. Only a first backfill
+        // pages at all; a steady-state run is one page and never sleeps. The
+        // browser's reading paces itself.
+        if page > 0 && !browser {
             tokio::time::sleep(page_pause()).await;
         }
 
         let body: Value = if browser {
-            match browser_page(max_id.as_deref()).await? {
-                Some(body) => body,
-                None => {
+            match browser_page(&saved_page, &mut loaded, &mut opened).await? {
+                BrowserPage::Saves(body) => body,
+                BrowserPage::Ended => {
+                    // A session Instagram ended is never asked again.
                     virtues_skills::needs_reconnect(
                         &pool,
                         &input,
@@ -166,6 +182,11 @@ async fn main() -> Result<()> {
                     )
                     .await;
                     anyhow::bail!("instagram sent the server's browser to its login page. Reconnect Instagram.");
+                }
+                BrowserPage::NoMore => {
+                    tracing::warn!("instagram: the Saved page loaded no more saves; older ones wait for the next run");
+                    hit_page_cap = false;
+                    break;
                 }
             }
         } else {
@@ -303,24 +324,6 @@ async fn main() -> Result<()> {
     output(&summary, &input.config)
 }
 
-/// Open the home page in the browser and read it as a person does, so the
-/// request for saves comes from a visit to it. A visit that fails leaves
-/// the run to ask anyway: the request after it says whether the session
-/// still works. Answers whether Instagram sent the visit to its login page.
-async fn visit_home() -> bool {
-    match virtues_skills::browser::visit(HOME).await {
-        Ok(at) => {
-            let login = at.contains("/accounts/login");
-            tracing::info!(login, "instagram: visited before asking");
-            login
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "instagram: the visit before asking failed");
-            false
-        }
-    }
-}
-
 /// A short digest of the stored sign-in's session cookie, which changes
 /// when the owner signs in again.
 fn stored_session(input: &virtues_helpers::SkillInput) -> Option<String> {
@@ -337,31 +340,52 @@ fn page_pause() -> std::time::Duration {
     std::time::Duration::from_millis(2_000 + u64::from(nanos) % 3_000)
 }
 
-/// One page of saves from the server's browser, or `None` when Instagram
-/// ended the session. An ended session is not asked again: a request
-/// after Instagram ends a session is one more mark of a program.
-async fn browser_page(max_id: Option<&str>) -> Result<Option<Value>> {
-    let url = match max_id {
-        Some(cursor) => reqwest::Url::parse_with_params(SAVED_URL, &[("max_id", cursor)])?.to_string(),
-        None => SAVED_URL.to_string(),
-    };
-    let headers = [
-        ("accept", "*/*"),
-        ("x-ig-app-id", IG_APP_ID),
-        ("x-csrftoken", "{cookie:csrftoken}"),
-        ("x-requested-with", "XMLHttpRequest"),
-        // What Instagram's page sends before it has a claim of its own.
-        ("x-ig-www-claim", "{sessionStorage:www-claim-v2|0}"),
-    ];
-    let got = virtues_skills::browser::fetch(HOME, &url, &headers).await?;
-    if got.redirected || got.status == 401 || got.page_url.contains("/accounts/login") {
-        return Ok(None);
+/// What the next page of saves from the browser is.
+enum BrowserPage {
+    Saves(Value),
+    /// Instagram sent the tab to its login page.
+    Ended,
+    /// Reading further down loaded nothing more.
+    NoMore,
+}
+
+/// The next page of saves Instagram's own Saved page loaded. The pages it
+/// loaded on opening come first; after them the run reads further down the
+/// page, up to twice, for the next.
+async fn browser_page(saved_page: &str, loaded: &mut VecDeque<Value>, opened: &mut bool) -> Result<BrowserPage> {
+    for _ in 0..2 {
+        if let Some(body) = loaded.pop_front() {
+            return Ok(BrowserPage::Saves(body));
+        }
+        let first = !*opened;
+        let read = virtues_skills::browser::read(saved_page, SAVED_PATH, *opened).await?;
+        *opened = true;
+        if read.page_url.contains("/accounts/login") {
+            return Ok(BrowserPage::Ended);
+        }
+        for r in read.responses {
+            if r.status == 401 {
+                return Ok(BrowserPage::Ended);
+            }
+            if !(200..300).contains(&r.status) {
+                let said: String = r.body.chars().take(300).collect();
+                anyhow::bail!("Instagram's Saved page got {} for its saves: {said}", r.status);
+            }
+            loaded.push_back(serde_json::from_str(&r.body).context("instagram response was not JSON")?);
+        }
+        if first && loaded.is_empty() {
+            anyhow::bail!(
+                "Instagram's Saved page loaded no saves at {}. Check the username in this skill's settings.",
+                read.page_url
+            );
+        }
     }
-    if !(200..300).contains(&got.status) {
-        let said: String = got.body.chars().take(300).collect();
-        anyhow::bail!("Instagram saves returned {} from the server's browser: {said}", got.status);
-    }
-    Ok(Some(serde_json::from_str(&got.body).context("instagram response was not JSON")?))
+    Ok(loaded.pop_front().map_or(BrowserPage::NoMore, BrowserPage::Saves))
+}
+
+/// An Instagram username: up to 30 letters, digits, periods and underscores.
+fn is_username(u: &str) -> bool {
+    !u.is_empty() && u.len() <= 30 && u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
 }
 
 /// Whether a run found nothing on a connection that has never synced. A
@@ -386,6 +410,14 @@ fn csrftoken_from(cookies: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_username_is_what_instagram_allows_in_an_address() {
+        assert!(is_username("nick.example_1"));
+        assert!(!is_username(""));
+        assert!(!is_username("nick/../accounts"));
+        assert!(!is_username(&"a".repeat(31)));
+    }
 
     #[test]
     fn a_page_pause_is_two_to_five_seconds() {

@@ -7,6 +7,7 @@ metadata:
   run: instagram_saves_sync
   source: instagram
   websites: instagram.com cdninstagram.com fbcdn.net facebook.com
+  settings: username (text, "")
   limit: 600 seconds
   writes: content_bookmark
 ---
