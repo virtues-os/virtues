@@ -193,8 +193,10 @@ history beyond a local file.
    a sign-in window's in its opener's. A sign-in that asks for the email on
    one page and the password on the next is handled: the first page offers
    the username alone, with no Touch ID, and the password page offers only
-   that account and saves the password under it. Forms in frames are not
-   handled.
+   that account and saves the password under it. A form inside a frame
+   belongs to the frame's own site: it is offered, saved and filled for
+   that site, the popover names the site when it differs from the page's,
+   and the fill goes only into that frame while it is still on that site.
 4. **Clips.** ⌘D over any page: the piece, an optional sentence, a
    proposed project (decision 2), kept as a bookmark (decision 5).
 
