@@ -350,6 +350,7 @@
 		// that shows your history, as every new web page does.
 		void canWebPages().then((yes) => {
 			if (!yes) return;
+			webPages.available = true;
 			webPages.start();
 			shortcuts.register({
 				id: "web.new",

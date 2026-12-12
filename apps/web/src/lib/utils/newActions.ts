@@ -13,6 +13,7 @@ import { shortcuts } from '$lib/shortcuts/registry.svelte';
 import { newProject } from '$lib/utils/projectActions';
 import { newTaskDialog } from '$lib/stores/newTask.svelte';
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
+import { webPages } from '$lib/stores/webPages.svelte';
 
 /** Where a new thing opens: its route, and the label its tab starts with. */
 export type Opener = (route: string, label: string) => void;
@@ -61,8 +62,8 @@ export function dayPageRoute(daysAgo: number): string {
 }
 
 /**
- * Everything you can make, each with its shortcut. The New menu shows the
- * four kinds by their nouns alone, since New is the icon that opened it.
+ * Everything you can make, each with its shortcut, and in the Mac app a web
+ * page. The New menu shows the kinds by their nouns alone, since New is the icon that opened it.
  * The side strip's menu and search say "New chat" and so on. `surface` is
  * where a new chat opens; `open` is where everything else does.
  */
@@ -98,11 +99,21 @@ export function createMenuItems(open: Opener, surface: Surface, opts: { nouns?: 
 			action: () => newProject(open),
 		},
 	];
+	if (webPages.available) {
+		items.push({
+			id: 'new-web-page',
+			label: label('Web page'),
+			icon: 'mynaui:globe',
+			shortcut: shortcuts.format('mod+t'),
+			action: () => void webPages.openNew(),
+		});
+	}
 	return items;
 }
 
 /**
- * The New menu: Chat, Page, Task and Project, each opening in the main view
+ * The New menu: Chat, Page, Task and Project, and Web page in the Mac app,
+ * each opening in the main view
  * as its shortcut does, with Chat focused so Enter makes one. It opens
  * under `anchor`, the New icon or the row it stands in. `fit` makes it as
  * wide as the anchor: the sidebar's rows, when New is in the sidebar's top

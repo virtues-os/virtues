@@ -52,6 +52,8 @@ function newId(): string {
 
 class WebPagesStore {
 	pages = $state<Record<string, WebPage>>({});
+	/** Web pages open in this app: the Mac app, once its shell says so (the app layout). */
+	available = $state(false);
 	prompts = $state<WebPrompt[]>([]);
 	/** The newest download, shown under the page until dismissed. */
 	download = $state<WebDownload | null>(null);

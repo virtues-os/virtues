@@ -729,7 +729,8 @@ From left to right:
   the list steps back behind it (42% and a 1px blur), as it does behind the
   New menu. At the row's end stand three icons: Search (⌘K), New, and
   Hide the sidebar (⌘B). New opens the New menu under the row, as wide as
-  the sidebar's rows: Chat, Page, Task and Project, each with its shortcut,
+  the sidebar's rows: Chat, Page, Task and Project, and Web page (⌘T) in
+  the Mac app, each with its shortcut,
   each opening in the main view, with Chat focused so Enter makes one
   (`showNewMenu`). The rest of the sidebar steps back while it is open.
   New shows pressed while its menu is open and while the main view is a new
