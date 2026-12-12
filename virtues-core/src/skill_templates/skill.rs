@@ -212,22 +212,8 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
 
     let triggers = meta("trigger").map(|v| parse_triggers(v, &mut errors)).unwrap_or_default();
-    let (command, run_as_gate) = match meta("run").and_then(|v| parse_run(v, folder, shipped, &mut errors)) {
-        Some(Run::Command(argv)) => (Some(argv), None),
-        Some(Run::Sql(sql)) => (None, Some(sql)),
-        None => (None, None),
-    };
-    let gate = meta("gate").and_then(|v| check_gate_sql(v, &mut errors));
-    // TODO(2026-11-29): remove `run: sql` once release A has rewritten saved
-    // skills to `gate:` (agents/record/skill-rename.md, slice 1). Until
-    // then a skill saved on a server with `run: sql …` keeps working.
-    let run_sql = match (gate, run_as_gate) {
-        (Some(_), Some(_)) => {
-            errors.push("`gate` and `run: sql` are the same thing. Keep `gate` and remove the SQL from `run`.".into());
-            None
-        }
-        (g, r) => g.or(r),
-    };
+    let command = meta("run").and_then(|v| parse_run(v, folder, shipped, &mut errors));
+    let run_sql = meta("gate").and_then(|v| check_gate_sql(v, &mut errors));
     if run_sql.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("new_rows")) && triggers.watch.is_none() {
         errors.push(
             "`gate` reads `new_rows`, which only a data trigger fills. Add one to `trigger`, such as `new data_health_workout`."
@@ -764,7 +750,7 @@ pub(crate) fn with_keys(text: &str, keys: &[(&str, Option<String>)]) -> Result<S
                     top.remove(&k);
                 }
             },
-            // `run` only to remove a `run: sql` that moved to `gate`.
+            // `run` only for `skill_rename`, which moves a gate written in it to `gate`.
             "trigger" | "gate" | "run" | "invoke" | "limit" | "model" | "settings" => match value {
                 Some(v) => {
                     meta.insert(k, Yaml::String(v.clone()));
@@ -1597,11 +1583,6 @@ fn parse_step(n: &str, max: u32) -> Result<u32, String> {
 }
 
 /// What `run` names: code to spawn, or SQL to run before the prompt.
-enum Run {
-    Command(Vec<String>),
-    Sql(String),
-}
-
 /// SQL a gate may hold: one statement. Whether it prepares is for Postgres,
 /// at save.
 fn check_gate_sql(sql: &str, errors: &mut Vec<String>) -> Option<String> {
@@ -1617,11 +1598,14 @@ fn check_gate_sql(sql: &str, errors: &mut Vec<String>) -> Option<String> {
     Some(sql.to_string())
 }
 
-/// `run` as the argv the runner spawns, or the SQL it runs.
-fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>) -> Option<Run> {
+/// `run` as the argv the runner spawns.
+fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>) -> Option<Vec<String>> {
     let value = value.trim();
-    if let Some(sql) = value.strip_prefix("sql ") {
-        return check_gate_sql(sql, errors).map(Run::Sql);
+    // A gate written in `run` before `gate` existed is moved to `gate` when
+    // the server starts (`skill_rename`), so one here was written since.
+    if value.starts_with("sql ") || value.ends_with(".sql") {
+        errors.push("`run` holds a program, and SQL goes in `gate`. Move it there as the query alone.".into());
+        return None;
     }
     if value.contains('/') {
         let Some(rel) = value.strip_prefix("scripts/") else {
@@ -1637,21 +1621,12 @@ fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>
             errors.push(format!("`run` names {value}, which is not in the folder."));
             return None;
         }
-        if path.extension().and_then(|e| e.to_str()) == Some("sql") {
-            return match std::fs::read_to_string(&path) {
-                Ok(sql) => check_gate_sql(&sql, errors).map(Run::Sql),
-                Err(e) => {
-                    errors.push(format!("`run` names {value}, which could not be read: {e}"));
-                    None
-                }
-            };
-        }
         let path = path.to_string_lossy().into_owned();
-        return Some(Run::Command(match Path::new(value).extension().and_then(|e| e.to_str()) {
+        return Some(match Path::new(value).extension().and_then(|e| e.to_str()) {
             Some("py") => vec!["python3".into(), path],
             Some("sh") => vec!["sh".into(), path],
             _ => vec![path],
-        }));
+        });
     }
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
         errors.push(format!(
@@ -1665,7 +1640,7 @@ fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>
         ));
         return None;
     }
-    Some(Run::Command(vec![value.to_string()]))
+    Some(vec![value.to_string()])
 }
 
 /// `limit`: `$N per run`, `$N per day` and a duration, comma-separated.
@@ -2116,11 +2091,15 @@ mod tests {
     }
 
     #[test]
+    fn a_gate_is_one_statement() {
+        let e = refused(&format!("{BASE}\nmetadata:\n  gate: select 1; drop table x"), "Do it.");
+        assert!(e.contains("one SQL statement"), "{e}");
+    }
+
+    #[test]
     fn run_is_a_script_in_the_folder_or_a_shipped_binary() {
         for (run, expect) in [
-            ("sql select 1; drop table x", "one SQL statement"),
-            ("sql select * from new_rows", "only a data trigger fills"),
-            ("scripts/check.sql", "which is not in the folder"),
+            ("scripts/check.sql", "SQL goes in `gate`"),
             ("../escape.py", "must be a file under `scripts/`"),
             ("scripts/../../etc/passwd", "must be a file under `scripts/`"),
             ("scripts/missing.py", "which is not in the folder"),
@@ -2260,29 +2239,24 @@ mod tests {
     }
 
     /// A gate runs before the prompt; a schedule with only a gate behind it
-    /// is a run. `run: sql …` and a `.sql` file under `scripts/`, the
-    /// spellings from before `gate`, read as one.
+    /// is a run. SQL in `run`, inline or as a `.sql` file, is refused with
+    /// where it goes.
     #[test]
-    fn a_gate_is_sql_and_the_older_run_spellings_read_as_one() {
+    fn a_gate_is_sql_and_sql_in_run_is_refused() {
         let t = ok(
             &format!("{BASE}\nmetadata:\n  gate: select 1 where not exists (select 1 from data_health_workout)\n  trigger: every day at 09:00"),
             "Say it has been a while.",
         );
         assert_eq!(t.run_sql.as_deref(), Some("select 1 where not exists (select 1 from data_health_workout)"));
         assert!(t.command.is_none());
-        let t = ok(
-            &format!("{BASE}\nmetadata:\n  run: sql select 1 where not exists (select 1 from data_health_workout)\n  trigger: every day at 09:00"),
-            "Say it has been a while.",
-        );
-        assert_eq!(t.run_sql.as_deref(), Some("select 1 where not exists (select 1 from data_health_workout)"));
-        assert!(t.command.is_none());
+        let e = refused(&format!("{BASE}\nmetadata:\n  run: sql select 1\n  trigger: every day at 09:00"), "Say it has been a while.");
+        assert!(e.contains("SQL goes in `gate`"), "{e}");
         let f = folder();
         std::fs::create_dir_all(f.path().join("scripts")).unwrap();
         std::fs::write(f.path().join("scripts/high.sql"), "select bpm from data_health_heart_rate where bpm > 100;\n").unwrap();
         let text = skill("name: high\ndescription: High readings.\nmetadata:\n  run: scripts/high.sql\n  trigger: every hour", "");
-        let t = parse(&text, f.path(), "high", false).unwrap();
-        assert_eq!(t.run_sql.as_deref(), Some("select bpm from data_health_heart_rate where bpm > 100"));
-        assert!(t.triggers.contains(&"cron".to_string()));
+        let e = parse(&text, f.path(), "high", false).unwrap_err().join(" ");
+        assert!(e.contains("SQL goes in `gate`"), "{e}");
     }
 
     /// An edit lands in the file: a retimed skill keeps its schedule
@@ -2390,9 +2364,9 @@ mod tests {
         let (edited, _) = overlay(shipped, "---\nmetadata:\n  limit: $2 per run\n---\nDo y.").unwrap();
         let over = override_between(shipped, &edited).unwrap().unwrap();
         assert!(over.contains("$2 per run") && over.contains("Do y.") && !over.contains("07:00"), "{over}");
-        for key in ["run: sql select 1", "gate: select 1"] {
-            let (text, dropped) = overlay(shipped, &format!("---\nmetadata:\n  {key}\n  limit: $3 per run\n---\n")).unwrap();
-            assert!(!text.contains("select 1") && text.contains("$3 per run"), "the rest applies: {text}");
+        for (key, value) in [("run", "scripts/check.sh"), ("gate", "select 1")] {
+            let (text, dropped) = overlay(shipped, &format!("---\nmetadata:\n  {key}: {value}\n  limit: $3 per run\n---\n")).unwrap();
+            assert!(!text.contains(value) && text.contains("$3 per run"), "the rest applies: {text}");
             assert_eq!(dropped.len(), 1, "{dropped:?}");
             assert!(dropped[0].contains("Fork the skill"), "{dropped:?}");
         }
@@ -2453,8 +2427,6 @@ mod tests {
         let t = parse(&text, f.path(), "user/trip-costs", false).unwrap();
         assert_eq!(t.run_sql.as_deref(), Some("select 1"));
         assert!(t.command.as_ref().is_some_and(|c| c.last().is_some_and(|p| p.ends_with("scripts/total.py"))), "{:?}", t.command);
-        let e = refused(&format!("{BASE}\nmetadata:\n  gate: select 1\n  run: sql select 2"), "Do it.");
-        assert!(e.contains("the same thing"), "{e}");
     }
 
     /// A key or a tool from another runner is left out and named in the
