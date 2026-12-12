@@ -92,7 +92,7 @@
 	function openRoute(e: MouseEvent, route: string) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(route);
+		windowShellStore.open(route);
 	}
 
 	/** Where a click on a web link goes: the Browser pane in the app, a new tab in a browser. */

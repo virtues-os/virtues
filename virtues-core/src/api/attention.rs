@@ -1,11 +1,13 @@
 //! What needs the owner, in one list.
 //!
 //! The box already knows when something is wrong: a stream stopped arriving,
-//! a sign-in expired, the backup drive went missing, the disk is filling, an
-//! update failed and rolled back. Each of those was shown on its own page
-//! (Sources, System, Software), and a person who doesn't open those pages
-//! never learned any of it. This gathers them so a client can say so without
-//! being asked: the Mac app turns a new item into a notification.
+//! the phone's recorder stopped (`streams`), recordings were left without
+//! text (`transcription`), a sign-in expired, the backup drive went missing,
+//! the disk is filling, an update failed and rolled back. Most of those were
+//! shown on their own pages (Sources, System, Software), and a person who
+//! doesn't open those pages never learned any of it. This gathers them so a
+//! client can say so without being asked: the Mac app turns a new item into a
+//! notification.
 //!
 //! Every item's `key` stays the same for as long as its condition holds, so a
 //! client notifies once per problem, not once per poll.
@@ -21,6 +23,9 @@ use serde::Serialize;
 
 use crate::database::Database;
 use crate::Result;
+
+pub(crate) mod streams;
+mod transcription;
 
 /// Below this much free space where the archive lives, the box says so. The
 /// lake itself stops archiving at 2 GiB (`storage::lake`); this leaves time to
@@ -72,7 +77,17 @@ pub async fn attention(db: &Database) -> Result<Vec<AttentionItem>> {
         Err(e) => tracing::warn!("attention: skill runs unreadable: {e}"),
     }
 
+    match streams::items(db).await {
+        Ok(found) => items.extend(found),
+        Err(e) => tracing::warn!("attention: stream reports unreadable: {e}"),
+    }
+
     items.extend(stream_attention(db).await);
+
+    match transcription::items(db.pool()).await {
+        Ok(found) => items.extend(found),
+        Err(e) => tracing::warn!("attention: transcription counts unreadable: {e}"),
+    }
 
     match new_from_skills(db).await {
         Ok(rows) => new_skill_items(&mut items, rows),

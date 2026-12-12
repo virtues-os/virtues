@@ -177,8 +177,8 @@ pub async fn run<P: Platform>(cli: Config) -> Result<()> {
     }
     println!();
     println!("  Open the Virtues app and enter this code, or scan the QR code with it.");
-    // A firewall the install left closed is why that would fail, so it is
-    // the last thing on the screen.
+    // A firewall the install left closed stops the app's search and a typed
+    // code, so the line about it is the last thing on the screen.
     for advice in ui::kept_advice() {
         ui::warn(&advice);
     }

@@ -32,7 +32,7 @@ const fakes = vi.hoisted(() => {
 });
 
 vi.mock('$lib/stores/editAllowList.svelte', () => ({ editAllowListStore: fakes.store }));
-vi.mock('$lib/stores/window-shell.svelte', () => ({ windowShellStore: { openRouteInSplitOrActive: vi.fn() } }));
+vi.mock('$lib/stores/window-shell.svelte', () => ({ windowShellStore: { openBesideChat: vi.fn() } }));
 
 import { activePageContext, bindPage, grantEditPermission, openCreatedPage } from './pageBinding';
 

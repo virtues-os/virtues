@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * Back and Forward without the toolbar, in the Mac app: a two-finger
-	 * swipe, the mouse's side buttons, and ⌘[ / ⌘]. Each acts on the pane
-	 * under the pointer, or for the keys the focused pane.
+	 * swipe, the mouse's side buttons, and ⌘[ / ⌘]. Each acts on the
+	 * surface under the pointer (the main view or the side pane), or for the
+	 * keys the focused one.
 	 *
 	 * During a swipe a round arrow slides in from the pane's edge and follows
 	 * the fingers. At the commit distance it fills in, and letting go there
@@ -14,7 +15,7 @@
 	 */
 	import { onMount } from "svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
-	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { windowShellStore, type Surface } from "$lib/stores/window-shell.svelte";
 	import { isMacOS, isTauri } from "$lib/utils/platform";
 	import {
 		mouseButtonDir,
@@ -26,7 +27,6 @@
 	} from "$lib/tabs/swipeNav";
 
 	type Swipe = { phase: "begin" | "move" | "end" | "cancel"; dx: number; dy: number };
-	type Pane = "left" | "right";
 	type Box = { left: number; top: number; width: number; height: number };
 
 	/** The arrow's diameter, and how far past the pane's edge it travels. */
@@ -49,7 +49,7 @@
 	let staleTimer: ReturnType<typeof setTimeout> | undefined;
 
 	let dir = $state<SwipeDir>("back");
-	let pane = $state<Pane>("left");
+	let pane = $state<Surface>("main");
 	let box = $state<Box | null>(null);
 	let able = $state(false);
 	let progress = $state(0);
@@ -62,20 +62,20 @@
 		shown ? (able ? progress : Math.min(progress, STUCK)) * (SIZE + INSET) : 0,
 	);
 
-	function paneAt(el: Element | null): { pane: Pane; box: Box } | null {
+	function paneAt(el: Element | null): { pane: Surface; box: Box } | null {
 		const slot = el?.closest<HTMLElement>(".tab-slot[data-active]");
 		if (!slot || !container) return null;
-		const side = slot.dataset.side === "right" ? "right" : "left";
+		const surface: Surface = slot.dataset.side === "right" ? "side" : "main";
 		const r = slot.getBoundingClientRect();
 		const c = container.getBoundingClientRect();
-		return { pane: side, box: { left: r.left - c.left, top: r.top - c.top, width: r.width, height: r.height } };
+		return { pane: surface, box: { left: r.left - c.left, top: r.top - c.top, width: r.width, height: r.height } };
 	}
 
-	function can(p: Pane, d: SwipeDir): boolean {
+	function can(p: Surface, d: SwipeDir): boolean {
 		return d === "back" ? windowShellStore.canGoBack(p) : windowShellStore.canGoForward(p);
 	}
 
-	function go(p: Pane, d: SwipeDir) {
+	function go(p: Surface, d: SwipeDir) {
 		if (d === "back") windowShellStore.goBack(p);
 		else windowShellStore.goForward(p);
 	}
@@ -139,7 +139,7 @@
 	function onKey(e: KeyboardEvent) {
 		const d = shortcutDir(e);
 		if (!d) return;
-		const p: Pane = windowShellStore.activePaneId === "right" ? "right" : "left";
+		const p = windowShellStore.focus;
 		e.preventDefault();
 		if (can(p, d)) go(p, d);
 	}

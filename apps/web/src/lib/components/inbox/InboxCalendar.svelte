@@ -239,7 +239,7 @@
 	function openBlock(b: Block, el?: HTMLElement) {
 		if (justDragged) return;
 		if (b.item) onPick(b.item.key, el);
-		else if (b.url) windowShellStore.openTabFromRoute(b.url, { label: b.title, focusExisting: true });
+		else if (b.url) windowShellStore.open(b.url, { label: b.title, focusExisting: true });
 	}
 	/** A day before today, or an hour already over. An all-day entry or task (`end` -1) stays bright through its day. */
 	const isPast = (b: Block) => b.day < today || (b.day === today && b.end >= 0 && b.end <= nowHour);
@@ -542,7 +542,7 @@
 			{/if}
 			<div class="actions">
 				{#if offerConnect}
-					<Button onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Connect a calendar</Button>
+					<Button onclick={() => windowShellStore.open('/sources', { focusExisting: true })}>Connect a calendar</Button>
 				{/if}
 				<Button variant={offerConnect ? 'secondary' : 'primary'} onclick={() => newTaskDialog.open()}>New task</Button>
 			</div>

@@ -1,29 +1,25 @@
 <script lang="ts" module>
-	import { cubicIn, cubicOut, expoOut } from 'svelte/easing';
+	import { cubicIn, cubicOut } from 'svelte/easing';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
+	import { timing } from '$lib/utils/transitions';
 
-	const FOCUS_MS = 340;
-	const RELEASE_MS = 245;
-	const CARD_OUT_MS = 170;
 	/** Handing off to a page: the card drops, the veil fades without its blur moving. */
 	const HANDOFF_CARD_MS = 160;
 	const HANDOFF_VEIL_MS = 260;
-	/** The window's blur behind the card, in px. */
-	const VEIL_BLUR = 4;
 
 	const still = () => reducedMotion();
 
-	/** The card comes sharp out of a blur, settling from 104% to its size. */
+	/**
+	 * The card fades in on the motion scale's entrance and nothing else moves.
+	 * ⌘K opens this many times an hour (design.md, "Should it move at all"),
+	 * so it is readable within the first few frames and never makes you wait.
+	 */
 	export function cardIn(_node: HTMLElement) {
 		if (still()) return { duration: 160, css: (t: number) => `opacity: ${t}` };
-		return {
-			duration: FOCUS_MS,
-			easing: expoOut,
-			css: (t: number) => `opacity: ${t}; filter: blur(${(1 - t) * 8}px); transform: scale(${1.04 - 0.04 * t})`,
-		};
+		return { ...timing('in'), css: (t: number) => `opacity: ${t}` };
 	}
 
-	/** The card blurs and swells a little as it fades. Sinking, it drops away as a page comes up. */
+	/** The card fades out on the exit. Sinking, it drops away as a page comes up. */
 	export function cardOut(_node: HTMLElement, opts: { sinking?: boolean } = {}) {
 		if (still()) return { duration: 120, css: (t: number) => `opacity: ${t}` };
 		if (opts.sinking) {
@@ -33,11 +29,7 @@
 				css: (t: number) => `opacity: ${t}; transform: translateY(${(1 - t) * 18}px) scale(${0.96 + 0.04 * t})`,
 			};
 		}
-		return {
-			duration: CARD_OUT_MS,
-			easing: cubicIn,
-			css: (t: number) => `opacity: ${t}; filter: blur(${(1 - t) * 6}px); transform: scale(${1.03 - 0.03 * t})`,
-		};
+		return { ...timing('out'), css: (t: number) => `opacity: ${t}` };
 	}
 </script>
 
@@ -45,14 +37,12 @@
 	/**
 	 * The veil a focused card opens over, as ⌘K's search does: the window
 	 * behind goes soft under a light tint. The card inside uses `cardIn` and
-	 * `cardOut` from this file, so it comes sharp out of a blur as the
-	 * window loses focus, like a camera pulling focus. Closing pulls focus
-	 * back to the page, faster than it came.
+	 * `cardOut` from this file.
 	 *
-	 * The blur radius itself animates, which repaints the window each frame
-	 * for those few hundred milliseconds; a fade between sharp and blurred
-	 * reads as a dissolve instead of a change of focus. The phone and reduced
-	 * transparency draw the veil without a blur.
+	 * The veil fades in and out at its full blur. The blur radius does not
+	 * animate: growing it repainted the whole window every frame, on a
+	 * surface opened many times an hour. The phone and reduced transparency
+	 * draw the veil without a blur.
 	 */
 	import type { Snippet } from 'svelte';
 	import type { Action } from 'svelte/action';
@@ -82,24 +72,16 @@
 		return { destroy: () => moved?.destroy?.() };
 	};
 
-	const flat = () => window.matchMedia('(hover: none), (prefers-reduced-transparency: reduce)').matches;
-
-	const veilAt = (e: number) => {
-		if (flat()) return `opacity: ${e}`;
-		const filter = `blur(${VEIL_BLUR * e}px) saturate(${1 - 0.1 * e})`;
-		return `opacity: ${e}; backdrop-filter: ${filter}; -webkit-backdrop-filter: ${filter}`;
-	};
-
 	function veilIn(_node: HTMLElement) {
 		if (still()) return { duration: 160, css: (t: number) => `opacity: ${t}` };
-		return { duration: FOCUS_MS + 15, easing: expoOut, css: (t: number) => veilAt(t) };
+		return { ...timing('in'), css: (t: number) => `opacity: ${t}` };
 	}
 
 	/** Svelte runs an outro from t = 1 down to 0. */
 	function veilOut(_node: HTMLElement) {
 		if (sinking()) return { duration: HANDOFF_VEIL_MS, easing: cubicOut, css: (t: number) => `opacity: ${t}` };
 		if (still()) return { duration: 120, css: (t: number) => `opacity: ${t}` };
-		return { duration: RELEASE_MS, easing: cubicOut, css: (t: number) => veilAt(t) };
+		return { ...timing('out'), css: (t: number) => `opacity: ${t}` };
 	}
 </script>
 

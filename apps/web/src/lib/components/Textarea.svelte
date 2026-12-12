@@ -372,7 +372,7 @@
 		border: 1px solid var(--color-border-field);
 		border-radius: var(--radius-lg);
 		outline: none;
-		transition: border-color 0.25s ease;
+		transition: border-color var(--motion-state) var(--ease-premium);
 		position: relative;
 		z-index: 1;
 		resize: none;

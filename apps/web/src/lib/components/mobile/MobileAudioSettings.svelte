@@ -589,12 +589,23 @@
 		flex-direction: column;
 		background: var(--color-surface);
 		color: var(--color-foreground);
-		animation: slide 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+		animation: slide var(--motion-enter) var(--ease-premium);
 	}
 	@keyframes slide {
 		from {
 			transform: translateX(28px);
 			opacity: 0;
+		}
+	}
+	/* Under reduced motion the page fades in where it lands. */
+	@keyframes slide-still {
+		from {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.about-page {
+			animation-name: slide-still;
 		}
 	}
 	.about-head {

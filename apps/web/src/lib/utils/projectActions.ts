@@ -35,7 +35,7 @@ export function newProject(
 }
 
 export function openProjects(): void {
-	windowShellStore.openTabFromRoute('/projects', { label: 'Projects', focusExisting: true });
+	windowShellStore.open('/projects', { label: 'Projects', focusExisting: true });
 }
 
 /** A project's own url. You can't put a project inside another project. */
@@ -310,10 +310,21 @@ export function mentionableUrl(route: string): string | null {
 	return /^\/[a-z-]+\/[^/]+$/.test(path) || isRecordRoute(path) ? path : null;
 }
 
+/** The name of the row being dragged from this window. A drag's data can
+ *  be read only on drop, so a composer asks here to name it while it is over. */
+let draggedMention: string | null = null;
+
 export function setMentionDrag(e: DragEvent, url: string, label: string): void {
 	const mention = mentionableUrl(url);
 	if (!mention || !e.dataTransfer) return;
 	e.dataTransfer.setData(MENTION_DRAG_TYPE, JSON.stringify({ url: mention, label }));
+	draggedMention = label;
+	e.target?.addEventListener('dragend', () => (draggedMention = null), { once: true });
+}
+
+/** The name of the row in the air, or null for a drag from elsewhere. */
+export function draggedMentionLabel(): string | null {
+	return draggedMention;
 }
 
 /** Whether a drag in progress can be mentioned, readable during dragover. */
@@ -346,7 +357,7 @@ export function droppedRefUrl(e: DragEvent): string | null {
 
 /** Open a project in the window you are in. */
 export function openProject(project: Pick<Project, 'id' | 'name'>): void {
-	windowShellStore.openTabFromRoute(`/project/${project.id}`, {
+	windowShellStore.open(`/project/${project.id}`, {
 		label: project.name,
 		focusExisting: true,
 	});
@@ -390,9 +401,8 @@ export function projectChipMenuItems(
  */
 export function newChatInProject(project: Pick<Project, 'id'>, opts: { beside?: boolean } = {}): void {
 	pendingPrompt.setProject(project.id);
-	// Beside: in the other pane, so the project's page stays in view.
-	if (opts.beside) windowShellStore.openRouteBeside('/', 'New chat');
-	else windowShellStore.openTabFromRoute('/', { label: 'New chat' });
+	// Beside: in the side pane, so the project's page stays in view.
+	windowShellStore.newChat(opts.beside ? 'side' : undefined);
 }
 
 /**

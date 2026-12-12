@@ -80,7 +80,7 @@ describe() {
     rgb-literal)       echo "hardcoded rgb()/rgba() in a component (§5)" ;;
     radius)            echo "border-radius that is not a --radius-* step, 0, 50% or a pill (§6)" ;;
     off-grid)          echo "off-grid px in padding/margin/gap (§6: the 8pt grid — 8·12·16·20·24·32…)" ;;
-    no-reduced-motion) echo "file animates with no prefers-reduced-motion block (§7)" ;;
+    no-reduced-motion) echo "file moves something (transform, keyframes, a Svelte transition) with no reduced-motion answer (design.md, \"Motion\")" ;;
     serif-impossible)  echo "the serif set bold/medium or italic — the serif ships ONE cut (agents/build/design.md, "Type")" ;;
     esac
 }
@@ -326,20 +326,41 @@ scan() {
 }
 
 # ─── 9. Motion without a reduced-motion answer ─────────────────────────────
-# §7: "Under prefers-reduced-motion, keep the information and drop the travel."
-# A file that transitions or animates and never mentions the query has no
-# answer for a reader who asked the OS for one — and vestibular motion
-# sensitivity is not a preference, it is a symptom. Whole-file by nature, so it
-# is its own pass: one record per offending FILE, reported at the first line
-# that moves, which is the line an author should look at.
+# design.md, "Motion": under reduced motion, keep the information and drop the
+# travel. A file that moves something and never mentions the query has no
+# answer for a reader who asked the OS for one. Whole-file by nature, so it is
+# its own pass: one record per offending FILE, reported at the first line that
+# moves, which is the line an author should look at.
+#
+# Only travel counts: a CSS transition on transform, translate, scale, rotate
+# or all; an @keyframes block that changes one of those; a Svelte transition
+# returning css with a transform; and an import straight from svelte/transition
+# or svelte/animate. A color, border or opacity fade is not travel and stays
+# under reduced motion. Transitions imported from $lib/utils/transitions
+# already answer reduced motion, so a file that only uses them is not counted.
 # Code that asks stores/motion.svelte.ts (`reducedMotion()`, `motion.reduced`)
 # answers the device setting and Settings' Reduce motion, so it counts too.
 scan_motion() {
     while IFS= read -r f; do
         hit=$(awk '
+            function note(ln, s) { if (!moves) { moves = ln; src = s } }
             /design-ok:/ { next }
             /prefers-reduced-motion|reducedMotion\(\)|motion\.reduced/ { guarded = 1; exit }
-            !moves && /(^|[^a-zA-Z0-9-])(transition|animation)[a-z-]*[ \t]*:/ { moves = FNR; src = $0 }
+            /from[ \t]*["'"'"']svelte\/(transition|animate)["'"'"']/ { note(FNR, $0) }
+            /@keyframes/ { inkf = 1; kfline = FNR; kfsrc = $0; kfdepth = 0 }
+            inkf {
+                if ($0 ~ /(transform|translate|scale|rotate)[ \t]*:/) note(kfline, kfsrc)
+                t = $0; kfdepth += gsub(/\{/, "", t); t = $0; kfdepth -= gsub(/\}/, "", t)
+                if (kfdepth <= 0 && (FNR > kfline || $0 ~ /\}/)) inkf = 0
+                next
+            }
+            # A transition list may run over several lines until its semicolon.
+            /(^|[^a-zA-Z0-9-])transition(-property)?[ \t]*:([ \t]|$)/ { intr = 1; trline = FNR; trsrc = $0 }
+            intr {
+                if ($0 ~ /:[ \t]*all([ \t;,]|$)|(^|[ \t,])all[ \t]|(^|[^a-zA-Z0-9-])(transform|translate|scale|rotate)([ \t;,]|$)/) note(trline, trsrc)
+                if ($0 ~ /;|\}/) intr = 0
+            }
+            /css:.*(transform|translate)/ { note(FNR, $0) }
             END { if (!guarded && moves) { gsub(/\t/, " ", src); sub(/^[ \t]+/, "", src); print moves "\t" src } }
         ' "$f") || return
         [ -n "$hit" ] || continue

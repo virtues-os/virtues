@@ -256,14 +256,14 @@
 
 	async function connect(source: SourceCatalogItem) {
 		if (isThisDevice(source)) {
-			windowShellStore.navigate('/virtues/devices/this', { label: thisComputerLabel });
+			windowShellStore.open('/virtues/devices/this', { label: thisComputerLabel });
 			return;
 		}
 		await connectFlow.start(source);
 	}
 
 	function openSource(id: string, name: string) {
-		windowShellStore.navigate(`/sources/${id}`, { label: name });
+		windowShellStore.open(`/sources/${id}`, { label: name });
 	}
 
 	/**

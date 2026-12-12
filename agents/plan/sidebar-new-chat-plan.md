@@ -1,7 +1,9 @@
 # Sidebar, New menu and new chat
 
 **Status:** designed on 2026-12-02. Steps 1 to 6 and the top row are built
-and step 7 is not. The design is one board, the master copy, on a Claude Design canvas:
+and step 7 is not. On 2026-12-11 the shell changed three things this page
+describes ([design.md](../build/design.md), under The shell): New is an icon
+in the top row, Recents comes before Projects, and the closed rail is gone. The design is one board, the master copy, on a Claude Design canvas:
 <https://claude.ai/artifact/74YrNN5wPDWwKhhRURgH5L#artboard-NewChat>. The
 canvas is private to the owner. Press Play on the board and it works: the
 sidebar folds, the New menu opens, the composer takes a message and dictation.

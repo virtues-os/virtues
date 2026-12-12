@@ -64,7 +64,7 @@
 
 	function step(by: -1 | 1) {
 		const next = by < 0 ? run?.earlier : run?.later;
-		if (next) windowShellStore.navigate(browsingRoute(next.id), { label: next.label });
+		if (next) windowShellStore.open(browsingRoute(next.id), { label: next.label });
 	}
 
 	function onkeydown(e: KeyboardEvent) {
@@ -82,7 +82,7 @@
 	function open(e: MouseEvent, to: string, name?: string) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(to, { label: name });
+		windowShellStore.open(to, { label: name });
 	}
 
 	function more(e: MouseEvent) {
@@ -108,7 +108,7 @@
 				label: 'Show the record',
 				icon: 'mynaui:database',
 				action: () => {
-					windowShellStore.openTabFromRoute(`/record/browsing_session/${b.id}`);
+					windowShellStore.open(`/record/browsing_session/${b.id}`);
 				},
 			},
 			...projectMenuItems({ url: browsingRoute(b.id) }),

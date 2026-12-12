@@ -10,5 +10,11 @@
     <true/>
     <key>com.apple.security.automation.apple-events</key>
     <true/>
+    <!-- The hardened runtime refuses the camera and microphone without these,
+         for web pages, which browser-core asks you about first. -->
+    <key>com.apple.security.device.camera</key>
+    <true/>
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
 </dict>
 </plist>

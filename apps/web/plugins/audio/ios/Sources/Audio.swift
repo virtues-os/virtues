@@ -10,6 +10,24 @@ import WidgetKit
 @_silgen_name("virtues_enqueue")
 private func virtues_enqueue(_ stream: UnsafePointer<CChar>, _ json: UnsafePointer<CChar>) -> Int32
 
+// The reach plugin (ffi.rs, same linkage) asks this before each upload and
+// sends the answer to the server, so the server knows what this stream is
+// doing. The function writes one word into the buffer and returns its length.
+@_silgen_name("virtues_set_stream_state_provider")
+private func virtues_set_stream_state_provider(
+  _ stream: UnsafePointer<CChar>,
+  _ provider: (@convention(c) (UnsafeMutablePointer<CChar>?, Int32) -> Int32)?)
+
+private func writeStreamState(_ state: String, _ buffer: UnsafeMutablePointer<CChar>?, _ size: Int32) -> Int32 {
+  guard let buffer = buffer, size > 1 else { return -1 }
+  return state.withCString { s in
+    let n = min(strlen(s), Int(size) - 1)
+    memcpy(buffer, s, n)
+    buffer[n] = 0
+    return Int32(n)
+  }
+}
+
 // One line for the phone's rolling diagnostics log (the location plugin's
 // `rows` table; its @_cdecl, same one-static-lib linkage). Any thread.
 @_silgen_name("virtues_drain_urgent")
@@ -729,7 +747,16 @@ public final class AudioRecorder: NSObject {
   // inside a hand-back window, see `mayArmInBackground`); the REAL resume is
   // event-driven — `.ended` / foreground / route change / media reset clear the
   // hold, and a flowing buffer clears a stale one.
-  private var interruptionHoldUntil: Date?
+  private var interruptionHoldUntil: Date? {
+    // Everything that ends an interruption clears the hold, so this is the
+    // one place that knows it is over.
+    didSet { if interruptionHoldUntil == nil { interrupted = false } }
+  }
+  /// iOS gave the audio session to something else (an alarm, Siri, another
+  /// app recording) and has not handed it back. Only for `streamState`: the
+  /// server waits out an interruption before it says the recorder stopped.
+  /// Same non-atomic-Bool discipline as `recording`.
+  private var interrupted = false
   private let interruptedRetryInterval: TimeInterval = 60
 
   // The background rule (see the class doc). iOS refuses a mic start from the
@@ -806,6 +833,39 @@ public final class AudioRecorder: NSObject {
   /// webview's own playback rides the same shared instance.
   private func sessionIsOurs() -> Bool {
     session.category == .playAndRecord
+  }
+
+  /// What the recorder is doing, as one word for the server. The reach plugin
+  /// asks before every upload, so the server can tell a recorder that is off
+  /// or paused on purpose from one that stopped
+  /// (virtues-core/src/api/attention/streams.rs acts on these words).
+  ///
+  /// - `off`: recording is turned off.
+  /// - `denied`: turned on, and the microphone permission is not granted.
+  /// - `recording`: the microphone is open. A quiet room counts.
+  /// - `muted:pause`, `muted:schedule`, `muted:place`: open, keeping nothing.
+  /// - `paused:mute`: not running, during a mute the person chose. Nothing
+  ///   would be kept, so the gap notice waits for the mute to end
+  ///   (`checkGapAndNudge`) and the server does the same.
+  /// - `paused:carplay`: released for the car.
+  /// - `paused:call`: a call has the microphone.
+  /// - `paused:interruption`: something else has it, and iOS has not handed
+  ///   it back.
+  /// - `down`: turned on and not running.
+  ///
+  /// Any thread: it reads the flags the status payload reads.
+  public func streamState() -> String {
+    guard cachedEnabled else { return "off" }
+    guard authorized() else { return "denied" }
+    if recording {
+      if let why = mutedBy() { return "muted:\(why)" }
+      return "recording"
+    }
+    if gate(at: Date()).mute != nil { return "paused:mute" }
+    if carPlayPaused { return "paused:carplay" }
+    if callActive() { return "paused:call" }
+    if interrupted { return "paused:interruption" }
+    return "down"
   }
 
   /// Why capture is paused for a reason the user did not choose, for the UI;
@@ -1017,6 +1077,11 @@ public final class AudioRecorder: NSObject {
 
   private override init() {
     super.init()
+    "microphone".withCString { name in
+      virtues_set_stream_state_provider(name) { buffer, size in
+        writeStreamState(AudioRecorder.shared.streamState(), buffer, size)
+      }
+    }
     WakePhrase.shared.diag = { [weak self] line in self?.diag(line) }
     WakeTalk.shared.diag = { [weak self] line in self?.diag(line) }
     WakePhrase.shared.onRequestEnded = { [weak self] in self?.wakeCutPending = true }
@@ -2294,6 +2359,7 @@ public final class AudioRecorder: NSObject {
       }
       diag("interruption began (reason=\(why)): holding re-arms")
       interruptionHoldUntil = Date().addingTimeInterval(interruptedRetryInterval)
+      interrupted = true
       q.async { [weak self] in
         guard let self = self else { return }
         self.rotate(restart: false)

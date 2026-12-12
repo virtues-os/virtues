@@ -106,6 +106,8 @@ const APP_COMMANDS: &[&str] = &[
     "browser_pane_bounds",
     "browser_pane_go",
     "browser_pane_agent",
+    // Web pages as main items, from the Swift core (desktop, web_pages.rs).
+    "web_page",
     // Copying the chats an AI agent keeps on this computer for the chat
     // import (desktop, local_agents.rs).
     "local_agent_stores",
@@ -153,6 +155,8 @@ fn main() {
     // it shows is its own copy). Same commands, so the same check.
     check_capability(root, "capabilities/mac.json", &desktop);
     check_capability(root, "capabilities/mobile.json", &mobile);
+
+    build_browser_core(root);
 
     tauri_build::try_build(
         tauri_build::Attributes::new()
@@ -210,4 +214,69 @@ fn check_capability(root: &Path, rel: &str, commands: &BTreeSet<&str>) {
              the ACL. Add it to the capability's permissions array."
         );
     }
+}
+
+/// Build the Mac's web pages (`browser-core`, a Swift package) as a static
+/// library for the architecture being built, and link it. `tauri build
+/// --target universal-apple-darwin` runs this once per architecture.
+///
+/// The library targets macOS 15 so the release runner's SDK can build it; the
+/// app itself needs 26.2. The Swift runtime comes from the system
+/// (`/usr/lib/swift`), and the toolchain's paths serve its compatibility
+/// libraries at link time.
+fn build_browser_core(root: &Path) {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    use std::process::Command;
+    let package = root.join("browser-core");
+    println!("cargo:rerun-if-changed={}", package.join("Package.swift").display());
+    println!("cargo:rerun-if-changed={}", package.join("Sources").display());
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        other => panic!("[browser-core] no Swift triple for arch {other:?}"),
+    };
+    let triple = format!("{arch}-apple-macosx15.0");
+    let scratch = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("browser-core");
+    let args = |extra: &[&str]| {
+        let mut c = Command::new("swift");
+        c.arg("build").arg("-c").arg("release").arg("--package-path").arg(&package)
+            .arg("--scratch-path").arg(&scratch).arg("--triple").arg(&triple).args(extra);
+        // Cargo's own variables would point the Swift driver's linker at Rust's.
+        c.env_remove("SDKROOT").env_remove("MACOSX_DEPLOYMENT_TARGET");
+        c
+    };
+    let out = args(&[]).output().expect("[browser-core] cannot run `swift build`");
+    if !out.status.success() {
+        panic!(
+            "[browser-core] swift build failed:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let bin = args(&["--show-bin-path"]).output().expect("[browser-core] --show-bin-path");
+    let bin = String::from_utf8_lossy(&bin.stdout).trim().to_string();
+    println!("cargo:rustc-link-search=native={bin}");
+    println!("cargo:rustc-link-lib=static=BrowserCore");
+    println!("cargo:rustc-link-lib=framework=WebKit");
+    println!("cargo:rustc-link-lib=framework=AppKit");
+
+    let info = Command::new("swift")
+        .args(["-print-target-info", "-target", &triple])
+        .output()
+        .expect("[browser-core] swift -print-target-info");
+    // The JSON's `"runtimeLibraryPaths": [ "…", "…" ]`, read without a JSON
+    // crate: build.rs has no dependency for it.
+    let info = String::from_utf8_lossy(&info.stdout);
+    let list = info
+        .split_once("\"runtimeLibraryPaths\"")
+        .and_then(|(_, rest)| rest.split_once('['))
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(inside, _)| inside)
+        .expect("[browser-core] no runtimeLibraryPaths in swift -print-target-info");
+    for p in list.split(',').map(|p| p.trim().trim_matches('"')).filter(|p| !p.is_empty()) {
+        println!("cargo:rustc-link-search=native={p}");
+    }
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }

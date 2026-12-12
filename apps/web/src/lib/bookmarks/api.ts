@@ -164,8 +164,23 @@ export function updateBookmarkNote(id: string, note: string | null): Promise<Boo
 	);
 }
 
-/** Save a URL. Idempotent on the canonicalized URL — re-saving updates. */
-export function saveBookmark(body: { url: string; note?: string; tags?: string[] }): Promise<BookmarkApi> {
+/**
+ * A piece of a page you kept with ⌘D in the Mac app: words you selected, or
+ * a stretch of its video or audio. Each one is a bookmark of its own.
+ */
+export type BookmarkPiece = { kind: "passage"; text: string } | { kind: "moment"; start_ms: number; end_ms: number };
+
+/**
+ * Save a URL. Idempotent on the canonicalized URL — re-saving updates. With
+ * a `piece`, a new bookmark every time, titled `title`.
+ */
+export function saveBookmark(body: {
+	url: string;
+	note?: string;
+	tags?: string[];
+	piece?: BookmarkPiece;
+	title?: string;
+}): Promise<BookmarkApi> {
 	return said(apiSend<BookmarkApi>("POST", "/bookmarks", body), "/bookmarks", (status) =>
 		status === 400
 			? "That isn't an address your server can save. Enter one starting with http:// or https://."

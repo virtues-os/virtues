@@ -387,7 +387,7 @@
 	.accordion-body {
 		display: grid;
 		grid-template-rows: 0fr;
-		transition: grid-template-rows 0.25s ease;
+		transition: grid-template-rows var(--motion-state) var(--ease-premium);
 	}
 
 	.accordion-body.open {

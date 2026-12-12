@@ -78,7 +78,7 @@
 
 	function open(change: SettingsChange) {
 		if (change.kind === 'paired') {
-			windowShellStore.navigate('/virtues/devices', { label: 'Settings · Devices' });
+			windowShellStore.open('/virtues/devices', { label: 'Settings · Devices' });
 			return;
 		}
 		if (change.setting_id) openSetting(change.setting_id, assistantName);

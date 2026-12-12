@@ -50,7 +50,7 @@ function serverLine(): Promise<ServerLine> {
 }
 
 function open(route: string, label: string) {
-	windowShellStore.openTabFromRoute(route, { label, focusExisting: true });
+	windowShellStore.open(route, { label, focusExisting: true });
 }
 
 export async function serverMenuItems(): Promise<ContextMenuItem[]> {

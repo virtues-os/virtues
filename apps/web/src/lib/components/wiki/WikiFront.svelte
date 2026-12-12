@@ -109,11 +109,11 @@
 
 	/** The wiki's own sections move this tab, so Back returns here. */
 	function go(href: string, label: string) {
-		windowShellStore.navigate(href, { label: `Wiki · ${label}` });
+		windowShellStore.open(href, { label: `Wiki · ${label}` });
 	}
 
 	function open(route: string) {
-		windowShellStore.openTabFromRoute(route);
+		windowShellStore.open(route);
 	}
 
 	function openDay(date: string) {

@@ -308,12 +308,16 @@
 		align-items: center;
 		justify-content: space-between;
 		padding: 8px 12px;
-		transition: background 100ms;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
 	.version-row:hover,
 	.version-row.selected {
 		background: var(--hover-bg);
+	}
+
+	.version-row:hover {
+		transition-duration: var(--motion-hover-in);
 	}
 
 	.version-info {

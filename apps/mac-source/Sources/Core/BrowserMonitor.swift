@@ -280,16 +280,26 @@ struct BrowserSource {
             found.append(BrowserSource(id: "safari", path: safari, kind: .safari))
         }
 
+        // The Virtues app's own web pages (`web_pages/history.rs`). Only the
+        // released app's folder: a dev profile keeps its file under
+        // `profiles/`, and a test build under its own identifier, so test
+        // browsing never reaches the server.
+        let virtues = appSupport.appendingPathComponent("com.virtues.desktop/browser-history.sqlite")
+        if fm.fileExists(atPath: virtues.path) {
+            found.append(BrowserSource(id: "virtues", path: virtues, kind: .virtues))
+        }
+
         return found
     }
 }
 
-/// The three history schemas that exist on a Mac. They agree on nothing — not the
+/// The history schemas on a Mac. The browsers' three agree on nothing — not the
 /// table names, not the column names, and not even the epoch:
 ///
 ///   Chromium  MICROSECONDS since 1601-01-01  (WebKit/Windows FILETIME epoch)
 ///   Safari    SECONDS      since 2001-01-01  (Core Data epoch)
 ///   Firefox   MICROSECONDS since 1970-01-01  (Unix epoch, but in µs)
+///   Virtues   SECONDS      since 1970-01-01  (the app's own file)
 ///
 /// A wrong epoch does not fail — it just files your browsing history in 1601, or
 /// 2001, or 56,000 years from now. So the conversions live here, together, where
@@ -298,6 +308,7 @@ enum BrowserKind {
     case chromium
     case safari
     case firefox
+    case virtues
 
     private static let webkitEpochOffset: Double = 11_644_473_600  // 1601 → 1970
     private static let coreDataEpochOffset: Double = 978_307_200  // 2001 → 1970
@@ -328,6 +339,14 @@ enum BrowserKind {
                 ORDER BY v.visit_date ASC
                 LIMIT 2000
                 """
+        case .virtues:
+            return """
+                SELECT url, title, visit_time
+                FROM visits
+                WHERE visit_time > ?
+                ORDER BY visit_time ASC
+                LIMIT 2000
+                """
         }
     }
 
@@ -339,6 +358,8 @@ enum BrowserKind {
             return Date(timeIntervalSince1970: native + Self.coreDataEpochOffset)
         case .firefox:
             return Date(timeIntervalSince1970: native / 1_000_000)
+        case .virtues:
+            return Date(timeIntervalSince1970: native)
         }
     }
 
@@ -350,6 +371,8 @@ enum BrowserKind {
             return date.timeIntervalSince1970 - Self.coreDataEpochOffset
         case .firefox:
             return date.timeIntervalSince1970 * 1_000_000
+        case .virtues:
+            return date.timeIntervalSince1970
         }
     }
 }

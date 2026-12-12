@@ -761,14 +761,13 @@ pub async fn get_page(pool: &PgPool, id: &str) -> Result<Page> {
 
 /// Get inbound references (backlinks) for a page.
 ///
-/// Links are stored inline in markdown as `[@Label](/page/{id})`. On a
-/// single-tenant box the page count is small, so we pre-filter candidate pages
-/// with a `LIKE` on the target URL and extract a context snippet in Rust.
+/// Links are stored inline in markdown as `[@Label](/page/{id})`, and
+/// `app_text_refs` lists the pages that hold one. The snippet is cut from the
+/// line around the first link in Rust.
 pub async fn get_page_backlinks(pool: &PgPool, id: &str) -> Result<BacklinksResponse> {
-    // The trailing `)` pins the match to the exact id (so `pg_ab` doesn't match
-    // `pg_abc`) and to a real markdown link, not a bare mention of the id.
+    // The snippet looks for this text. A page that links only by a reply's
+    // `/record/app_pages/<id>` form has no line to show and is left out.
     let needle = format!("/page/{})", id);
-    let like = format!("%{}%", needle);
 
     #[derive(sqlx::FromRow)]
     struct Row {
@@ -781,14 +780,14 @@ pub async fn get_page_backlinks(pool: &PgPool, id: &str) -> Result<BacklinksResp
 
     let rows = sqlx::query_as::<_, Row>(
         r#"
-        SELECT id, title, icon, content, updated_at
-        FROM app_pages
-        WHERE id <> $1 AND content LIKE $2 AND deleted_at IS NULL
-        ORDER BY updated_at DESC
+        SELECT p.id, p.title, p.icon, p.content, p.updated_at
+        FROM app_text_refs r
+        JOIN app_pages p ON p.id = r.page_id
+        WHERE r.to_url = $1 AND r.page_id IS NOT NULL AND p.deleted_at IS NULL
+        ORDER BY p.updated_at DESC
         "#,
     )
-    .bind(id)
-    .bind(&like)
+    .bind(format!("/page/{id}"))
     .fetch_all(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to get backlinks: {}", e)))?;

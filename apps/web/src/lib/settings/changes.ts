@@ -6,6 +6,7 @@
 import type { SettingsChange } from '$lib/api/client';
 import { getThemeDisplayName, isValidTheme } from '$lib/utils/theme';
 import { GOOGLE_WORDS } from '$lib/sources/capabilities';
+import { dayLabel } from '$lib/utils/dayLabel';
 
 /** Values longer than this read as "Changed" rather than being quoted. */
 const QUOTE_MAX = 40;
@@ -77,22 +78,6 @@ export function describeChange(change: SettingsChange): string {
 	return 'Changed';
 }
 
-/** The day a change happened: "Today", "Yesterday", a weekday within the
- *  week, then a date. */
-export function whenLabel(iso: string, now: Date = new Date()): string {
-	const then = new Date(iso);
-	const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-	const days = Math.round((startOf(now) - startOf(then)) / 86_400_000);
-	if (days <= 0) return 'Today';
-	if (days === 1) return 'Yesterday';
-	if (days < 7) return then.toLocaleDateString(undefined, { weekday: 'long' });
-	return then.toLocaleDateString(undefined, {
-		month: 'long',
-		day: 'numeric',
-		...(then.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-	});
-}
-
 /** The row number in a setting change's id (`setting:12` → 12). */
 export function changeRowId(change: SettingsChange): number | null {
 	const match = /^setting:(\d+)$/.exec(change.id);
@@ -136,7 +121,7 @@ export function changeSentence(change: SettingsChange, assistantName: string): s
 /** When a change happened, after its sentence: "Today 2:14 PM", "Monday
  *  9:15 AM", "November 12, 9:15 AM". */
 export function whenAt(iso: string, now: Date = new Date()): string {
-	const day = whenLabel(iso, now);
+	const day = dayLabel(iso, now);
 	const time = new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 	return /\d/.test(day) ? `${day}, ${time}` : `${day} ${time}`;
 }

@@ -283,7 +283,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         match virtues::api::pair::cli_pair_code(db.pool()).await {
             Ok(minted) if *json => {
                 // Exactly one object on stdout; everything else goes to stderr.
-                println!("{}", virtues::cli::link::pair_json(&minted));
+                let server_id = virtues::api::pair::server_id(db.pool()).await;
+                println!("{}", virtues::cli::link::pair_json(&minted, server_id.as_deref()));
                 return Ok(());
             }
             Ok(minted) => {
@@ -988,21 +989,27 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken, server_id: Option
     // printed apart, under a line that says so.
     let urls = reachable_box_origins(is_dev, &web_port);
     let (here, elsewhere): (Vec<_>, Vec<_>) = urls.iter().partition(|u| u.label == THIS_MACHINE);
+    // Each line carries this server's id, so the app can pair through the
+    // relay when a firewall or the network stops it reaching the address
+    // (`cli::link::pair_line`). A typed code can't, because it has no id.
+    use virtues::cli::link::pair_line;
     if !elsewhere.is_empty() {
         println!();
-        println!("  If the app can't find this server, paste one of these lines into it:");
+        println!("  If the app can't find this server, paste one of these lines into it.");
+        println!("  A pasted line works through a firewall and on networks that keep");
+        println!("  devices apart:");
         for url in &elsewhere {
-            println!("    {}   {display}", url.url);
+            println!("    {}", pair_line(server_id, &url.url, &display));
         }
         if let Some(v6) = virtues::net_check::compute_net_status().ipv6_global {
-            println!("    http://[{v6}]:8000   {display}");
+            println!("    {}", pair_line(server_id, &format!("http://[{v6}]:8000"), &display));
         }
     }
     if !here.is_empty() {
         println!();
         println!("  Only in the Virtues app on this same computer:");
         for url in &here {
-            println!("    {}   {display}", url.url);
+            println!("    {}", pair_line(server_id, &url.url, &display));
         }
     }
 

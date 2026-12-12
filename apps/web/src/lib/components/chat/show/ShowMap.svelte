@@ -318,7 +318,7 @@
 	function openPlace(k: number): boolean {
 		const place = places[k];
 		if (!place?.ref) return false;
-		windowShellStore.openRouteBeside(place.ref, place.label || "Place");
+		windowShellStore.openBeside(place.ref, { label: place.label || "Place" });
 		return true;
 	}
 	function onMove(e: PointerEvent) {

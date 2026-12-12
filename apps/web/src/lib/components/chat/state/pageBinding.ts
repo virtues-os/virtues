@@ -65,13 +65,12 @@ export async function grantEditPermission(
 	}
 }
 
-/** Auto-bind and open a page the model just created, in split view. */
-export function openCreatedPage(pageId: string, title: string) {
+/**
+ * Bind a page the model just created and open it in the side pane of the
+ * chat that made it (`from`, the chat's tab id). The chat stays where it is.
+ */
+export function openCreatedPage(pageId: string, title: string, from?: string) {
 	clearBoundPages();
 	editAllowListStore.addPage(pageId, title);
-
-	// Open the page the model just created without ever CREATING a split: beside
-	// the chat when the user is already in split view, otherwise a new tab in the
-	// active pane. Never navigate the chat in place, and never auto-split.
-	windowShellStore.openRouteInSplitOrActive(`/page/${pageId}`);
+	windowShellStore.openBesideChat(`/page/${pageId}`, { chat: from });
 }

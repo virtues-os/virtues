@@ -11,6 +11,24 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 @_silgen_name("virtues_enqueue")
 private func virtues_enqueue(_ stream: UnsafePointer<CChar>, _ json: UnsafePointer<CChar>) -> Int32
 
+// The reach plugin (ffi.rs, same linkage) asks this before each upload and
+// sends the answer to the server, so the server knows what this stream is
+// doing. The function writes one word into the buffer and returns its length.
+@_silgen_name("virtues_set_stream_state_provider")
+private func virtues_set_stream_state_provider(
+  _ stream: UnsafePointer<CChar>,
+  _ provider: (@convention(c) (UnsafeMutablePointer<CChar>?, Int32) -> Int32)?)
+
+private func writeStreamState(_ state: String, _ buffer: UnsafeMutablePointer<CChar>?, _ size: Int32) -> Int32 {
+  guard let buffer = buffer, size > 1 else { return -1 }
+  return state.withCString { s in
+    let n = min(strlen(s), Int(size) - 1)
+    memcpy(buffer, s, n)
+    buffer[n] = 0
+    return Int32(n)
+  }
+}
+
 // Drain the outbox to the box, blocking up to N seconds. Called from the
 // background (sig-loc wake) while holding an OS background-task assertion.
 @_silgen_name("virtues_drain_blocking")
@@ -66,6 +84,10 @@ public final class LocationProbe: NSObject, CLLocationManagerDelegate {
   private var manager: CLLocationManager!
   private var configured = false
   private var updating = false
+  /// The last authorization this process saw allows location. `updating`
+  /// stays set once updates begin, and a permission taken away later stops
+  /// the fixes without clearing it.
+  private var permitted = false
   /// An explicit opt-in asked for permission in this process. Only then does a
   /// While Using grant schedule the later ask for Always.
   private var wantPrompt = false
@@ -179,7 +201,14 @@ public final class LocationProbe: NSObject, CLLocationManagerDelegate {
   /// `.location`). This is the flag that proves cold-relaunch collection.
   public var launchReason: String = "user"
 
-  private override init() { super.init() }
+  private override init() {
+    super.init()
+    "location".withCString { name in
+      virtues_set_stream_state_provider(name) { buffer, size in
+        writeStreamState(LocationProbe.shared.isUpdating ? "on" : "off", buffer, size)
+      }
+    }
+  }
 
   /// Start collecting. `prompt = false` (launch auto-resume) starts only if
   /// already authorized and never shows a dialog; `prompt = true` (explicit
@@ -299,10 +328,16 @@ public final class LocationProbe: NSObject, CLLocationManagerDelegate {
     manager.showsBackgroundLocationIndicator = true
   }
 
+  /// Location updates were started in this process and the permission still
+  /// stands. For the stream state the server reads. Any thread.
+  public var isUpdating: Bool { updating && permitted }
+
   /// Begin location services. Idempotent. Significant-location-change is the one
   /// service that relaunches a terminated app into the background; continuous
   /// updates give finer callbacks while the process is alive.
   private func beginUpdates() {
+    // Every caller has just read an authorized status.
+    permitted = true
     if updating { return }
     updating = true
     manager.startMonitoringSignificantLocationChanges()
@@ -667,7 +702,7 @@ public final class LocationProbe: NSObject, CLLocationManagerDelegate {
     case .authorizedAlways:
       beginUpdates()
     default:
-      break
+      permitted = false
     }
   }
 

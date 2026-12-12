@@ -96,13 +96,13 @@
 	];
 
 	function handleItemClick(item: ChatItem) {
-		windowShellStore.openTabFromRoute(`/chat/${item.id}`, {
+		windowShellStore.open(`/chat/${item.id}`, {
 			label: item.title || "Chat",
 		});
 	}
 
 	function handleNewChat() {
-		windowShellStore.openTabFromRoute("/", { label: "New chat" });
+		windowShellStore.open("/", { label: "New chat" });
 	}
 </script>
 

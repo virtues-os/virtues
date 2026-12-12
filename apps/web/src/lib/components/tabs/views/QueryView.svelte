@@ -117,7 +117,7 @@
 	const asFigures = $derived(!!loaded && loaded.result.rows.length === 1 && loaded.result.columns.length <= 4);
 
 	function openChat() {
-		if (loaded) windowShellStore.openTabFromRoute(`/chat/${loaded.chatId}`, { label: loaded.chatTitle, focusExisting: true });
+		if (loaded) windowShellStore.open(`/chat/${loaded.chatId}`, { label: loaded.chatTitle, focusExisting: true });
 	}
 </script>
 

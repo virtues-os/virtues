@@ -124,6 +124,8 @@ pub mod web_bundle;
 /// |   | open reports a start the page gave up on (`VoiceCue.swift`,
 /// |   | `voice/native.ts`); `voice_request` sends a voice session's
 /// |   | requests to your server over the app's own connection |
+/// | 30 | `web_page` (Mac): web pages as main items, owned by the Swift
+/// |   | core in `browser-core/` (`web_pages.rs`, `WebPageView.svelte`) |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -131,7 +133,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 29;
+pub const COMMAND_SURFACE_VERSION: u32 = 30;
 
 /// What the native shell knows about itself.
 ///

@@ -11,8 +11,9 @@
 	 * view is mounted, and navigating replaces it.
 	 *
 	 * Two things move you around. The door bar (DoorBar) holds the places:
-	 * Chat, Inbox, Pages and Wiki. The menu holds your projects and chats,
-	 * search and settings. Each is a root, so there is no back stack: a door
+	 * Chat, Pages and the sidebar's doors. The menu (MobileDrawer) holds
+	 * Recents and your projects, search, New and the server menu. Each is a
+	 * root, so there is no back stack: a door
 	 * returns you to its place's front, and the left-edge swipe opens the
 	 * menu.
 	 *
@@ -56,7 +57,7 @@
 	// is up once the phone can show one (notificationTaps.ts).
 	onMount(() => void startNotificationTaps());
 
-	const tab = $derived(windowShellStore.activeTab);
+	const tab = $derived(windowShellStore.focusedTab);
 	const open = $derived(mobileLayout.drawerOpen);
 
 	/** How much of the view stays showing beside the open menu. */
@@ -204,7 +205,8 @@
 	// reason: the menu's add button draws on the body. --shell-dock-height is
 	// the bar's height whether or not it shows, for things that must stay put
 	// on the screen while the keyboard comes and goes (home's painting).
-	const DOCK_HEIGHT = "calc(60px + max(12px, env(safe-area-inset-bottom) - 12px))";
+	// The bar is 48px, and 8px of air above it.
+	const DOCK_HEIGHT = "calc(56px + max(12px, env(safe-area-inset-bottom) - 12px))";
 	const docked = $derived(!keyboard.open);
 	$effect(() => {
 		const root = document.documentElement;
@@ -287,7 +289,7 @@
 		{/if}
 		<header class="topbar">
 			<!-- The ∴ opens the drawer, the way the mark opens the desktop's rail. -->
-			<button class="bar-btn lq" onclick={() => mobileLayout.openDrawer()} aria-label="Projects and chats">
+			<button class="bar-btn lq" onclick={() => mobileLayout.openDrawer()} aria-label="Recents and projects">
 				<svg viewBox="0 0 12 10.5" width="16" height="14" fill="currentColor" aria-hidden="true">
 					<circle cx="6" cy="2.4" r="1.5" />
 					<circle cx="2.6" cy="8.1" r="1.5" />
@@ -466,11 +468,12 @@
 	.bar-title {
 		flex: 0 1 auto;
 		min-width: 0;
-		margin-right: auto;
 		display: flex;
 		align-items: center;
 		height: 40px;
-		margin: 2px;
+		/* 8px from the ∴; the auto right margin keeps it at the left. */
+		margin-block: 2px;
+		margin-inline: 6px auto;
 		padding: 0 8px;
 		border-radius: var(--radius-lg);
 		overflow: hidden;

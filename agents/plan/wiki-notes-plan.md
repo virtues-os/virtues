@@ -65,7 +65,55 @@ unfalsifiable.
   `app_page_versions.version_number` it contests, or a note disputing a
   sentence since deleted is unresolvable.
 
-Claim the number with `make migration` first.
+Claim the number with `make migration` first. The conflict link below adds
+a third column, so it can go in the same migration.
+
+## Conflicts between notes
+
+A `correction` disputes the article. Nothing yet records that one note
+disputes another. Say an open note reads "Nick said he is moving to Denver in
+March", and a later day yields "Nick said the move is off". Without a link the
+editor sees two notes and picks one without knowing which, or you accept both
+and the article says both.
+
+**Add `conflicts_with`**, a nullable `bigint` referencing `wiki_notes(id)`.
+The writer sets it when a new note disputes an open or accepted note about
+the same subject. It already reads the open notes first, so it has what it
+needs to see the conflict.
+
+What the editor does with a linked pair depends on whether the two claims are
+about the same time, which `refers_to_start` and `refers_to_end` answer:
+
+- **The ranges differ, or the newer note's sources are later and from the
+  same person.** This is a change over time. The editor writes the newer
+  claim and keeps the older one as part of the story ("planned to move in
+  March, then called it off in October"). It does not overwrite the old fact.
+- **The ranges overlap and the sources disagree at the same time**, such as
+  two people saying different things in one week. The editor writes neither.
+  The pair goes to the Inbox as one question, with both notes and their
+  sources.
+
+Accepting one note of a pair dismisses the other, with `resolved_by =
+'human'`. Repeats are a different thing: five notes that agree are counted
+(see "The writer"), and only notes that disagree are linked.
+
+A column is enough while a note conflicts with at most one other. If the gold
+notes show one note disputing several, use a small table instead: one row per
+conflict, so each conflict can carry a reason and be dismissed on its own.
+
+**Later, if the gold notes call for it:** say why each citation supports its
+note. `source_refs` is a list of record URLs today. Each entry could carry a
+basis: the person said it, or the records show it happened. "Nick said he is
+moving" and "Nick's calendar has movers booked" support the same note with
+evidence of different strength, and the editor could weigh them differently.
+
+Where the idea comes from: the Argument Interchange Format keeps conflict as
+its own link between claims (its CA node), and Graphiti marks a superseded
+fact with the time it stopped being true and does not delete it. Neither is a
+dependency. Both fit in plain Postgres columns.
+
+This serves the narrative seeker most: the article keeps how something
+changed, and a change is part of the story they read the wiki for.
 
 ## Merge
 

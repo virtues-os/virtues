@@ -94,9 +94,13 @@ async fn post_batch(
     records: &[serde_json::Value],
 ) -> Result<bool> {
     let body = json!({ "stream": stream, "records": records }).to_string();
+    // What every collector is doing as of this request (`crate::stream_state`).
+    let streams = crate::stream_state::header_value()
+        .map(|v| format!("{}: {v}\r\n", crate::stream_state::HEADER))
+        .unwrap_or_default();
     let raw = format!(
         "POST /webhook/{skill_id} HTTP/1.1\r\nHost: box\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+         {streams}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let resp = client.request(raw.as_bytes()).await?;

@@ -10,9 +10,12 @@
  * The modal now mounts once at the app layout, above both shells, and anything
  * that can reach a store can open it.
  */
+import type { Surface } from "$lib/stores/window-shell.svelte";
 
 let open = $state(false);
 let startQuery = $state("");
+/** Where what you pick opens: the main view, or a new tab in the side pane. */
+let into = $state<Surface>("main");
 /** Where the keyboard was when search opened, so closing can put it back. */
 let returnFocus: HTMLElement | null = null;
 /** The last close was a hand-off to a page (`$lib/search/handoff`): the card sinks instead of blurring away. */
@@ -26,9 +29,17 @@ export const search = {
 	get startQuery(): string {
 		return startQuery;
 	},
-	show(query = ""): void {
+	/**
+	 * Where what you pick opens. ⌘K and every other way in open it in the
+	 * main view; the side strip's + opens it as a tab in the side pane.
+	 */
+	get into(): Surface {
+		return into;
+	},
+	show(query = "", opts: { into?: Surface } = {}): void {
 		if (!open) returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		startQuery = query;
+		into = opts.into ?? "main";
 		open = true;
 	},
 	/** Whether the close in progress hands off to a page. */

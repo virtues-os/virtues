@@ -16,7 +16,7 @@
 		<button type="button" class="control lq">Glass</button>
 		<div class="card lq">
 			<div class="label">Glass</div>
-			<div class="line">Holds words, like the sidebar.</div>
+			<div class="line">Holds words, like the home cards.</div>
 		</div>
 		<div class="paper">
 			<div class="label">Paper</div>

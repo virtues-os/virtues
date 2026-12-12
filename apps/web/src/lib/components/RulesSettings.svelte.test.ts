@@ -193,6 +193,6 @@ describe('RulesSettings', () => {
 		flushSync();
 		await vi.waitFor(() => expect(text()).toContain("Your server couldn't load the rules."));
 		expect(target.querySelector('.add')).toBeNull();
-		expect(text()).toContain('Virtues never raises these');
+		expect(text()).toContain('Ada never raises these');
 	});
 });

@@ -29,7 +29,7 @@
 	} = $props();
 
 	function open(route: string) {
-		windowShellStore.openTabFromRoute(route, { focusExisting: true });
+		windowShellStore.open(route, { focusExisting: true });
 	}
 </script>
 

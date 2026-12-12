@@ -118,7 +118,7 @@
 	// write a label that differs, so this effect never rewrites its own value.
 	$effect(() => {
 		if (!source) return;
-		const tab = windowShellStore.tabs.find((t) => t.id === tabId);
+		const tab = windowShellStore.getTab(tabId);
 		if (tab && tab.label !== source.name) windowShellStore.updateTab(tabId, { label: source.name });
 	});
 
@@ -258,7 +258,7 @@
 	async function connect() {
 		if (!source) return;
 		if (isThisDevice) {
-			windowShellStore.navigate('/virtues/devices/this', { label: thisComputerLabel });
+			windowShellStore.open('/virtues/devices/this', { label: thisComputerLabel });
 			return;
 		}
 		await connectFlow.start(source);
@@ -419,7 +419,7 @@
 	{#if runs.length > 0}
 		<div class="group-row">
 			<h2 class="group">Recent runs</h2>
-			<TextAction onclick={() => windowShellStore.navigate('/virtues/server-tasks', { label: 'Settings · Server tasks' })}>All runs</TextAction>
+			<TextAction onclick={() => windowShellStore.open('/virtues/server-tasks', { label: 'Settings · Server tasks' })}>All runs</TextAction>
 		</div>
 		<ul class="rows">
 			{#each runs as a (a.id)}
@@ -471,7 +471,7 @@
 			{/if}
 			<div class="device-actions">
 				{#if c.isCurrent}
-					<TextAction onclick={() => windowShellStore.navigate('/virtues/devices/this', { label: 'Settings · This device' })}>
+					<TextAction onclick={() => windowShellStore.open('/virtues/devices/this', { label: 'Settings · This device' })}>
 						This device's app and settings
 					</TextAction>
 				{/if}

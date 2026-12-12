@@ -30,7 +30,30 @@ pub struct SaveBookmarkRequest {
     pub note: Option<String>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+    /// A piece of the page you kept with ⌘D in the Mac app. Each piece is a
+    /// bookmark of its own, so two passages from one page stay apart.
+    #[serde(default)]
+    pub piece: Option<Piece>,
+    /// The page's title, for a piece: the enrichment pass titles a page,
+    /// and a piece is saved with the title it was read under.
+    #[serde(default)]
+    pub title: Option<String>,
 }
+
+/// What a kept piece holds (agents/plan/mac-browser-plan.md, slice 4). It
+/// is stored in the row's `metadata.piece`, and the row's URL points back
+/// at it: a text fragment for a passage, a media fragment for a moment.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Piece {
+    /// Words you selected on the page.
+    Passage { text: String },
+    /// A stretch of the page's video or audio.
+    Moment { start_ms: u64, end_ms: u64 },
+}
+
+/// The longest passage kept. A selection past it is cut.
+const MAX_PASSAGE_CHARS: usize = 4000;
 
 // The three reads below select `occurred_at AS timestamp`: the column was
 // renamed on 2026-08-17 and the SQL text swept, but these structs decode by
@@ -505,6 +528,10 @@ pub async fn save_bookmark(db: &PgPool, req: SaveBookmarkRequest) -> Result<Save
         ));
     }
 
+    if let Some(piece) = req.piece.clone() {
+        return save_piece(db, &url, piece, &req).await;
+    }
+
     let canonical = canonical_url_for_identity(&url);
     // Hash the canonical URL rather than embedding it: source_stream_id is a
     // UNIQUE btree key with a ~2.7KB ceiling (see mac_ingest's browser-history
@@ -582,6 +609,91 @@ pub async fn save_bookmark(db: &PgPool, req: SaveBookmarkRequest) -> Result<Save
     Ok(saved)
 }
 
+/// Save a piece of a page as a bookmark of its own: a new row every time,
+/// with the piece in its metadata, your why as its note, and a URL that
+/// opens at the piece.
+async fn save_piece(db: &PgPool, url: &str, piece: Piece, req: &SaveBookmarkRequest) -> Result<SavedBookmark> {
+    let piece = match piece {
+        Piece::Passage { text } => {
+            let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if text.is_empty() {
+                return Err(Error::InvalidInput("Select some words on the page first.".into()));
+            }
+            Piece::Passage { text: text.chars().take(MAX_PASSAGE_CHARS).collect() }
+        }
+        Piece::Moment { start_ms, end_ms } if end_ms <= start_ms => {
+            return Err(Error::InvalidInput("The moment has to end after it starts.".into()));
+        }
+        moment => moment,
+    };
+    let source_stream_id = format!("app:piece:{}", Uuid::new_v4());
+    let page = url.split('#').next().unwrap_or(url);
+    let row = BookmarkRow {
+        url: format!("{page}#{}", piece_fragment(&piece)),
+        title: req.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string),
+        description: None,
+        source_platform: Some("web".to_string()),
+        bookmark_type: Some("piece".to_string()),
+        author: None,
+        tags: req.tags.as_ref().filter(|t| !t.is_empty()).map(|t| serde_json::json!(t)),
+        thumbnail_url: None,
+        timestamp: chrono::Utc::now(),
+        source_stream_id: source_stream_id.clone(),
+        source_table: "app_saves".to_string(),
+        source_provider: "app".to_string(),
+        metadata: serde_json::json!({ "canonical_url": canonical_url_for_identity(page), "piece": piece }),
+    };
+    upsert_bookmarks(db, &[row]).await.map_err(from_anyhow)?;
+    if let Some(note) = req.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        sqlx::query("UPDATE data_content_bookmark SET note = $2, updated_at = now() WHERE source_stream_id = $1")
+            .bind(&source_stream_id)
+            .bind(note)
+            .execute(db)
+            .await?;
+    }
+    let saved = sqlx::query_as::<_, SavedBookmark>(
+        "SELECT id, url, title, note, tags, occurred_at AS timestamp
+           FROM data_content_bookmark WHERE source_stream_id = $1",
+    )
+    .bind(&source_stream_id)
+    .fetch_one(db)
+    .await?;
+    Ok(saved)
+}
+
+/// The URL fragment that opens a page at a piece: a text fragment
+/// (`#:~:text=start,end`) for a passage, a media fragment (`#t=12,72`) for a
+/// moment.
+fn piece_fragment(piece: &Piece) -> String {
+    match piece {
+        Piece::Passage { text } => {
+            let words: Vec<&str> = text.split(' ').collect();
+            if words.len() <= 12 {
+                format!(":~:text={}", fragment_encode(text))
+            } else {
+                let start = words[..6].join(" ");
+                let end = words[words.len() - 6..].join(" ");
+                format!(":~:text={},{}", fragment_encode(&start), fragment_encode(&end))
+            }
+        }
+        Piece::Moment { start_ms, end_ms } => format!("t={},{}", start_ms / 1000, end_ms.div_ceil(1000)),
+    }
+}
+
+/// Percent-encode for a text fragment: everything but letters, digits and
+/// `.`, `_` and `~`, so `-`, `,` and `&` cannot end a part early.
+fn fragment_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn from_anyhow(e: anyhow::Error) -> Error {
     Error::Database(e.to_string())
 }
@@ -589,6 +701,47 @@ fn from_anyhow(e: anyhow::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_piece_opens_where_it_was_kept() {
+        let short = Piece::Passage { text: "a small, plain-text line".into() };
+        assert_eq!(piece_fragment(&short), ":~:text=a%20small%2C%20plain%2Dtext%20line");
+        let long = Piece::Passage { text: "one two three four five six seven eight nine ten eleven twelve thirteen".into() };
+        assert_eq!(
+            piece_fragment(&long),
+            ":~:text=one%20two%20three%20four%20five%20six,eight%20nine%20ten%20eleven%20twelve%20thirteen"
+        );
+        assert_eq!(piece_fragment(&Piece::Moment { start_ms: 120_000, end_ms: 180_500 }), "t=120,181");
+    }
+
+    /// Each piece is a row of its own, even two from one page, and keeps
+    /// its why, its title and what it holds.
+    #[sqlx::test]
+    async fn pieces_of_one_page_stay_apart(pool: PgPool) {
+        let req = |piece: Piece, note: &str| SaveBookmarkRequest {
+            url: "https://example.com/talk#old".into(),
+            note: Some(note.into()),
+            tags: None,
+            piece: Some(piece),
+            title: Some("A talk".into()),
+        };
+        let a = save_bookmark(&pool, req(Piece::Moment { start_ms: 120_000, end_ms: 180_000 }, "what they say here")).await.unwrap();
+        let b = save_bookmark(&pool, req(Piece::Passage { text: "  kept\n words ".into() }, "")).await.unwrap();
+        assert_ne!(a.id, b.id);
+        assert_eq!(a.url, "https://example.com/talk#t=120,180");
+        assert_eq!(a.note.as_deref(), Some("what they say here"));
+        assert_eq!(a.title.as_deref(), Some("A talk"));
+        assert_eq!(b.note, None);
+        let piece: serde_json::Value =
+            sqlx::query_scalar("SELECT metadata->'piece' FROM data_content_bookmark WHERE id = $1")
+                .bind(&b.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(piece, serde_json::json!({ "kind": "passage", "text": "kept words" }));
+        let bad = save_bookmark(&pool, req(Piece::Moment { start_ms: 5, end_ms: 5 }, "")).await;
+        assert!(matches!(bad, Err(Error::InvalidInput(_))));
+    }
 
     /// The three reads against the real schema, on a migrated database.
     ///
@@ -711,6 +864,8 @@ mod tests {
                 url: "https://example.com/saved-by-hand".into(),
                 note: Some("a whisper".into()),
                 tags: None,
+                piece: None,
+                title: None,
             },
         )
         .await

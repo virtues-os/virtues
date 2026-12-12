@@ -32,7 +32,7 @@
 	class="row"
 	id="setting-{id}"
 	data-setting={id}
-	onclick={() => windowShellStore.navigate(href, { label: tabLabel })}
+	onclick={() => windowShellStore.open(href, { label: tabLabel })}
 >
 	<span class="words">
 		<span class="name">{label}</span>

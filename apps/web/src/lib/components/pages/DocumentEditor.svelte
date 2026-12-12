@@ -596,7 +596,7 @@
 	function openRecordBeside(ref: string) {
 		const label = cards.open?.anchor.textContent ?? undefined;
 		cards.close();
-		windowShellStore.openRouteBeside(ref, label);
+		windowShellStore.openBeside(ref, { label });
 	}
 
 	function showPreview(anchor: HTMLElement, href: string, label: string) {

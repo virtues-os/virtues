@@ -86,7 +86,7 @@
 	];
 
 	function open(item: Item) {
-		windowShellStore.openTabFromRoute(item.id, { label: item.title });
+		windowShellStore.open(item.id, { label: item.title });
 	}
 </script>
 

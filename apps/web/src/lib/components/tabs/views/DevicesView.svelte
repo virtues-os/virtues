@@ -86,10 +86,10 @@
 	function open(d: Device) {
 		const page = sourcePageOf(d, devices);
 		if (page) {
-			windowShellStore.navigate(page, { label: page === '/sources/ios' ? 'iPhone' : 'Mac' });
+			windowShellStore.open(page, { label: page === '/sources/ios' ? 'iPhone' : 'Mac' });
 			return;
 		}
-		windowShellStore.navigate(deviceHref(d), { label: d.is_current ? "Settings · This device" : `Settings · ${deviceName(d)}` });
+		windowShellStore.open(deviceHref(d), { label: d.is_current ? "Settings · This device" : `Settings · ${deviceName(d)}` });
 	}
 
 	// Add a device: which kind, then the one pairing sheet Setup and Sources

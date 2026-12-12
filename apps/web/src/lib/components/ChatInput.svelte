@@ -2,6 +2,9 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import { motion } from "$lib/stores/motion.svelte";
 	import { onDestroy, onMount } from "svelte";
+	import { siteAddress } from "$lib/utils/webAddress";
+	import { canWebPages } from "$lib/tauri/webPages";
+	import { openSite } from "$lib/utils/webLinks";
 	import { Spring } from "svelte/motion";
 	import { fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
@@ -27,7 +30,8 @@
 	import { canTalk } from "$lib/voice/pick";
 	import { inComposition } from "$lib/utils/ime";
 	import { dndManager, MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
-	import { droppedMention, isMentionDrag } from "$lib/utils/projectActions";
+	import { draggedMentionLabel, droppedMention, isMentionDrag } from "$lib/utils/projectActions";
+	import { clip } from "$lib/components/chat/state/toolPresentation";
 
 	let {
 		value = $bindable(""),
@@ -89,6 +93,13 @@
 	// first paint: it loads when the field first takes the focus.
 	let mentionsModule: Promise<typeof import("$lib/components/chat/ComposerMentions.svelte")> | undefined;
 	const loadMentions = () => (mentionsModule ??= import("$lib/components/chat/ComposerMentions.svelte"));
+
+	// Whether this app shows web pages (the Mac app), for an address typed
+	// into a new chat's box.
+	let webPagesShown = $state(false);
+	onMount(() => {
+		void canWebPages().then((ok) => (webPagesShown = ok));
+	});
 
 	let fileInputEl: HTMLInputElement | null = $state(null);
 	let photoInputEl: HTMLInputElement | null = $state(null);
@@ -293,10 +304,26 @@
 				`overflow:hidden;width:${t * width}px;margin-right:${t * (margin + gap) - gap}px;opacity:${t}`,
 		};
 	}
+	// A sidebar row or a window tab dropped on the composer is mentioned at
+	// the caret. Rows arrive as an HTML drag, caught before the editor would
+	// paste their title as text; tabs arrive from the tab drag
+	// (`dndManager`) as MENTION_DROP_EVENT.
+	let shellEl: HTMLDivElement | null = $state(null);
+	let rowOver = $state(false);
+	let rowName = $state<string | null>(null);
+	const tabOver = $derived(shellEl !== null && dndManager.mentionTarget === shellEl);
+	const mentionOver = $derived(rowOver || tabOver);
+	// While something is over the composer, the placeholder names what a drop
+	// would mention. A drag from another window carries no name here.
+	const dropName = $derived(rowOver ? rowName : tabOver ? (dndManager.carried?.label ?? null) : null);
+	const dropHint = $derived(dropName ? `Drop to mention ${clip(dropName, 24)}` : "Drop to mention");
+
 	const placeholder = $derived(
-		listening && !mobileLayout.isMobile
-			? "Listening"
-			: (placeholderProp ?? (mobileLayout.isMobile ? `Message ${assistantName}` : "Ask anything, or type @ to add context")),
+		mentionOver
+			? dropHint
+			: listening && !mobileLayout.isMobile
+				? "Listening"
+				: (placeholderProp ?? (mobileLayout.isMobile ? `Message ${assistantName}` : "Ask anything, or type @ to add context")),
 	);
 
 	// The placeholder can change after the editor exists: the chat's mode
@@ -363,14 +390,6 @@
 		editor?.closeSlash(opts);
 	}
 
-	// A sidebar row or a window tab dropped on the composer is mentioned at
-	// the caret. Rows arrive as an HTML drag, caught before the editor would
-	// paste their title as text; tabs arrive from the tab drag
-	// (`dndManager`) as MENTION_DROP_EVENT.
-	let shellEl: HTMLDivElement | null = $state(null);
-	let rowOver = $state(false);
-	const mentionOver = $derived(rowOver || (shellEl !== null && dndManager.mentionTarget === shellEl));
-
 	// A ref sent with no point, from the chat sky, takes the place of an open
 	// `@` and what was typed after it, as a pick from the menu would.
 	function mentionDropped(url: string, label: string, at: { x: number; y: number } | null) {
@@ -383,6 +402,7 @@
 		e.preventDefault();
 		e.stopPropagation();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = "link";
+		rowName = draggedMentionLabel();
 		rowOver = true;
 	}
 
@@ -428,6 +448,18 @@
 		// reads to run the turn as it and which the transcript shows.
 		const content = skill ? `/${skill.name}${typed ? ` ${typed}` : ""}` : typed;
 		if ((!content && !allowEmptySubmit) || disabled) return;
+
+		// A new chat's box goes to a site when all it holds is an address
+		// (`virtues.com`), in the Mac app. Anything else is a message.
+		const site = centered && !skill ? siteAddress(typed) : null;
+		if (site && webPagesShown) {
+			void openSite(site, "main");
+			docText = "";
+			value = "";
+			editor?.setMarkdown("");
+			inputIsEmpty = true;
+			return;
+		}
 
 		// Sending ends the dictation that was writing the message.
 		endDictation();
@@ -824,8 +856,10 @@
 		/* design-ok: the shell's corners are the card's plus the frame, so the two curves stay concentric. */
 		border-radius: var(--shell-radius);
 		background: color-mix(in srgb, var(--color-foreground) 3%, var(--color-surface));
-		/* design-ok: the composer floats over the page (§6 elevation), so it takes a soft lift. */
-		box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--color-foreground) 10%, transparent);
+		/* design-ok: the composer floats over the page (§6 elevation), so it takes a soft lift.
+		   Black, not the ink: on Dark the ink is light and the lift came out as a white haze.
+		   TODO(2026-12-11): migrate this color to a per-theme shadow token in themes.css. */
+		box-shadow: 0 6px 18px -6px color-mix(in srgb, black 10%, transparent);
 		/* Out at hover-out. A state that comes on (ChatView's drop ring) sets
 		   its own hover-in duration. */
 		transition:
@@ -911,10 +945,11 @@
 		--prose-size: var(--text-body);
 	}
 
-	/* On a phone the composer is one row with 12px corners, and takes the
-	   card's larger corners once the text wraps. */
-	.chat-input-wrapper.phone:has(.one-row) {
-		--shell-radius: var(--radius-xl);
+	/* On a phone one row is a full pill too, like the door bar under it.
+	   Once the text wraps, or the tray opens, it takes the card's corners. */
+	.chat-input-wrapper.phone:not(.tray-open):has(.one-row) {
+		/* design-ok: half the phone's 48px one-row composer, so its ends are round. */
+		--shell-radius: 1.5rem;
 	}
 	/* On the painting the composer is the app's glass (.lq in app.css), like
 	   the home cards and the corner buttons, so it follows the Glass setting.

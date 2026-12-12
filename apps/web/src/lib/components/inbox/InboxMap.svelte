@@ -536,7 +536,7 @@
 					<h2>No places yet.</h2>
 					<p>Your day is drawn here once your phone shares where you are. Tasks with a place show up as pins.</p>
 					<div class="blank-actions">
-						<Button onclick={() => windowShellStore.openTabFromRoute('/virtues/devices', { focusExisting: true })}>Connect your phone</Button>
+						<Button onclick={() => windowShellStore.open('/virtues/devices', { focusExisting: true })}>Connect your phone</Button>
 						<Button variant="secondary" onclick={() => newTaskDialog.open()}>New task</Button>
 					</div>
 				</div>

@@ -12,6 +12,7 @@ mod browser;
 mod bundle_location;
 #[cfg(target_os = "macos")]
 mod browser_host;
+mod web_pages;
 mod chatgpt_plan;
 mod local_agents;
 mod opening;
@@ -28,6 +29,7 @@ mod swipe_nav;
 mod frame_rate;
 #[cfg(target_os = "macos")]
 mod summon_keys;
+use web_pages::web_page;
 use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
 use chatgpt_plan::chatgpt_sign_in;
 use local_agents::{local_agent_snapshot, local_agent_stores};
@@ -2026,6 +2028,7 @@ fn main() {
             browser_pane_bounds,
             browser_pane_go,
             browser_pane_agent,
+            web_page,
             local_agent_stores,
             local_agent_snapshot,
             chatgpt_sign_in,
@@ -2403,6 +2406,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
+            // A web link, with Virtues as your default browser, opens as a
+            // web page (web_pages.rs).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                web_pages::opened(app_handle, urls);
+            }
             // `Reopen` (dock/tray re-activate with no visible window) is a
             // macOS-only RunEvent variant — gate so non-macOS compiles.
             #[cfg(target_os = "macos")]

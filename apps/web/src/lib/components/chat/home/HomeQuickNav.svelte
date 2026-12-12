@@ -22,8 +22,8 @@
 	// open past midnight. ⌘-click opens a second tab, as on any link in the app.
 	function go(e: MouseEvent, label: string, route: () => string) {
 		e.preventDefault();
-		if (e.metaKey || e.ctrlKey) windowShellStore.openInNewTab(route(), label);
-		else windowShellStore.openTabFromRoute(route(), { label, focusExisting: true });
+		if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(route(), { label });
+		else windowShellStore.open(route(), { label, focusExisting: true });
 	}
 </script>
 

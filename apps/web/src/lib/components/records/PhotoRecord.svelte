@@ -37,7 +37,7 @@
 	function open(e: MouseEvent) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(route, { label: "Photo" });
+		windowShellStore.open(route, { label: "Photo" });
 	}
 </script>
 

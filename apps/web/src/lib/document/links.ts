@@ -2,7 +2,7 @@
  * Links in a block page.
  *
  * - A link to something on the box (a route, `/kind/id`) reads as a ref:
- *   the `doc-ref-link` class, and ⌘ or Ctrl-click opens it in a new tab.
+ *   the `doc-ref-link` class, and ⌘ or Ctrl-click opens it beside.
  *   A link elsewhere (`doc-web-link`) opens on ⌘ or Ctrl-click, where a
  *   link to the web opens (`openWebLink`: the Browser tab, on the Mac).
  *   Off a link, ⌘ or Ctrl-click is a plain click, never ProseMirror's
@@ -16,7 +16,7 @@
  *   RecordCard (the host's `onCite`). In an editable page the same click
  *   also places the caret.
  * - The link menu (right-click, or a long press): Open, then for a ref Open
- *   in new tab and Open beside (`openMenuItems`, as on every openable
+ *   beside (`openMenuItems`, as on every openable
  *   thing), for a link to the web Open in default browser (in the app on a
  *   computer), then Copy link, and on an editable page Edit, Turn into
  *   embed, Remove link. Turn
@@ -99,13 +99,13 @@ export function linkAt(state: EditorState, pos: number): LinkAt | null {
  * nothing.
  */
 export function openLink(href: string, label: string): void {
-	if (isRef(href)) windowShellStore.openTabFromRoute(href, { label });
+	if (isRef(href)) windowShellStore.open(href, { label });
 	else if (linkAllowed(href)) void openWebLink(href);
 }
 
-/** Open a link in a new tab, as ⌘ or Ctrl-click does: a ref in a tab beside this one, anything else as `openLink` does. */
-export function openLinkInNewTab(href: string, label: string): void {
-	if (isRef(href)) void windowShellStore.openInNewTab(href, label);
+/** Open a link as ⌘ or Ctrl-click does: a ref beside, in the side pane, anything else as `openLink` does. */
+export function openLinkBeside(href: string, label: string): void {
+	if (isRef(href)) void windowShellStore.openBeside(href, { label });
 	else if (linkAllowed(href)) void openWebLink(href);
 }
 
@@ -392,7 +392,7 @@ export function links(hover?: LinkHover): Extension {
 							if (!(event.metaKey || event.ctrlKey)) return false;
 							const link = linkAt(view.state, pos);
 							if (link) {
-								openLinkInNewTab(link.href, link.text || link.href);
+								openLinkBeside(link.href, link.text || link.href);
 								return true;
 							}
 							// Off a link, the click is a plain one. ⌘ (Ctrl elsewhere) is also

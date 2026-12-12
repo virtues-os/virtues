@@ -192,31 +192,59 @@ pub fn reachable_box_origins(is_dev: bool, web_port: &str) -> Vec<ReachableUrl> 
 /// this machine, which `virtues pair` prints apart from the others.
 pub const THIS_MACHINE: &str = "This machine";
 
-/// The line the pairing QR `virtues pair` prints holds: the address, with
-/// this server's id as its user part when there is one, then the code. The
-/// app reads the id and refuses a server that answers with any other
-/// (`virtues_reach_client::pair`); an app from before that reads the same
-/// line as a plain address.
-pub fn qr_pair_line(server_id: Option<&str>, host: &str, port: u16, display_code: &str) -> String {
-    match server_id.filter(|id| !id.is_empty()) {
-        Some(id) => format!("http://{id}@{host}:{port}   {display_code}"),
-        None => format!("http://{host}:{port}   {display_code}"),
+/// A pairing line: the address, with this server's id as its user part when
+/// there is one, then the code. The QR code holds one, and `virtues pair`
+/// prints them for pasting.
+///
+/// The app reads the id and refuses a server that answers with any other
+/// (`virtues_reach_client::pair`). The id is also what lets the app pair
+/// through the relay when it can't reach the address, so a pasted line works
+/// behind a firewall or on a network that keeps devices apart, and a typed
+/// code does not. An app from before the id reads the line as a plain address.
+pub fn pair_line(server_id: Option<&str>, origin: &str, display_code: &str) -> String {
+    format!("{}   {display_code}", pinned_origin(server_id, origin))
+}
+
+/// `origin` with the server id as its user part, or `origin` as it is when
+/// there is no id or the origin has no `http://` or `https://` scheme.
+pub fn pinned_origin(server_id: Option<&str>, origin: &str) -> String {
+    let Some(id) = server_id.filter(|id| !id.is_empty()) else {
+        return origin.to_string();
+    };
+    for scheme in ["http://", "https://"] {
+        if let Some(rest) = origin.strip_prefix(scheme) {
+            return format!("{scheme}{id}@{rest}");
+        }
     }
+    origin.to_string()
+}
+
+/// The pairing line the QR code holds, for the address `host:port`.
+pub fn qr_pair_line(server_id: Option<&str>, host: &str, port: u16, display_code: &str) -> String {
+    pair_line(server_id, &format!("http://{host}:{port}"), display_code)
 }
 
 /// `virtues pair --json`: the code, the addresses another device on the
-/// network can reach this server at, and when the code expires.
+/// network can reach this server at, when the code expires, and the server's
+/// id when it has one (`api::pair::server_id`). The addresses stay plain; a
+/// reader that wants the pinned form joins them with `server_id` the way
+/// [`pinned_origin`] does.
 ///
 /// The addresses are the LAN address first, because a phone or another
 /// computer may not resolve `.local`, then the `.local` name. Loopback is left
 /// out: a client on this same machine (the Mac app after an install) dials
 /// `http://127.0.0.1:8000` on its own, and the pair route takes the code from
 /// loopback like from anywhere else (`api::pair::consume_handler`).
-pub fn pair_json(minted: &crate::api::pair::MintedToken) -> serde_json::Value {
-    pair_json_with(minted, primary_ip(), &mdns_host())
+pub fn pair_json(minted: &crate::api::pair::MintedToken, server_id: Option<&str>) -> serde_json::Value {
+    pair_json_with(minted, server_id, primary_ip(), &mdns_host())
 }
 
-fn pair_json_with(minted: &crate::api::pair::MintedToken, lan: Option<IpAddr>, mdns: &str) -> serde_json::Value {
+fn pair_json_with(
+    minted: &crate::api::pair::MintedToken,
+    server_id: Option<&str>,
+    lan: Option<IpAddr>,
+    mdns: &str,
+) -> serde_json::Value {
     let mut addresses = Vec::new();
     if let Some(ip) = lan {
         addresses.push(match ip {
@@ -225,11 +253,15 @@ fn pair_json_with(minted: &crate::api::pair::MintedToken, lan: Option<IpAddr>, m
         });
     }
     addresses.push(format!("http://{mdns}:{INTERNAL_PORT}"));
-    serde_json::json!({
+    let mut json = serde_json::json!({
         "code": minted.token,
         "addresses": addresses,
         "expires_at": minted.expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-    })
+    });
+    if let Some(id) = server_id.filter(|id| !id.is_empty()) {
+        json["server_id"] = serde_json::Value::String(id.to_string());
+    }
+    json
 }
 
 /// The host string for any handoff that must work without mDNS: the raw LAN
@@ -497,10 +529,19 @@ pub fn ssh_handoff_block(ctx: &SshContext, host: &str) -> Vec<String> {
     ]
 }
 
+/// What `virtues pair` says after 90 seconds with no device.
+const STILL_WAITING: [&str; 4] = [
+    "  Still waiting. If the app can't find this server, paste one of the lines",
+    "  above into it, or scan the QR code with the iPhone app. With either one,",
+    "  the app can pair through the relay when this network or a firewall stops",
+    "  it from reaching the server directly.",
+];
+
 /// Wait until a NEW device pairs. The standing code is replaced after use, so
 /// we watch for an additional non-revoked device row rather than one token's
-/// state. After 90s of silence it prints
-/// the client-isolation hint.
+/// state. After 90s of silence it says how to pair when the app can't reach
+/// this server: the pasted line or the QR code, which both carry the id the
+/// relay needs.
 pub async fn wait_for_new_device(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     const HINT_AFTER: std::time::Duration = std::time::Duration::from_secs(90);
     let baseline: i64 =
@@ -509,8 +550,6 @@ pub async fn wait_for_new_device(pool: &sqlx::PgPool) -> anyhow::Result<()> {
             .await?;
     let start = std::time::Instant::now();
     let mut hinted = false;
-    let ssh = ssh_context();
-    let host = ssh_forward_host();
     loop {
         let current: i64 =
             sqlx::query_scalar("SELECT count(*) FROM app_device WHERE revoked_at IS NULL")
@@ -522,22 +561,8 @@ pub async fn wait_for_new_device(pool: &sqlx::PgPool) -> anyhow::Result<()> {
         if !hinted && start.elapsed() >= HINT_AFTER {
             hinted = true;
             println!();
-            match &ssh {
-                Some(ctx) => {
-                    let target = forward_target(ctx, &host);
-                    println!("  Still waiting — this network may block device-to-device traffic");
-                    println!("  (common in offices, hotels, WeWork). You're on SSH, so forward");
-                    println!("  the port from your laptop and open it there:");
-                    println!("    ssh -L {INTERNAL_PORT}:localhost:{INTERNAL_PORT} {target}");
-                    println!("    then give the app this address:  http://localhost:{INTERNAL_PORT}");
-                }
-                None => {
-                    println!("  Still waiting — if the app or page won't load, this network may");
-                    println!("  block device-to-device traffic (offices, hotels, WeWork).");
-                    println!("  → Use your phone's hotspot, or a network you control.");
-                    println!("  → Or SSH in: ssh -L {INTERNAL_PORT}:localhost:{INTERNAL_PORT} {host}");
-                    println!("  You can move the server to a different network after setup.");
-                }
+            for line in STILL_WAITING {
+                println!("{line}");
             }
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -559,19 +584,49 @@ mod tests {
         };
         let lan: IpAddr = "192.168.1.20".parse().unwrap();
         assert_eq!(
-            pair_json_with(&minted, Some(lan), "studio.local"),
+            pair_json_with(&minted, None, Some(lan), "studio.local"),
             serde_json::json!({
                 "code": "123456",
                 "addresses": ["http://192.168.1.20:8000", "http://studio.local:8000"],
                 "expires_at": "2026-11-23T18:30:00Z",
             })
         );
-        let printed = pair_json_with(&minted, None, "studio.local").to_string();
+        let printed = pair_json_with(&minted, None, None, "studio.local").to_string();
         assert!(!printed.contains('\n'), "one line: {printed}");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&printed).unwrap()["addresses"],
             serde_json::json!(["http://studio.local:8000"])
         );
+    }
+
+    #[test]
+    fn pair_json_names_the_server_when_it_has_an_id() {
+        use chrono::TimeZone;
+        let minted = crate::api::pair::MintedToken {
+            id: "tok_1".into(),
+            token: "123456".into(),
+            expires_at: chrono::Utc.with_ymd_and_hms(2026, 11, 23, 18, 30, 0).unwrap(),
+            status: "authorized".into(),
+        };
+        let id = "ab".repeat(32);
+        let json = pair_json_with(&minted, Some(&id), None, "studio.local");
+        assert_eq!(json["server_id"], serde_json::json!(id));
+        assert!(pair_json_with(&minted, Some(""), None, "studio.local").get("server_id").is_none());
+    }
+
+    #[test]
+    fn a_pasted_line_carries_the_server_id_like_the_qr_line() {
+        let id = "ab".repeat(32);
+        assert_eq!(
+            pair_line(Some(&id), "http://studio.local:8000", "123 456"),
+            format!("http://{id}@studio.local:8000   123 456")
+        );
+        assert_eq!(
+            pair_line(Some(&id), "http://[2001:db8::20]:8000", "123 456"),
+            format!("http://{id}@[2001:db8::20]:8000   123 456")
+        );
+        assert_eq!(pair_line(None, "http://studio.local:8000", "123 456"), "http://studio.local:8000   123 456");
+        assert_eq!(pinned_origin(Some(&id), "studio.local:8000"), "studio.local:8000");
     }
 
     #[test]

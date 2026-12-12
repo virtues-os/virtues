@@ -76,10 +76,10 @@ being asked to take the picks as written).
 - **The server id is public.** It is in the QR code, on every paired device
   and visible to the relay, and any key that knows it can now make pair code
   guesses over the relay.
-- **Fall back only on a reachability error,** and only when the QR code
-  carried a server id. A 401, a 429 or a pin mismatch is an answer from a
-  server and is shown as before. A typed address and code carry no server id
-  and stay direct-only.
+- **Fall back only on a reachability error,** and only when the line carried
+  a server id: a scanned QR code, or a line pasted from `virtues pair`. A 401,
+  a 429 or a pin mismatch is an answer from a server and is shown as before.
+  A typed address and code carry no server id and stay direct-only.
 - **The phone leaves its send half open until the reply is in.** A FIN before
   reading makes the server's hyper abort.
 - **Audit rows** record `"via": "relay"` for a pairing that came over the
@@ -104,6 +104,63 @@ After the run the relay limit went from 20 s to 10 s and the phone's endpoint
 now closes in the background, so a server that is off should be reported in
 about 15 s. That figure is worked out from the limits and not measured again.
 The iOS app itself was not covered: the simulator shares the Mac's network.
+
+## Pasted lines carry the id (2026-12-11)
+
+The Mac app can't scan, so until this change it could only pair by a typed
+address and code, which needs the server's port 8000 on the same network. A
+host firewall or Wi-Fi that keeps devices apart stopped it, and the installer
+had to open the firewall for that reason alone.
+
+- `virtues pair` prints every pasteable line in the QR's form,
+  `http://<id>@<address>:8000   <code>` (`cli::link::pair_line`). Setup in the
+  app already read the id from that form (`splitPasted`), so a pasted line now
+  pairs through the relay when the address can't be reached.
+- `virtues pair --json` adds `server_id` beside the plain addresses.
+- `connect.html`'s address form keeps the id from a pasted line and sends it.
+  It used to drop it. The id is dropped again if the address is edited.
+- Setup drops a pasted line's id when the address changes to another server
+  or a found server is picked. Before, the old id stayed and refused the
+  right server.
+- The 90-second hint in `virtues pair` points at the pasted line and the QR
+  code, instead of a phone hotspot and an SSH port forward.
+
+### A host firewall doesn't stop the direct path (2026-12-11)
+
+The test: does a device that reaches the server through the relay still get a
+direct path when the server's firewall drops unsolicited inbound traffic?
+
+A probe on a Mac dialed a real server (Ubuntu 24.04, v0.2.0) by its id through
+the relay only, on the pairing protocol, with no IP address. On the server, an
+iptables chain dropped new inbound UDP to 51820 and TCP to 8000 and let replies
+through, which is what ufw does to ports it hasn't opened. Both machines were
+on the same home network, and the server also had a global IPv6 address.
+
+| Firewall | Runs | Path chosen | Time to direct |
+|---|---|---|---|
+| None | 1 | direct (IPv6) | 0.7 s |
+| Dropping new inbound | 3 | direct (LAN IPv4 or IPv6) | 0.6-0.7 s |
+
+The rule dropped 58 packets during the runs, and port 8000 refused the Mac, so
+it was working. The direct path came through anyway: the server sends to the
+device as part of the hole punch, which makes the device's packets replies
+that the firewall lets in.
+
+What follows:
+
+- Pairing and every later connection work with the firewall closed, as long as
+  the device has the server id: a scanned QR code or a pasted line. Only a
+  typed address and code needs port 8000 open.
+- The installer doesn't need to open 51820 for the app, and since 2026-12-11
+  it doesn't. `--appliance` still opens 8000/tcp and 5353/udp, for the app's
+  search, a typed code and `.local` names. Without the flag, a running
+  firewall gets one line: paste a pairing line or scan the QR code, or run the
+  command it gives to open those two. Uninstall still closes the rules earlier
+  installs opened, 51820 included.
+
+Not tested: a device on another network, such as a phone on cellular. The host
+firewall behaves the same way there, but NAT between the two can still force
+the relay, which is the relay's job.
 
 ## What is left at release
 

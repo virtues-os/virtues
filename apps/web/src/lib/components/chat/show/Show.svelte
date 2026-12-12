@@ -14,12 +14,12 @@
 <script lang="ts">
 	import { isKitMark, isShowOutput, type ShowOutput } from "./show";
 	import Drawing from "./Drawing.svelte";
-	import ShowChart from "./ShowChart.svelte";
 	import ShowMark from "./ShowMark.svelte";
 	import ShowNumbers from "./ShowNumbers.svelte";
-	import ShowTable from "./ShowTable.svelte";
-	import ShowMap from "./ShowMap.svelte";
 	import ShowSeries from "./ShowSeries.svelte";
+	// The chart, table and map load with the first reply that draws one,
+	// so they are not part of the app's first paint. Drawing stands in
+	// while one loads.
 
 	interface Props {
 		part: { state?: string; input?: Record<string, unknown>; output?: unknown };
@@ -74,13 +74,25 @@
 		{:else if isKitMark(out.mark)}
 			<ShowMark out={{ ...out, mark: out.mark }} {onOpenRows} />
 		{:else if out.kind === "chart"}
-			<ShowChart {columns} {rows} />
+			{#await import("./ShowChart.svelte")}
+				<Drawing />
+			{:then { default: ShowChart }}
+				<ShowChart {columns} {rows} />
+			{/await}
 		{:else if out.kind === "numbers" && rows[0]}
 			<ShowNumbers {columns} row={rows[0]} />
 		{:else if out.kind === "table"}
-			<ShowTable {columns} {rows} more={!!out.more} />
+			{#await import("./ShowTable.svelte")}
+				<Drawing />
+			{:then { default: ShowTable }}
+				<ShowTable {columns} {rows} more={!!out.more} />
+			{/await}
 		{:else if out.kind === "map"}
-			<ShowMap {rows} />
+			{#await import("./ShowMap.svelte")}
+				<Drawing />
+			{:then { default: ShowMap }}
+				<ShowMap {rows} />
+			{/await}
 		{:else if out.kind === "timeline"}
 			<ShowMark out={{ ...out, mark: "timeline" }} {onOpenRows} />
 		{/if}

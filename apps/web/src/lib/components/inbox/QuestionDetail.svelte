@@ -91,7 +91,7 @@
 		if (typed) answer({ kind: 'name', name: typed });
 	}
 	function openDay() {
-		if (place.best_day) windowShellStore.openTabFromRoute(`/day/${place.best_day}`, { focusExisting: true });
+		if (place.best_day) windowShellStore.open(`/day/${place.best_day}`, { focusExisting: true });
 	}
 </script>
 

@@ -9,7 +9,7 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import { onMount } from "svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$lib/utils/transitions";
 	import { cubicOut } from "svelte/easing";
 	import { tapHaptic } from "$lib/utils/haptics";
 	import { portal } from "$lib/actions/portal";
@@ -123,7 +123,7 @@
 		border: 0;
 		cursor: default;
 		z-index: var(--z-context-menu);
-		background: color-mix(in srgb, var(--wash-ink) 28%, transparent);
+		background: var(--scrim);
 	}
 
 	.sheet {

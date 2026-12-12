@@ -73,7 +73,7 @@
 
 	function openChat() {
 		if (!deletion?.chat_id) return;
-		void windowShellStore.openTabFromRoute(`/chat/${deletion.chat_id}`, { label: 'Chat', focusExisting: true });
+		void windowShellStore.open(`/chat/${deletion.chat_id}`, { label: 'Chat', focusExisting: true });
 	}
 </script>
 

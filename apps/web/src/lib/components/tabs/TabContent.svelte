@@ -130,7 +130,7 @@
 		flex-direction: column;
 		overflow: hidden;
 		max-width: 100%;
-		border-radius: calc(var(--radius-xl) - 1px);
+		border-radius: calc(var(--radius-lg) - 1px);
 		transition: max-width var(--motion-layout) var(--ease-premium);
 	}
 

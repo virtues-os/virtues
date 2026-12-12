@@ -11,7 +11,7 @@
 	 * (`MiniLive.svelte`) carries the session.
 	 */
 	import { onDestroy, untrack } from "svelte";
-	import { fade } from "svelte/transition";
+	import { fade } from "$lib/utils/transitions";
 	import Icon from "$lib/components/Icon.svelte";
 	import DotCloud from "./DotCloud.svelte";
 	import { describeTool } from "$lib/components/chat/state/toolPresentation";

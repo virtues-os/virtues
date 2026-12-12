@@ -298,11 +298,11 @@ pub fn build_interview_prompt(assistant_name: &str, user_name: &str, their_repli
 }
 
 /// The first sentence of every chat prompt: the assistant's name, and that it
-/// is the assistant in Virtues. The owner may rename the assistant, so the
-/// name and the app are said apart. Left at the default name, the two are one
-/// word, and the sentence says so once instead of twice.
+/// is the assistant in Virtues. The name and the app are said apart. On a
+/// server that still calls its assistant Virtues (the default before Ada),
+/// the two are one word, and the sentence says so once instead of twice.
 pub fn identity_line(assistant_name: &str, user_name: &str) -> String {
-    if assistant_name.trim().eq_ignore_ascii_case(crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME) {
+    if assistant_name.trim().eq_ignore_ascii_case("Virtues") {
         format!("You are Virtues, the assistant in the Virtues app, which runs on {user_name}'s own server.")
     } else {
         format!("You are {assistant_name}, the assistant in Virtues, the app that runs on {user_name}'s own server.")
@@ -539,14 +539,15 @@ mod tests {
         assert!(!prompt.contains("{identity}"));
     }
 
-    /// Left at the default name, the assistant and the app are one word, and
-    /// the first sentence says it once.
+    /// An assistant still called Virtues (the default before Ada) and the
+    /// app are one word, and the first sentence says it once. Ada, the
+    /// default now, is said apart from the app like any other name.
     #[test]
-    fn the_default_name_is_said_once() {
+    fn the_app_name_is_said_once() {
         let line = identity_line("Virtues", "Adam");
         assert_eq!(line, "You are Virtues, the assistant in the Virtues app, which runs on Adam's own server.");
-        let renamed = identity_line("Ari", "Adam");
-        assert_eq!(renamed, "You are Ari, the assistant in Virtues, the app that runs on Adam's own server.");
+        let default = identity_line(crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME, "Adam");
+        assert_eq!(default, "You are Ada, the assistant in Virtues, the app that runs on Adam's own server.");
     }
 
     /// Every chat-shaped prompt opens with the same identity sentence.

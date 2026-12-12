@@ -7,8 +7,10 @@
 	 *
 	 * The headline and the row under the composer are home's own components
 	 * (HomeHero, HomeQuickNav). The sidebar and the composer are drawn here
-	 * from the same tokens and glass, since the real ones carry your data
-	 * and a live editor. The whole preview is inert: it is a picture.
+	 * from the same tokens, since the real ones carry your data and a live
+	 * editor. As in the window, the sidebar stands flat on the desk and the
+	 * picture is in the main card. The whole preview is inert: it is a
+	 * picture.
 	 *
 	 * The names in its sidebar are invented.
 	 */
@@ -28,11 +30,13 @@
 	const scale = $derived(stageWidth / WIDTH);
 
 	const DOORS = [
-		{ label: 'New', glyph: 'plus' },
 		{ label: 'Inbox', glyph: 'inbox' },
 		{ label: 'Wiki', glyph: 'wiki' },
 		{ label: 'Skills', glyph: 'skills' },
 	];
+
+	/** Recent chats and pages for the sidebar. */
+	const RECENTS = ['Repainting the porch', 'A reading list for winter'];
 
 	/** Projects for the sidebar, each tile in one of the accent swatches. */
 	const PROJECTS = [
@@ -46,37 +50,40 @@
 <div class="stage" bind:clientWidth={stageWidth} style:height="{HEIGHT * scale}px" inert>
 	{#if stageWidth > 0}
 		<div class="window" style:width="{WIDTH}px" style:height="{HEIGHT}px" style:transform="scale({scale})">
-			<div class="scene" aria-hidden="true"><Background position="70% 100%" /></div>
-
-			<div class="sidebar lq">
+			<div class="sidebar">
 				<div class="top">
 					<svg class="mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
 						<circle cx="8" cy="3.6" r="2" /><circle cx="3.4" cy="12" r="2" /><circle cx="12.6" cy="12" r="2" />
 					</svg>
 					<span class="name">{assistantName}</span>
 					<AtlasIcon name="search" />
+					<span class="pressed"><AtlasIcon name="new" /></span>
 					<AtlasIcon name="sidebar" />
 				</div>
 				{#each DOORS as door (door.label)}
 					<div class="row"><AtlasIcon name={door.glyph} />{door.label}</div>
 				{/each}
+				<div class="row head">Recents</div>
+				{#each RECENTS as recent (recent)}
+					<div class="row">{recent}</div>
+				{/each}
 				<div class="row head">Projects</div>
 				{#each PROJECTS as project (project.label)}
 					<div class="row"><span class="tile" data-accent={project.accent}></span>{project.label}</div>
 				{/each}
-				<div class="row head">Recents</div>
 			</div>
 
-			<div class="tabs"><Icon icon="mynaui:plus" width="16" /></div>
-
-			<div class="home">
-				<HomeHero />
-				<div class="composer lq">
-					<span class="placeholder">Ask anything, or type @ to add context</span>
-					<Icon icon="mynaui:plus" width="18" />
-					<span class="mic"><Icon icon="mynaui:microphone" width="17" /></span>
+			<div class="card">
+				<div class="scene" aria-hidden="true"><Background position="70% 100%" /></div>
+				<div class="home">
+					<HomeHero />
+					<div class="composer lq">
+						<span class="placeholder">Ask anything, or type @ to add context</span>
+						<Icon icon="mynaui:plus" width="18" />
+						<span class="mic"><Icon icon="mynaui:microphone" width="17" /></span>
+					</div>
+					<HomeQuickNav />
 				</div>
-				<HomeQuickNav />
 			</div>
 		</div>
 	{/if}
@@ -100,8 +107,21 @@
 		transform-origin: 0 0;
 	}
 
-	/* The background, placed as the window places it: along the bottom at
-	   full strength, as on home. */
+	/* The main card: paper on the desk beside the sidebar, with the
+	   picture along its bottom, as a new chat has it (SplitContainer). */
+	.card {
+		position: absolute;
+		top: 12px;
+		right: 12px;
+		bottom: 12px;
+		left: 244px;
+		overflow: hidden;
+		isolation: isolate;
+		background: var(--page);
+		border: 1px solid var(--card-edge);
+		border-radius: var(--radius-lg);
+	}
+
 	.scene {
 		--strip-height: 44%;
 		--strip-mask: var(--window-scene-mask);
@@ -110,8 +130,8 @@
 		z-index: -1;
 	}
 
-	/* The open sidebar: a full-height panel of glass, its rows 32px tall
-	   and 2px apart, 4px in from the glass with 8px of padding. */
+	/* The open sidebar: flat on the desk, its rows 32px tall and 2px
+	   apart, 4px in from its edge with 8px of padding. */
 	.sidebar {
 		position: absolute;
 		top: 10px; /* design-ok: the sidebar's own inset in the window header */
@@ -123,7 +143,6 @@
 		width: 224px;
 		box-sizing: border-box;
 		padding: 6px 4px;
-		border-radius: var(--radius-xl);
 		font-size: var(--text-label);
 		color: var(--sidebar-ink);
 	}
@@ -175,24 +194,28 @@
 		background: color-mix(in srgb, var(--accent-dark) 16%, transparent);
 	}
 
-	.tabs {
-		position: absolute;
-		top: 10px; /* design-ok: the tab strip's place in the window header */
-		left: 244px;
+	/* New stands for the new chat on screen, so it has the selected tint. */
+	.pressed {
 		display: grid;
 		place-items: center;
-		width: 34px;
-		height: 34px;
-		color: var(--sidebar-ink);
+		width: 28px;
+		height: 28px;
+		border-radius: var(--radius-sm);
+		background: var(--active-bg);
+		color: var(--sidebar-ink-strong);
+	}
+
+	.pressed :global(.atlas-icon) {
+		opacity: 1;
 	}
 
 	/* Home: the headline, the composer and the row under it, in a column
-	   centered in the space beside the sidebar, a little above the middle. */
+	   centered in the card, a little above the middle. */
 	.home {
 		position: absolute;
 		top: 38%;
 		right: 0;
-		left: 244px;
+		left: 0;
 		display: flex;
 		flex-direction: column;
 		align-items: center;

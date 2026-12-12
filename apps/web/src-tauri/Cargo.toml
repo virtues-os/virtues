@@ -124,6 +124,12 @@ objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKContentWorld", "W
 tokio-tungstenite = "0.24"
 futures-util = "0.3"
 base64 = "0.22"
+# The web pages' history file (web_pages/history.rs). Bundled, as the reach
+# plugin already links it, so there is one SQLite in the app.
+rusqlite = { version = "0.32", features = ["bundled"] }
+# The web pages' saved logins (web_pages/logins.rs) ask your server through
+# the app's own loopback. The version the reach client already uses.
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 
 # Mobile-only: the in-process reach plugin (pair + iroh loopback). This is the
 # whole Android app — reach + the webview — and the one plugin that must build

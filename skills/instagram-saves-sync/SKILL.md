@@ -6,7 +6,7 @@ metadata:
   trigger: "every day between 07:00 and 10:00 and between 20:00 and 23:00"
   run: instagram_saves_sync
   source: instagram
-  websites: instagram.com cdninstagram.com fbcdn.net
+  websites: instagram.com cdninstagram.com fbcdn.net facebook.com
   limit: 600 seconds
   writes: content_bookmark
 ---

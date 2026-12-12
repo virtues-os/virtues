@@ -72,14 +72,23 @@ explains why the layout looks like this.
 
 **`--appliance`.** The operating system's policy for a dedicated server runs
 only with this flag: security-only automatic updates with no automatic
-reboot, firewall rules (ufw or firewalld opening 8000/tcp, 5353/udp and the
-iroh port 51820/udp; the application firewall on a Mac), the `C.UTF-8`
+reboot, firewall rules (ufw or firewalld opening 8000/tcp and 5353/udp; the
+application firewall on a Mac), the `C.UTF-8`
 locale, and the hostname `virtues` (skip with `VIRTUES_KEEP_HOSTNAME=1`).
 Without the flag the installer prints one line of advice for each and
 changes nothing, and a re-run leaves whatever an earlier run set. The
 sudoers file is not on that list: every Linux install writes it, because
 the server's updates (`sudo -n systemd-run`, `service::request_root_verb`),
 the sandbox and the door depend on it.
+
+**Firewall.** Pairing doesn't need an open port. A device with the server id
+pairs through the relay and then connects directly through a closed firewall
+(`agents/plan/relay-pairing-plan.md`), so no install opens the iroh port,
+51820/udp. The two ports `--appliance` opens are for what starts on the
+network: 8000/tcp for the app's search and a typed code, and 5353/udp for
+`.local` names. Without the flag, the install's line for a running firewall
+says to paste a pairing line or scan the QR code, and gives the command to
+open those two.
 
 ## Privilege
 

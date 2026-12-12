@@ -59,7 +59,6 @@ export function askVirtues(text: string, projectId?: string | null, opts: { besi
 	if (!trimmed) return;
 	pendingPrompt.set(trimmed);
 	pendingPrompt.setProject(projectId ?? null);
-	// Beside: the chat opens in the other pane, so the page you asked from stays.
-	if (opts.beside) windowShellStore.openRouteBeside('/', 'New chat');
-	else windowShellStore.openTabFromRoute('/', { label: 'New chat' });
+	// Beside: the chat opens in the side pane, so the page you asked from stays.
+	windowShellStore.newChat(opts.beside ? 'side' : undefined);
 }

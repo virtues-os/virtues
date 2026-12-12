@@ -41,7 +41,7 @@
 	}
 
 	function open(t: ThingApi) {
-		windowShellStore.openTabFromRoute(`/object/${t.id}`);
+		windowShellStore.open(`/object/${t.id}`);
 	}
 
 	function span(t: ThingApi): string | null {

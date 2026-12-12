@@ -13,18 +13,15 @@
 	import { voice } from "$lib/voice/voice.svelte";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
 	import { search } from "$lib/stores/search.svelte";
-	import Background from "$lib/components/Background.svelte";
 	import DialogHost from "$lib/components/DialogHost.svelte";
 	import { newTaskDialog } from "$lib/stores/newTask.svelte";
 	import { newProjectDialog } from "$lib/stores/newProject.svelte";
 	import { feedbackDialog } from "$lib/stores/feedback.svelte";
 	import TooltipLayer from "$lib/components/TooltipLayer.svelte";
 	import { FloatingContent } from "$lib/floating";
-	import LinkEditorPopover from "$lib/components/pages/LinkEditorPopover.svelte";
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
 	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
-	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
@@ -36,7 +33,7 @@
 	import { setupStateStore } from "$lib/stores/setupState.svelte";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { appOpening } from "$lib/stores/appOpening";
-	import { sidebarState } from "$lib/stores/sidebarState.svelte";
+	import { DESK_GAP_PX, MAIN_HEADER_PX } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import { startProjectTime } from "$lib/projects/timeTracker.svelte";
@@ -59,6 +56,8 @@
 	} from "$lib/tauri/bridge";
 	import { beginDictation, endDictation, dictationListening } from "$lib/tauri/dictation";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
+	import { canWebPages } from "$lib/tauri/webPages";
+	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
 	import { modifierHint } from "$lib/stores/modifierHint.svelte";
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
@@ -94,7 +93,7 @@
 	 */
 	function dictationField(): HTMLElement | null {
 		const visible = (el: HTMLElement | null) => (el?.checkVisibility() ? el : null);
-		const id = windowShellStore.activeTabId;
+		const id = windowShellStore.focusedTab?.id;
 		const slot = id ? document.querySelector<HTMLElement>(`.tab-slot[data-tab-id="${CSS.escape(id)}"]`) : null;
 		const inTab =
 			slot &&
@@ -136,8 +135,7 @@
 	 * (`quietReload.ts` says what counts, a page's file on its way among it).
 	 */
 	function nothingToLose(): boolean {
-		const tabs = windowShellStore.panes.flatMap((p) => p.tabs);
-		const showing = windowShellStore.panes.map((p) => p.tabs.find((t) => t.id === p.activeTabId)?.route ?? "");
+		const tabs = windowShellStore.getAllTabs();
 		return reloadLosesNothing({
 			temporaryChat: tabs.some((t) => isTemporaryRoute(t.route)),
 			replying: chatInstances.debug().some((c) => c.status === "streaming" || c.status === "submitted"),
@@ -223,10 +221,7 @@
 	// box is read inside the frame, before the write, so a frame lays out at
 	// most once.
 	onMount(() => {
-		// The ∴ beside the Mac app's window buttons draws its glass on a layer
-		// inside it (HeaderMark), so it is named here; the layer inherits the
-		// place from the button.
-		const GLINTS = ':is(button, [role="button"]).lq, .header-mark.standalone';
+		const GLINTS = ':is(button, [role="button"]).lq';
 		let glass: HTMLElement | null = null;
 		let x = 0;
 		let y = 0;
@@ -272,11 +267,6 @@
 		document.addEventListener("visibilitychange", checkForNewUi);
 
 		document.addEventListener("dragover", refuseUnclaimedDrag);
-
-		// Collapse sidebar for new users (first-time onboarding)
-		if (data?.onboardingStatus === 'new') {
-			sidebarState.collapsed = true;
-		}
 
 		// Load global data, and reload it whenever the app comes back into view.
 		chatSessions.load();
@@ -333,19 +323,50 @@
 				keys: "mod+shift+]",
 				label: "Next tab",
 				group: "Window",
-				run: () => windowShellStore.cycleTab(1),
+				run: () => windowShellStore.cycleSideTab(1),
 			},
 			{
 				id: "tab.previous",
 				keys: "mod+shift+[",
 				label: "Previous tab",
 				group: "Window",
-				run: () => windowShellStore.cycleTab(-1),
+				run: () => windowShellStore.cycleSideTab(-1),
+			},
+			// The side pane's toggle at the main header's end: a closed
+			// pane opens again on its tabs, and an empty one on a new chat.
+			{
+				id: "side.toggle",
+				keys: "mod+\\",
+				label: "Show or hide the side pane",
+				group: "Window",
+				run: () => windowShellStore.toggleSidePane(),
 			},
 		);
 
 		// ⌥⇧⌘I opens Web Inspector in the Mac app, release builds included,
 		// so a slow page can be recorded where it is slow.
+		// ⌘T opens a new web page in the Mac app (stores/webPages), and ⌘Y one
+		// that shows your history, as every new web page does.
+		void canWebPages().then((yes) => {
+			if (!yes) return;
+			webPages.available = true;
+			webPages.start();
+			shortcuts.register({
+				id: "web.new",
+				keys: "mod+t",
+				label: "New web page",
+				group: "Window",
+				run: () => void webPages.openNew(),
+			});
+			shortcuts.register({
+				id: "web.history",
+				keys: "mod+y",
+				label: "Show history",
+				group: "Window",
+				run: () => void webPages.openNew(),
+			});
+		});
+
 		void canOpenInspector().then((yes) => {
 			if (!yes) return;
 			shortcuts.register({
@@ -359,7 +380,8 @@
 
 		// ⌘D starts the Mac's dictation in the focused field. With nothing
 		// focused it starts in the active tab's own field: a page's text or a
-		// chat's message box, else the chat field. A second ⌘D stops it. It
+		// chat's message box, else the chat field. On a web page with no field
+		// focused, ⌘D keeps a piece of the page instead. A second ⌘D stops it. It
 		// binds only in a shell that can dictate, so a browser keeps ⌘D for
 		// its own bookmark key.
 		void canDictate().then((yes) => {
@@ -379,6 +401,10 @@
 						active?.isContentEditable ||
 						active?.tagName === "TEXTAREA" ||
 						active?.tagName === "INPUT";
+					// On a web page with nothing typed into, ⌘D keeps a piece
+					// of it instead (WebPageView, stores/webKeep).
+					const web = webPages.get(webPageId(windowShellStore.focusedTab?.route ?? ""));
+					if (!typing && web?.url) return;
 					if (!typing) {
 						// A page's editor takes focus through Tiptap, so its caret
 						// goes back where it was instead of the page's start.
@@ -424,9 +450,8 @@
 							// Software, not the old catch-all Box — this toast is
 							// about a version having changed, and that page is now
 							// the one place that says which versions are in play.
-							windowShellStore.openTabFromRoute("/virtues/software", {
+							windowShellStore.open("/virtues/software", {
 								label: "Settings",
-								preferEmptyPane: true,
 							}),
 					},
 				});
@@ -510,7 +535,7 @@
 	// (refs/identity): the browser tab, the history menu and the OS window
 	// switcher all read it, and it said nothing at all before.
 	const windowTitle = $derived.by(() => {
-		const tab = windowShellStore.activeTab;
+		const tab = windowShellStore.focusedTab;
 		if (!tab) return "Virtues";
 		return `${identityOf(tab.route, { title: tab.label }).title} · Virtues`;
 	});
@@ -533,13 +558,13 @@
 {/await}
 
 <!-- Top-center on the desktop, as onboarding and auth already are: the offset
-     drops the toast just below the chrome row (tab bar + pane toolbar), so it
+     drops the toast just below the window's top row (the main header), so it
      reads as falling out of the chrome rather than sitting on it. On the phone
      it rises from the bottom, above the door bar and the field docked over
      it, where the thumb that caused it is, and clear of the menu button. -->
 <Toaster
 	position={mobileLayout.isMobile ? "bottom-center" : "top-center"}
-	offset="calc(var(--chrome-row-h, 60px) + 8px)"
+	offset="{DESK_GAP_PX + 1 + MAIN_HEADER_PX + 8}px"
 	mobileOffset={{ bottom: "calc(var(--shell-dock-inset, 0px) + 64px)" }}
 	toastOptions={{
 		style: `
@@ -587,19 +612,11 @@
 	class:desk={!mobileLayout.isMobile}
 	class:mobile-shell={mobileLayout.isMobile}
 	class:opening
-	data-home={homeShown.any ? "" : undefined}
+	style:--main-header-h="{MAIN_HEADER_PX}px"
 >
-	<!-- The picture behind the whole window, the sidebar and the panes
-	     alike. It does not move between pages: the
-	     glass floats over it and the paper covers it. -->
-	{#if !mobileLayout.isMobile}
-		<div class="window-scene" aria-hidden="true">
-			<Background position="70% 100%" />
-		</div>
-	{/if}
-
-	<!-- One row across the whole window: the ∴ over the sidebar, each pane's
-	     tabs over its pane, and search and Settings in the corner. -->
+	<!-- The sidebar's first row and the window's top air. The rest of the
+	     window's top row is the main header and the side pane's strip, which
+	     the cards draw (SplitContainer). -->
 	{#if !mobileLayout.isMobile}
 		<WindowHeader />
 	{/if}
@@ -607,7 +624,11 @@
 	<div class="flex flex-1 min-h-0 w-full">
 	<!-- Desktop sidebar — hidden on the mobile (bottom-tab) shell -->
 	{#if !mobileLayout.isMobile}
-		<UnifiedSidebar />
+		<!-- A press in the sidebar acts on the main view, so focus moves there
+		     first: what the sidebar opens replaces the main item. -->
+		<div class="contents" onpointerdowncapture={() => windowShellStore.setFocus("main")} role="presentation">
+			<UnifiedSidebar />
+		</div>
 	{/if}
 
 	<!-- Main Content -->
@@ -707,7 +728,10 @@
 		class="icon-picker-floating"
 	>
 		{#snippet children()}
-			<LinkEditorPopover />
+			<!-- Loaded when first opened: nothing shows it at first paint. -->
+			{#await import("$lib/components/pages/LinkEditorPopover.svelte") then { default: LinkEditorPopover }}
+				<LinkEditorPopover />
+			{/await}
 		{/snippet}
 	</FloatingContent>
 {/if}
@@ -720,8 +744,8 @@
 <style>
 	/* Named only while the app opens from Setup, so the opening can leave
 	   it unanimated (app.css). A named element cuts off what glass inside
-	   it can see behind it, and the home cards are glass over the window's
-	   painting, so the name is never left on. */
+	   it can see behind it, and the home cards are glass over the new
+	   chat's picture, so the name is never left on. */
 	:global(html.app-opening) main {
 		view-transition-name: main-content;
 	}
@@ -827,59 +851,23 @@
 	   normal flow (height comes from the insets, overriding h-screen's 100vh), so
 	   the document has nothing to scroll; only the view's own inner scroller
 	   moves. Bars stay put. overflow-x:hidden also kills sideways rubber-banding. */
-	/* The desk: the window's ground, with the painting along its bottom.
-	   Its own stacking context, so the painting can sit under everything in
-	   the shell without going under the desk. The phone keeps its own
-	   ground. */
+	/* The desk: the window's ground. The sidebar stands on it with no
+	   panel of its own, and the cards are the only raised surfaces. The
+	   picture is the main card's, on a new chat only (SplitContainer). Its
+	   own stacking context, so nothing in the shell goes under the desk.
+	   The phone keeps its own ground. */
 	.app-shell.desk {
 		position: relative;
 		isolation: isolate;
 		background-color: var(--desk);
 	}
 
-	.window-scene {
-		--strip-height: 44%;
-		--strip-mask: var(--window-scene-mask);
-		position: absolute;
-		inset: 0;
-		z-index: -1;
-		pointer-events: none;
-		user-select: none;
-		/* When the window opens the painting settles into place out of a
-		   slight zoom and haze, once. The fill is backwards only, so once it
-		   settles the opacity below can transition. */
-		transform-origin: 70% 100%;
-		animation: scene-settle 1100ms var(--ease-premium) backwards;
-		/* Behind a page or a chat the painting fades to half, and comes back
-		   in full when a pane shows home. */
-		opacity: 0.5;
-		transition: opacity 700ms var(--ease-premium);
-	}
-
-	.app-shell[data-home] .window-scene {
-		opacity: 1;
-	}
-
-	@keyframes scene-settle {
-		from {
-			opacity: 0;
-			transform: scale(1.03);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.window-scene {
-			animation: none;
-			transition: none;
-		}
-	}
-
 	/* Each pane draws its own paper (SplitContainer), so `main` is only the
 	   window they stand on. The panes stand the window's air in from its
-	   right and bottom edges. */
+	   top, right and bottom edges. */
 	main.split-desk {
 		background-color: transparent;
-		padding: 0 var(--window-air) var(--window-air) 0;
+		padding: var(--window-air) var(--window-air) var(--window-air) 0;
 	}
 
 	.app-shell.mobile-shell {

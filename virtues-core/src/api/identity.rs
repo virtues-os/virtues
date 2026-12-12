@@ -68,7 +68,8 @@ fn list_name(person: Option<&str>, assistant: Option<&str>) -> String {
     let default = crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME;
     match (person, assistant) {
         (Some(p), _) => format!("{p}'s server"),
-        (None, Some(a)) if a != default => format!("{a}'s server"),
+        // "Virtues" was the default before Ada, and tells no servers apart either.
+        (None, Some(a)) if a != default && a != "Virtues" => format!("{a}'s server"),
         _ => "Your server".into(),
     }
 }
@@ -121,7 +122,8 @@ mod tests {
     fn a_list_names_the_owner_first() {
         assert_eq!(list_name(Some("Nick"), Some("Ari")), "Nick's server");
         assert_eq!(list_name(None, Some("Juno")), "Juno's server", "until the owner has a name");
-        assert_eq!(list_name(None, Some("Virtues")), "Your server", "the default name tells no servers apart");
+        assert_eq!(list_name(None, Some("Ada")), "Your server", "the default name tells no servers apart");
+        assert_eq!(list_name(None, Some("Virtues")), "Your server", "nor does the default before it");
         assert_eq!(list_name(None, None), "Your server");
     }
 }

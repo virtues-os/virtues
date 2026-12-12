@@ -61,7 +61,7 @@
 	}
 
 	function open(url: string, title?: string) {
-		windowShellStore.openTabFromRoute(url, { label: title, focusExisting: true });
+		windowShellStore.open(url, { label: title, focusExisting: true });
 	}
 
 	let draft = $state('');

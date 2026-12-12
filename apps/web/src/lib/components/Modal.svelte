@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { portal } from "$lib/actions/portal";
-	import { fade, floatOut } from "$lib/utils/transitions";
+	import { fade } from "$lib/utils/transitions";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import FocusVeil, { cardIn, cardOut } from "$lib/components/FocusVeil.svelte";
 	import type { Snippet } from "svelte";
@@ -14,7 +14,7 @@
 		bare?: boolean;
 		/** The dialog's name for a screen reader, when there is no `title`. */
 		label?: string;
-		/** Open as ⌘K's search does: the window blurs behind it and the card comes sharp out of a blur. */
+		/** Open as ⌘K's search does: over a blurred veil, the card fading in. */
 		veil?: boolean;
 		children: Snippet;
 		footer?: Snippet;
@@ -107,8 +107,8 @@
 	</FocusVeil>
 {:else if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
-	<div class="modal-backdrop" onclick={handleBackdropClick} role="presentation" use:portal out:fade>
-		<div class="modal {widthClass}" class:bare role="dialog" aria-modal="true" aria-label={title ?? label} tabindex="-1" use:holdFocus out:floatOut>
+	<div class="modal-backdrop" onclick={handleBackdropClick} role="presentation" use:portal in:fade out:fade>
+		<div class="modal {widthClass}" class:bare role="dialog" aria-modal="true" aria-label={title ?? label} tabindex="-1" use:holdFocus in:cardIn out:cardOut>
 			{@render card()}
 		</div>
 	</div>
@@ -120,6 +120,8 @@
 	.modal-backdrop {
 		position: fixed;
 		inset: 0;
+		/* TODO(2026-12-11): migrate onto --scrim (themes.css), which the phone's
+		   sheets use. It is 28% in Light and 48% in Dark; this is 40% in both. */
 		background: rgba(0, 0, 0, 0.4);
 		display: flex;
 		align-items: flex-start;
@@ -128,12 +130,6 @@
 		padding-top: max(15vh, env(safe-area-inset-top));
 		padding-bottom: max(16px, env(safe-area-inset-bottom));
 		z-index: var(--z-modal);
-		animation: backdrop-fade-in var(--motion-enter) var(--ease-premium);
-	}
-
-	@keyframes backdrop-fade-in {
-		from { opacity: 0; }
-		to { opacity: 1; }
 	}
 
 	.modal {
@@ -147,10 +143,8 @@
 		border-radius: var(--radius-xl);
 		box-shadow: var(--shadow-float);
 		overflow: hidden;
-		/* It settles down into place and, closing (floatOut), shrinks back
-		   toward its top edge as it fades. */
-		transform-origin: top center;
-		animation: modal-slide-in var(--motion-enter) var(--ease-premium);
+		/* With or without a veil, the card fades in and out on the motion
+		   scale (cardIn, cardOut) and nothing else moves. */
 		/* A modal taller than the window scrolls its body; the header and
 		   footer stay put. Without this, anything past the fold could not be
 		   reached at all. */
@@ -159,12 +153,9 @@
 		max-height: 100%;
 	}
 
-	/* Over a veil, the card's own transitions move it, as search's card does. */
 	.modal.veiled {
 		position: relative;
 		max-height: min(720px, 100%);
-		transform-origin: 50% 20%;
-		animation: none;
 	}
 
 	.modal-header,
@@ -179,17 +170,6 @@
 	/* Two panes side by side: New project. */
 	.max-w-2xl { max-width: 960px; }
 	.bare .modal-body { padding: 0; }
-
-	@keyframes modal-slide-in {
-		from {
-			opacity: 0;
-			transform: translateY(-8px) scale(0.98);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0) scale(1);
-		}
-	}
 
 	.modal-header {
 		display: flex;
@@ -232,7 +212,7 @@
 		background: var(--surface);
 		color: var(--foreground);
 		outline: none;
-		transition: border-color var(--motion-state) ease;
+		transition: border-color var(--motion-state) var(--ease-premium);
 	}
 
 	:global(.modal-input:focus) {

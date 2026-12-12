@@ -135,7 +135,7 @@
 	/** Step to the conversation before or after this one in the same chat. */
 	function step(by: -1 | 1) {
 		const next = by < 0 ? conversation?.earlier : conversation?.later;
-		if (next) windowShellStore.navigate(conversationRoute(next.id), { label: next.label });
+		if (next) windowShellStore.open(conversationRoute(next.id), { label: next.label });
 	}
 
 	function onkeydown(e: KeyboardEvent) {
@@ -154,7 +154,7 @@
 	function open(e: MouseEvent, to: string, label?: string) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(to, { label });
+		windowShellStore.open(to, { label });
 	}
 
 	function more(e: MouseEvent) {
@@ -180,7 +180,7 @@
 				label: 'Show the record',
 				icon: 'mynaui:database',
 				action: () => {
-					windowShellStore.openTabFromRoute(`/record/${RECORD_TYPE_OF[c.kind]}/${c.id}`);
+					windowShellStore.open(`/record/${RECORD_TYPE_OF[c.kind]}/${c.id}`);
 				},
 			},
 		];

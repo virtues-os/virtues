@@ -5,17 +5,19 @@
  * Sidebar DnD is separate (uses different type).
  *
  * Supported Operations:
- * - Tab reorder within same pane = REORDER
- * - Tab → Split Overlay = MOVE (tab moves to that pane)
- * - Tab cross-pane = MOVE (tab moves to other pane)
+ * - Side tab reorder within the strip = REORDER
+ * - Side tab → the main view (split overlay) = MOVE (it becomes the main item)
  * - Sidebar reorder = REORDER (handled locally, not here)
  * - Tab → a project row in the sidebar = FILE (the tab's chat or page joins
  *   the project, an unsent chat takes it as its draft; the tab stays put)
+ * - Tab → a chat composer = MENTION
+ * - The main header's name → a project row or a composer = FILE or MENTION,
+ *   as a tab would (`liftName`)
  */
 
 import { TRIGGERS } from 'svelte-dnd-action';
 import type { DndEvent } from 'svelte-dnd-action';
-import { windowShellStore, type Tab } from '$lib/stores/window-shell.svelte';
+import { windowShellStore, type Surface, type Tab } from '$lib/stores/window-shell.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { fileIntoProject, mentionableUrl, targetForTab, type FileTarget } from '$lib/utils/projectActions';
 
@@ -50,7 +52,7 @@ export type ZoneType = 'tab-bar' | 'split-overlay';
 
 export interface ZoneId {
 	type: ZoneType;
-	paneId?: 'left' | 'right';
+	surface?: Surface;
 }
 
 // ============================================================================
@@ -84,7 +86,7 @@ export interface DragSession {
 
 function isSameZone(a: ZoneId, b: ZoneId): boolean {
 	if (a.type !== b.type) return false;
-	return a.paneId === b.paneId;
+	return a.surface === b.surface;
 }
 
 function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperation {
@@ -93,17 +95,8 @@ function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperati
 		return 'reorder';
 	}
 
-	// Tab → Split Overlay = MOVE
+	// A side tab dropped on the main view = MOVE
 	if (sourceZone.type === 'tab-bar' && targetZone.type === 'split-overlay') {
-		return 'move';
-	}
-
-	// Cross-pane tab move
-	if (
-		sourceZone.type === 'tab-bar' &&
-		targetZone.type === 'tab-bar' &&
-		sourceZone.paneId !== targetZone.paneId
-	) {
 		return 'move';
 	}
 
@@ -117,6 +110,12 @@ function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperati
 class DndManager {
 	// Session tracking - public for reactive access (needed for split overlay visibility)
 	session = $state<DragSession | null>(null);
+
+	/**
+	 * The main header's name in the air: the item it names and where the
+	 * pointer is, for the pill that follows it (ActionToolbar).
+	 */
+	lifted = $state<{ tab: Tab; x: number; y: number } | null>(null);
 
 	/** The project row under a dragged tab, for the row to light up. */
 	projectTarget = $state<string | null>(null);
@@ -144,14 +143,19 @@ class DndManager {
 		return this.session !== null;
 	}
 
-	/** What the dragged tab would file, or null if it has nothing to file. */
+	/** The item in the air: a side tab, or the main header's name. */
+	get carried(): Tab | null {
+		return this.session?.item.tab ?? this.lifted?.tab ?? null;
+	}
+
+	/** What the dragged item would file, or null if it has nothing to file. */
 	get draggedTarget(): FileTarget | null {
-		const tab = this.session?.item.tab;
+		const tab = this.carried;
 		return tab ? targetForTab(tab) : null;
 	}
 
 	private trackPointer = (e: MouseEvent | TouchEvent) => {
-		const route = this.session?.item.tab?.route;
+		const route = this.carried?.route;
 		if (!route) return;
 		const pt = 'touches' in e ? e.touches[0] : e;
 		if (!pt) return;
@@ -238,6 +242,61 @@ class DndManager {
 		this.released = null;
 	}
 
+	/**
+	 * Let go over a composer: mention the item there. Over a project row:
+	 * file it there. Returns whether either took it.
+	 */
+	private land(tab: Tab, at: { projectTarget: string | null; mentionTarget: Element | null }): boolean {
+		const mentionUrl = tab.route ? mentionableUrl(tab.route) : null;
+		if (at.mentionTarget && mentionUrl) {
+			at.mentionTarget.dispatchEvent(
+				new CustomEvent(MENTION_DROP_EVENT, {
+					detail: { url: mentionUrl, label: tab.label, at: this.lastPoint },
+				}),
+			);
+			return true;
+		}
+		const file = targetForTab(tab);
+		const project = at.projectTarget ? projectStore.byId(at.projectTarget) : undefined;
+		if (file && project) {
+			void fileIntoProject(project, file);
+			return true;
+		}
+		return false;
+	}
+
+	// ============================================================================
+	// The main header's name
+	// ============================================================================
+
+	/**
+	 * The main header's name drags as a side tab does, onto a project row to
+	 * file its item or onto a composer to mention it. It is not one of
+	 * svelte-dnd-action's items, so the header follows the pointer itself:
+	 * it lifts the name once the pointer has moved, reports each move, and
+	 * drops it on release. Let go anywhere else, the name just settles back.
+	 */
+	liftName(tab: Tab, x: number, y: number): void {
+		this.stopTracking();
+		this.lastPoint = { x, y };
+		this.lifted = { tab, x, y };
+	}
+
+	moveName(e: PointerEvent): void {
+		if (!this.lifted) return;
+		this.lifted = { ...this.lifted, x: e.clientX, y: e.clientY };
+		this.trackPointer(e);
+	}
+
+	/** `land` false is a cancelled drag: nothing is filed or mentioned. */
+	dropName(land = true): void {
+		const tab = this.lifted?.tab;
+		const at = { projectTarget: this.projectTarget, mentionTarget: this.mentionTarget };
+		this.lifted = null;
+		this.stopTracking();
+		if (tab && land) this.land(tab, at);
+	}
+
 	// ============================================================================
 	// Event Handlers
 	// ============================================================================
@@ -280,12 +339,10 @@ class DndManager {
 	): Promise<void> {
 		const { items, info } = e.detail;
 		const currentSession = this.session;
-		const fileTarget = this.draggedTarget;
 		const at = this.released ?? {
 			projectTarget: this.projectTarget,
 			mentionTarget: this.mentionTarget,
 		};
-		const target = at.projectTarget ? projectStore.byId(at.projectTarget) : undefined;
 
 		// Always end session
 		this.session = null;
@@ -295,26 +352,12 @@ class DndManager {
 			return;
 		}
 
-		// Let go over a chat composer: mention what the tab shows there. The
-		// tab goes home.
+		// Let go over a chat composer or a project row: mention or file what
+		// the tab shows there. The tab itself goes back where it was, which
+		// is what the library does for a drop outside its zones.
 		const dropped = currentSession.item.tab;
-		const mentionUrl = dropped?.route ? mentionableUrl(dropped.route) : null;
-		if (at.mentionTarget && dropped && mentionUrl) {
+		if (dropped && this.land(dropped, at)) {
 			setItems(items as T[]);
-			at.mentionTarget.dispatchEvent(
-				new CustomEvent(MENTION_DROP_EVENT, {
-					detail: { url: mentionUrl, label: dropped.label, at: this.lastPoint },
-				}),
-			);
-			return;
-		}
-
-		// Let go over a project row: file the tab's thing there. The tab itself
-		// goes back where it was, which is what the library does for a drop
-		// outside its zones.
-		if (fileTarget && target) {
-			setItems(items as T[]);
-			void fileIntoProject(target, fileTarget);
 			return;
 		}
 
@@ -347,25 +390,16 @@ class DndManager {
 	private executeMove(item: DndTabItem, source: ZoneId, target: ZoneId): void {
 		if (!item.tab?.id) return;
 
-		// Tab → Split Overlay
+		// A side tab dropped on the main view opens there ("Open here").
 		if (source.type === 'tab-bar' && target.type === 'split-overlay') {
-			if (!windowShellStore.isSplit) {
-				windowShellStore.enableSplit();
-			}
-			windowShellStore.moveTabToPane(item.tab.id, target.paneId as 'left' | 'right');
-			return;
-		}
-
-		// Cross-pane tab move
-		if (source.type === 'tab-bar' && target.type === 'tab-bar') {
-			windowShellStore.moveTabToPane(item.tab.id, target.paneId as 'left' | 'right');
+			windowShellStore.moveToMain(item.tab.id);
 		}
 	}
 
 	private executeReorder(items: DndTabItem[], zone: ZoneId): void {
 		if (zone.type === 'tab-bar') {
 			const tabIds = items.filter((i) => i.tab).map((i) => i.tab.id);
-			windowShellStore.setTabOrder(tabIds, zone.paneId);
+			windowShellStore.setSideOrder(tabIds);
 		}
 	}
 }

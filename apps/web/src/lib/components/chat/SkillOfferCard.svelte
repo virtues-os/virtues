@@ -15,7 +15,7 @@
 	row under the reply (ReplyFoot.svelte).
 -->
 <script lang="ts">
-	import { slide } from "svelte/transition";
+	import { slide } from "$lib/utils/transitions";
 	import Button from "$lib/components/Button.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
 
@@ -45,7 +45,7 @@
 </script>
 
 {#if active && !closed && !chosen && button}
-	<aside class="next" aria-label="Skill offer" transition:slide={{ duration: 220 }}>
+	<aside class="next" aria-label="Skill offer" transition:slide>
 		<div class="close">
 			<IconButton icon="mynaui:x" label="Close" size="nested" onclick={() => (closed = true)} />
 		</div>
