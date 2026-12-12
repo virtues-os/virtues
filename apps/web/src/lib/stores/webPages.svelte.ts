@@ -126,10 +126,20 @@ class WebPagesStore {
 
 	close(id: string): void {
 		if (!this.pages[id]) return;
+		this.#forget(id);
+		void webPage({ cmd: 'close', id });
+	}
+
+	/**
+	 * Drop a closed page, and take it out of the window's Back and Forward,
+	 * so the item behind it comes to the front: for a page a link opened,
+	 * the page that opened it.
+	 */
+	#forget(id: string): void {
 		delete this.pages[id];
 		this.prompts = this.prompts.filter((p) => p.id !== id);
 		this.#save();
-		void webPage({ cmd: 'close', id });
+		windowShellStore.closeTabsByRoute(this.route(id));
 	}
 
 	answer(rid: string, allow: boolean): void {
@@ -171,10 +181,7 @@ class WebPagesStore {
 			}
 			case 'closed':
 				// A page that closed itself (`window.close()`).
-				if (this.pages[e.id]) {
-					delete this.pages[e.id];
-					this.#save();
-				}
+				if (this.pages[e.id]) this.#forget(e.id);
 				return;
 			case 'nav_error': {
 				const page = this.pages[e.id];

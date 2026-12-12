@@ -31,6 +31,8 @@
 	const id = $derived(tab.route.match(/^\/web\/(w-[a-z0-9-]+)/)?.[1] ?? '');
 	const page = $derived(webPages.get(id));
 	const prompts = $derived(webPages.prompts.filter((p) => p.id === id));
+	/** The question shown now; a second one waits for this one's answer. */
+	const ask = $derived(prompts[0]);
 
 	let available = $state<boolean | null>(null);
 	let slot = $state<HTMLDivElement | null>(null);
@@ -200,40 +202,50 @@
 </script>
 
 <div class="web">
+	<!-- A site's question takes the address row's place while it waits, so
+	     the page never moves under the pointer when it arrives. -->
 	<div class="toolbar">
-		<div class="nav">
-			{#if page?.loading}
-				<IconButton icon="mynaui:x" label="Stop" onclick={() => nav('stop')} />
-			{:else}
-				<IconButton icon="mynaui:refresh" label="Reload" onclick={() => nav('reload')} disabled={!page?.url} />
-			{/if}
-		</div>
-		<input
-			class="address"
-			class:editing
-			bind:this={addressField}
-			value={editing ? address : page?.url ? siteOf(page.url) : ''}
-			placeholder="Go to a site, or search"
-			spellcheck="false"
-			autocapitalize="off"
-			oninput={(e) => (address = e.currentTarget.value)}
-			onfocus={(e) => {
-				editing = true;
-				address = page?.url ?? '';
-				const input = e.currentTarget;
-				requestAnimationFrame(() => input.select());
-			}}
-			onblur={() => (editing = false)}
-			onkeydown={(e) => {
-				if (e.key === 'Enter' && address.trim()) go(address);
-				else if (e.key === 'Escape') {
-					editing = false;
-					e.currentTarget.blur();
-					if (page?.url) void webPage({ cmd: 'focus', id });
-				}
-			}}
-			disabled={!available || !page}
-		/>
+		{#if ask}
+			<div class="bar ask" role="alertdialog" aria-label="Permission">
+				<span class="say">{ask.site} wants to {PROMPT_WORDS[ask.kind] ?? `use your ${ask.kind}`}.</span>
+				<Button variant="secondary" onclick={() => webPages.answer(ask.rid, false)}>Don't allow</Button>
+				<Button onclick={() => webPages.answer(ask.rid, true)}>Allow</Button>
+			</div>
+		{:else}
+			<div class="nav">
+				{#if page?.loading}
+					<IconButton icon="mynaui:x" label="Stop" onclick={() => nav('stop')} />
+				{:else}
+					<IconButton icon="mynaui:refresh" label="Reload" onclick={() => nav('reload')} disabled={!page?.url} />
+				{/if}
+			</div>
+			<input
+				class="address"
+				class:editing
+				bind:this={addressField}
+				value={editing ? address : page?.url ? siteOf(page.url) : ''}
+				placeholder="Go to a site, or search"
+				spellcheck="false"
+				autocapitalize="off"
+				oninput={(e) => (address = e.currentTarget.value)}
+				onfocus={(e) => {
+					editing = true;
+					address = page?.url ?? '';
+					const input = e.currentTarget;
+					requestAnimationFrame(() => input.select());
+				}}
+				onblur={() => (editing = false)}
+				onkeydown={(e) => {
+					if (e.key === 'Enter' && address.trim()) go(address);
+					else if (e.key === 'Escape') {
+						editing = false;
+						e.currentTarget.blur();
+						if (page?.url) void webPage({ cmd: 'focus', id });
+					}
+				}}
+				disabled={!available || !page}
+			/>
+		{/if}
 	</div>
 
 	{#if finding}
@@ -258,14 +270,6 @@
 			<TextAction onclick={closeFind}>Done</TextAction>
 		</div>
 	{/if}
-
-	{#each prompts as prompt (prompt.rid)}
-		<div class="bar ask" role="alertdialog" aria-label="Permission">
-			<span class="say">{prompt.site} wants to {PROMPT_WORDS[prompt.kind] ?? `use your ${prompt.kind}`}.</span>
-			<Button variant="secondary" onclick={() => webPages.answer(prompt.rid, false)}>Don't allow</Button>
-			<Button onclick={() => webPages.answer(prompt.rid, true)}>Allow</Button>
-		</div>
-	{/each}
 
 	{#if page?.error && !page.loading}
 		<div class="bar" role="status">
@@ -360,6 +364,15 @@
 	}
 	.bar:has(.find) {
 		padding-left: 4px;
+	}
+	/* As tall as the address row it stands in for, the field's 36px, with
+	   the 34px buttons centered in it. */
+	.toolbar > .bar {
+		flex: 1;
+		margin: 0;
+		height: 36px;
+		min-height: 0;
+		padding: 0 0 0 16px;
 	}
 	.bar.ask {
 		background: color-mix(in srgb, var(--primary) 10%, var(--surface));

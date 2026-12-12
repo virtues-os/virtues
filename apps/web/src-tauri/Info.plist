@@ -32,6 +32,10 @@
     <string>AppIcon</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Virtues sends the messages you ask your assistant to send through Messages.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Virtues uses your camera when a web page you allow asks for it.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Virtues uses your microphone when a web page you allow asks for it.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Virtues finds your server on this network so it can connect to it directly.</string>
     <key>NSBonjourServices</key>
