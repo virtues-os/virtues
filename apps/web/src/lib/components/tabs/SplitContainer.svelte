@@ -724,6 +724,7 @@
 		left: -1px;
 		border: inherit;
 		border-color: var(--card-edge);
+		/* design-ok: the paper takes the card's own corner */
 		border-radius: inherit;
 		background-color: var(--color-page);
 		pointer-events: none;
@@ -745,6 +746,7 @@
 	/* The picture keeps inside the paper's corners, which move with it. */
 	.window-scene {
 		top: var(--paper-top);
+		/* design-ok: the card's corner inside its 1px edge; square with no top strip, where the card clips */
 		border-radius: min(var(--paper-top), calc(var(--radius-lg) - 1px)) min(var(--paper-top), calc(var(--radius-lg) - 1px)) 0 0;
 		overflow: hidden;
 	}
@@ -764,6 +766,7 @@
 	}
 
 	.tab-slot[data-side="left"] :global(.tab-body) {
+		/* design-ok: the card's corner inside its 1px edge; square with no top strip, where the card clips */
 		border-radius: min(var(--paper-top), calc(var(--radius-lg) - 1px)) min(var(--paper-top), calc(var(--radius-lg) - 1px)) 0 0;
 	}
 

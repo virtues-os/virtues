@@ -82,7 +82,7 @@
 		place-items: center;
 		width: 32px;
 		height: 32px;
-		border-radius: 8px;
+		border-radius: var(--radius-md);
 		color: var(--sidebar-ink);
 		background: transparent;
 		transition:
