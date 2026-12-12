@@ -247,16 +247,20 @@
 
 /* Avenir (sans) — self-hosted so it renders off-Apple (Jetson/Linux), not just
    where it's a system font. Three static weights cover regular/medium/bold.
+   Regular and medium also have their drawn obliques, so emphasis is Avenir's
+   own slant and the browser does not fake one. There is no bold oblique.
 
    ⚠ LICENSE UNVERIFIED — A HUMAN MUST ANSWER THIS. Avenir is a commercial
    Linotype/Monotype family. Every other face we self-host is free to
-   redistribute (IBM Plex Mono is OFL); these three .woff2 files are not
+   redistribute (IBM Plex Mono is OFL); these .woff2 files are not
    obviously covered by anything on record. Self-hosting redistributes the
    webfont from a PUBLIC repo and from every box we ship, which is a heavier
    use than "it happens to be installed on this Mac." Nobody on the build side
    can settle this by reading code, so do not treat the files' presence as
-   evidence that a web license exists. Until a human confirms one: do not add
-   weights, do not copy these files into another repo or another product, and
+   evidence that a web license exists. The two obliques were cut from macOS's
+   Avenir.ttc at the owner's call (2026-12-11), with the license still
+   unconfirmed. Until a human confirms one: do not add more weights, do not
+   copy these files into another repo or another product, and
    do not remove them either — swapping the sans is a design decision, not a
    cleanup. See agents/build/design.md, "Type". */
 @font-face {
@@ -278,6 +282,20 @@
 	src: url('/fonts/Avenir-Bold.woff2') format('woff2');
 	font-weight: 700;
 	font-style: normal;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Avenir';
+	src: url('/fonts/Avenir-Oblique.woff2') format('woff2');
+	font-weight: 400;
+	font-style: italic;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Avenir';
+	src: url('/fonts/Avenir-MediumOblique.woff2') format('woff2');
+	font-weight: 500;
+	font-style: italic;
 	font-display: swap;
 }
 
