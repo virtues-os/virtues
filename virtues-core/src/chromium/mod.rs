@@ -215,10 +215,11 @@ static SCOPE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 impl Scope {
-    /// Hold the browser to `list`. Every tab the browser had is closed and
-    /// its cache cleared first: a page an earlier task left open, or one in
-    /// the cache, would show the run a website off its list with no request
-    /// for the proxy to refuse.
+    /// Hold the browser to `list`. Every tab the browser had is closed first,
+    /// and the task's tabs do not read the cache: a page an earlier task left
+    /// open, or one in the cache, would show the run a website off its list
+    /// with no request for the proxy to refuse. The cache itself stays for
+    /// the owner and for skill programs, which come back to their websites.
     pub async fn new(list: Vec<String>) -> Self {
         let mut slot = ENGINE.lock().await;
         let id = SCOPE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -248,6 +249,12 @@ impl Scope {
         if let Some(engine) = slot.as_ref() {
             engine.proxy.close_open(CLOSE_GRACE).await;
             let _ = engine.take_requests();
+            // The tabs the task leaves read the cache again.
+            for session in engine.sessions.values() {
+                if let Err(e) = engine.cdp.send(Some(session), "Network.setCacheDisabled", json!({ "cacheDisabled": false })).await {
+                    tracing::debug!(error = %e, "browser: a tab was already gone");
+                }
+            }
         }
         self.finished = true;
         end_scope(self.id).unwrap_or_default()
@@ -805,6 +812,11 @@ impl Engine {
         // page events carry the dialogs `answer_dialogs` answers.
         self.cdp.send(Some(&session), "Network.enable", json!({})).await?;
         self.cdp.send(Some(&session), "Page.enable", json!({})).await?;
+        // A tab opened during a skill's task, such as a popup, does not
+        // read the cache either (`Scope::new`).
+        if websites().read().is_ok_and(|w| w.is_some()) {
+            self.cdp.send(Some(&session), "Network.setCacheDisabled", json!({ "cacheDisabled": true })).await?;
+        }
         self.sessions.insert(target.clone(), session.clone());
         Ok((target, session))
     }
@@ -900,8 +912,8 @@ impl Engine {
         Ok(session)
     }
 
-    /// One blank tab and an empty cache, for a skill's task: what an
-    /// earlier task left open or cached is not the run's to read.
+    /// One blank tab that does not read the cache, for a skill's task: what
+    /// an earlier task left open or cached is not the run's to read.
     async fn fresh_start(&mut self) -> Result<(), String> {
         self.follow_targets();
         let made = self.cdp.send(None, "Target.createTarget", json!({ "url": "about:blank" })).await?;
@@ -920,8 +932,8 @@ impl Engine {
                 tracing::debug!(error = %e, "browser: a tab was already gone");
             }
         }
-        let (_, session) = self.active().await?;
-        self.cdp.send(Some(&session), "Network.clearBrowserCache", json!({})).await?;
+        // Attached under the task's list, so it does not read the cache.
+        self.active().await?;
         Ok(())
     }
 

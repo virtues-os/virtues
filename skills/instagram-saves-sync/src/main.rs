@@ -53,6 +53,10 @@ const SAVED_URL: &str = "https://www.instagram.com/api/v1/feed/saved/posts/";
 /// The page the browser asks from.
 const HOME: &str = "https://www.instagram.com/";
 
+/// The config key for the sign-in the browser last started from: a digest
+/// of its session cookie, never the cookie.
+const SEEDED_KEY: &str = "browser_session";
+
 /// The web client's app id, a public constant it sends on every request.
 const IG_APP_ID: &str = "936619743392459";
 
@@ -73,11 +77,18 @@ async fn main() -> Result<()> {
     // ready (still downloading, or failing to start) leaves this run on
     // replay too.
     let browser = if virtues_skills::browser::socket().is_some() && virtues_skills::has_cookie_jar(&input) {
-        // Cookies the browser already has stay: the site may have changed
-        // them since the sign-in was stored.
-        match virtues_skills::browser::seed(HOME, false).await {
+        // A sign-in the browser has not started from yet (the owner
+        // reconnected) replaces its cookies. Otherwise the cookies the
+        // browser has stay: the site may have changed them since the
+        // sign-in was stored.
+        let stored = stored_session(&input);
+        let replace = stored.is_some() && stored.as_deref() != virtues_skills::config_str(&input, SEEDED_KEY);
+        match virtues_skills::browser::seed(HOME, replace).await {
             Ok(set) => {
-                tracing::info!(set, "instagram: asking from the server's browser");
+                if let (true, Some(s)) = (replace, stored) {
+                    input.config[SEEDED_KEY] = Value::String(s);
+                }
+                tracing::info!(set, replace, "instagram: asking from the server's browser");
                 true
             }
             Err(e) => {
@@ -129,8 +140,11 @@ async fn main() -> Result<()> {
     let mut hit_page_cap = true;
     let mut items_seen = 0usize;
 
-    if browser {
-        visit_home().await;
+    // A visit that lands on the login page ends the run before any request
+    // to Instagram's API: a session Instagram ended is never asked again.
+    if browser && visit_home().await {
+        virtues_skills::needs_reconnect(&pool, &input, "Instagram ended this session. Log in again to reconnect.").await;
+        anyhow::bail!("instagram sent the server's browser to its login page. Reconnect Instagram.");
     }
 
     for page in 0..MAX_PAGES {
@@ -292,12 +306,26 @@ async fn main() -> Result<()> {
 /// Open the home page in the browser and read it as a person does, so the
 /// request for saves comes from a visit to it. A visit that fails leaves
 /// the run to ask anyway: the request after it says whether the session
-/// still works.
-async fn visit_home() {
+/// still works. Answers whether Instagram sent the visit to its login page.
+async fn visit_home() -> bool {
     match virtues_skills::browser::visit(HOME).await {
-        Ok(at) => tracing::info!(login = at.contains("/accounts/login"), "instagram: visited before asking"),
-        Err(e) => tracing::warn!(error = %e, "instagram: the visit before asking failed"),
+        Ok(at) => {
+            let login = at.contains("/accounts/login");
+            tracing::info!(login, "instagram: visited before asking");
+            login
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "instagram: the visit before asking failed");
+            false
+        }
     }
+}
+
+/// A short digest of the stored sign-in's session cookie, which changes
+/// when the owner signs in again.
+fn stored_session(input: &virtues_helpers::SkillInput) -> Option<String> {
+    let id = virtues_skills::cookie(input, "sessionid").ok()?;
+    Some(virtues::bookmark_media::sha256_hex(id.as_bytes())[..16].to_string())
 }
 
 /// Two to five seconds, to the millisecond, from the clock's nanoseconds.
@@ -310,9 +338,8 @@ fn page_pause() -> std::time::Duration {
 }
 
 /// One page of saves from the server's browser, or `None` when Instagram
-/// ended the session. A first answer that looks ended puts the stored
-/// sign-in back into the browser and asks once more, since the owner may
-/// have reconnected since the browser's cookies were set.
+/// ended the session. An ended session is not asked again: a request
+/// after Instagram ends a session is one more mark of a program.
 async fn browser_page(max_id: Option<&str>) -> Result<Option<Value>> {
     let url = match max_id {
         Some(cursor) => reqwest::Url::parse_with_params(SAVED_URL, &[("max_id", cursor)])?.to_string(),
@@ -326,21 +353,15 @@ async fn browser_page(max_id: Option<&str>) -> Result<Option<Value>> {
         // What Instagram's page sends before it has a claim of its own.
         ("x-ig-www-claim", "{sessionStorage:www-claim-v2|0}"),
     ];
-    for attempt in 0..2 {
-        let got = virtues_skills::browser::fetch(HOME, &url, &headers).await?;
-        let ended = got.redirected || got.status == 401 || got.page_url.contains("/accounts/login");
-        if !ended {
-            if !(200..300).contains(&got.status) {
-                let said: String = got.body.chars().take(300).collect();
-                anyhow::bail!("Instagram saves returned {} from the server's browser: {said}", got.status);
-            }
-            return Ok(Some(serde_json::from_str(&got.body).context("instagram response was not JSON")?));
-        }
-        if attempt == 0 && virtues_skills::browser::seed(HOME, true).await? == 0 {
-            break;
-        }
+    let got = virtues_skills::browser::fetch(HOME, &url, &headers).await?;
+    if got.redirected || got.status == 401 || got.page_url.contains("/accounts/login") {
+        return Ok(None);
     }
-    Ok(None)
+    if !(200..300).contains(&got.status) {
+        let said: String = got.body.chars().take(300).collect();
+        anyhow::bail!("Instagram saves returned {} from the server's browser: {said}", got.status);
+    }
+    Ok(Some(serde_json::from_str(&got.body).context("instagram response was not JSON")?))
 }
 
 /// Whether a run found nothing on a connection that has never synced. A
