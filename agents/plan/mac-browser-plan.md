@@ -229,7 +229,8 @@ history beyond a local file.
    entitlement (decision 3).
 
    Default browser built on `wave` 2026-12-11, not tried: the Info.plist
-   declares web links, a link opened that way becomes a web page,
+   declares web links and HTML documents, which macOS needs before it
+   lists an app as a browser; a link or an HTML file opened that way becomes a web page,
    and Settings → This Mac asks macOS to make Virtues the default.
    Launched as the default browser with no link to open, the app starts on
    a new web page with the cursor in its address, as Apple's criteria for
