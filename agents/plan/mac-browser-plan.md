@@ -225,7 +225,7 @@ history beyond a local file.
    entitlement (decision 3).
 
    Default browser built on `wave` 2026-12-11, not tried: the Info.plist
-   declares web links and HTML, a link opened that way becomes a web page,
+   declares web links, a link opened that way becomes a web page,
    and Settings → This Mac asks macOS to make Virtues the default. Passkeys
    need no code: WebKit offers them once the signed app carries
    `com.apple.developer.web-browser.public-key-credential`, which goes into
