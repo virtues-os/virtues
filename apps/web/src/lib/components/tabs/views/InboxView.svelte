@@ -1466,7 +1466,7 @@
 		</div>
 		{#if filter === 'now'}
 			<div class="pills">
-				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} />
+				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} scroll={phone} />
 			</div>
 		{/if}
 	{/if}
@@ -1996,6 +1996,12 @@
 	}
 	.pills {
 		margin: 0 0 12px;
+	}
+	/* On a phone the kinds stay on one line that scrolls sideways, out to
+	   the screen's edges. The first one still starts where the rows do. */
+	.door.phone .pills {
+		--pill-tabs-inset: var(--list-gutter, 24px);
+		margin-inline: calc(-1 * var(--pill-tabs-inset));
 	}
 	/* The capture line: a row like the others, with a field for a title. */
 	.capture {

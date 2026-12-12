@@ -636,7 +636,7 @@
 										<!-- How it repeats, beside its day. -->
 										{#if again}<span class="again"><Icon icon="mynaui:refresh" width="12" />{again}</span>{/if}
 										{#if project && project.id !== s.project}
-											<span class="home"><span class="dot" style:background={color}></span>{project.name || 'Untitled project'}</span>
+											<span class="home"><span class="dot" style:background={color}></span><span class="name">{project.name || 'Untitled project'}</span></span>
 										{/if}
 									</div>
 								</div>
@@ -921,16 +921,24 @@
 		gap: 4px;
 		white-space: nowrap;
 	}
-	/* The project a row sits in: its color, then its name. */
+	/* The project a row sits in: its color, then its name. It gets only the
+	   room the day and the repeat leave, up to its own width, so on a short
+	   line the name gives way and the day stays whole. */
 	.home {
 		display: inline-flex;
-		flex: 0 1 auto;
+		flex: 1 1 0;
+		max-width: max-content;
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
 		overflow: hidden;
-		text-overflow: ellipsis;
 		color: var(--color-foreground-subtle);
+	}
+	/* Its own box, since a flex box's loose text takes no ellipsis. */
+	.name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.dot {
 		flex: none;
