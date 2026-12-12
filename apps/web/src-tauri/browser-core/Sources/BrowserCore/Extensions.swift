@@ -105,8 +105,8 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
         for p in ext.requestedPermissions { ctx.setPermissionStatus(.grantedExplicitly, for: p) }
         for m in ext.allRequestedMatchPatterns { ctx.setPermissionStatus(.grantedExplicitly, for: m) }
         do {
+            // Open pages are found through this window's `tabs(for:)`.
             try controller.load(ctx)
-            for tab in tabs.values { controller.didOpenTab(tab) }
         } catch {
             emit(["type": "extension_error", "message": "\(ext.displayName ?? "That extension") could not start. \(error.localizedDescription)"])
         }

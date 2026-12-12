@@ -58,6 +58,12 @@
 
 	// Keys meant for this page: typed in the app, or passed on by the core
 	// while the page had focus.
+	/** A field in the app's own page, where ⌘D dictates instead. */
+	function typingIn(target: EventTarget | null): boolean {
+		const el = target as HTMLElement | null;
+		return !!el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+	}
+
 	function onKeydown(e: KeyboardEvent) {
 		if (!active || !e.metaKey || e.ctrlKey) return;
 		const key = e.key.toLowerCase();
@@ -67,7 +73,7 @@
 				? (webPages.focusAddress(id), true)
 				: key === 'f' && plain
 					? (webPages.openFind(id), true)
-					: key === 'd' && plain && page?.url
+					: key === 'd' && plain && page?.url && !typingIn(e.target)
 						? (webKeep.keep(id), true)
 						: key === 'g'
 							? (webPages.find(id, e.shiftKey), true)

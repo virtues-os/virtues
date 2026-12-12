@@ -24,9 +24,9 @@
   would silently not run where it matters most. Regenerate them with
   `make icons` after changing the mark.
 
-  The web link types and HTML documents let you choose Virtues as your
-  default browser (agents/plan/mac-browser-plan.md, slice 7). A link opened
-  that way becomes a web page in the app (web_pages.rs `opened`).
+  The web link types let you choose Virtues as your default browser
+  (agents/plan/mac-browser-plan.md, slice 7). A link opened that way
+  becomes a web page in the app (web_pages.rs `opened`).
 -->
 <plist version="1.0">
 <dict>
@@ -53,22 +53,6 @@
             <array>
                 <string>http</string>
                 <string>https</string>
-            </array>
-        </dict>
-    </array>
-    <key>CFBundleDocumentTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleTypeName</key>
-            <string>Web page</string>
-            <key>CFBundleTypeRole</key>
-            <string>Viewer</string>
-            <key>LSHandlerRank</key>
-            <string>Alternate</string>
-            <key>LSItemContentTypes</key>
-            <array>
-                <string>public.html</string>
-                <string>public.xhtml</string>
             </array>
         </dict>
     </array>

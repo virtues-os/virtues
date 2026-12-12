@@ -57,7 +57,7 @@
 	import { beginDictation, endDictation, dictationListening } from "$lib/tauri/dictation";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 	import { canWebPages } from "$lib/tauri/webPages";
-	import { webPages } from "$lib/stores/webPages.svelte";
+	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
 	import { modifierHint } from "$lib/stores/modifierHint.svelte";
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
@@ -380,7 +380,8 @@
 
 		// ⌘D starts the Mac's dictation in the focused field. With nothing
 		// focused it starts in the active tab's own field: a page's text or a
-		// chat's message box, else the chat field. A second ⌘D stops it. It
+		// chat's message box, else the chat field. On a web page with no field
+		// focused, ⌘D keeps a piece of the page instead. A second ⌘D stops it. It
 		// binds only in a shell that can dictate, so a browser keeps ⌘D for
 		// its own bookmark key.
 		void canDictate().then((yes) => {
@@ -400,6 +401,10 @@
 						active?.isContentEditable ||
 						active?.tagName === "TEXTAREA" ||
 						active?.tagName === "INPUT";
+					// On a web page with nothing typed into, ⌘D keeps a piece
+					// of it instead (WebPageView, stores/webKeep).
+					const web = webPages.get(webPageId(windowShellStore.focusedTab?.route ?? ""));
+					if (!typing && web?.url) return;
 					if (!typing) {
 						// A page's editor takes focus through Tiptap, so its caret
 						// goes back where it was instead of the page's start.

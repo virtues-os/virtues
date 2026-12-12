@@ -101,7 +101,12 @@
 			return;
 		}
 		suggestTimer = setTimeout(async () => {
-			const found = await listWebHistory(q, 7);
+			let found: WebVisit[];
+			try {
+				found = await listWebHistory(q, 7);
+			} catch {
+				return;
+			}
 			if (!editing || address.trim() !== q) return;
 			suggestions = found.filter((v) => v.url !== page?.url).slice(0, 6);
 			picked = -1;

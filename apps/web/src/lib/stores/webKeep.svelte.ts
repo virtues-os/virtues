@@ -17,6 +17,8 @@ const MOMENT_MS = 60_000;
 const LAST_PROJECT_KEY = "virtues-keep-project";
 
 export interface Kept {
+	/** Which ⌘D made it, so a slow save cannot land on a later row. */
+	n: number;
 	/** The bookmark it became, once your server has it. */
 	bookmarkId: string | null;
 	/** What the row says was kept. */
@@ -40,6 +42,7 @@ export function clock(ms: number): string {
 class WebKeepStore {
 	/** The piece each page's row is showing. */
 	kept = $state<Record<string, Kept>>({});
+	#n = 0;
 
 	/** ⌘D on a page: ask the core what the piece is. */
 	keep(id: string): void {
@@ -73,24 +76,34 @@ class WebKeepStore {
 				? `Kept “${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`
 				: `Kept ${clock(piece.start_ms)} to ${clock(piece.end_ms)}.`;
 		const projectId = this.#proposed();
+		// A second ⌘D replaces the row; the why typed for the first is saved.
+		if (this.kept[e.id]) void this.saveWhy(e.id);
+		const n = ++this.#n;
 		this.kept[e.id] = {
+			n,
 			bookmarkId: null,
 			what,
 			why: "",
 			projectId,
 			error: null,
 		};
+		/** This ⌘D's row, while a later one has not replaced it. */
+		const mine = () => (this.kept[e.id]?.n === n ? this.kept[e.id] : undefined);
 		try {
 			const saved = await saveBookmark({
 				url: e.url,
 				...(piece ? { piece, title: e.title } : {}),
 			});
-			const row = this.kept[e.id];
+			const row = mine();
 			if (!row) return;
 			row.bookmarkId = saved.id;
+			// A server from before pieces saves the page and ignores the piece.
+			if (piece && !/#(t=|:~:text=)/.test(saved.url)) {
+				row.what = "Kept this page. Update your server to keep a piece of it.";
+			}
 			if (row.projectId) await this.#file(row, row.projectId);
 		} catch {
-			const row = this.kept[e.id];
+			const row = mine();
 			if (row)
 				row.error =
 					"Your server did not keep it. Check your connection and press ⌘D again.";
