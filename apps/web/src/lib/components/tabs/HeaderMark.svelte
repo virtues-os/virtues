@@ -11,6 +11,9 @@
 	 * the ∴ stands alone as a square before the row's icons, opening the
 	 * same menu.
 	 *
+	 * After the name stands a ⌄, as on the phone's menu (MobileDrawer), so the
+	 * name reads as a menu. It comes and goes with the name.
+	 *
 	 * The window header places it and gives it its width. The app's opening
 	 * scales the dots (`.header-mark .mark-dot`, routes/(app)/+layout.svelte).
 	 */
@@ -18,6 +21,7 @@
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import { onMount } from 'svelte';
 	import { assistantName } from '$lib/stores/assistantName.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 
 	let {
 		width,
@@ -100,6 +104,7 @@
 	</span>
 	{#if named}
 		<span class="mark-label" aria-hidden="true">{name}</span>
+		<Icon icon="mynaui:chevron-down" width={12} class="mark-chev" />
 	{/if}
 </button>
 
@@ -218,6 +223,19 @@
 			transform 160ms var(--ease-premium);
 	}
 
+	/* The ⌄ after the name, dimmer than the name as on the phone. */
+	.header-mark :global(.mark-chev) {
+		flex: none;
+		color: var(--color-foreground-muted);
+		opacity: 0;
+		transition: opacity 100ms var(--ease-exit);
+	}
+
+	.sidebar-shown :global(.mark-chev) {
+		opacity: 1;
+		transition: opacity 160ms var(--ease-premium);
+	}
+
 	.mark {
 		display: block;
 		/* The app opening scales the dots past the 24-box. */
@@ -232,7 +250,8 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.header-mark,
-		.mark-label {
+		.mark-label,
+		.header-mark :global(.mark-chev) {
 			transition: none !important;
 		}
 
