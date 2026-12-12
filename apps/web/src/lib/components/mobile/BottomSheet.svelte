@@ -123,7 +123,7 @@
 		border: 0;
 		cursor: default;
 		z-index: var(--z-context-menu);
-		background: color-mix(in srgb, var(--wash-ink) 28%, transparent);
+		background: var(--scrim);
 	}
 
 	.sheet {

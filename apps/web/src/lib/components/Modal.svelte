@@ -120,6 +120,8 @@
 	.modal-backdrop {
 		position: fixed;
 		inset: 0;
+		/* TODO(2026-12-11): migrate onto --scrim (themes.css), which the phone's
+		   sheets use. It is 28% in Light and 48% in Dark; this is 40% in both. */
 		background: rgba(0, 0, 0, 0.4);
 		display: flex;
 		align-items: flex-start;
