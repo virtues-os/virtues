@@ -10,6 +10,7 @@
 	 * else the find field while it is open, else Reload and the address. The
 	 * row keeps its height for all three, so the page never moves.
 	 */
+	import Icon from '$lib/components/Icon.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
@@ -32,20 +33,48 @@
 	let projectButton = $state<HTMLElement | null>(null);
 	let extensionsButton = $state<HTMLElement | null>(null);
 
-	/** The added extensions' buttons, as a menu; the popup points at this row's button. */
+	/** Up to this many extensions show a button of their own; the rest share a menu. */
+	const SHOWN_EXTENSIONS = 4;
+	const extensions = $derived(webPages.extensions.list);
+	const ownButtons = $derived(
+		extensions.length <= SHOWN_EXTENSIONS ? extensions : extensions.slice(0, SHOWN_EXTENSIONS - 1)
+	);
+	const inMenu = $derived(extensions.slice(ownButtons.length));
+
+	/** Press an extension's button; its popup points at `el`. */
+	function press(ext: string, el: Element | null) {
+		const r = el?.getBoundingClientRect();
+		if (r) void webPage({ cmd: 'extension_press', ext, x: r.left, y: r.top, w: r.width, h: r.height });
+	}
+
+	/** The extensions past the ones with a button, as a menu. */
 	function showExtensions() {
 		const r = extensionsButton?.getBoundingClientRect();
 		if (!r) return;
 		contextMenu.show(
 			{ x: r.right, y: r.bottom + 4 },
-			webPages.extensions.list.map((x) => ({
+			inMenu.map((x) => ({
 				id: `ext-${x.id}`,
 				label: x.badge ? `${x.name} (${x.badge})` : x.name,
-				action: () =>
-					void webPage({ cmd: 'extension_press', ext: x.id, x: r.left, y: r.top, w: r.width, h: r.height }),
+				action: () => press(x.id, extensionsButton),
 			}))
 		);
 	}
+
+	/** The extension a Chrome Web Store page is about, when it is not added yet. */
+	const storeExtension = $derived.by(() => {
+		const url = page?.url;
+		if (!url || webPages.extensions.unavailable) return null;
+		let u: URL;
+		try {
+			u = new URL(url);
+		} catch {
+			return null;
+		}
+		if (u.hostname !== 'chromewebstore.google.com' || !u.pathname.startsWith('/detail/')) return null;
+		const id = u.pathname.split('/').find((p) => /^[a-p]{32}$/.test(p));
+		return id && !extensions.some((x) => x.id === id) ? id : null;
+	});
 
 	function pickProject() {
 		const r = projectButton?.getBoundingClientRect();
@@ -244,10 +273,27 @@
 			}}
 			disabled={!page}
 		/>
-		{#if webPages.extensions.on && webPages.extensions.list.length && page?.url}
-			<span bind:this={extensionsButton}>
-				<IconButton size="nested" icon="mynaui:puzzle" label="Extensions" onclick={showExtensions} />
-			</span>
+		{#if storeExtension}
+			<TextAction onclick={() => webPages.addExtension(storeExtension)}>Add to Virtues</TextAction>
+		{/if}
+		{#if webPages.extensions.on && extensions.length && page?.url}
+			{#each ownButtons as x (x.id)}
+				<button
+					type="button"
+					class="ext"
+					aria-label={x.label || x.name}
+					data-tip={x.label || x.name}
+					onclick={(e) => press(x.id, e.currentTarget)}
+				>
+					{#if x.icon}<img src={x.icon} alt="" width="16" height="16" />{:else}<Icon icon="mynaui:puzzle" width="16" />{/if}
+					{#if x.badge}<span class="badge">{x.badge}</span>{/if}
+				</button>
+			{/each}
+			{#if inMenu.length}
+				<span bind:this={extensionsButton}>
+					<IconButton size="nested" icon="mynaui:puzzle" label="More extensions" onclick={showExtensions} />
+				</span>
+			{/if}
 		{/if}
 	</div>
 	{#if editing && suggestions.length}
@@ -302,6 +348,42 @@
 		font-size: 13px;
 		text-overflow: ellipsis;
 		outline: none;
+	}
+
+	/* An extension's button: its own icon, and its badge in the corner. */
+	.ext {
+		position: relative;
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		cursor: default;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.ext:hover {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	.badge {
+		position: absolute;
+		right: 0;
+		bottom: 1px;
+		min-width: 14px;
+		padding: 0 4px;
+		border-radius: 999px;
+		background: var(--color-foreground);
+		color: var(--color-background);
+		font-size: 11px;
+		line-height: 14px;
+		text-align: center;
 	}
 
 	.address {

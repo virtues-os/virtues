@@ -222,8 +222,16 @@ history beyond a local file.
    which would have been a large remote dependency. Settings → This Mac has
    the switch, which starts off, and a field for a store address. A native
    dialog shows what an extension asks for before it is added, and later
-   requests are refused. The row's Extensions button lists them; a popup is
-   a native popover.
+   requests are refused. A popup is a native popover.
+
+   Added 2026-12-12, not tried in the app: each extension has a button of
+   its own in the row with its icon and badge for the page on screen (up to
+   four; past that the rest share a menu), sent again whenever they change.
+   A Chrome Web Store page offers Add to Virtues in the row, which turns
+   extensions on if they are off, and Settings links to the store. Updates
+   are checked at start and once a day: one that asks for nothing new is put
+   in place quietly, and one that asks for more waits in Settings as
+   "Update to X" until you agree in the same dialog.
 7. **Default browser and passkeys.** Web links can open in the app as the
    default browser; passkeys switch on after Apple grants the browser
    entitlement (decision 3).

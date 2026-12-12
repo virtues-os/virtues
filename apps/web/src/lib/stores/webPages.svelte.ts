@@ -125,6 +125,7 @@ class WebPagesStore {
 
 	addExtension(address: string): void {
 		this.extensionError = null;
+		if (!this.extensions.on) this.setExtensions(true);
 		void webPage({ cmd: 'extension_add', address });
 	}
 

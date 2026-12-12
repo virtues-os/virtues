@@ -66,10 +66,15 @@
 		<SettingRow
 			id="web-extensions-add"
 			label="Add an extension"
-			help="Paste the address of its page in the Chrome Web Store. You see what it asks to do before it is added."
+			help="Open an extension's page in the Chrome Web Store and choose Add to Virtues, or paste its address here. You see what it asks to do before it is added. Updates come in on their own; one that asks for more waits for you."
 			forId="extension-address"
 			block
 		>
+			<p class="get">
+				<TextAction onclick={() => webPages.openNew('https://chromewebstore.google.com/category/extensions')}
+					>Get extensions</TextAction
+				>
+			</p>
 			<form
 				class="add"
 				onsubmit={(e) => {
@@ -90,7 +95,12 @@
 			{#if webPages.extensionError}<p class="note">{webPages.extensionError}</p>{/if}
 			{#each ext.list as x (x.id)}
 				<div class="ext">
-					<span>{x.name}</span>
+					{#if x.icon}<img src={x.icon} alt="" width="16" height="16" />{/if}
+					<span class="ext-name">{x.name}</span>
+					{#if x.version}<span class="ext-version">{x.version}</span>{/if}
+					{#if x.update}
+						<TextAction onclick={() => webPages.addExtension(x.id)}>Update to {x.update}</TextAction>
+					{/if}
 					<TextAction onclick={() => void webPage({ cmd: 'extension_remove', ext: x.id })}>Remove</TextAction>
 				</div>
 			{/each}
@@ -128,10 +138,24 @@
 		color: var(--color-foreground-muted);
 	}
 
+	.get {
+		margin: 0 0 8px;
+		font-size: 13px;
+	}
+
+	.ext-name {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.ext-version {
+		color: var(--color-foreground-muted);
+	}
+
 	.ext {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
+		gap: 8px;
 		padding: 8px 0;
 		font-size: 13px;
 		border-bottom: 1px solid var(--color-border);
