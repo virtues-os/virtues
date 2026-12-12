@@ -6,10 +6,12 @@
 	 * Devices, What AI has cost…) all use this, so the room reads as one
 	 * place, at one width (`--page-settings`, this room's Reading).
 	 *
-	 * On the phone a link back stands above the title, since the phone has
-	 * no page bar. On a computer the page bar goes back, its page name
-	 * opens the path up to Settings, and ⌘, opens Settings, so the link
-	 * would only take height.
+	 * On the phone the way back is a chip in the top bar beside the ∴
+	 * (BackChip), since the phone has no page bar, and the title sits right
+	 * under the bar. Drawn outside a tab, where the bar has no slot for it,
+	 * the link stands above the title instead. On a computer the page bar
+	 * goes back, its page name opens the path up to Settings, and ⌘, opens
+	 * Settings, so the link would only take height.
 	 * `width` is `medium` for a page that holds a table and `full` for
 	 * Appearance, which draws a preview beside its settings. You can change a
 	 * page's width from the page bar (stores/pageWidth.svelte.ts).
@@ -18,6 +20,8 @@
 	import { openSettingsPage } from '$lib/settings/focus';
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
+	import { usePhoneTitle } from '$lib/stores/paneActions.svelte';
+	import BackChip from './BackChip.svelte';
 
 	let {
 		title,
@@ -41,11 +45,17 @@
 	} = $props();
 
 	const pageWidth = usePageWidth(() => width, { reading: 'var(--page-settings)' });
+	const phoneBack = usePhoneTitle(() => backChip);
+	const goBack = () => openSettingsPage(back.route, assistantName);
 </script>
 
-<div class="page" style:max-width={pageWidth.css}>
-	{#if mobileLayout.isMobile}
-		<button type="button" class="back" onclick={() => openSettingsPage(back.route, assistantName)}>
+{#snippet backChip()}
+	<BackChip label={back.label} onclick={goBack} />
+{/snippet}
+
+<div class="page" class:under-bar={phoneBack.inBar} style:max-width={pageWidth.css}>
+	{#if mobileLayout.isMobile && !phoneBack.inBar}
+		<button type="button" class="back" onclick={goBack}>
 			<svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
 				<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M15 6l-6 6l6 6" />
 			</svg>
@@ -66,6 +76,12 @@
 		box-sizing: border-box;
 		margin: 0 auto;
 		padding: 32px 32px 96px;
+	}
+
+	/* With the way back up in the bar, the title stands where the landing's
+	   does, so moving between Settings pages keeps it in one place. */
+	.page.under-bar {
+		padding-top: 44px;
 	}
 
 	.back {
