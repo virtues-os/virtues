@@ -180,8 +180,9 @@ history beyond a local file.
    released app's copy. The list is on a new web page (⌘T or ⌘Y), filtered
    by what you type in the address. Clear history offers the last hour,
    today or all, and clears only the Virtues app's own visits on your server
-   (`/api/web-history/clear`). Suggestions from history while you type an
-   address are not built.
+   (`/api/web-history/clear`). Typing in the address of an open page lists
+   up to six matching pages from your history under it, picked with the
+   arrow keys.
 3. **Passwords.** Save and fill against the server's `login` rows, Touch ID
    before fill, sign-in popups as small windows. Done when the spike's 18
    sign-in checks and 5 Touch ID checks pass against a dev server.
@@ -189,8 +190,11 @@ history beyond a local file.
    Built on `wave` 2026-12-11, not tried in the app. The core's script
    (`Passwords.swift`) and Rust (`web_pages/logins.rs`) do it; the server
    needed no change. The offer to save or update shows in the page's row,
-   a sign-in window's in its opener's. Forms split across two pages and
-   forms in frames are not handled.
+   a sign-in window's in its opener's. A sign-in that asks for the email on
+   one page and the password on the next is handled: the first page offers
+   the username alone, with no Touch ID, and the password page offers only
+   that account and saves the password under it. Forms in frames are not
+   handled.
 4. **Clips.** ⌘D over any page: the piece, an optional sentence, a
    proposed project (decision 2), kept as a bookmark (decision 5).
 

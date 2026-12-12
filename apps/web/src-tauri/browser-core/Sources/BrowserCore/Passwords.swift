@@ -22,20 +22,31 @@ import WebKit
 let autofillScript = """
 (() => {
   const post = (m) => webkit.messageHandlers.virtuesForms.postMessage(m);
+  const shown = (e) => e && e.offsetParent !== null;
+  // A sign-in form, or the first page of one that asks for the email
+  // before the password. A first page counts only with a field marked as a
+  // username or an email, so a search box is not taken for one.
   function findForm() {
-    const pw = [...document.querySelectorAll('input[type=password]')].find((e) => e.offsetParent !== null);
-    if (!pw) return null;
-    const scope = pw.form || document;
-    const user = [...scope.querySelectorAll('input[autocomplete~=username], input[type=email], input[name*=user i], input[name*=email i], input[name*=login i], input[type=text]')]
-      .find((e) => e.offsetParent !== null);
-    return { pw, user, form: pw.form };
+    const pw = [...document.querySelectorAll('input[type=password]')].find(shown);
+    if (pw) {
+      const scope = pw.form || document;
+      const user = [...scope.querySelectorAll('input[autocomplete~=username], input[type=email], input[name*=user i], input[name*=email i], input[name*=login i], input[type=text]')]
+        .find(shown);
+      return { pw, user, form: pw.form };
+    }
+    const user = [...document.querySelectorAll('input[autocomplete~=username], input[type=email]')].find(shown);
+    return user ? { pw: null, user, form: user.form } : null;
   }
   const rectOf = (el) => { const r = el.getBoundingClientRect();
     return { x: r.left, y: r.top, w: r.width, h: r.height }; };
   let seen = null;
   let sent = '';
   function report(f) {
-    const username = f.user ? f.user.value : '';
+    const username = f.user ? f.user.value.trim() : '';
+    if (!f.pw) {
+      if (username) post({ kind: 'username_sent', username });
+      return;
+    }
     const password = f.pw.value;
     if (!password || username + '\\n' + password === sent) return;
     sent = username + '\\n' + password;
@@ -43,22 +54,27 @@ let autofillScript = """
   }
   function scan() {
     const f = findForm();
-    if (!f || f.pw === seen) return;
-    seen = f.pw;
+    const key = f && (f.pw || f.user);
+    if (!f || key === seen) return;
+    seen = key;
     const anchor = f.user || f.pw;
-    post({ kind: 'login_form', rect: rectOf(anchor), focused: document.activeElement === anchor || document.activeElement === f.pw });
-    for (const el of [f.user, f.pw]) {
-      if (el) el.addEventListener('focus', () => post({ kind: 'field_focus', rect: rectOf(anchor) }));
+    const fields = [f.user, f.pw].filter(Boolean);
+    post({ kind: 'login_form', step: f.pw ? 'password' : 'username', rect: rectOf(anchor),
+           focused: fields.includes(document.activeElement) });
+    for (const el of fields) {
+      el.addEventListener('focus', () => post({ kind: 'field_focus', rect: rectOf(anchor) }));
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') report(f); }, true);
     }
     if (f.form) f.form.addEventListener('submit', () => report(f), true);
-    f.pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') report(f); }, true);
     document.addEventListener('click', (e) => {
+      if (seen !== key) return;
       const b = e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
       if (b && (!f.form || f.form.contains(b) || !b.form)) report(f);
     }, true);
   }
   scan();
   new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+  // A null password fills the username alone, on a first page.
   window.__virtuesFill = (u, p) => {
     const f = findForm(); if (!f) return false;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -66,8 +82,10 @@ let autofillScript = """
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true })); };
     if (f.user && u) set(f.user, u);
+    if (!f.pw) return !!f.user;
+    if (p === null) return false;
     set(f.pw, p);
-    sent = (f.user ? f.user.value : '') + '\\n' + p;
+    sent = (f.user ? f.user.value.trim() : '') + '\\n' + p;
     return true;
   };
 })();
@@ -84,7 +102,10 @@ final class Logins: NSObject, WKScriptMessageHandler {
     var offers: [String: (origin: String, logins: [Offer])] = [:]
     /// Where each page's sign-in field is, in its own coordinates, and
     /// whether the cursor is in it.
-    var fields: [String: (rect: NSRect, focused: Bool)] = [:]
+    var fields: [String: (rect: NSRect, focused: Bool, step: String)] = [:]
+    /// The username sent on a sign-in's first page, for the password page
+    /// that follows on the same site.
+    var sentUsername: [String: (origin: String, username: String, at: Date)] = [:]
     var popover: NSPopover?
 
     func install(_ c: WKWebViewConfiguration) {
@@ -123,21 +144,32 @@ final class Logins: NSObject, WKScriptMessageHandler {
         guard origin.hasPrefix("https://") || origin.hasPrefix("http://") else { return }
         switch body["kind"] as? String {
         case "login_form":
-            fields[id] = (rect(body["rect"]), body["focused"] as? Bool ?? false)
+            fields[id] = (rect(body["rect"]), body["focused"] as? Bool ?? false, body["step"] as? String ?? "password")
             offers[id] = nil
             emit(["type": "login_form", "id": id, "origin": origin])
         case "field_focus":
-            fields[id] = (rect(body["rect"]), true)
+            if let f = fields[id] { fields[id] = (rect(body["rect"]), true, f.step) }
             showOffer(id)
+        case "username_sent":
+            if let u = body["username"] as? String, !u.isEmpty { sentUsername[id] = (origin, u, Date()) }
         case "submitted":
             let password = body["password"] as? String ?? ""
             guard !password.isEmpty else { return }
+            var username = body["username"] as? String ?? ""
+            if username.isEmpty, let sent = recentUsername(id, origin: origin) { username = sent }
             // Goes to Rust only, which keeps it until you answer and never
             // passes it to the app's page (web_pages/logins.rs).
             emit(["type": "login_submitted", "id": id, "origin": origin,
-                  "username": body["username"] as? String ?? "", "password": password])
+                  "username": username, "password": password])
         default: break
         }
+    }
+
+    /// The username sent on this page's first sign-in page in the last ten
+    /// minutes, on the same site.
+    func recentUsername(_ id: String, origin: String) -> String? {
+        guard let s = sentUsername[id], s.origin == origin, Date().timeIntervalSince(s.at) < 600 else { return nil }
+        return s.username
     }
 
     func rect(_ v: Any?) -> NSRect {
@@ -154,10 +186,15 @@ final class Logins: NSObject, WKScriptMessageHandler {
     }
 
     func showOffer(_ id: String) {
-        guard let (origin, logins) = offers[id], !logins.isEmpty,
+        guard var (origin, logins) = offers[id], !logins.isEmpty,
               let wv = Core.shared.view(id), !wv.isHidden, wv.window != nil,
               Logins.origin(of: wv.url) == origin,
               let field = fields[id]?.rect else { return }
+        // On a password page after a first page, only the account you named.
+        if fields[id]?.step == "password", let sent = recentUsername(id, origin: origin) {
+            let named = logins.filter { $0.username == sent }
+            if !named.isEmpty { logins = named }
+        }
         popover?.close()
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -191,6 +228,13 @@ final class Logins: NSObject, WKScriptMessageHandler {
         popover?.close()
         popover = nil
         guard let wv = Core.shared.view(id), let origin = offers[id]?.origin else { return }
+        // A first page asks only for the username, which is not a secret:
+        // it is filled with no Touch ID and no password fetched.
+        if fields[id]?.step == "username" {
+            wv.callAsyncJavaScript("return window.__virtuesFill(u, null)", arguments: ["u": login.username],
+                                   in: nil, in: autofillWorld) { _ in }
+            return
+        }
         let ctx = LAContext()
         ctx.localizedCancelTitle = "Cancel"
         var err: NSError?
@@ -225,6 +269,7 @@ final class Logins: NSObject, WKScriptMessageHandler {
     func forget(_ id: String) {
         offers[id] = nil
         fields[id] = nil
+        sentUsername[id] = nil
     }
 }
 

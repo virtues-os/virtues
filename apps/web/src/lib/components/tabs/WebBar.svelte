@@ -15,7 +15,7 @@
 	import TextAction from '$lib/components/TextAction.svelte';
 	import { webPages } from '$lib/stores/webPages.svelte';
 	import { addressFor, siteOf } from '$lib/utils/webAddress';
-	import { webPage } from '$lib/tauri/webPages';
+	import { listWebHistory, webPage, type WebVisit } from '$lib/tauri/webPages';
 	import { webKeep } from '$lib/stores/webKeep.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -86,10 +86,41 @@
 		});
 	});
 
+	// Pages from your history that match what you type in the address, under
+	// it. The page is frozen while the list is over it (WebPageView, .menu-glass).
+	let suggestions = $state<WebVisit[]>([]);
+	let picked = $state(-1);
+	let box = $state({ left: 0, top: 0, width: 0 });
+	let suggestTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function suggest(text: string) {
+		clearTimeout(suggestTimer);
+		const q = text.trim();
+		if (!q || !page?.url) {
+			suggestions = [];
+			return;
+		}
+		suggestTimer = setTimeout(async () => {
+			const found = await listWebHistory(q, 7);
+			if (!editing || address.trim() !== q) return;
+			suggestions = found.filter((v) => v.url !== page?.url).slice(0, 6);
+			picked = -1;
+			const r = addressField?.getBoundingClientRect();
+			if (r) box = { left: r.left, top: r.bottom + 4, width: r.width };
+		}, 80);
+	}
+
+	function closeSuggestions() {
+		clearTimeout(suggestTimer);
+		suggestions = [];
+		picked = -1;
+	}
+
 	function go(text: string) {
 		const url = addressFor(text);
 		if (!url || !page) return;
 		webPages.go(id, url);
+		closeSuggestions();
 		editing = false;
 		addressField?.blur();
 	}
@@ -180,6 +211,7 @@
 			oninput={(e) => {
 				address = e.currentTarget.value;
 				if (!page?.url) webPages.typed[id] = address;
+				else suggest(address);
 			}}
 			onfocus={(e) => {
 				editing = true;
@@ -187,9 +219,18 @@
 				const input = e.currentTarget;
 				requestAnimationFrame(() => input.select());
 			}}
-			onblur={() => (editing = false)}
+			onblur={() => {
+				editing = false;
+				closeSuggestions();
+			}}
 			onkeydown={(e) => {
-				if (e.key === 'Enter' && address.trim()) go(address);
+				if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && suggestions.length) {
+					e.preventDefault();
+					const n = suggestions.length;
+					picked = e.key === 'ArrowDown' ? (picked + 1) % n : (picked - 1 + n) % n;
+				} else if (e.key === 'Enter' && picked >= 0 && suggestions[picked]) go(suggestions[picked].url);
+				else if (e.key === 'Enter' && address.trim()) go(address);
+				else if (e.key === 'Escape' && suggestions.length) closeSuggestions();
 				else if (e.key === 'Escape') {
 					editing = false;
 					e.currentTarget.blur();
@@ -204,6 +245,30 @@
 			</span>
 		{/if}
 	</div>
+	{#if editing && suggestions.length}
+		<ul
+			class="suggest menu-glass"
+			role="listbox"
+			aria-label="From your history"
+			style:left="{box.left}px"
+			style:top="{box.top}px"
+			style:width="{box.width}px"
+		>
+			{#each suggestions as v, i (v.url)}
+				<li role="option" aria-selected={i === picked}>
+					<button
+						type="button"
+						class:picked={i === picked}
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => go(v.url)}
+					>
+						<span class="s-title">{v.title || siteOf(v.url)}</span>
+						<span class="s-site">{siteOf(v.url)}</span>
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
 {/if}
 
 <style>
@@ -266,6 +331,49 @@
 
 	.why {
 		flex: 1;
+	}
+
+	/* History under the address while you type. */
+	.suggest {
+		position: fixed;
+		z-index: var(--z-context-menu);
+		margin: 0;
+		padding: 4px;
+		list-style: none;
+		border-radius: var(--radius-lg);
+	}
+
+	.suggest button {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		width: 100%;
+		padding: 6px 8px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-foreground);
+		font-size: 13px;
+		text-align: left;
+		cursor: default;
+	}
+
+	.suggest button:hover,
+	.suggest button.picked {
+		background: var(--hover-bg);
+	}
+
+	.s-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.s-site {
+		flex: none;
+		color: var(--color-foreground-muted);
 	}
 
 	.muted {
