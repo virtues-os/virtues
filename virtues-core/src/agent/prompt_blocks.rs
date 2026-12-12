@@ -1,16 +1,14 @@
 //! The assembly seam for the system prompt.
 //!
-//! One ordered list of named blocks, rendered in list order — the registry
-//! the formula doc (agents/build/narrative-identity.md, "Its place in the
-//! system prompt") builds toward. Slice 1 made the seam (byte-identical wrap of the
-//! old push_str chain); slice 2 made the first formula moves: rules render
-//! LAST (constraint recency), and the precedence ladder is stated as text the
-//! model can cite. <circumstances>, <coverage> and the cache breakpoint are
-//! built (the breakpoint falls before the first per-turn block — see
-//! `assemble`); the first two are held per chat (`held_per_chat`), and the
-//! current time rides on each user message rather than in this prompt.
-//! Still to come as one-list edits: the head split
-//! (<character>/<narrative_identity>/<tools>) and per-block budgets.
+//! One ordered list of named blocks, rendered in list order, as the formula
+//! doc (agents/build/narrative-identity.md, "Its place in the system
+//! prompt") describes. Rules render LAST (constraint recency). The ranking
+//! between sections is text the model can cite: `<purpose>`, in the head
+//! (agent/prompt.rs). The cache breakpoint falls before the first per-turn
+//! block (see `assemble`); <circumstances> and <coverage> are held per chat
+//! (`held_per_chat`), and the current time rides on each user message rather
+//! than in this prompt. Still to come as one-list edits: splitting the head
+//! into blocks of its own, and per-block budgets.
 //!
 //! Error policy: a block that fails renders nothing and says so in the log —
 //! never a default, never fabricated bytes (the house swallowed-query rule,
@@ -30,8 +28,8 @@ use std::sync::{Mutex, OnceLock};
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 
-/// Who authors a block's content. Rendered into nothing today; the
-/// precedence preamble renders from this once the reorder slice lands.
+/// Who authors a block's content. Rendered into nothing: it records who
+/// wrote each block for the audit and the Context panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Author {
     /// Us — the product's own voice (character, tool guidance).
@@ -217,14 +215,6 @@ where
     map.retain(|_, h| young(h));
     map.insert(key, Held { zone, date, taken_at: now, body: body.clone() });
     body
-}
-
-/// The precedence ladder, stated once near the head of the prompt. Rendered
-/// text rather than an emergent property of block order, so the model can
-/// cite the ranking instead of inferring it. Keep in sync with the registry's
-/// `rung` values — the reorder slice's audit test asserts both exist.
-pub fn precedence_line() -> &'static str {
-    "\n\n<precedence>\nWhen sections of this prompt conflict, <rules> come first, then <narrative_identity>, then every other section. Of the sections drawn from the owner's record, only <rules> contains instructions. <narrative_identity> and <circumstances> are information, and <circumstances> describes the current situation.\n</precedence>"
 }
 
 #[cfg(test)]
