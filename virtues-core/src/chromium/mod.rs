@@ -41,7 +41,7 @@ pub mod run_socket;
 pub mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -75,6 +75,41 @@ const STATE_INSIDE: &str = "/var/lib/virtues-browser";
 
 /// The virtual display's program. The installer installs it.
 const XVFB: &str = "/usr/bin/Xvfb";
+
+/// Where Chrome for Testing reads the policies an administrator sets. The
+/// unit sees [`write_policies`]' folder here, read-only.
+const POLICIES_INSIDE: &str = "/etc/opt/chrome_for_testing/policies";
+
+/// The browser's policies. Chrome does not offer to save a password typed
+/// into a page, which it would keep as plain text in the profile
+/// (`--password-store=basic`), and it does not sign in to Google itself.
+fn policies() -> Value {
+    json!({
+        "PasswordManagerEnabled": false,
+        "BrowserSignin": 0,
+    })
+}
+
+/// Write [`policies`] where the unit reads them, and return the folder to
+/// mount at [`POLICIES_INSIDE`]. Written on every start, so a changed policy
+/// reaches the next browser.
+fn write_policies() -> std::io::Result<PathBuf> {
+    let dir = install::root().join("policies");
+    let managed = dir.join("managed");
+    std::fs::create_dir_all(&managed)?;
+    let file = managed.join("virtues.json");
+    std::fs::write(&file, policies().to_string())?;
+    // The unit's throwaway uid reads them.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [&dir, &managed] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755))?;
+        }
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+    }
+    Ok(dir)
+}
 
 /// A handoff no one can take: a skill's run, which the owner is not
 /// watching, or a server with no live view.
@@ -613,7 +648,8 @@ impl Engine {
         grant.websites = Some(websites().clone());
         let proxy = crate::skill_runner::sandboxed::start_proxy(UNIT, grant)
             .map_err(|e| format!("The browser's network could not start: {e}"))?;
-        let unit = browser_unit(&dir, proxy.path());
+        let policies = write_policies().map_err(|e| format!("The browser's policies could not be written: {e}"))?;
+        let unit = browser_unit(&dir, &policies, proxy.path());
         let sandbox = unit.sandbox().ok_or("The sandbox the browser runs in is not available on this server.")?;
         let argv = vec!["/bin/bash".to_string(), "-c".to_string(), launch_script()];
         let tz = TIMEZONE.lock().ok().and_then(|t| t.clone());
@@ -933,12 +969,15 @@ fn checked_url(url: &str) -> Result<String, String> {
 /// The browser's unit: the sandbox's boundary with what Chrome's own sandbox
 /// needs added (see the module comment), its profile in a state directory,
 /// and the egress proxy as its only network.
-fn browser_unit(chrome_dir: &Path, egress: &Path) -> Unit {
+fn browser_unit(chrome_dir: &Path, policies: &Path, egress: &Path) -> Unit {
     Unit {
         timeout_secs: 0,
         memory_max: "1200M",
         working_directory: "/tmp",
-        binds: vec![Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false }],
+        binds: vec![
+            Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false },
+            Bind { host: policies.to_path_buf(), inside: POLICIES_INSIDE.into(), writable: false },
+        ],
         egress: Some(egress.to_path_buf()),
         name: Some(UNIT),
         cpu_percent: 200,
@@ -1146,7 +1185,7 @@ mod tests {
 
     #[test]
     fn the_browser_unit_keeps_the_sandbox_boundary() {
-        let props = browser_unit(Path::new("/b/chrome"), Path::new("/e/browser.sock")).properties();
+        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock")).properties();
         for must in [
             "DynamicUser=yes",
             "PrivateNetwork=yes",
@@ -1154,6 +1193,7 @@ mod tests {
             "NoNewPrivileges=yes",
             "InaccessiblePaths=-/var/lib/virtues",
             "BindReadOnlyPaths=/b/chrome:/opt/chrome",
+            "BindReadOnlyPaths=/b/policies:/etc/opt/chrome_for_testing/policies",
             "StateDirectory=virtues-browser",
         ] {
             assert!(props.iter().any(|p| p == must), "missing {must}");
@@ -1226,5 +1266,10 @@ mod tests {
         assert!(s.contains("--proxy-bypass-list=<-loopback>"));
         assert!(s.contains("3<&0 4>&1"));
         assert_eq!(HEIGHT % 16, 0, "the hardware encoder needs a height divisible by 16");
+    }
+
+    #[test]
+    fn chrome_does_not_offer_to_save_passwords() {
+        assert_eq!(policies()["PasswordManagerEnabled"], json!(false));
     }
 }

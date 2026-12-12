@@ -30,11 +30,10 @@
 //! browser's session, and the browser keeps whatever the site changes in it.
 //! Replay stays for servers without a browser.
 //!
-//! In the browser, a run first opens your Saved page and reads it as a
-//! person does, with a pause and a few scrolls, then asks for the saves
-//! from that page. The page's address needs your username, which the run
-//! asks Instagram for once and keeps in its config. Pages after the first
-//! wait a few seconds, never the same number twice in a row.
+//! In the browser, a run first opens Instagram's home page and reads it as
+//! a person does, with a pause and a few scrolls, then asks for the saves
+//! from that page. It makes no other request to Instagram's API. Pages
+//! after the first wait a few seconds, never the same number twice in a row.
 //!
 //! Saves are an EVENT source, not a snapshot: a post's absence from a page
 //! means nothing, so there is no tombstoning. Un-saves are a known gap, as with
@@ -53,10 +52,6 @@ const SAVED_URL: &str = "https://www.instagram.com/api/v1/feed/saved/posts/";
 
 /// The page the browser asks from.
 const HOME: &str = "https://www.instagram.com/";
-
-/// What the web client's Edit profile page asks for: the form's fields,
-/// your username among them.
-const PROFILE_FORM_URL: &str = "https://www.instagram.com/api/v1/accounts/edit/web_form_data/";
 
 /// The web client's app id, a public constant it sends on every request.
 const IG_APP_ID: &str = "936619743392459";
@@ -135,7 +130,7 @@ async fn main() -> Result<()> {
     let mut items_seen = 0usize;
 
     if browser {
-        visit_saved(&mut input).await;
+        visit_home().await;
     }
 
     for page in 0..MAX_PAGES {
@@ -294,57 +289,15 @@ async fn main() -> Result<()> {
     output(&summary, &input.config)
 }
 
-/// Open your Saved page in the browser and read it as a person does, so the
-/// request for saves comes from a visit to it. Without your username the
-/// home page stands in. A visit that fails leaves the run to ask anyway:
-/// the request after it says whether the session still works.
-async fn visit_saved(input: &mut virtues_helpers::SkillInput) {
-    let username = match virtues_skills::config_str(input, "username").filter(|u| is_username(u)) {
-        Some(u) => Some(u.to_string()),
-        None => match profile_username().await {
-            Ok(u) => {
-                input.config["username"] = Value::String(u.clone());
-                Some(u)
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "instagram: could not read your username; visiting the home page");
-                None
-            }
-        },
-    };
-    let page = match &username {
-        Some(u) => format!("{HOME}{u}/saved/"),
-        None => HOME.to_string(),
-    };
-    match virtues_skills::browser::visit(&page).await {
-        Ok(at) => tracing::info!(saved = username.is_some(), login = at.contains("/accounts/login"), "instagram: visited before asking"),
+/// Open the home page in the browser and read it as a person does, so the
+/// request for saves comes from a visit to it. A visit that fails leaves
+/// the run to ask anyway: the request after it says whether the session
+/// still works.
+async fn visit_home() {
+    match virtues_skills::browser::visit(HOME).await {
+        Ok(at) => tracing::info!(login = at.contains("/accounts/login"), "instagram: visited before asking"),
         Err(e) => tracing::warn!(error = %e, "instagram: the visit before asking failed"),
     }
-}
-
-/// Your username, from the Edit profile form's data.
-async fn profile_username() -> Result<String> {
-    let headers = [
-        ("accept", "*/*"),
-        ("x-ig-app-id", IG_APP_ID),
-        ("x-csrftoken", "{cookie:csrftoken}"),
-        ("x-requested-with", "XMLHttpRequest"),
-    ];
-    let got = virtues_skills::browser::fetch(HOME, PROFILE_FORM_URL, &headers).await?;
-    if got.redirected || !(200..300).contains(&got.status) {
-        anyhow::bail!("the profile form answered {}", got.status);
-    }
-    let body: Value = serde_json::from_str(&got.body).context("the profile form was not JSON")?;
-    body["form_data"]["username"]
-        .as_str()
-        .filter(|u| is_username(u))
-        .map(str::to_string)
-        .context("the profile form had no username")
-}
-
-/// An Instagram username: up to 30 letters, digits, periods and underscores.
-fn is_username(u: &str) -> bool {
-    !u.is_empty() && u.len() <= 30 && u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
 }
 
 /// Two to five seconds, to the millisecond, from the clock's nanoseconds.
@@ -412,14 +365,6 @@ fn csrftoken_from(cookies: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_username_is_what_instagram_allows_in_an_address() {
-        assert!(is_username("nick.example_1"));
-        assert!(!is_username(""));
-        assert!(!is_username("nick/../accounts"));
-        assert!(!is_username(&"a".repeat(31)));
-    }
 
     #[test]
     fn a_page_pause_is_two_to_five_seconds() {
