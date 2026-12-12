@@ -49,8 +49,8 @@ export type TabType =
 	| 'design' // /design
 	// System namespace
 	| 'browser' // The in-app browser, beside the current view (Mac): /browser?url=…
-	| 'virtues'; // System pages: /virtues/{account|assistant|usage|server-tasks|sql|terminal}
 	| 'web' // One open web page as a main item (Mac): /web/<id>
+	| 'virtues'; // System pages: /virtues/{account|assistant|usage|server-tasks|sql|terminal}
 
 /**
  * Tab interface - flat structure with optional type-specific properties.

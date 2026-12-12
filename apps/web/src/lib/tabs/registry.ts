@@ -176,7 +176,6 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		component: BrowserView,
 	},
 
-	// RECENTS: /recents. Every chat and page, newest first. The sidebar's
 	// One open web page as a main item (Mac): /web/<id>, listed in Recents
 	// (stores/webPages). agents/plan/mac-browser-plan.md.
 	web: {
@@ -194,6 +193,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		component: WebPageView,
 	},
 
+	// RECENTS: /recents. Every chat and page, newest first. The sidebar's
 	// Recents row opens it.
 	recents: {
 		match: (path) => path === '/recents',
@@ -1146,6 +1146,7 @@ export function parseRoute(route: string): ParsedRoute {
 	const orderedTypes: TabType[] = [
 		// Specific patterns first
 		'browser', // /browser?url=…
+		'web', // /web/<id>
 		'source', // Source list and detail views
 		'skills', // The Skills page; before 'virtues', which holds one of its earlier addresses
 		'skill', // A site's, a skill's or a server task's page
@@ -1160,7 +1161,6 @@ export function parseRoute(route: string): ParsedRoute {
 		'inbox', // /inbox
 		'tasks', // the Timeline page's old /timeline
 		'recents', // /recents
-		'web', // /web/<id>
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces
 		'chat', // Also matches /

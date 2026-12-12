@@ -72,9 +72,9 @@
 		type RecentKind,
 		type RecentRow,
 	} from '$lib/sidebar/recents.svelte';
+	import { webPages } from '$lib/stores/webPages.svelte';
 	import ThinkingMark from '$lib/components/ThinkingMark.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
-	import { webPages } from '$lib/stores/webPages.svelte';
 	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { canPin, pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
@@ -1110,6 +1110,11 @@
 		if (row.kind === 'project') {
 			return projectRowMenuItems(row.project, { rename: () => startRename(row.url, row.title, 'project') });
 		}
+		// One web page is one native view, shown in one place, so it does
+		// not open beside.
+		if (row.kind === 'web') {
+			return [{ id: 'close', label: 'Close page', icon: 'mynaui:x', action: () => webPages.close(row.web.id) }];
+		}
 		return openMenuItems(row.url, row.title);
 	}
 
@@ -1144,11 +1149,6 @@
 <div
 	class="panel-doors"
 	class:behind-menu={sidebarState.headMenuOpen}
-		// One web page is one native view, shown in one place, so it does
-		// not open beside.
-		if (row.kind === 'web') {
-			return [{ id: 'close', label: 'Close page', icon: 'mynaui:x', action: () => webPages.close(row.web.id) }];
-		}
 	role="group"
 	aria-label="Doors"
 	ondragleave={leaveDoors}
@@ -2277,6 +2277,11 @@
 	/* Where you are: the selected fill and the full ink. It is the only
 	   bright row: the rest stay in the sidebar's mid grey until the pointer
 	   finds them. */
+	.door-glyph {
+		display: inline-flex;
+		flex: none;
+	}
+
 	.panel-row.active,
 	.panel-row.active:hover {
 		background: var(--active-bg);
@@ -2329,11 +2334,6 @@
 		left: 6px;
 		right: 6px;
 		height: var(--drop-line-width);
-	.door-glyph {
-		display: inline-flex;
-		flex: none;
-	}
-
 		border-radius: calc(var(--drop-line-width) / 2);
 		background: var(--drop-line);
 		pointer-events: none;
