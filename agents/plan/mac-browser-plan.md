@@ -204,8 +204,10 @@ history beyond a local file.
    words, else the last minute of the video or audio playing, else the page.
    Each piece is a bookmark of its own (`bookmark_type` `piece`,
    `metadata.piece`) whose URL opens at it. The row proposes the project
-   you last kept into. How a piece shows on the day page and in Bookmarks is
-   not designed; today it shows as any bookmark does.
+   you last kept into. The owner picked how it shows (2026-12-12): its own
+   words in quotes, or the page and the minutes kept, on the day page and in
+   a project, where the words are in the reading serif over the page and your
+   reason; in Bookmarks the page's row carries them in its muted line.
 5. **Suspending quiet pages** as they move to Earlier.
 
    Built on `wave` 2026-12-11, not tried in the app. A page is suspended
