@@ -736,8 +736,8 @@ From left to right:
   chat, which no Recents row stands for. In the Mac app, where the window's
   buttons take the start of the row, the ∴ is a square alone before those
   icons. In full screen macOS hides the buttons, and the row is laid out as
-  in a browser. The row goes with the sidebar: a hidden sidebar leaves no
-  rail, and Search and New move to the main header's left end.
+  in a browser. The row goes with the sidebar: hidden, Show the sidebar,
+  Search and New move to the main header's left end.
 - **The main header** across the main card (see
   [Action toolbar](#action-toolbar)).
 - **The side pane's strip** across the side card, while the side pane is
@@ -747,9 +747,22 @@ From left to right:
 
 The sidebar stands flat on the desk, with no panel of its own. It is open
 by default, for a new user too. Hidden (⌘B, Hide in its first row, or a
-click on its edge), it leaves nothing behind: there is no rail, and the
-main header starts with the icon that shows it again. Hiding narrows it on
+click on its edge), it leaves its icons by default, and the main header
+starts with the icon that shows it again. Hiding narrows it on
 `--motion-sidebar`, and the words fade out before its edge reaches them.
+
+**The hidden sidebar's icons** (`SidebarRail`, `railMove.ts`). The door
+and project icons stay on the desk in a column, flat, with no panel. They
+are the open sidebar's own icons, moved there on `--motion-sidebar` with
+no entrance of their own: they are measured before the change and slide
+to their new places, and back on opening. While they show, the window
+takes the **top strip** (`.strip` on `SplitContainer`): the header row
+runs across the window on the desk, the main header's rule goes, and the
+icon column and the cards start under the row. The window's buttons never
+move, and no card is cut around them. Right-click Show the sidebar, Hide
+the sidebar or an icon to pick between Show icons when hidden and Hide
+completely, which leaves nothing on the desk (`hiddenMenu.ts`,
+`sidebarState.hiddenStyle`, kept on this device).
 Every row stands 4px in from the column's sides with 8px of padding, so
 the icons and the ∴ stand on one column.
 
@@ -1330,12 +1343,16 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   paper as the only raised surface, as in Linear. The picture shows on a
   new chat, inside the main card. Other pages, the Inbox and the side pane
   are plain.
-- **The rail** (2026-12-11). The hidden sidebar left a strip of glass with
-  the door and project icons, the sidebar glyph at its top and Feedback
-  under the last project. It split navigation into two places. A hidden
-  sidebar now leaves nothing, and the main header's first icon shows it
-  again. A new user's sidebar no longer starts hidden: open, it shows more
-  at once than the rail did.
+- **The glass rail** (2026-12-11). The hidden sidebar left a strip of glass
+  with the door and project icons, the sidebar glyph at its top and
+  Feedback under the last project. A new user's sidebar no longer starts
+  hidden: open, it shows more at once than the rail did. The same day the
+  owner brought the icons back for the hidden sidebar, flat on the desk and
+  not raised, "with a menu option for this vs fully closed", as the same
+  icons moving to their new place. For the window's buttons the owner
+  turned down, in order, a wider column, the buttons over the page's
+  corner, a page edge that steps around them, and the buttons moved onto
+  the page's header. The top strip is what was kept.
 - **Glass on the ∴** (2026-12-11). The ∴ had a glass square of its own
   while it stood alone beside the Mac app's window buttons, and it went
   with the rail. In the sidebar's first row the ∴ and the name are one

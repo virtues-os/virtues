@@ -1,7 +1,9 @@
 # Mac browser plan
 
-**Status:** proposed 2026-12-11 and audited against the code the same day,
-nothing built. Five decisions are made and five are open.
+**Status:** proposed 2026-12-11 and audited against the code the same day.
+Slice 1 is built on `wave` and checked in a test build on 2026-12-11; the
+camera and microphone in a signed build are not checked yet. Five decisions
+are made and five are open.
 
 The Mac app's browser today is one `WKWebView`. It holds one page, has no
 tabs, no history of its own, no find, no downloads, no extensions and no
@@ -153,6 +155,18 @@ history beyond a local file.
    find, downloads, permission prompts and popups.
    Replaces the single view for the person's own browsing. Done when the
    spike's 23 checks pass in the app.
+
+   Built on `wave` 2026-12-11 (`WebPageView`, `WebBar`, `stores/webPages`,
+   `src-tauri/browser-core`). Checked in a test build: back and forward
+   through the site first, ⌘F, downloads into ~/Downloads with numbered
+   names, camera and microphone prompts allowed and refused, `target=_blank`
+   links as new pages in front, sized `window.open` popups as small windows,
+   alerts, a page that closes itself returning to its opener, and pages
+   coming back after a restart. A web page uses the pane row every item has:
+   its own row in the main view, the side toolbar beside it. App menus draw
+   over a page by snapshot and hide (`freeze`). The camera and microphone
+   need the usage strings and entitlements added with the slice, which only
+   a signed build exercises.
 2. **History.** The history file, the collector reading it as one more
    browser, a history list in the browser, and Clear history, which deletes
    the visits through `api::deletions`; the runs are re-cut from what is
