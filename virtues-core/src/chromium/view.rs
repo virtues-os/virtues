@@ -866,11 +866,15 @@ mod tests {
 
     #[test]
     fn the_page_area_sits_under_the_bar_and_its_height_suits_the_encoder() {
+        let full = Area { top: 0, width: super::super::WIDTH, height: super::super::HEIGHT };
         assert_eq!(Area::from_window(Some(800), Some(1280), Some(800)), Area { top: 0, width: 1280, height: 800 });
         assert_eq!(Area::from_window(Some(800), Some(1280), Some(755)), Area { top: 45, width: 1280, height: 752 });
+        // The ordinary window measured on a server: the tab strip and
+        // toolbar are 87 pixels.
+        assert_eq!(Area::from_window(Some(863), Some(1535), Some(776)), Area { top: 87, width: 1534, height: 768 });
         // Nonsense falls back to the whole display.
-        assert_eq!(Area::from_window(None, None, None), Area { top: 0, width: 1280, height: 800 });
-        assert_eq!(Area::from_window(Some(800), Some(1280), Some(900)), Area { top: 0, width: 1280, height: 800 });
+        assert_eq!(Area::from_window(None, None, None), full);
+        assert_eq!(Area::from_window(Some(800), Some(1280), Some(900)), full);
     }
 
     #[test]

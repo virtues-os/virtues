@@ -10,7 +10,9 @@
 //! server's own addresses, so neither a link, a redirect nor a DNS answer can
 //! take the browser to the server's ports, the router or a device at home.
 //! The unit runs Xvfb, a virtual display the live view will capture, and Chrome
-//! headed and in kiosk mode on it.
+//! headed on it, in an ordinary window the size of the display. On a server
+//! with a GPU the unit is given its render node and nothing else of `/dev`,
+//! and Chrome draws pages and WebGL on it through Vulkan ([`render_node`]).
 //!
 //! **How it is driven.** The DevTools protocol over a pipe
 //! (`--remote-debugging-pipe`), wired to the unit's stdin and stdout
@@ -62,10 +64,11 @@ pub const UNIT: &str = "virtues-browser";
 /// How long the browser stays up after its last call.
 pub const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
 
-/// The virtual display. Its height is a multiple of 16, which the hardware
-/// encoder the live view uses needs (agents/record/screen-stream-spike.md).
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 800;
+/// The virtual display, a common laptop screen's size. Its height is a
+/// multiple of 16, which the hardware encoder the live view uses needs
+/// (agents/record/screen-stream-spike.md).
+const WIDTH: u32 = 1536;
+const HEIGHT: u32 = 864;
 
 /// Where the unit sees the Chromium build, read-only.
 const CHROME_INSIDE: &str = "/opt/chrome";
@@ -706,9 +709,10 @@ impl Engine {
         let proxy = crate::skill_runner::sandboxed::start_proxy(UNIT, grant)
             .map_err(|e| format!("The browser's network could not start: {e}"))?;
         let policies = write_policies().map_err(|e| format!("The browser's policies could not be written: {e}"))?;
-        let unit = browser_unit(&dir, &policies, proxy.path());
+        let gpu = render_node();
+        let unit = browser_unit(&dir, &policies, proxy.path(), gpu.as_ref());
         let sandbox = unit.sandbox().ok_or("The sandbox the browser runs in is not available on this server.")?;
-        let argv = vec!["/bin/bash".to_string(), "-c".to_string(), launch_script()];
+        let argv = vec!["/bin/bash".to_string(), "-c".to_string(), launch_script(gpu.is_some())];
         let tz = TIMEZONE.lock().ok().and_then(|t| t.clone());
         let env: Vec<(&str, &str)> = tz.as_deref().map(|t| vec![("TZ", t)]).unwrap_or_default();
         let mut cmd = sandbox.command(&argv, &env).ok_or("The sandbox the browser runs in is not available on this server.")?;
@@ -1082,36 +1086,78 @@ fn checked_url(url: &str) -> Result<String, String> {
 /// The browser's unit: the sandbox's boundary with what Chrome's own sandbox
 /// needs added (see the module comment), its profile in a state directory,
 /// and the egress proxy as its only network.
-fn browser_unit(chrome_dir: &Path, policies: &Path, egress: &Path) -> Unit {
+/// The server's GPU, as the device node Chrome draws on and the group that
+/// may open it. A browser without one has no WebGL, which a page reads as a
+/// machine no person browses on.
+#[derive(Debug, Clone, PartialEq)]
+struct RenderNode {
+    path: PathBuf,
+    gid: u32,
+}
+
+/// The first render node under `/dev/dri`, or `None` on a server without a
+/// GPU, where the browser runs as it did before.
+fn render_node() -> Option<RenderNode> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mut nodes: Vec<PathBuf> = std::fs::read_dir("/dev/dri")
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("renderD")))
+            .collect();
+        nodes.sort();
+        let path = nodes.into_iter().next()?;
+        let gid = std::fs::metadata(&path).ok()?.gid();
+        Some(RenderNode { path, gid })
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+fn browser_unit(chrome_dir: &Path, policies: &Path, egress: &Path, gpu: Option<&RenderNode>) -> Unit {
+    let mut binds = vec![
+        Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false },
+        Bind { host: policies.to_path_buf(), inside: POLICIES_INSIDE.into(), writable: false },
+    ];
+    let mut extra = vec![
+        format!("StateDirectory={UNIT}"),
+        "RestrictNamespaces=user pid net".into(),
+        "SystemCallFilter=chroot".into(),
+        "TasksMax=512".into(),
+        "MemoryHigh=1G".into(),
+        "CPUWeight=50".into(),
+        "Nice=5".into(),
+    ];
+    if let Some(gpu) = gpu {
+        // `/dev` stays private: the one node is bound in, the device
+        // allow-list lets it be opened, and the throwaway uid joins the
+        // node's group.
+        let node = gpu.path.display().to_string();
+        binds.push(Bind { host: gpu.path.clone(), inside: node.clone(), writable: true });
+        extra.push(format!("DeviceAllow={node} rw"));
+        extra.push(format!("SupplementaryGroups={}", gpu.gid));
+    }
     Unit {
         timeout_secs: 0,
         memory_max: "1200M",
         working_directory: "/tmp",
-        binds: vec![
-            Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false },
-            Bind { host: policies.to_path_buf(), inside: POLICIES_INSIDE.into(), writable: false },
-        ],
+        binds,
         egress: Some(egress.to_path_buf()),
         name: Some(UNIT),
         cpu_percent: 200,
-        extra: vec![
-            format!("StateDirectory={UNIT}"),
-            "RestrictNamespaces=user pid net".into(),
-            "SystemCallFilter=chroot".into(),
-            "TasksMax=512".into(),
-            "MemoryHigh=1G".into(),
-            "CPUWeight=50".into(),
-            "Nice=5".into(),
-        ],
+        extra,
         ..Unit::default()
     }
 }
 
 /// Start the virtual display, wait for its socket, and run Chrome on it with
 /// the DevTools pipe on descriptors 3 and 4: the unit's stdin and stdout.
-/// Chrome's own output goes to stderr.
-fn launch_script() -> String {
-    let flags = [
+/// Chrome's own output goes to stderr. With `gpu`, Chrome draws through
+/// Vulkan on the unit's render node.
+fn launch_script(gpu: bool) -> String {
+    let mut flags = vec![
         "--remote-debugging-pipe".to_string(),
         format!("--user-data-dir={STATE_INSIDE}/profile"),
         "--no-first-run".into(),
@@ -1137,11 +1183,16 @@ fn launch_script() -> String {
         // The DevTools pipe alone sets `navigator.webdriver`, which every
         // page can read as "a program drives this browser".
         "--disable-blink-features=AutomationControlled".into(),
-        "--kiosk".into(),
+        // An ordinary window filling the display: a kiosk window has no
+        // tab strip or toolbar, so a page sees its window and its viewport
+        // as one size, which no person's browser shows.
         "--window-position=0,0".into(),
         format!("--window-size={WIDTH},{HEIGHT}"),
-        "about:blank".into(),
     ];
+    if gpu {
+        flags.extend(["--use-angle=vulkan".into(), "--enable-features=Vulkan".into()]);
+    }
+    flags.push("about:blank".into());
     format!(
         "{XVFB} :0 -screen 0 {WIDTH}x{HEIGHT}x24 -nolisten tcp >/dev/null 2>&1 &\n\
          for i in $(seq 100); do [ -S /tmp/.X11-unix/X0 ] && break; sleep 0.05; done\n\
@@ -1324,7 +1375,7 @@ mod tests {
 
     #[test]
     fn the_browser_unit_keeps_the_sandbox_boundary() {
-        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock")).properties();
+        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock"), None).properties();
         for must in [
             "DynamicUser=yes",
             "PrivateNetwork=yes",
@@ -1339,6 +1390,24 @@ mod tests {
         }
         assert!(!props.iter().any(|p| p.starts_with("User=")), "a named user would replace the throwaway uid");
         assert!(!props.iter().any(|p| p.starts_with("RuntimeMaxSec")), "the browser stops when idle, not on a timer");
+        assert!(!props.iter().any(|p| p.starts_with("DeviceAllow")), "no GPU, no device");
+    }
+
+    #[test]
+    fn a_gpu_is_the_one_device_the_browser_gets() {
+        let gpu = RenderNode { path: PathBuf::from("/dev/dri/renderD128"), gid: 993 };
+        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock"), Some(&gpu)).properties();
+        for must in [
+            "PrivateDevices=yes",
+            "BindPaths=/dev/dri/renderD128:/dev/dri/renderD128",
+            "DeviceAllow=/dev/dri/renderD128 rw",
+            "SupplementaryGroups=993",
+        ] {
+            assert!(props.iter().any(|p| p == must), "missing {must}");
+        }
+        assert!(!props.iter().any(|p| p == "PrivateDevices=no"));
+        assert!(launch_script(true).contains("--use-angle=vulkan"));
+        assert!(!launch_script(false).contains("--use-angle"));
     }
 
     #[test]
@@ -1399,12 +1468,13 @@ mod tests {
 
     #[test]
     fn the_launch_script_uses_the_pipe_and_the_proxy() {
-        let s = launch_script();
+        let s = launch_script(false);
         assert!(s.contains("--remote-debugging-pipe"));
         assert!(!s.contains("--remote-debugging-port"), "no port another process could drive");
         assert!(s.contains("--proxy-bypass-list=<-loopback>"));
         assert!(s.contains("--disable-blink-features=AutomationControlled"), "navigator.webdriver stays false");
         assert!(s.contains("3<&0 4>&1"));
+        assert!(!s.contains("--kiosk"), "a kiosk window shows a page no tab strip or toolbar");
         assert_eq!(HEIGHT % 16, 0, "the hardware encoder needs a height divisible by 16");
     }
 

@@ -1118,7 +1118,8 @@ fn sidecar_limits(_data_dir: &std::path::Path) -> Outcome {
 
 /// The packages the assistant's browser on the server needs (`crate::chromium`)
 /// are installed: Xvfb for its virtual display, the libraries Chrome links,
-/// and one font family, without which every page draws as boxes. Run at
+/// fonts, without which every page draws as boxes, and on a server with a
+/// GPU the Vulkan driver Chrome draws through. Run at
 /// install and on every update, so a box installed before the browser
 /// existed gets them too.
 ///
@@ -1136,7 +1137,9 @@ fn browser_packages(_data_dir: &std::path::Path) -> Outcome {
         return Outcome::Converged;
     }
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-    let wanted = browser_apt_packages(&os_release);
+    let gpu = std::fs::read_dir("/dev/dri")
+        .is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("renderD")));
+    let wanted = browser_apt_packages(&os_release, gpu);
     let missing: Vec<&str> = wanted
         .iter()
         .copied()
@@ -1166,7 +1169,7 @@ fn browser_packages(_data_dir: &std::path::Path) -> Outcome {
 
 /// The browser's apt packages for the release `/etc/os-release` names.
 #[cfg(any(target_os = "linux", test))]
-fn browser_apt_packages(os_release: &str) -> Vec<&'static str> {
+fn browser_apt_packages(os_release: &str, gpu: bool) -> Vec<&'static str> {
     let field = |key: &str| {
         os_release
             .lines()
@@ -1204,6 +1207,8 @@ fn browser_apt_packages(os_release: &str) -> Vec<&'static str> {
         // the live view and screenshots instead of empty boxes.
         "fonts-liberation",
         "fonts-dejavu-core",
+        // Color emoji, as every desktop draws them.
+        "fonts-noto-color-emoji",
         "libnss3",
         "libatk-bridge2.0-0",
         "libdrm2",
@@ -1223,6 +1228,10 @@ fn browser_apt_packages(os_release: &str) -> Vec<&'static str> {
         pkgs.push("libatk-bridge2.0-0t64");
     } else {
         pkgs.extend(["libasound2", "libatk1.0-0", "libcups2"]);
+    }
+    if gpu {
+        // Mesa's Vulkan drivers, for `chromium::render_node`.
+        pkgs.push("mesa-vulkan-drivers");
     }
     pkgs
 }
@@ -1653,11 +1662,14 @@ mod tests {
             (devuan5, false),
         ];
         for (release, t64) in cases {
-            let pkgs = browser_apt_packages(release);
+            let pkgs = browser_apt_packages(release, false);
             assert_eq!(pkgs.contains(&"libasound2t64"), t64, "{release}");
             assert_eq!(pkgs.contains(&"libasound2"), !t64, "{release}");
             assert!(pkgs.contains(&"xvfb"));
             assert!(pkgs.contains(&"ffmpeg"));
+            assert!(pkgs.contains(&"fonts-noto-color-emoji"));
+            assert!(!pkgs.contains(&"mesa-vulkan-drivers"));
+            assert!(browser_apt_packages(release, true).contains(&"mesa-vulkan-drivers"));
         }
     }
 
