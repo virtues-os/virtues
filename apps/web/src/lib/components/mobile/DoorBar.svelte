@@ -3,21 +3,23 @@
 	 * The phone's door bar: the places every server has, along the bottom of
 	 * the screen where the thumb is.
 	 *
-	 * Chat comes first. After it come Inbox, Tasks, Pages and Wiki. The
-	 * desktop's sidebar has no Tasks or Pages door, so the bar keeps its own
-	 * list; Inbox and Wiki leave it when the owner hid that door.
+	 * Chat comes first. After it come the sidebar's doors (Inbox, Wiki and
+	 * Skills) in the owner's order, without the ones the owner hid, so the
+	 * phone and the desktop name the same places. Pages has no door on
+	 * either: the menu's Recents opens every chat and page.
 	 *
-	 * The lit door is the place the open view belongs to, so a project lights
-	 * Inbox, a task lights Tasks and a day lights Wiki. Tapping a door opens that
-	 * place's front, which is also the way back from anything inside it.
-	 * Wiki opens on yesterday's page, and that page's Browse opens the
-	 * Wiki's front.
+	 * The lit door is the place the open view belongs to, so a project or a
+	 * task lights Inbox, a day lights Wiki and a skill lights Skills. A page
+	 * lights none. Tapping a door opens that place's front, which is also the
+	 * way back from anything inside it. Wiki opens on yesterday's page, and
+	 * that page's Browse opens the Wiki's front.
 	 *
 	 * MobileShell places the bar and hides it while the keyboard is up.
 	 */
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { sidebarDoors, type DoorId } from "$lib/stores/sidebarDoors.svelte";
+	import { SKILLS_ROUTE } from "$lib/skills/routes";
 	import { tapHaptic } from "$lib/utils/haptics";
 	import { getLocalDateSlug } from "$lib/utils/dateUtils";
 
@@ -30,11 +32,10 @@
 
 	const CHAT: Place = { route: "/chat", holds: (r) => r === "/" || /^\/chat(-history)?([/?]|$)/.test(r) };
 
-	/** The phone's places after Chat, in order. `door` is the desktop door that hides one. */
-	const PLACES: { key: string; label: string; glyph: string; door?: DoorId; place: Place }[] = [
-		{ key: "threads", label: "Inbox", glyph: "inbox", door: "threads", place: { route: "/inbox", holds: (r) => /^\/(inbox|projects?|insight|task)([/?]|$)/.test(r) } },
-		{ key: "pages", label: "Pages", glyph: "pages", place: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) } },
-		{ key: "wiki", label: "Wiki", glyph: "wiki", door: "wiki", place: {
+	/** Where each of the sidebar's doors goes on the phone. */
+	const PLACES: Record<DoorId, Place> = {
+		threads: { route: "/inbox", holds: (r) => /^\/(inbox|projects?|insight|task)([/?]|$)/.test(r) },
+		wiki: {
 			// Yesterday's page, the newest day your server can have written:
 			// it writes a day's page after the day ends. Read on each tap, so
 			// the date is right after midnight.
@@ -44,14 +45,16 @@
 				return `/day/day_${getLocalDateSlug(d)}`;
 			},
 			holds: (r) => /^\/(wiki|day)([/?]|$)/.test(r),
-		} },
-	];
+		},
+		// The Skills page, and a skill's or a site's own page.
+		skills: { route: SKILLS_ROUTE, holds: (r) => /^\/(skills?|site)([/?]|$)/.test(r) },
+	};
 
 	const route = $derived(windowShellStore.focusedTab?.route ?? "");
 
 	const doors = $derived([
 		{ key: "chat", label: "Chat", glyph: "chats", place: CHAT },
-		...PLACES.filter((p) => !p.door || !sidebarDoors.hidden.has(p.door)),
+		...sidebarDoors.visible.map((d) => ({ key: d.id, label: d.label, glyph: d.glyph, place: PLACES[d.id] })),
 	]);
 
 	function open(label: string, place: Place) {

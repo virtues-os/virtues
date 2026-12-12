@@ -18,8 +18,8 @@
 	 * a tap on it goes back to the menu. Once you type, the app's results
 	 * (SearchList) take its place, and the keyboard's Go opens the first.
 	 *
-	 * The places (Inbox, Pages, Wiki) are on the door bar, so the menu has
-	 * none.
+	 * The places (Inbox, Wiki and Skills) are on the door bar, so the menu
+	 * has none.
 	 *
 	 * Position, the slide and the gesture all belong to MobileShell; this
 	 * component only renders content (the shell moves it for parallax).

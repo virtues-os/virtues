@@ -11,7 +11,7 @@
 	 * view is mounted, and navigating replaces it.
 	 *
 	 * Two things move you around. The door bar (DoorBar) holds the places:
-	 * Chat, Inbox, Pages and Wiki. The menu holds your projects and chats,
+	 * Chat and the sidebar's doors. The menu holds your projects and chats,
 	 * search and settings. Each is a root, so there is no back stack: a door
 	 * returns you to its place's front, and the left-edge swipe opens the
 	 * menu.
