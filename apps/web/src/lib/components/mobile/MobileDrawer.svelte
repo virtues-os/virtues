@@ -44,7 +44,6 @@
 	import ThinkingMark from "$lib/components/ThinkingMark.svelte";
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
-	import { serverMenuItems } from "$lib/components/tabs/serverMenu";
 	import { getRelated, type Pin } from "$lib/api/client";
 	import { identityOf } from "$lib/refs/identity.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -101,6 +100,7 @@
 		if (!contextMenu.visible) serverOpen = false;
 	});
 	async function openServerMenu() {
+		const { serverMenuItems } = await import("$lib/components/tabs/serverMenu");
 		const items = await serverMenuItems();
 		contextMenu.show({ x: 0, y: 0 }, mobileLayout.closingDrawer(items));
 		serverOpen = true;

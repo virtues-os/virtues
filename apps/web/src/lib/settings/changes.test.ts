@@ -2,7 +2,7 @@
 // days read as a person says them.
 import { describe, expect, it } from 'vitest';
 import type { SettingsChange } from '$lib/api/client';
-import { changeRowId, describeChange, displayValue, mergeChanges, textDiff, whenLabel } from './changes';
+import { changeRowId, describeChange, displayValue, mergeChanges, textDiff } from './changes';
 
 function change(setting_id: string, new_value: unknown, extra: Partial<SettingsChange> = {}): SettingsChange {
 	return {
@@ -75,27 +75,6 @@ describe('describeChange', () => {
 
 	it('says a device was paired', () => {
 		expect(describeChange(change('', null, { kind: 'paired', id: 'paired:3', label: 'Kitchen speaker' }))).toBe('Paired');
-	});
-});
-
-describe('whenLabel', () => {
-	const now = new Date(2026, 2, 12, 15, 0); // a Thursday afternoon, local time
-
-	it('says Today and Yesterday', () => {
-		expect(whenLabel(new Date(2026, 2, 12, 8, 0).toISOString(), now)).toBe('Today');
-		expect(whenLabel(new Date(2026, 2, 11, 23, 0).toISOString(), now)).toBe('Yesterday');
-	});
-
-	it('names the weekday within the week, then the date', () => {
-		const monday = new Date(2026, 2, 9, 10, 0);
-		expect(whenLabel(monday.toISOString(), now)).toBe(monday.toLocaleDateString(undefined, { weekday: 'long' }));
-		const earlier = new Date(2026, 1, 20, 10, 0);
-		expect(whenLabel(earlier.toISOString(), now)).toBe(earlier.toLocaleDateString(undefined, { month: 'long', day: 'numeric' }));
-	});
-
-	it('adds the year for an earlier year', () => {
-		const lastYear = new Date(2025, 11, 30, 10, 0);
-		expect(whenLabel(lastYear.toISOString(), now)).toContain('2025');
 	});
 });
 

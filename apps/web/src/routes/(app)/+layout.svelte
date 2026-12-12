@@ -19,7 +19,6 @@
 	import { feedbackDialog } from "$lib/stores/feedback.svelte";
 	import TooltipLayer from "$lib/components/TooltipLayer.svelte";
 	import { FloatingContent } from "$lib/floating";
-	import LinkEditorPopover from "$lib/components/pages/LinkEditorPopover.svelte";
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
 	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
@@ -724,7 +723,10 @@
 		class="icon-picker-floating"
 	>
 		{#snippet children()}
-			<LinkEditorPopover />
+			<!-- Loaded when first opened: nothing shows it at first paint. -->
+			{#await import("$lib/components/pages/LinkEditorPopover.svelte") then { default: LinkEditorPopover }}
+				<LinkEditorPopover />
+			{/await}
 		{/snippet}
 	</FloatingContent>
 {/if}

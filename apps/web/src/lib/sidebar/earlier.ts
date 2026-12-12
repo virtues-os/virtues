@@ -18,7 +18,7 @@
  * screen.
  */
 
-import { whenLabel } from '$lib/settings/changes';
+import { dayLabel } from '$lib/utils/dayLabel';
 
 /** How long a row goes unopened and unchanged before it folds into Earlier. */
 export const QUIET_MS = 24 * 60 * 60 * 1000;
@@ -122,7 +122,7 @@ export function earlierDays<T extends TimedRow>(
 	let used = 0;
 	const timed = rows.map((row) => ({ row, at: placementOf(row, placed).at })).sort((a, b) => b.at - a.at);
 	for (const entry of timed) {
-		const label = whenLabel(new Date(entry.at).toISOString(), new Date(now));
+		const label = dayLabel(new Date(entry.at).toISOString(), new Date(now));
 		const day = days.at(-1);
 		const cost = day?.label === label ? 1 : 2;
 		if (used + cost > room) break;

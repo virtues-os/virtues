@@ -18,7 +18,6 @@
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import { onMount } from 'svelte';
 	import { assistantName } from '$lib/stores/assistantName.svelte';
-	import { serverMenuItems } from './serverMenu';
 
 	let {
 		width,
@@ -57,6 +56,8 @@
 			contextMenu.hide();
 			return;
 		}
+		// Loaded on the first open: the menu is not needed for the first paint.
+		const { serverMenuItems } = await import('./serverMenu');
 		const items = await serverMenuItems();
 		const r = el.getBoundingClientRect();
 		// As wide as the sidebar's rows and standing where they stand, like

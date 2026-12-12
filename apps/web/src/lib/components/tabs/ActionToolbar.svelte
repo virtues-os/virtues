@@ -68,7 +68,6 @@
 	import { dndManager } from "$lib/stores/dndManager.svelte";
 	import { mentionableUrl, targetForTab } from "$lib/utils/projectActions";
 	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
-	import WebBar from "./WebBar.svelte";
 	import { quintOut } from "svelte/easing";
 	import { motionMs } from "$lib/utils/motion";
 
@@ -546,7 +545,10 @@
 		     only how it stands. A web page puts its address here. -->
 		<div class="side-status" data-tauri-drag-region>
 			{#if web}
-				<WebBar id={web.id} />
+				<!-- Loaded with the first web page: the first paint has none. -->
+				{#await import("./WebBar.svelte") then { default: WebBar }}
+					<WebBar id={web.id} />
+				{/await}
 			{:else if status}
 				<svelte:element
 					this={status.run ? "button" : "span"}

@@ -17,7 +17,7 @@
 	import { clearWebHistory } from '$lib/api/deletions';
 	import { ApiError } from '$lib/api/client';
 	import { siteOf } from '$lib/utils/webAddress';
-	import { whenLabel } from '$lib/settings/changes';
+	import { dayLabel } from '$lib/utils/dayLabel';
 
 	let { id }: { id: string } = $props();
 
@@ -30,7 +30,7 @@
 	const days = $derived.by(() => {
 		const out: { label: string; visits: WebVisit[] }[] = [];
 		for (const v of visits ?? []) {
-			const label = whenLabel(new Date(v.at).toISOString());
+			const label = dayLabel(new Date(v.at).toISOString());
 			const last = out.at(-1);
 			if (last?.label === label) last.visits.push(v);
 			else out.push({ label, visits: [v] });
