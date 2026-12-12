@@ -729,3 +729,34 @@ fn build_preview_for_record_type(record_type_name: &str, row: &sqlx::postgres::P
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::bookmarks::{save_bookmark, Piece, SaveBookmarkRequest};
+
+    /// A kept piece shows on its day as its own words, or the page and the
+    /// minutes kept, with your reason for keeping it beside it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_kept_piece_shows_on_its_day_as_its_words(pool: PgPool) {
+        let keep = |piece: Piece, note: Option<&str>| SaveBookmarkRequest {
+            url: "https://video.example.com/talk".into(),
+            note: note.map(Into::into),
+            tags: None,
+            piece: Some(piece),
+            title: Some("A talk".into()),
+        };
+        save_bookmark(&pool, keep(Piece::Passage { text: "The moon pulls the sea.".into() }, Some("for the essay"))).await.unwrap();
+        save_bookmark(&pool, keep(Piece::Moment { start_ms: 250_000, end_ms: 310_000 }, None)).await.unwrap();
+        let today = Utc::now().date_naive();
+        let rows: Vec<DaySource> = get_day_sources(&pool, today, Some("UTC"))
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.source_type == "bookmark")
+            .collect();
+        let row = |label: &str| rows.iter().find(|s| s.label == label).unwrap_or_else(|| panic!("no row {label}: {rows:?}"));
+        assert_eq!(row("“The moon pulls the sea.”").preview.as_deref(), Some("for the essay"));
+        assert_eq!(row("A talk, 4:10 to 5:10").preview.as_deref(), Some("video.example.com"));
+    }
+}

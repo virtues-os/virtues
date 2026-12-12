@@ -1047,6 +1047,11 @@ pub struct ItemPreview {
     /// The opening text: a page's first lines, a file's first extracted
     /// text, a link's description, a chat's first reply.
     pub text: String,
+    /// A kept piece of a page: `{kind: passage, text}` or `{kind: moment,
+    /// start_ms, end_ms}`. Its `title` is the page's and its `text` is your
+    /// reason for keeping it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece: Option<serde_json::Value>,
 }
 
 /// How much opening text a preview carries.
@@ -1119,6 +1124,27 @@ pub async fn project_previews(pool: &PgPool, project_id: &str) -> Result<std::co
         if title.is_some() || !text.is_empty() {
             out.insert(url, ItemPreview { title, text, ..Default::default() });
         }
+    }
+
+    let pieces: Vec<(String, Option<String>, Option<String>, serde_json::Value)> = sqlx::query_as(
+        "SELECT id::text, title, note, metadata->'piece' FROM data_content_bookmark
+         WHERE id::text = ANY($1) AND bookmark_type = 'piece' AND metadata ? 'piece'",
+    )
+    .bind(ids("/record/content_bookmark/"))
+    .fetch_all(pool)
+    .await
+    .map_err(db("kept piece"))?;
+    for (id, title, note, piece) in pieces {
+        out.insert(
+            format!("/record/content_bookmark/{id}"),
+            ItemPreview {
+                title: title.filter(|t| !t.trim().is_empty()),
+                // absent-ok: a piece kept with no reason has no text.
+                text: note.unwrap_or_default().trim().to_string(),
+                piece: Some(piece),
+                ..Default::default()
+            },
+        );
     }
 
     let chats: Vec<(String, String, String)> = sqlx::query_as(
@@ -1876,6 +1902,33 @@ mod tests {
         add_project_item(&pool, &t.id, AddProjectItemRequest { url: "/page/page_tide".into() }).await.unwrap();
         let previews = project_previews(&pool, &t.id).await.unwrap();
         assert_eq!(previews["/page/page_tide"].text, "Spring tides\nThey come at new and full moon.");
+    }
+
+    /// A kept piece in a project previews with what it holds, the page's
+    /// title, and your reason for keeping it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_kept_piece_previews_with_its_words(pool: PgPool) {
+        use crate::api::bookmarks::{save_bookmark, Piece, SaveBookmarkRequest};
+        let t = create_project(&pool, named("Tides")).await.unwrap();
+        let saved = save_bookmark(
+            &pool,
+            SaveBookmarkRequest {
+                url: "https://example.com/tides".into(),
+                note: Some("for the essay".into()),
+                tags: None,
+                piece: Some(Piece::Passage { text: "The moon pulls the sea.".into() }),
+                title: Some("On tides".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let url = format!("/record/content_bookmark/{}", saved.id);
+        add_project_item(&pool, &t.id, AddProjectItemRequest { url: url.clone() }).await.unwrap();
+        let previews = project_previews(&pool, &t.id).await.unwrap();
+        let p = &previews[&url];
+        assert_eq!(p.title.as_deref(), Some("On tides"));
+        assert_eq!(p.text, "for the essay");
+        assert_eq!(p.piece, Some(serde_json::json!({ "kind": "passage", "text": "The moon pulls the sea." })));
     }
 
     #[test]

@@ -8,7 +8,7 @@
  * in, which you can change. Done, or another page, closes the row.
  */
 import { webPage } from "$lib/tauri/webPages";
-import { saveBookmark, updateBookmarkNote } from "$lib/bookmarks/api";
+import { clock, saveBookmark, updateBookmarkNote } from "$lib/bookmarks/api";
 import { addProjectItem, removeProjectItem } from "$lib/api/client";
 import { projectStore } from "$lib/stores/project.svelte";
 
@@ -31,14 +31,6 @@ export interface Kept {
 }
 
 /** `2:03`, or `1:02:03` past an hour. */
-export function clock(ms: number): string {
-	const s = Math.floor(ms / 1000);
-	const h = Math.floor(s / 3600);
-	const m = Math.floor((s % 3600) / 60);
-	const ss = String(s % 60).padStart(2, "0");
-	return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
-}
-
 class WebKeepStore {
 	/** The piece each page's row is showing. */
 	kept = $state<Record<string, Kept>>({});

@@ -83,6 +83,8 @@ export interface BookmarkDetails {
 	media_short_url?: string;
 	/** The page a post links to. */
 	link_preview?: { url?: string; title?: string; site_name?: string; picture_url?: string };
+	/** What a kept piece holds: words from the page, or minutes of a video. */
+	piece?: BookmarkPiece;
 }
 
 /** The door a save came through, as the room's filters name it. */
@@ -169,6 +171,20 @@ export function updateBookmarkNote(id: string, note: string | null): Promise<Boo
  * a stretch of its video or audio. Each one is a bookmark of its own.
  */
 export type BookmarkPiece = { kind: "passage"; text: string } | { kind: "moment"; start_ms: number; end_ms: number };
+
+/** A point in a video as its player shows it: "4:10", "1:02:05". */
+export function clock(ms: number): string {
+	const s = Math.floor(ms / 1000);
+	const h = Math.floor(s / 3600);
+	const m = Math.floor((s % 3600) / 60);
+	const ss = String(s % 60).padStart(2, "0");
+	return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+/** A kept piece in a line: its words in quotes, or the minutes kept. */
+export function pieceLine(piece: BookmarkPiece): string {
+	return piece.kind === "passage" ? `“${piece.text}”` : `${clock(piece.start_ms)} to ${clock(piece.end_ms)}`;
+}
 
 /**
  * Save a URL. Idempotent on the canonicalized URL — re-saving updates. With

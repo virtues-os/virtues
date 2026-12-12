@@ -15,7 +15,7 @@
  */
 
 import { backendUrl } from '$lib/config/backend';
-import type { BookmarkApi, BookmarkDoor } from './api';
+import { pieceLine, type BookmarkApi, type BookmarkDoor } from './api';
 
 /** The room's filters, in the order the room shows them. */
 export const DOOR_FILTERS: readonly { door: BookmarkDoor | null; label: string }[] = [
@@ -80,6 +80,8 @@ export type BookmarkShape = {
 	pictureFirst: boolean;
 	/** The person's note. */
 	note: string | null;
+	/** A kept piece's words in quotes, or the minutes kept, for the line under its page. */
+	kept: string | null;
 };
 
 export type LinkPreview = {
@@ -217,6 +219,7 @@ const EMPTY = {
 	facts: [] as string[],
 	preview: null,
 	pictureFirst: true,
+	kept: null,
 };
 
 export function shapeOf(b: BookmarkApi): BookmarkShape {
@@ -227,6 +230,7 @@ export function shapeOf(b: BookmarkApi): BookmarkShape {
 	const platform = b.source_platform ?? '';
 	const handle = clean(b.author) ? `@${clean(b.author)!.replace(/^@/, '')}` : null;
 	const duration = b.details?.duration_secs ? formatDuration(b.details.duration_secs) : null;
+	const kept = b.details?.piece ? pieceLine(b.details.piece) : null;
 
 	// A post leads with its text even when it has a title: the enrichment
 	// pass fills `title` from the page's own title tag, which for a post is
@@ -257,6 +261,7 @@ export function shapeOf(b: BookmarkApi): BookmarkShape {
 			duration: picture ? duration : null,
 			facts: factsOf(b, duration, picture),
 			note,
+			kept,
 		};
 	}
 	if (picture) {
@@ -268,6 +273,7 @@ export function shapeOf(b: BookmarkApi): BookmarkShape {
 		headline: isInternal(b) ? 'Saved file' : addressOf(b.url),
 		site: isLocal(b.url) ? 'Local network' : null,
 		note,
+		kept,
 	};
 }
 
@@ -355,11 +361,11 @@ export function rowOf(b: BookmarkApi): { title: string; meta: string } {
 				meta: [platformName(b.source_platform), s.authorName ?? s.handle].filter(Boolean).join(' · '),
 			};
 		case 'page':
-			return { title: s.headline!, meta: s.site ?? arrivedBy(b) };
+			return { title: s.headline!, meta: [s.site ?? arrivedBy(b), s.kept].filter(Boolean).join(' · ') };
 		case 'picture':
 			return { title: crumbOf(b), meta: arrivedBy(b) };
 		default:
-			return { title: s.headline!, meta: s.site ?? arrivedBy(b) };
+			return { title: s.headline!, meta: [s.site ?? arrivedBy(b), s.kept].filter(Boolean).join(' · ') };
 	}
 }
 
