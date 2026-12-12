@@ -26,7 +26,7 @@ browser extension.
   ID"), which the owner then tried with a real touch.
 
 This browser is the one the person uses. The assistant browses in the
-server's browser ([box-browser-plan.md](box-browser-plan.md), decision 2:
+server's browser (`box-browser-plan.md`, decision 2:
 the Mac's `WKWebView` is kept and is never driven by the assistant).
 
 ## What the spike measured
