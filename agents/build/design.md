@@ -860,6 +860,15 @@ it shows. The foot is one field, Search or ask. The menus open as the
 phone's bottom sheet (`MenuSheet`). The menu has no doors, since the bar
 has them, and no filter.
 
+**The phone's Skills page is one column of cards of words** (`SkillsView`,
+`SkillCard` with `compact`). Yours and Virtues span the page. A card has
+no picture, so no skill's page loads in a frame: it is the name, with the
+switch at its end for one that came with your server, then what the
+latest run left or what the skill is for, in two lines at most, then when
+it runs. A tap anywhere but the switch opens the skill. New skill is the +
+in the top bar, and the page has no search field, since search is in the
+menu.
+
 ### Tabs
 
 The main view has no tabs. What you pick in the sidebar is the main item,
@@ -1101,7 +1110,7 @@ gap is open work.
 | `Switch`, `Select` | A toggle and a choice among named options. | `Select` (`lib/components`) is 34px on the field edge and opens a menu of `MenuItem` rows on `lib/floating`, with keyboard, typeahead and groups; `variant="bare"` sits in a sentence or an underlined form. No native `<select>` is left: it draws the operating system's menu, which ignores the theme. `Switch` lives under `settings/`. | Promote `Switch` to `lib/components`. |
 | Checkbox | A box you tick. | None: `TaskCheck` and `TaskCard` each build `role=checkbox`, beside about 10 native ones. | Add one. |
 | `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Four older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker). | Move the four onto it. |
-| `PillTabs` | Tabs that choose what a list shows. | `lib/components/PillTabs.svelte`: fully rounded pills, the chosen one on `--fill-bg`, a tablist moved with Left and Right. Used by a project's kinds (All, Tasks, Records, Story) and the Projects page's Active and Archived. | Kept; a list's other tab rows move onto it. |
+| `PillTabs` | Tabs that choose what a list shows. | `lib/components/PillTabs.svelte`: fully rounded pills, the chosen one on `--fill-bg`, a tablist moved with Left and Right. Used by a project's kinds (All, Tasks, Records, Story), the Projects page's Active and Archived, and the Skills page's Yours and Virtues. `stretch` gives each tab an equal share of the row at 36px, as on the phone's Skills page. | Kept; a list's other tab rows move onto it. |
 | `Chip` | A small label, filter or step. | `lib/components/Chip.svelte`: a filter button (`selected` is the selected wash), a step (`variant`: `primary` fills with ink, at most one in a row; `secondary` has an edge), a link in the accent, or a label on the fill. Used by Bookmarks and by the next steps under a chat reply (`ReplyFoot`). Beside it still: `Badge`, `LinkChip`, `ProjectChip`, `DataGridFilterChip`, `ref-badge.css`, and `.chip` in 13 files. | Move those onto `Chip`. |
 | `MenuItem`, context menu | A row in a menu. A row with a `description` is two lines, label over a muted 13px line, with more padding than a one-line row (8px above, 9px below). | `MenuItem` in 22 files, the context menu and its submenus among them; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |
 | `Popover` | Anything anchored to a control. | `lib/floating` in about 24 files; about 15 overlays hand-build their own. | Everything anchored uses it. |

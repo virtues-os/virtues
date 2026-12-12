@@ -13,6 +13,9 @@
 	 *
 	 * The fill is measured from the chosen tab, so a count that changes or a
 	 * row that wraps moves it too. The first placement lands without sliding.
+	 *
+	 * `stretch` gives each tab an equal share of the row and the touch
+	 * height, as the phone's Skills page has it.
 	 */
 	import Icon from '$lib/components/Icon.svelte';
 	import { SNAPPY_STYLE } from '$lib/utils/springEasing';
@@ -22,6 +25,7 @@
 		options,
 		label,
 		onchange,
+		stretch = false,
 	}: {
 		value: T;
 		/** `count`, when given, is said after the label: how many the tab holds. */
@@ -29,6 +33,8 @@
 		/** The row's accessible name. */
 		label: string;
 		onchange: (value: T) => void;
+		/** Equal tabs across the whole row, at the touch height. */
+		stretch?: boolean;
 	} = $props();
 
 	function onkeydown(e: KeyboardEvent) {
@@ -79,7 +85,7 @@
 	});
 </script>
 
-<div bind:this={row} class="pill-tabs" role="tablist" aria-label={label} tabindex="-1" style={SNAPPY_STYLE} {onkeydown}>
+<div bind:this={row} class="pill-tabs" class:stretch role="tablist" aria-label={label} tabindex="-1" style={SNAPPY_STYLE} {onkeydown}>
 	{#if fill}
 		<span
 			class="fill"
@@ -162,6 +168,15 @@
 	.pill:hover {
 		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
+	}
+	.stretch {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+	}
+	.stretch .pill {
+		height: 36px;
+		font-size: var(--text-label);
 	}
 	.count {
 		margin-left: 6px;

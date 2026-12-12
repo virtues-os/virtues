@@ -12,11 +12,16 @@
 	 * switch, and turning one off asks first (`mayTurnOff`), because your
 	 * assistant and other pages use them. The server's own tasks are on the
 	 * Server tasks page in Settings, which the last row opens.
+	 *
+	 * On the phone the switch spans the page, the cards are one column of
+	 * words with no pictures (`compact`), and New skill is the + in the top
+	 * bar. Search is in the menu there, so the page has no field.
 	 */
 	import type { Tab } from '$lib/tabs/types';
 	import { Page } from '$lib';
 	import Button from '$lib/components/Button.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
 	import PillTabs from '$lib/components/PillTabs.svelte';
 	import SearchField from '$lib/components/SearchField.svelte';
 	import LoadError from '$lib/components/settings/LoadError.svelte';
@@ -26,6 +31,8 @@
 	import { KIND_WORD, isPlainSite, neverRuns, pageOf, startsItself } from '$lib/skills/kind';
 	import { patchSkill, runSkill, type Skill } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
+	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { skillsStore } from '$lib/stores/skills.svelte';
 	import { skills as menu } from '$lib/stores/skillMenu.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
@@ -38,6 +45,10 @@
 	import { whenInWords } from '$lib/utils/dateUtils';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
+
+	const phone = $derived(mobileLayout.isMobile);
+	// New skill is the + in the phone's top bar.
+	usePageActions(() => (phone ? newOnBar : null), { phone: true });
 
 	type Whose = 'yours' | 'virtues';
 	let whose = $state<Whose>('yours');
@@ -176,9 +187,11 @@
 </script>
 
 <Page title="Skills" maxWidth="full">
-	<div class="top">
-		<PillTabs value={whose} {options} label="Whose skills" onchange={(next) => (whose = next)} />
-		<div class="search"><SearchField bind:value={query} placeholder="Search skills" size="sm" /></div>
+	<div class="top" class:phone>
+		<PillTabs value={whose} {options} label="Whose skills" stretch={phone} onchange={(next) => (whose = next)} />
+		{#if !phone}
+			<div class="search"><SearchField bind:value={query} placeholder="Search skills" size="sm" /></div>
+		{/if}
 	</div>
 
 	{#if err}
@@ -203,8 +216,8 @@
 			</ul>
 		{/if}
 
-		<div class="grid">
-			{#if whose === 'yours' && !query.trim()}
+		<div class="grid" class:phone>
+			{#if whose === 'yours' && !query.trim() && !phone}
 				<button type="button" class="new" onclick={() => (newSheetOpen = true)}>
 					<span class="plus" aria-hidden="true"><Icon icon="mynaui:plus" width="20" /></span>
 					<span class="new-name">New skill</span>
@@ -213,9 +226,9 @@
 			{/if}
 			{#each shown as a (a.id)}
 				{#if whose === 'yours'}
-					<SkillCard skill={a} line={yoursLine(a)} needs={!!problemOf(a)} onopen={() => open(a)} onmenu={(e) => cardMenu(a, e)} />
+					<SkillCard skill={a} line={yoursLine(a)} needs={!!problemOf(a)} compact={phone} onopen={() => open(a)} onmenu={(e) => cardMenu(a, e)} />
 				{:else}
-					<SkillCard skill={a} line={shippedLine(a)} needs={!!problemOf(a)} onopen={() => open(a)} onmenu={(e) => cardMenu(a, e)}>
+					<SkillCard skill={a} line={shippedLine(a)} needs={!!problemOf(a)} compact={phone} onopen={() => open(a)} onmenu={(e) => cardMenu(a, e)}>
 						{#snippet end()}
 							{#if !neverRuns(a)}
 								<Switch small checked={a.enabled} label={`Use ${a.name}`} disabled={busy === a.id} onchange={(on) => void setEnabled(a, on)} />
@@ -242,6 +255,10 @@
 
 <NewSkillSheet open={newSheetOpen} onClose={() => (newSheetOpen = false)} />
 
+{#snippet newOnBar()}
+	<IconButton icon="mynaui:plus" label="New skill" size="touch" onclick={() => (newSheetOpen = true)} />
+{/snippet}
+
 <style>
 	.top {
 		display: flex;
@@ -250,6 +267,12 @@
 		justify-content: space-between;
 		gap: 12px;
 		margin-bottom: 24px;
+	}
+	.top.phone {
+		margin-bottom: 16px;
+	}
+	.top.phone > :global(*) {
+		flex: 1;
 	}
 	.search {
 		display: flex;
@@ -262,6 +285,11 @@
 		column-gap: 16px;
 		row-gap: 28px;
 		align-items: start;
+	}
+	/* One column of cards of words. */
+	.grid.phone {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 12px;
 	}
 	/* One of yours that needs you, with the button that fixes it. */
 	.fixes {
