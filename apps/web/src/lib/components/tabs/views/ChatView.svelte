@@ -2056,23 +2056,27 @@
 											onrename={(t) => void renameRef(`/chat/${conversationId}`, t)}
 										/>
 									{/key}
-									<p class="essay-details">
-										{#if chatProject}
-											<span>Project:</span>
-											<ProjectChip
-												project={chatProject}
-												title={`${chatProject.name}: project options`}
-												onclick={showProjectChipMenu}
-												oncontextmenu={showProjectChipMenu}
-											/>
-										{:else if suggestedProject}
-											{@render projectSuggestion(suggestedProject.name)}
-										{:else}
-											<button type="button" class="essay-add-project" onclick={openAddToProject}>
-												<Icon icon="mynaui:plus" width="14" />Add to project
-											</button>
-										{/if}
-									</p>
+									<!-- On the phone the bar's chip names the project, so the
+									     line is left out while there is one. -->
+									{#if !(chatProject && mobileLayout.isMobile)}
+										<p class="essay-details">
+											{#if chatProject}
+												<span>Project:</span>
+												<ProjectChip
+													project={chatProject}
+													title={`${chatProject.name}: project options`}
+													onclick={showProjectChipMenu}
+													oncontextmenu={showProjectChipMenu}
+												/>
+											{:else if suggestedProject}
+												{@render projectSuggestion(suggestedProject.name)}
+											{:else}
+												<button type="button" class="essay-add-project" onclick={openAddToProject}>
+													<Icon icon="mynaui:plus" width="14" />Add to project
+												</button>
+											{/if}
+										</p>
+									{/if}
 								</header>
 							{/if}
 							{#if undrawn > 0}
