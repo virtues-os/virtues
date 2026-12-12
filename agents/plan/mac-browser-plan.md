@@ -1,8 +1,9 @@
 # Mac browser plan
 
 **Status:** proposed 2026-12-11 and audited against the code the same day.
-Slice 1 is built on `wave` and checked in a test build on 2026-12-11; the
-camera and microphone in a signed build are not checked yet. Five decisions
+Slices 1 and 2 are built on `wave` and checked in a test build on
+2026-12-11; the camera and microphone in a signed build, and Clear history
+against a server that has its route, are not checked yet. Five decisions
 are made and five are open.
 
 The Mac app's browser today is one `WKWebView`. It holds one page, has no
@@ -172,6 +173,14 @@ history beyond a local file.
    the visits through `api::deletions`; the runs are re-cut from what is
    left. Clear history also empties the local file before the collector
    reads it again.
+
+   Built on `wave` 2026-12-11. The app writes `browser-history.sqlite`
+   from Rust (`web_pages/history.rs`), and the collector reads only the
+   released app's copy. The list is on a new web page (⌘T or ⌘Y), filtered
+   by what you type in the address. Clear history offers the last hour,
+   today or all, and clears only the Virtues app's own visits on your server
+   (`/api/web-history/clear`). Suggestions from history while you type an
+   address are not built.
 3. **Passwords.** Save and fill against the server's `login` rows, Touch ID
    before fill, sign-in popups as small windows. Done when the spike's 18
    sign-in checks and 5 Touch ID checks pass against a dev server.
