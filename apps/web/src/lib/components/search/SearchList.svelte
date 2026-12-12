@@ -20,7 +20,7 @@
 	import { entities } from "$lib/search/entities.svelte";
 	import { entityTypeIcon } from "$lib/utils/refRoutes";
 	import { handOff } from "$lib/search/handoff";
-	import { openWebLink } from "$lib/utils/webLinks";
+	import { openSite, openWebLink } from "$lib/utils/webLinks";
 	import { newTabMenuItems } from "$lib/utils/newActions";
 	import { canBrowserPane } from "$lib/tauri/bridge";
 	import { getAssistantProfile } from "$lib/api/client";
@@ -251,7 +251,10 @@
 		if (picked) visits.choose(parsed.text, picked.kind, picked.id);
 		switch (row.kind) {
 			case "open":
-				void openWebLink(row.url);
+				// An address opens as a web page where the palette opens things.
+				void openSite(row.url, search.into === "side" ? "side" : "main").then((ok) => {
+					if (!ok) void openWebLink(row.url);
+				});
 				break;
 			case "ask":
 				askVirtues(row.query, null, { beside: search.into === "side" });
@@ -322,7 +325,7 @@
 		}
 	}
 
-	const RECORD_GLYPH = { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills" };
+	const RECORD_GLYPH = { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills", web: "mynaui:globe" };
 </script>
 
 {#snippet row(item: SearchRow, index: number)}

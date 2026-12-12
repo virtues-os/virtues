@@ -2,6 +2,9 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import { motion } from "$lib/stores/motion.svelte";
 	import { onDestroy, onMount } from "svelte";
+	import { siteAddress } from "$lib/utils/webAddress";
+	import { canWebPages } from "$lib/tauri/webPages";
+	import { openSite } from "$lib/utils/webLinks";
 	import { Spring } from "svelte/motion";
 	import { fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
@@ -90,6 +93,13 @@
 	// first paint: it loads when the field first takes the focus.
 	let mentionsModule: Promise<typeof import("$lib/components/chat/ComposerMentions.svelte")> | undefined;
 	const loadMentions = () => (mentionsModule ??= import("$lib/components/chat/ComposerMentions.svelte"));
+
+	// Whether this app shows web pages (the Mac app), for an address typed
+	// into a new chat's box.
+	let webPagesShown = $state(false);
+	onMount(() => {
+		void canWebPages().then((ok) => (webPagesShown = ok));
+	});
 
 	let fileInputEl: HTMLInputElement | null = $state(null);
 	let photoInputEl: HTMLInputElement | null = $state(null);
@@ -438,6 +448,18 @@
 		// reads to run the turn as it and which the transcript shows.
 		const content = skill ? `/${skill.name}${typed ? ` ${typed}` : ""}` : typed;
 		if ((!content && !allowEmptySubmit) || disabled) return;
+
+		// A new chat's box goes to a site when all it holds is an address
+		// (`virtues.com`), in the Mac app. Anything else is a message.
+		const site = centered && !skill ? siteAddress(typed) : null;
+		if (site && webPagesShown) {
+			void openSite(site, "main");
+			docText = "";
+			value = "";
+			editor?.setMarkdown("");
+			inputIsEmpty = true;
+			return;
+		}
 
 		// Sending ends the dictation that was writing the message.
 		endDictation();

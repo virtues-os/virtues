@@ -5,6 +5,15 @@
 @import './lib/styles/ref-badge.css';
 @import './lib/styles/prose.css';
 
+/* Where the cards' paper starts under the window's top row
+   (SplitContainer): registered so it eases with the sidebar when the top
+   strip comes and goes. */
+@property --paper-top {
+	syntax: '<length>';
+	inherits: true;
+	initial-value: 0px;
+}
+
 /* Add Streamdown styles to Tailwind build */
 @source "../node_modules/svelte-streamdown/**/*";
 

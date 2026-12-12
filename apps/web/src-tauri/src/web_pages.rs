@@ -1,0 +1,99 @@
+//! Web pages as main items: the bridge between the page's `WebPageView` and
+//! the Swift core that owns the pages (`browser-core/`, linked by build.rs).
+//! agents/plan/mac-browser-plan.md, slice 1.
+//!
+//! The page sends one command, `web_page`, with a JSON object such as
+//! `{cmd: "show", id, url, x, y, w, h}`. The core answers with `web-page`
+//! events on the main window: page state, visits, pages a page opened,
+//! downloads, camera and microphone prompts, find results and ⌘ keys typed
+//! while a page has focus. The core is set up on the first command, with the
+//! main window, its web view and the loopback port, which no page may load.
+//!
+//! These pages are the person's own browser; the assistant never drives them.
+//! The Browser tab in the side pane is `browser_host.rs`.
+
+use tauri::AppHandle;
+
+/// The window the pages live in.
+#[cfg(target_os = "macos")]
+const MAIN: &str = "main";
+
+#[cfg(target_os = "macos")]
+mod core {
+    use std::ffi::{c_char, c_void, CStr, CString};
+    use std::sync::OnceLock;
+
+    use tauri::{AppHandle, Emitter};
+
+    unsafe extern "C" {
+        fn vb_init(
+            window: *mut c_void,
+            ui: *mut c_void,
+            loopback_port: u16,
+            cb: extern "C" fn(*const c_char),
+        );
+        fn vb_command(json: *const c_char);
+    }
+
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+
+    extern "C" fn on_event(json: *const c_char) {
+        // SAFETY: the core passes a NUL-terminated string valid for this call.
+        let text = unsafe { CStr::from_ptr(json) }.to_string_lossy();
+        let Some(app) = APP.get() else { return };
+        if super::tracing() {
+            eprintln!("[web_page] event {text}");
+        }
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            let _ = app.emit_to(super::MAIN, "web-page", value);
+        }
+    }
+
+    /// Set up the core once, then pass it the command. Runs on the main
+    /// thread, inside `with_webview`.
+    ///
+    /// # Safety
+    /// `window` and `ui` are the main window's NSWindow and WKWebView, alive
+    /// for the call.
+    pub unsafe fn run(app: &AppHandle, window: *mut c_void, ui: *mut c_void, json: &CString) {
+        if APP.set(app.clone()).is_ok() {
+            // SAFETY: the caller's contract; the core keeps weak references.
+            unsafe { vb_init(window, ui, tauri_plugin_reach::loopback_port(), on_event) };
+        }
+        // SAFETY: a valid C string for the call; the core copies it.
+        unsafe { vb_command(json.as_ptr()) };
+    }
+}
+
+/// One command to the web pages. Errors on a computer other than a Mac.
+#[tauri::command]
+pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        if tracing() && cmd.get("cmd").and_then(|c| c.as_str()) != Some("show") {
+            eprintln!("[web_page] command {cmd}");
+        }
+        let json = std::ffi::CString::new(cmd.to_string()).map_err(|e| e.to_string())?;
+        let win = app.get_webview_window(MAIN).ok_or("the main window is not open")?;
+        let handle = app.clone();
+        win.with_webview(move |pw| {
+            // SAFETY: inside `with_webview`, on the main thread, where both
+            // pointers are the main window's and alive.
+            unsafe { core::run(&handle, pw.ns_window(), pw.inner(), &json) };
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, cmd);
+        Err("Web pages open in the Mac app.".into())
+    }
+}
+
+/// `VIRTUES_WEB_TRACE=1` prints each command but `show`, and each event, to
+/// stderr, for working on the core.
+fn tracing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VIRTUES_WEB_TRACE").is_some())
+}

@@ -23,8 +23,10 @@ import { visits } from '$lib/stores/visits.svelte';
 import { isUntitled, untitled } from '$lib/refs/identity.svelte';
 import { type Skill, type PageSummary, type ProjectSummary } from '$lib/api/client';
 import { pageOf } from '$lib/skills/kind';
+import { webPages, type WebPage } from '$lib/stores/webPages.svelte';
+import { siteOf } from '$lib/utils/webAddress';
 
-export type RecentKind = 'chat' | 'page' | 'project' | 'skill';
+export type RecentKind = 'chat' | 'page' | 'project' | 'skill' | 'web';
 
 interface RecentBase {
 	/** The thing's route, which is also its key. */
@@ -39,7 +41,8 @@ export type RecentRow =
 	| (RecentBase & { kind: 'chat'; session: ChatSession })
 	| (RecentBase & { kind: 'page'; page: PageSummary })
 	| (RecentBase & { kind: 'project'; project: ProjectSummary })
-	| (RecentBase & { kind: 'skill'; skill: Skill });
+	| (RecentBase & { kind: 'skill'; skill: Skill })
+	| (RecentBase & { kind: 'web'; web: WebPage });
 
 /** The noun for each kind, for the filter and the row's tooltip. */
 export const RECENT_KIND_LABEL: Record<RecentKind, string> = {
@@ -47,6 +50,7 @@ export const RECENT_KIND_LABEL: Record<RecentKind, string> = {
 	page: 'Page',
 	project: 'Project',
 	skill: 'Site',
+	web: 'Web page',
 };
 
 function stamp(iso: string | null | undefined): number {
@@ -67,6 +71,7 @@ export function loadRecentSources() {
 	if (loading) return;
 	loading = true;
 	void visits.loadRecent();
+	webPages.start();
 	if (!skillsStore.loaded) void skillsStore.load();
 }
 
@@ -126,6 +131,19 @@ export function recentRows({ sidebar = false, project = null }: { sidebar?: bool
 			...named(skill.name, 'skill'),
 			ts,
 			skill,
+		});
+	}
+
+	// Web pages open in the Mac app (stores/webPages), as recent as when
+	// they were last on screen.
+	for (const web of webPages.list) {
+		rows.push({
+			kind: 'web',
+			url: webPages.route(web.id),
+			title: web.title || (web.url ? siteOf(web.url) : 'New web page'),
+			untitled: false,
+			ts: web.seenAt,
+			web,
 		});
 	}
 

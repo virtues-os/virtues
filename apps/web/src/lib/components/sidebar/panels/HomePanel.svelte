@@ -74,6 +74,7 @@
 	} from '$lib/sidebar/recents.svelte';
 	import ThinkingMark from '$lib/components/ThinkingMark.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
+	import { webPages } from '$lib/stores/webPages.svelte';
 	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { canPin, pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
@@ -1143,6 +1144,11 @@
 <div
 	class="panel-doors"
 	class:behind-menu={sidebarState.headMenuOpen}
+		// One web page is one native view, shown in one place, so it does
+		// not open beside.
+		if (row.kind === 'web') {
+			return [{ id: 'close', label: 'Close page', icon: 'mynaui:x', action: () => webPages.close(row.web.id) }];
+		}
 	role="group"
 	aria-label="Doors"
 	ondragleave={leaveDoors}
@@ -1211,7 +1217,8 @@
 			}}
 			oncontextmenu={(e) => showMenu(e, doorMenu(door.id, index))}
 		>
-			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
+			<!-- The same icon as the hidden sidebar's (SidebarRail): it moves between them. -->
+			<span class="door-glyph" data-rail-key={`door:${door.id}`}><AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable /></span>
 			<span class="panel-row-text">{door.label}</span>
 			{#if door.id === 'threads' && inboxDot.shown}
 				{@render newDot()}
@@ -1630,7 +1637,7 @@
 						     pointer, or with the keyboard on it, the chevron that
 						     opens the project takes its place. -->
 						<span class="project-lead">
-							<span class="project-glyph" style={`--project-color: ${projectColor(t)}`}><ProjectGlyph project={t} size={14} inherit /></span>
+							<span class="project-glyph" data-rail-key={`project:${t.id}`} style={`--project-color: ${projectColor(t)}`}><ProjectGlyph project={t} size={14} inherit /></span>
 							<button
 								type="button"
 								class="project-chev"
@@ -2322,6 +2329,11 @@
 		left: 6px;
 		right: 6px;
 		height: var(--drop-line-width);
+	.door-glyph {
+		display: inline-flex;
+		flex: none;
+	}
+
 		border-radius: calc(var(--drop-line-width) / 2);
 		background: var(--drop-line);
 		pointer-events: none;

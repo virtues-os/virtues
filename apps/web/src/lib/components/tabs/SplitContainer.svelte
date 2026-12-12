@@ -27,6 +27,8 @@
 	import { pageWidth } from "$lib/stores/pageWidth.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import type { Tab } from "$lib/tabs/types";
+	import { sidebarState } from "$lib/stores/sidebarState.svelte";
+	import { motionMs } from "$lib/utils/motion";
 
 	/**
 	 * The main view and the side pane (window-shell). The main view shows the
@@ -214,9 +216,7 @@
 	let previous: Arrangement | null = null;
 
 	function layoutMs(): number {
-		if (!containerRef) return 300;
-		const raw = getComputedStyle(containerRef).getPropertyValue("--motion-layout");
-		return parseFloat(raw) || 300;
+		return motionMs("--motion-layout", 300);
 	}
 
 	function startMotion(before: Arrangement, after: Arrangement) {
@@ -424,6 +424,7 @@
 	bind:clientWidth={containerWidth}
 	class:dragging={isResizing}
 	class:split-enabled={sideOpen}
+	class:strip={sidebarState.railShown && !mobileLayout.isMobile}
 	class:in-motion={motion !== null}
 	class:settling
 	style:--right-width={frame.right}
@@ -610,7 +611,9 @@
 
 	/* Pane shells: each is a sheet of paper standing on the desk (`main`
 	   is only the window in the app layout), with a 10px corner and a
-	   hairline. The focused pane is told by its active tab, not by its
+	   hairline. The paper and the hairline are drawn under the content
+	   (`::before`, below), so the shell's own border is clear and only
+	   sets the box. The focused pane is told by its active tab, not by its
 	   surface.
 	   With one pane the right pane is zero wide and faded out, so opening
 	   a side is that pane growing in from the window's edge. */
@@ -621,13 +624,9 @@
 		flex: none;
 		min-width: 0;
 		overflow: hidden;
-		background-color: var(--color-page);
-		border: 1px solid var(--card-edge);
+		border: 1px solid transparent;
 		border-radius: var(--radius-lg);
-		transition:
-			width var(--motion-layout) var(--ease-premium),
-			background-color var(--motion-layout) var(--ease-premium),
-			border-color var(--motion-layout) var(--ease-premium);
+		transition: width var(--motion-layout) var(--ease-premium);
 	}
 
 	/* With the side pane open the two cards meet with no gap: the side
@@ -695,13 +694,81 @@
 		}
 	}
 
+
+	/* The top strip, while the hidden sidebar shows its icons: the header
+	   row runs across the window on the desk, as the open sidebar's first
+	   row does, and the cards start under it. So the window's lights stand
+	   on the desk above the rail, beside the main view's header.
+
+	   Each card draws its paper and edge on a layer under its content
+	   (`::before`) whose top is `--paper-top`: 0 normally, the header's
+	   height in the strip. The length is registered (app.css), so the
+	   paper's top, the views' paper and their corners ease there on the
+	   sidebar's curve as it opens and closes, and the boxes of the cards
+	   and the views never move. */
+	.split-container {
+		--paper-top: 0px;
+		transition: --paper-top var(--motion-sidebar) var(--ease-sidebar);
+	}
+
+	.split-container.strip {
+		--paper-top: calc(var(--main-header-h) - 1px);
+	}
+
+	.pane-shell::before {
+		content: "";
+		position: absolute;
+		top: calc(var(--paper-top) - 1px);
+		right: -1px;
+		bottom: -1px;
+		left: -1px;
+		border: inherit;
+		border-color: var(--card-edge);
+		border-radius: inherit;
+		background-color: var(--color-page);
+		pointer-events: none;
+		transition: opacity var(--motion-layout) var(--ease-premium);
+	}
+
 	/* A page that fits its content draws its own, narrower paper
 	   (TabContent), so the pane's paper goes clear and the desk shows
 	   either side. */
-	.pane-shell.fit {
+	.pane-shell.fit::before {
+		opacity: 0;
+	}
+
+	/* The card's edge at the seam is the side card's. */
+	.split-enabled .left-pane::before {
+		right: 0;
+	}
+
+	/* The picture keeps inside the paper's corners, which move with it. */
+	.window-scene {
+		top: var(--paper-top);
+		border-radius: min(var(--paper-top), calc(var(--radius-lg) - 1px)) min(var(--paper-top), calc(var(--radius-lg) - 1px)) 0 0;
+		overflow: hidden;
+	}
+
+	/* In the strip the main view's header stands on the desk: no paper
+	   behind it, and the card's top edge in place of its own rule. Its
+	   body takes the card's top corners, so a view's own paper keeps
+	   inside them. */
+	.split-container.strip .tab-slot[data-side="left"] :global(.action-toolbar) {
+		border-bottom-color: transparent;
+	}
+
+	.tab-slot[data-side="left"] :global(.tab-content.column),
+	.in-motion .tab-slot[data-side="left"]:not([data-motion="leave"], .home) {
 		background-color: transparent;
-		background-image: none;
-		border-color: transparent;
+		background-image: linear-gradient(transparent var(--paper-top), var(--color-page) var(--paper-top));
+	}
+
+	.tab-slot[data-side="left"] :global(.tab-body) {
+		border-radius: min(var(--paper-top), calc(var(--radius-lg) - 1px)) min(var(--paper-top), calc(var(--radius-lg) - 1px)) 0 0;
+	}
+
+	.split-enabled .tab-slot[data-side="left"] :global(.tab-body) {
+		border-top-right-radius: 0;
 	}
 
 	/* The side card's strip, at its top, inside its border. */

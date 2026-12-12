@@ -49,7 +49,8 @@
 	import { pageWidth, PAGE_WIDTHS } from "$lib/stores/pageWidth.svelte";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
-	import { sidebarState, SIDEBAR_INSET } from "$lib/stores/sidebarState.svelte";
+	import { sidebarState } from "$lib/stores/sidebarState.svelte";
+	import { showHiddenSidebarMenu } from "$lib/sidebar/hiddenMenu";
 	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { canPin, pinMenuItem } from "$lib/pins/pinAction";
@@ -66,6 +67,9 @@
 	import { portal } from "$lib/actions/portal";
 	import { dndManager } from "$lib/stores/dndManager.svelte";
 	import { mentionableUrl, targetForTab } from "$lib/utils/projectActions";
+	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
+	import { quintOut } from "svelte/easing";
+	import { motionMs } from "$lib/utils/motion";
 
 	let { tab }: { tab: Tab } = $props();
 
@@ -80,8 +84,18 @@
 	const idle = $derived(
 		windowShellStore.sideOpen && !!surface && windowShellStore.focus !== surface,
 	);
-	const canGoBack = $derived(!!surface && windowShellStore.canGoBack(surface));
-	const canGoForward = $derived(!!surface && windowShellStore.canGoForward(surface));
+	/** A web page steps through its own site's history before the shell's. */
+	const web = $derived(tab.type === "web" ? webPages.get(webPageId(tab.route)) : undefined);
+	const canGoBack = $derived(!!web?.back || (!!surface && windowShellStore.canGoBack(surface)));
+	const canGoForward = $derived(!!web?.forward || (!!surface && windowShellStore.canGoForward(surface)));
+	function back() {
+		if (web?.back) webPages.step(web.id, "back");
+		else if (surface) windowShellStore.goBack(surface);
+	}
+	function forward() {
+		if (web?.forward) webPages.step(web.id, "forward");
+		else if (surface) windowShellStore.goForward(surface);
+	}
 
 	// The page's name as its tab shows it (WindowTabBar's `tabLook`).
 	const title = $derived(identityOf(tab.route, { title: tab.label, icon: null, color: null }).title);
@@ -176,9 +190,26 @@
 	/** The bar's own padding at its left end (`.action-toolbar`). */
 	const BAR_PAD_PX = 12;
 	const sidebarHidden = $derived(!inSide && sidebarState.collapsed);
+	/**
+	 * The show-sidebar, Search and New icons come and go with the sidebar:
+	 * the row opens to their width and they fade in, on the sidebar's
+	 * timing (themes.css, --motion-sidebar), so Back, Forward and the
+	 * page's name slide aside instead of jumping.
+	 */
+	function lead(node: HTMLElement) {
+		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return { duration: 0 };
+		const width = node.offsetWidth;
+		const duration = motionMs("--motion-sidebar", 380);
+		return {
+			duration,
+			easing: quintOut,
+			css: (t: number) => `overflow: hidden; width: ${t * width}px; opacity: ${t};`,
+		};
+	}
+
 	const lightsRoom = $derived(
 		sidebarHidden && trafficLights.shown
-			? Math.max(0, trafficLights.end + LIGHTS_GAP_PX - (SIDEBAR_INSET + 1) - BAR_PAD_PX)
+			? Math.max(0, trafficLights.end + LIGHTS_GAP_PX - (sidebarState.hiddenWidth + 1) - BAR_PAD_PX)
 			: 0,
 	);
 
@@ -443,12 +474,13 @@
 >
 	{#snippet start()}
 		{#if sidebarHidden}
-			<!-- No rail: the icon that shows the sidebar again starts the row,
+			<!-- The icon that shows the sidebar again starts the row,
 			     after the Mac app's lights, with Search and New beside it. -->
-			<div class="lead" data-tauri-drag-region style:padding-left="{lightsRoom}px">
+			<div class="lead" data-tauri-drag-region style:padding-left="{lightsRoom}px" transition:lead>
 				<button
 					class="action"
 					onclick={() => sidebarState.toggle()}
+					oncontextmenu={showHiddenSidebarMenu}
 					aria-label="Show the sidebar"
 					data-tip="Show the sidebar"
 					data-tip-key="mod+b"
@@ -481,7 +513,7 @@
 		<div class="history">
 			<button
 				class="action"
-				onclick={() => windowShellStore.goBack(surface)}
+				onclick={back}
 				disabled={!canGoBack}
 				aria-label="Back"
 				data-tip="Back"
@@ -490,7 +522,7 @@
 			</button>
 			<button
 				class="action"
-				onclick={() => windowShellStore.goForward(surface)}
+				onclick={forward}
 				disabled={!canGoForward}
 				aria-label="Forward"
 				data-tip="Forward"

@@ -124,13 +124,15 @@
 	--motion-layout: 300ms;
 	/* Opening and closing the sidebar. The sidebar, its glass, the
 	   header's tab strips and the pane beside it all move on it, so they
-	   move as one. Opening leaves fast and lands soft. At 440ms with a
-	   spring on the glass, the panel was open at 200ms but still moving
-	   at 450ms, and that tail read as slow. sidebarState sets
+	   move as one, and so do the icons that travel between the open
+	   sidebar and the hidden one's rail. Opening leaves quickly and lands
+	   soft. At 240ms on a steeper curve the panel was all but open in
+	   the first 100ms and read as a snap; at 440ms with a spring on the
+	   glass the tail read as slow. sidebarState sets
 	   `data-sidebar-motion` on the root before each change, which picks
 	   the pair. */
-	--motion-sidebar: 240ms;
-	--ease-sidebar: cubic-bezier(0.2, 1, 0.3, 1);
+	--motion-sidebar: 380ms;
+	--ease-sidebar: cubic-bezier(0.32, 0.72, 0, 1);
 	/* Glass springs: a pressed glass control comes back up a little past
 	   where it rests and settles, the one place the shell overshoots. Only
 	   for scale, never for a size that moves its neighbours. */
@@ -304,8 +306,8 @@
 /* Closing the sidebar: shorter than opening, easing in and out, so it
    leaves without a long landing (--motion-sidebar above is the opening). */
 :root[data-sidebar-motion="closing"] {
-	--motion-sidebar: 200ms;
-	--ease-sidebar: cubic-bezier(0.45, 0, 0.2, 1);
+	--motion-sidebar: 300ms;
+	--ease-sidebar: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* ===================================

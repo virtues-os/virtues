@@ -57,6 +57,8 @@
 	} from "$lib/tauri/bridge";
 	import { beginDictation, endDictation, dictationListening } from "$lib/tauri/dictation";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
+	import { canWebPages } from "$lib/tauri/webPages";
+	import { webPages } from "$lib/stores/webPages.svelte";
 	import { modifierHint } from "$lib/stores/modifierHint.svelte";
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
@@ -344,6 +346,19 @@
 
 		// ⌥⇧⌘I opens Web Inspector in the Mac app, release builds included,
 		// so a slow page can be recorded where it is slow.
+		// ⌘T opens a new web page in the Mac app (stores/webPages).
+		void canWebPages().then((yes) => {
+			if (!yes) return;
+			webPages.start();
+			shortcuts.register({
+				id: "web.new",
+				keys: "mod+t",
+				label: "New web page",
+				group: "Window",
+				run: () => void webPages.openNew(),
+			});
+		});
+
 		void canOpenInspector().then((yes) => {
 			if (!yes) return;
 			shortcuts.register({

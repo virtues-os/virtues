@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from "svelte";
+	import { onMount, tick } from "svelte";
 	import { glide } from "$lib/actions/glide";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
@@ -11,6 +11,8 @@
 		SIDEBAR_INSET,
 		PANE_GAP_PX,
 	} from "$lib/stores/sidebarState.svelte";
+	import SidebarRail from "./SidebarRail.svelte";
+	import { railMove, railPlaces } from "$lib/sidebar/railMove";
 	import { search } from "$lib/stores/search.svelte";
 	import SidebarFooter from "./SidebarFooter.svelte";
 	import HomePanel from "./panels/HomePanel.svelte";
@@ -221,22 +223,31 @@
 	// header's show-sidebar icon (ActionToolbar) or ⌘B brings it back.
 	const panelWidth = $derived(sidebarState.width);
 
-	// Each word's place in the column, so they come back top to bottom.
-	// Set on every open and close: the rows change between them. Capped so a
-	// long Recent list does not drag the last words out.
-	let columnEl = $state<HTMLElement | null>(null);
-	const WORDS = ".panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone";
-	const WORD_STAGGER_CAP = 16;
-	// Only a changed place is written: each write restyles its word, in the
-	// frame the sidebar starts to move.
+	// The icons move between the open column and the rail: measured where
+	// they show just before the switch (sidebarState.beforeChange, while
+	// the page still shows the old state), slid from there after it. Both
+	// are measured from the aside, which stays: the rail mounts and
+	// unmounts with the switch, and the hidden column is inert, which
+	// railPlaces skips. The slide waits for Svelte to flush the switch
+	// (`tick`).
+	let asideEl = $state<HTMLElement | null>(null);
+	let iconPlaces: Map<string, DOMRect> | null = null;
+	let lastCollapsed = sidebarState.collapsed;
+	$effect(() =>
+		sidebarState.beforeChange(() => {
+			iconPlaces = railPlaces(asideEl);
+		}),
+	);
 	$effect(() => {
-		void isCollapsed;
-		columnEl?.querySelectorAll<HTMLElement>(WORDS).forEach((el, i) => {
-			const place = String(Math.min(i, WORD_STAGGER_CAP));
-			if (el.style.getPropertyValue("--i") !== place) el.style.setProperty("--i", place);
-		});
+		const collapsed = isCollapsed;
+		if (collapsed === lastCollapsed) return;
+		lastCollapsed = collapsed;
+		const from = iconPlaces;
+		iconPlaces = null;
+		if (from) void tick().then(() => railMove(asideEl, from));
 	});
-	const asideWidth = $derived(isCollapsed ? SIDEBAR_INSET : SIDEBAR_INSET + panelWidth + PANE_GAP_PX);
+
+	const asideWidth = $derived(isCollapsed ? sidebarState.hiddenWidth : SIDEBAR_INSET + panelWidth + PANE_GAP_PX);
 
 	// TODO(2026-11-22): migrate the seam's drag onto PaneDivider, which the
 	// Inbox uses; its click to hide would stay here.
@@ -419,19 +430,18 @@
 			"mb-3 ml-3 overflow-hidden",
 			"sidebar-column",
 			// Dimmed while releasing the seam would close the sidebar.
-			"transition-opacity duration-150 ease-[var(--ease-premium)]",
-			collapseArmed ? "opacity-50" : "",
+			collapseArmed ? "armed opacity-50" : "",
 		].join(" "),
 	);
 </script>
 
-<aside class={sidebarClass} style="width: {asideWidth}px">
+<aside bind:this={asideEl} class={sidebarClass} style="width: {asideWidth}px">
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<!-- Hidden, the column is inert: still in the page while the width
 	     animates, but out of the Tab order, the pointer's reach and the
 	     accessibility tree. It keeps its rows, so nothing is rebuilt when
 	     it shows again. -->
-	<div bind:this={columnEl} class={panelColumnClass} class:closed={isCollapsed} inert={isCollapsed} style="width: {panelWidth}px; min-width: {panelWidth}px" onkeydown={onColumnKey}>
+	<div class={panelColumnClass} class:closed={isCollapsed} class:handoff={sidebarState.railShown} inert={isCollapsed} style="width: {panelWidth}px; min-width: {panelWidth}px" onkeydown={onColumnKey}>
 		<nav class="workspace-nav">
 			{#if !storeReady}
 				<div class="loading-state">
@@ -451,6 +461,12 @@
 
 		<SidebarFooter />
 	</div>
+
+	{#if sidebarState.railShown}
+		<div class="rail-slot" style="width: {sidebarState.hiddenWidth - PANE_GAP_PX}px">
+			<SidebarRail />
+		</div>
+	{/if}
 
 	{#if !isCollapsed}
 		<!-- The seam is the handle: the gap between the sidebar and the
@@ -660,22 +676,20 @@
 	/* Hiding: the column fades in 100ms, before the sidebar's edge
 	   reaches its words, so no word is seen clipped.
 
-	   Showing, the words come in beside their glyphs as the panel opens,
-	   not after it: each fades in and slides 4px from the left over 160ms,
-	   a row 8ms after the one above it (--i, set in document order). No
-	   blur: a filter gives each word a layer of its own, dozens of them in
-	   the frame the sidebar starts to move. A panel that lands empty and
-	   fills a beat later reads as slow. */
+	   Showing, the words come in together beside their glyphs as the panel
+	   opens, not after it and not row by row: all of them fade in and
+	   slide 8px from the left over 280ms, starting 40ms in, as the panel
+	   has begun to move. No blur: a filter gives each word a layer of its
+	   own, dozens of them in the frame the sidebar starts to move. */
 	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
-		--word-delay: calc(var(--i, 0) * 8ms);
 		transition:
-			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
-			transform var(--motion-state) var(--ease-premium) var(--word-delay);
+			opacity 280ms var(--ease-premium) 40ms,
+			transform 280ms var(--ease-premium) 40ms;
 	}
 
 	.closed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		opacity: 0;
-		transform: translateX(-4px);
+		transform: translateX(-8px);
 		transition:
 			opacity 100ms var(--ease-exit),
 			transform 100ms var(--ease-exit);
@@ -687,12 +701,44 @@
 	.sidebar-column {
 		position: relative;
 		z-index: 1;
+		/* Nothing in the sidebar is text to select. Its rows already say
+		   so, but the space between its sections did not, and a selection
+		   dragged across the window painted those gaps in the highlight. */
+		user-select: none;
+		-webkit-user-select: none;
 		margin-top: calc(var(--window-air) + 1px + (var(--main-header-h) + var(--chrome-tab-h)) / 2 + 4px);
 	}
 
+	/* The rail takes the closed column's place, from the window's edge, its
+	   icons where the column's rows put theirs (SIDEBAR_RAIL_PX). */
+	.rail-slot {
+		position: absolute;
+		left: 0;
+		top: 0;
+		z-index: 2;
+		padding-left: calc(var(--window-air) + 4px);
+		display: flex;
+		justify-content: center;
+	}
+
+	/* Hiding, the column fades out. Showing, it is there at once: its words
+	   fade in on their own (above), and its icons are the rail's, which
+	   slide to their places (railMove), so a fade on the column would dim
+	   icons that were in full view a frame before. */
 	.sidebar-column.closed {
 		opacity: 0;
 		transition: opacity 100ms var(--ease-exit);
+	}
+
+	.sidebar-column.armed {
+		transition: opacity 150ms var(--ease-premium);
+	}
+
+	/* With the rail, the rail's copy of each icon takes over the moment
+	   the sidebar hides, so the column's copy goes at once instead of
+	   fading out beside it. */
+	.sidebar-column.closed.handoff :global([data-rail-key]) {
+		visibility: hidden;
 	}
 
 	/* Rows stand 4px apart, open or closed. */

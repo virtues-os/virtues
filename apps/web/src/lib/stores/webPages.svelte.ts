@@ -1,0 +1,253 @@
+/**
+ * The open web pages in the Mac app. Each one is a main item at
+ * `/web/<id>`, listed in the sidebar's Recents (`sidebar/recents`) and shown
+ * by `WebPageView`. The Swift core owns the pages themselves
+ * (`tauri/webPages`); this store keeps what the app draws: address, title,
+ * whether it can go back, and the prompts and downloads waiting on the
+ * person. agents/plan/mac-browser-plan.md, slice 1.
+ *
+ * The list is kept in this computer's storage, so open pages are still in
+ * Recents after the app restarts. A page the core has not made since the
+ * restart is made and loaded when it is next shown.
+ */
+import { onWebPageEvent, webPage, type WebPageEvent } from '$lib/tauri/webPages';
+import { windowShellStore } from '$lib/stores/window-shell.svelte';
+import { siteOf } from '$lib/utils/webAddress';
+
+const STORAGE_KEY = 'virtues-web-pages';
+/** The most pages kept in the list. Older ones close. */
+const MAX_PAGES = 60;
+
+export interface WebPage {
+	id: string;
+	url: string;
+	title: string;
+	loading: boolean;
+	back: boolean;
+	forward: boolean;
+	/** When it was last on screen, or opened, in ms. Recents sorts by it. */
+	seenAt: number;
+	/** Why the last load failed, until the next one starts. */
+	error: string | null;
+}
+
+export interface WebPrompt {
+	rid: string;
+	id: string;
+	site: string;
+	kind: string;
+}
+
+export interface WebDownload {
+	name: string;
+	path: string | null;
+	state: 'started' | 'done' | 'failed';
+	error: string | null;
+}
+
+/** A new page's id. */
+function newId(): string {
+	return `w-${crypto.randomUUID()}`;
+}
+
+class WebPagesStore {
+	pages = $state<Record<string, WebPage>>({});
+	prompts = $state<WebPrompt[]>([]);
+	/** The newest download, shown under the page until dismissed. */
+	download = $state<WebDownload | null>(null);
+	/** The last find result for each page. */
+	found = $state<Record<string, boolean>>({});
+
+	#started = false;
+
+	start(): void {
+		if (this.#started) return;
+		this.#started = true;
+		this.#load();
+		void onWebPageEvent((e) => this.#event(e));
+	}
+
+	route(id: string): string {
+		return `/web/${id}`;
+	}
+
+	/** Open a new page in the main view, empty or at `url`. Returns its id. */
+	openNew(url = ''): string {
+		const id = this.create(url);
+		windowShellStore.open(this.route(id), { label: url ? siteOf(url) : 'New web page', surface: 'main' });
+		return id;
+	}
+
+	/** Open `url` as a page beside the main item, where a clicked link opens. */
+	openBeside(url: string): string {
+		const id = this.create(url);
+		windowShellStore.openBeside(this.route(id), { label: siteOf(url) });
+		return id;
+	}
+
+	/** A new page, empty or at `url`. Returns its id. */
+	create(url = ''): string {
+		const id = newId();
+		this.pages[id] = { id, url, title: '', loading: false, back: false, forward: false, seenAt: Date.now(), error: null };
+		this.#trim();
+		this.#save();
+		return id;
+	}
+
+	get(id: string | undefined | null): WebPage | undefined {
+		return id ? this.pages[id] : undefined;
+	}
+
+	/** The open pages, most recently seen first. */
+	get list(): WebPage[] {
+		return Object.values(this.pages).sort((a, b) => b.seenAt - a.seenAt);
+	}
+
+	seen(id: string): void {
+		const page = this.pages[id];
+		if (!page) return;
+		page.seenAt = Date.now();
+		this.#save();
+	}
+
+	go(id: string, url: string): void {
+		const page = this.pages[id];
+		if (!page || !url) return;
+		page.url = url;
+		page.error = null;
+		this.#save();
+		void webPage({ cmd: 'go', id, url });
+	}
+
+	/** Back or forward in the page's own history. */
+	step(id: string, dir: 'back' | 'forward'): void {
+		if (this.pages[id]?.url) void webPage({ cmd: dir, id });
+	}
+
+	close(id: string): void {
+		if (!this.pages[id]) return;
+		delete this.pages[id];
+		this.prompts = this.prompts.filter((p) => p.id !== id);
+		this.#save();
+		void webPage({ cmd: 'close', id });
+	}
+
+	answer(rid: string, allow: boolean): void {
+		this.prompts = this.prompts.filter((p) => p.rid !== rid);
+		void webPage({ cmd: 'permission_answer', rid, allow });
+	}
+
+	#event(e: WebPageEvent): void {
+		switch (e.type) {
+			case 'page': {
+				const page = this.pages[e.id];
+				if (!page) return;
+				if (e.url) page.url = e.url;
+				page.title = e.title;
+				page.loading = e.loading;
+				page.back = e.back;
+				page.forward = e.forward;
+				if (e.loading) page.error = null;
+				this.#save();
+				return;
+			}
+			case 'opened': {
+				this.pages[e.id] = {
+					id: e.id,
+					url: e.url,
+					title: '',
+					loading: true,
+					back: false,
+					forward: false,
+					seenAt: Date.now(),
+					error: null,
+				};
+				this.#trim();
+				this.#save();
+				// A link that opens a new window becomes a page of its own, in
+				// front. A ⌘-clicked link waits in Recents.
+				if (!e.background) windowShellStore.open(this.route(e.id), { label: siteOf(e.url), surface: 'main' });
+				return;
+			}
+			case 'closed':
+				// A page that closed itself (`window.close()`).
+				if (this.pages[e.id]) {
+					delete this.pages[e.id];
+					this.#save();
+				}
+				return;
+			case 'nav_error': {
+				const page = this.pages[e.id];
+				if (page) page.error = e.error;
+				return;
+			}
+			case 'find':
+				this.found[e.id] = e.found;
+				return;
+			case 'permission':
+				this.prompts = [...this.prompts, { rid: e.rid, id: e.id, site: e.site, kind: e.kind }];
+				return;
+			case 'download':
+				this.download = { name: e.name, path: e.path ?? null, state: e.state, error: e.error ?? null };
+				return;
+			case 'shortcut':
+				// A ⌘ key typed while a page had focus: the app handles it as if
+				// it had been typed in the app.
+				window.dispatchEvent(
+					new KeyboardEvent('keydown', {
+						key: e.key,
+						metaKey: true,
+						shiftKey: e.shift,
+						altKey: e.alt,
+						ctrlKey: e.ctrl,
+						bubbles: true,
+						cancelable: true,
+					})
+				);
+				return;
+		}
+	}
+
+	#load(): void {
+		try {
+			const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as Array<Partial<WebPage>>;
+			for (const p of raw) {
+				if (!p.id || typeof p.url !== 'string') continue;
+				this.pages[p.id] = {
+					id: p.id,
+					url: p.url,
+					title: p.title ?? '',
+					loading: false,
+					back: false,
+					forward: false,
+					seenAt: p.seenAt ?? 0,
+					error: null,
+				};
+			}
+		} catch {
+			// Storage that does not parse starts the list empty.
+		}
+	}
+
+	#save(): void {
+		const rows = this.list.map(({ id, url, title, seenAt }) => ({ id, url, title, seenAt }));
+		try {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+		} catch {
+			// Full or blocked storage: the list lives until the app restarts.
+		}
+	}
+
+	/** Close the oldest pages past the cap. */
+	#trim(): void {
+		const extra = this.list.slice(MAX_PAGES);
+		for (const page of extra) this.close(page.id);
+	}
+}
+
+export const webPages = new WebPagesStore();
+
+/** The page id in a `/web/<id>` route, or '' for any other route. */
+export function webPageId(route: string): string {
+	return route.match(/^\/web\/(w-[a-z0-9-]+)/)?.[1] ?? '';
+}

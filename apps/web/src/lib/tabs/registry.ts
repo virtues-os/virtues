@@ -28,6 +28,7 @@ import { SKILLS_ROUTE, homeRoute, opensSkillsPage, readAddress, type AddressWord
 import ChatViewEager from '$lib/components/tabs/views/ChatView.svelte';
 const ChatView: ViewLoader = eager(ChatViewEager);
 const BrowserView: ViewLoader = () => import('$lib/components/tabs/views/BrowserView.svelte');
+const WebPageView: ViewLoader = () => import('$lib/components/tabs/views/WebPageView.svelte');
 const HistoryView: ViewLoader = () => import('$lib/components/tabs/views/HistoryView.svelte');
 const RecentsView: ViewLoader = () => import('$lib/components/tabs/views/RecentsView.svelte');
 const WikiView: ViewLoader = () => import('$lib/components/tabs/views/WikiView.svelte');
@@ -176,6 +177,23 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// RECENTS: /recents. Every chat and page, newest first. The sidebar's
+	// One open web page as a main item (Mac): /web/<id>, listed in Recents
+	// (stores/webPages). agents/plan/mac-browser-plan.md.
+	web: {
+		match: (path) => /^\/web\/w-[a-z0-9-]+$/.test(path),
+		parse: (path) => ({
+			type: 'web',
+			label: 'Web page',
+			icon: 'mynaui:globe',
+			entityId: path.slice('/web/'.length),
+		}),
+		serialize: (id) => (id ? `web_${id}` : 'web'),
+		deserialize: (serialized) => (serialized.startsWith('web_') ? `/web/${serialized.slice(4)}` : '/'),
+		icon: 'mynaui:globe',
+		defaultLabel: 'Web page',
+		component: WebPageView,
+	},
+
 	// Recents row opens it.
 	recents: {
 		match: (path) => path === '/recents',
@@ -1142,6 +1160,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'inbox', // /inbox
 		'tasks', // the Timeline page's old /timeline
 		'recents', // /recents
+		'web', // /web/<id>
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces
 		'chat', // Also matches /

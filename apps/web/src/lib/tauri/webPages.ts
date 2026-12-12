@@ -1,0 +1,93 @@
+/**
+ * Web pages as main items, in the Mac app: the calls to the Swift core that
+ * owns the pages (src-tauri/browser-core, src-tauri/src/web_pages.rs) and its
+ * events. agents/plan/mac-browser-plan.md, slice 1.
+ *
+ * Every command goes through one queue, so they reach the core in the order
+ * they were made: the shell runs each call as its own task, and a page shown
+ * just before another is hidden must not be hidden after it. Where each page
+ * sits is sent newest-only, since each place replaces the one before.
+ */
+import { isIOS, isMacOS, isTauri } from '$lib/utils/platform';
+import { shellSupports } from './bridge';
+import { latestOnly } from './latestOnly';
+
+/** The surface that added `web_page` (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const WEB_PAGES_SURFACE = 30;
+
+export async function canWebPages(): Promise<boolean> {
+	if (!isMacOS || isIOS || !isTauri) return false;
+	return shellSupports(WEB_PAGES_SURFACE);
+}
+
+export type WebPageCommand =
+	| { cmd: 'show'; id: string; url: string; x: number; y: number; w: number; h: number; r?: number; focus?: boolean }
+	| { cmd: 'hide'; id?: string }
+	| { cmd: 'close'; id: string }
+	| { cmd: 'go'; id: string; url: string }
+	| { cmd: 'back' | 'forward' | 'reload' | 'stop' | 'focus' | 'find_clear'; id: string }
+	| { cmd: 'find'; id: string; text: string; backwards?: boolean }
+	| { cmd: 'permission_answer'; rid: string; allow: boolean }
+	| { cmd: 'reveal'; path: string };
+
+export type WebPageEvent =
+	| { type: 'ready' }
+	| { type: 'page'; id: string; url: string; title: string; loading: boolean; back: boolean; forward: boolean }
+	| { type: 'visit'; id: string; url: string; title: string; at: number }
+	| { type: 'opened'; id: string; opener: string; url: string; background: boolean }
+	| { type: 'closed'; id: string }
+	| { type: 'nav_error'; id: string; url: string; error: string }
+	| { type: 'find'; id: string; text: string; found: boolean }
+	| { type: 'permission'; rid: string; id: string; site: string; kind: string }
+	| { type: 'download'; state: 'started' | 'done' | 'failed'; name: string; path?: string; error?: string }
+	| { type: 'popup_window'; id: string; opener: string; url: string }
+	| { type: 'popup_closed'; id: string }
+	| { type: 'shortcut'; key: string; shift: boolean; alt: boolean; ctrl: boolean }
+	| { type: 'error'; message: string };
+
+let queue: Promise<void> = Promise.resolve();
+
+async function send(command: WebPageCommand): Promise<void> {
+	const { invoke } = await import('@tauri-apps/api/core');
+	await invoke('web_page', { cmd: command });
+}
+
+/** Send one command, after every command sent before it. */
+export function webPage(command: WebPageCommand): Promise<void> {
+	const next = queue.then(() => send(command));
+	queue = next.catch((e) => console.warn('[webPages] command failed', command.cmd, e));
+	return next;
+}
+
+/** Each page's place, sent newest-only: a page in the main view and one
+ *  beside it move on their own. */
+const places = new Map<string, (command: WebPageCommand) => void>();
+function place(id: string, command: WebPageCommand): void {
+	let send = places.get(id);
+	if (!send) {
+		send = latestOnly<WebPageCommand>((c) => webPage(c), 'webPages');
+		places.set(id, send);
+	}
+	send(command);
+}
+
+/** Pages on screen, as last placed. */
+const onScreen = new Set<string>();
+
+/** Show a page where it sits: only its newest place is sent. */
+export function showWebPage(command: Extract<WebPageCommand, { cmd: 'show' }>): void {
+	onScreen.add(command.id);
+	place(command.id, command);
+}
+
+/** Hide the page `id`, if it is on screen. */
+export function hideWebPage(id: string): void {
+	if (!onScreen.delete(id)) return;
+	place(id, { cmd: 'hide', id });
+}
+
+export async function onWebPageEvent(handler: (event: WebPageEvent) => void): Promise<() => void> {
+	if (!isTauri) return () => {};
+	const { listen } = await import('@tauri-apps/api/event');
+	return listen<WebPageEvent>('web-page', (e) => handler(e.payload));
+}

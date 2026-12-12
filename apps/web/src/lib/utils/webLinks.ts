@@ -29,6 +29,7 @@ import { toast } from 'svelte-sonner';
 import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { getBackendOrigin } from '$lib/config/backend';
 import { browserPaneOpen, canBrowserPane, openExternal } from '$lib/tauri/bridge';
+import { canWebPages } from '$lib/tauri/webPages';
 import { isIOS, isTauri } from '$lib/utils/platform';
 
 /** The app on a computer, the one place a link needs routing. */
@@ -62,12 +63,27 @@ function isAppLink(href: string): boolean {
 	return /^(mailto|tel):/i.test(href);
 }
 
+/**
+ * Open a site as a web page, in the main view or beside it, in the Mac app.
+ * False where the app has no web pages, for the caller to fall back.
+ */
+export async function openSite(url: string, where: 'main' | 'side'): Promise<boolean> {
+	if (!(await canWebPages())) return false;
+	const { webPages } = await import('$lib/stores/webPages.svelte');
+	if (where === 'main') webPages.openNew(url);
+	else webPages.openBeside(url);
+	return true;
+}
+
 /** Open a link to the web where a click on it goes (the header says where). */
 export async function openWebLink(url: string): Promise<void> {
 	if (!inDesktopApp) {
 		window.open(url, '_blank', 'noopener,noreferrer');
 		return;
 	}
+	// A link opens as a web page beside the item it was clicked in. "Open
+	// here" on its side tab makes it the main item.
+	if (isWebLink(url) && (await openSite(url, 'side'))) return;
 	if (isWebLink(url) && (await canBrowserPane())) {
 		// Loaded here, not above: the Browser tab's modules carry the tab
 		// registry, every view in the app, which the page editor's links

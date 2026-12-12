@@ -26,6 +26,7 @@
 	import PanelGlyph from './PanelGlyph.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { sidebarState, SIDEBAR_INSET, CHROME_TAB_PX } from '$lib/stores/sidebarState.svelte';
+	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
 	import { trafficLights } from '$lib/tauri/trafficLights.svelte';
 	import { search } from '$lib/stores/search.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -138,6 +139,7 @@
 				type="button"
 				class="row-tool"
 				onclick={() => sidebarState.toggle()}
+				oncontextmenu={showHiddenSidebarMenu}
 				aria-label="Hide the sidebar"
 				data-tip="Hide the sidebar"
 				data-tip-key="mod+b"

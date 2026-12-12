@@ -12,6 +12,7 @@ mod browser;
 mod bundle_location;
 #[cfg(target_os = "macos")]
 mod browser_host;
+mod web_pages;
 mod chatgpt_plan;
 mod local_agents;
 mod opening;
@@ -30,6 +31,7 @@ mod frame_rate;
 mod summon_keys;
 use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
 use chatgpt_plan::chatgpt_sign_in;
+use web_pages::web_page;
 use local_agents::{local_agent_snapshot, local_agent_stores};
 use app_location::move_to_applications;
 use opening::finish_opening;
@@ -2028,6 +2030,7 @@ fn main() {
             browser_pane_agent,
             local_agent_stores,
             local_agent_snapshot,
+            web_page,
             chatgpt_sign_in,
             server_install_start,
             server_install_status,
