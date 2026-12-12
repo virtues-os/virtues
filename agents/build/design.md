@@ -775,9 +775,9 @@ The sidebar is one list (`HomePanel`):
    (drag, Alt and an arrow, or Move up and Move down in its menu), saved on
    the profile as `sidebar_doors`. Customize sidebar lists every door with
    a check beside the shown ones, and Reset to default. The last shown door
-   cannot be hidden. The phone's bar is Chat and then these doors, in the
-   same order and without the hidden ones (`DoorBar`), so the phone names
-   the same places. Pages has no place on it either.
+   cannot be hidden. The phone's bar is Chat, Pages and then these doors,
+   in the same order and without the hidden ones (`DoorBar`). Each door is
+   its icon alone, and the bar is a pill the composer's height.
 2. **Recents**: what you were working on, sorted for the main item. The
    head names what it sorts for after its label: "Recents · Half
    marathon", the main item's project, or "Recents · Today" when the item

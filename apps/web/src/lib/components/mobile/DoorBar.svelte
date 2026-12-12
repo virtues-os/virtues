@@ -3,16 +3,17 @@
 	 * The phone's door bar: the places every server has, along the bottom of
 	 * the screen where the thumb is.
 	 *
-	 * Chat comes first. After it come the sidebar's doors (Inbox, Wiki and
-	 * Skills) in the owner's order, without the ones the owner hid, so the
-	 * phone and the desktop name the same places. Pages has no door on
-	 * either: the menu's Recents opens every chat and page.
+	 * Chat and Pages come first. After them come the sidebar's doors (Inbox,
+	 * Wiki and Skills) in the owner's order, without the ones the owner hid.
+	 * Each door is its icon alone, named for screen readers, so five fit on
+	 * a small phone. The bar is a pill the composer's height, like the
+	 * composer above it.
 	 *
 	 * The lit door is the place the open view belongs to, so a project or a
-	 * task lights Inbox, a day lights Wiki and a skill lights Skills. A page
-	 * lights none. Tapping a door opens that place's front, which is also the
-	 * way back from anything inside it. Wiki opens on yesterday's page, and
-	 * that page's Browse opens the Wiki's front.
+	 * task lights Inbox, a day lights Wiki and a skill lights Skills. Tapping a
+	 * door opens that place's front, which is also the way back from anything
+	 * inside it. Wiki opens on yesterday's page, and that page's Browse opens
+	 * the Wiki's front.
 	 *
 	 * MobileShell places the bar and hides it while the keyboard is up.
 	 */
@@ -31,6 +32,7 @@
 	}
 
 	const CHAT: Place = { route: "/chat", holds: (r) => r === "/" || /^\/chat(-history)?([/?]|$)/.test(r) };
+	const PAGES: Place = { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) };
 
 	/** Where each of the sidebar's doors goes on the phone. */
 	const PLACES: Record<DoorId, Place> = {
@@ -54,6 +56,7 @@
 
 	const doors = $derived([
 		{ key: "chat", label: "Chat", glyph: "chats", place: CHAT },
+		{ key: "pages", label: "Pages", glyph: "pages", place: PAGES },
 		...sidebarDoors.visible.map((d) => ({ key: d.id, label: d.label, glyph: d.glyph, place: PLACES[d.id] })),
 	]);
 
@@ -66,9 +69,8 @@
 <nav class="doors lq" aria-label="Places" style:--door-count={doors.length}>
 	{#each doors as door (door.key)}
 		{@const here = door.place.holds(route)}
-		<button class="door" class:here aria-current={here ? "page" : undefined} onclick={() => open(door.label, door.place)}>
-			<AtlasIcon name={door.glyph} size={20} bare />
-			{door.label}
+		<button class="door" class:here aria-label={door.label} aria-current={here ? "page" : undefined} onclick={() => open(door.label, door.place)}>
+			<AtlasIcon name={door.glyph} size={22} bare />
 		</button>
 	{/each}
 </nav>
@@ -90,33 +92,25 @@
 		z-index: calc(var(--z-sticky) + 1);
 		display: grid;
 		grid-template-columns: repeat(var(--door-count), minmax(0, 1fr));
-		height: 52px;
+		height: 48px;
 		padding: 4px;
-		border-radius: var(--radius-xl);
+		border-radius: var(--radius-full);
 	}
 
 	.door {
 		display: flex;
-		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: 2px;
 		min-width: 0;
 		border: 0;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-full);
 		background: transparent;
 		color: var(--color-foreground-muted);
-		font: inherit;
-		font-size: var(--text-caption);
-		line-height: 16px;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
 		transition:
 			transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
 			background-color 0.2s ease-out;
-	}
-	.door :global(svg) {
-		color: var(--color-foreground);
 	}
 	.door.here {
 		background: var(--hover-bg);

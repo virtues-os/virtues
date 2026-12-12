@@ -204,7 +204,8 @@
 	// reason: the menu's add button draws on the body. --shell-dock-height is
 	// the bar's height whether or not it shows, for things that must stay put
 	// on the screen while the keyboard comes and goes (home's painting).
-	const DOCK_HEIGHT = "calc(60px + max(12px, env(safe-area-inset-bottom) - 12px))";
+	// The bar is 48px, and 8px of air above it.
+	const DOCK_HEIGHT = "calc(56px + max(12px, env(safe-area-inset-bottom) - 12px))";
 	const docked = $derived(!keyboard.open);
 	$effect(() => {
 		const root = document.documentElement;
