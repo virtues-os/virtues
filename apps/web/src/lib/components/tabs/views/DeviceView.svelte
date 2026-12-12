@@ -27,6 +27,8 @@
 	import { createResource } from "$lib/utils/resource.svelte";
 	import { listDevices, mintCollectorToken } from "$lib/api/client";
 	import { isTauri, isMacOS } from "$lib/utils/platform";
+	import WebPagesSection from "$lib/components/settings/WebPagesSection.svelte";
+	import { webPages } from "$lib/stores/webPages.svelte";
 	import { BUILD, buildLabel } from "$lib/build";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { scrollToPendingSetting } from "$lib/settings/scroll";
@@ -330,6 +332,8 @@
 				<p class="lead-note body">macOS decides what Virtues may read. Virtues checks again when you come back from System Settings.</p>
 				<div class="mac-permissions"><MacPermissions {status} onRecheck={recheck} /></div>
 			</section>
+
+			{#if webPages.available}<WebPagesSection />{/if}
 
 			<section class="group" id="setting-the-app">
 				<h2 class="settings-label">The app</h2>

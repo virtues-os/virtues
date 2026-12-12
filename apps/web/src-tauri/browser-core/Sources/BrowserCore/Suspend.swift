@@ -64,6 +64,7 @@ final class Suspender {
         core.pages.removeValue(forKey: id)
         core.observers.removeValue(forKey: id)
         Logins.shared.forget(id)
+        core.extensionsPage(id, event: "closed")
         wv.stopLoading()
         wv.removeFromSuperview()
         emit(["type": "suspended", "id": id])

@@ -3,8 +3,9 @@
 **Status:** proposed 2026-12-11 and audited against the code the same day.
 Slices 1 and 2 are built on `wave` and checked in a test build on
 2026-12-11; the camera and microphone in a signed build, and Clear history
-against a server that has its route, are not checked yet. Five decisions
-are made and five are open.
+against a server that has its route, are not checked yet. Slices 3 to 7 are
+built on `wave` on 2026-12-11 and build, and none has been tried in the app
+yet. The decisions are made.
 
 The Mac app's browser today is one `WKWebView`. It holds one page, has no
 tabs, no history of its own, no find, no downloads, no extensions and no
@@ -184,15 +185,48 @@ history beyond a local file.
 3. **Passwords.** Save and fill against the server's `login` rows, Touch ID
    before fill, sign-in popups as small windows. Done when the spike's 18
    sign-in checks and 5 Touch ID checks pass against a dev server.
+
+   Built on `wave` 2026-12-11, not tried in the app. The core's script
+   (`Passwords.swift`) and Rust (`web_pages/logins.rs`) do it; the server
+   needed no change. The offer to save or update shows in the page's row,
+   a sign-in window's in its opener's. Forms split across two pages and
+   forms in frames are not handled.
 4. **Clips.** ⌘D over any page: the piece, an optional sentence, a
    proposed project (decision 2), kept as a bookmark (decision 5).
+
+   Built on `wave` 2026-12-11, not tried in the app. ⌘D keeps the selected
+   words, else the last minute of the video or audio playing, else the page.
+   Each piece is a bookmark of its own (`bookmark_type` `piece`,
+   `metadata.piece`) whose URL opens at it. The row proposes the project
+   you last kept into. How a piece shows on the day page and in Bookmarks is
+   not designed; today it shows as any bookmark does.
 5. **Suspending quiet pages** as they move to Earlier.
-6. **Extensions.** DuckDuckGo's `WebExtensions` package with the Chrome Web
-   Store, behind a setting first. DuckDuckGo's privacy blocklists are under
-   a non-commercial license and are not used.
+
+   Built on `wave` 2026-12-11, not tried in the app. A page is suspended
+   after 30 minutes off screen rather than at Earlier, which waits a day:
+   memory runs out sooner than that.
+6. **Extensions.** Chrome Web Store extensions, behind a setting first.
+   DuckDuckGo's privacy blocklists are under a non-commercial license and
+   are not used.
+
+   Built on `wave` 2026-12-11, not tried in the app, on WebKit's own
+   `WKWebExtensionController` (macOS 15.4) instead of DuckDuckGo's package,
+   which would have been a large remote dependency. Settings → This Mac has
+   the switch, which starts off, and a field for a store address. A native
+   dialog shows what an extension asks for before it is added, and later
+   requests are refused. The row's Extensions button lists them; a popup is
+   a native popover.
 7. **Default browser and passkeys.** Web links can open in the app as the
    default browser; passkeys switch on after Apple grants the browser
    entitlement (decision 3).
+
+   Default browser built on `wave` 2026-12-11, not tried: the Info.plist
+   declares web links and HTML, a link opened that way becomes a web page,
+   and Settings → This Mac asks macOS to make Virtues the default. Passkeys
+   need no code: WebKit offers them once the signed app carries
+   `com.apple.developer.web-browser.public-key-credential`, which goes into
+   `entitlements.plist` only after Apple grants it, since a signed app
+   with an entitlement it was not granted does not launch.
 
 ## Decisions
 

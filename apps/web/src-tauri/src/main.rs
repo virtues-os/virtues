@@ -2406,6 +2406,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
+            // A web link, with Virtues as your default browser, opens as a
+            // web page (web_pages.rs).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                web_pages::opened(app_handle, urls);
+            }
             // `Reopen` (dock/tray re-activate with no visible window) is a
             // macOS-only RunEvent variant — gate so non-macOS compiles.
             #[cfg(target_os = "macos")]

@@ -162,6 +162,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.preferences.isElementFullscreenEnabled = true
         Logins.shared.install(c)
+        extensionsConfigure(c)
         return c
     }
 
@@ -177,6 +178,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         wv.isHidden = true
         host?.addSubview(wv, positioned: .above, relativeTo: ui)
         pages[id] = wv
+        extensionsPage(id, event: "made")
         let changed: @Sendable (WKWebView) -> Void = { _ in
             MainActor.assumeIsolated { Core.shared.state(id) }
         }
@@ -219,6 +221,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
             return v
         }()
         Suspender.shared.shown(id)
+        extensionsPage(id, event: "shown")
         wv.frame = frame(x: m["x"] as? Double ?? 0, y: m["y"] as? Double ?? 0,
                          w: m["w"] as? Double ?? 0, h: m["h"] as? Double ?? 0)
         // Rounded like the space the app left for it.
@@ -262,6 +265,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         guard let wv = pages.removeValue(forKey: id) else { return }
         observers.removeValue(forKey: id)
         Logins.shared.forget(id)
+        extensionsPage(id, event: "closed")
         wv.stopLoading()
         wv.removeFromSuperview()
         emit(["type": "closed", "id": id])
@@ -286,6 +290,10 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         case "focus": if let wv { window?.makeFirstResponder(wv) }
         case "find": find(wv, id: id, m)
         case "capture": capture(wv, id: id)
+        case "extensions_on", "extensions_list", "extension_add", "extension_remove", "extension_press":
+            extensionCommand(cmd, m)
+        case "default_browser": reportDefaultBrowser()
+        case "make_default_browser": makeDefaultBrowser()
         case "find_clear":
             wv?.evaluateJavaScript("window.getSelection().removeAllRanges()")
         case "permission_answer":

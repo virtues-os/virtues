@@ -82,6 +82,8 @@ mod core {
 /// The history commands are answered here, from the history file, and
 /// return what they read: `history_list` `{query, limit}` the pages visited,
 /// `history_clear` `{since}` (unix ms, or null for all) how many went.
+/// `take_opened` returns the links opened in the app as your default
+/// browser since the last call (`opened`).
 /// `login_save` and `login_dismiss` `{rid}` answer an offer to save a
 /// password (`logins.rs`). Every other command goes to the Swift core and
 /// returns null.
@@ -103,6 +105,7 @@ pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<serde_js
                 let since = cmd.get("since").and_then(|s| s.as_f64());
                 return history::clear(since).map(|n| serde_json::json!(n)).map_err(|e| e.to_string());
             }
+            Some("take_opened") => return Ok(serde_json::json!(take_opened())),
             Some(c @ ("login_save" | "login_dismiss")) => {
                 let rid = cmd.get("rid").and_then(|r| r.as_str()).unwrap_or("");
                 return logins::answer(&app, c, rid).await;
@@ -117,6 +120,35 @@ pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<serde_js
         let _ = (app, cmd);
         Err("Web pages open in the Mac app.".into())
     }
+}
+
+/// Web links opened in the app as your default browser, waiting for the
+/// app's page to open them (`take_opened`).
+static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Links macOS asked the app to open, when it is your default browser. They
+/// wait here, since the app's page may not be loaded yet, and the page is
+/// told to take them. Other addresses are left to their own handlers.
+pub fn opened(app: &AppHandle, urls: &[url::Url]) {
+    let web: Vec<String> =
+        urls.iter().filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| u.to_string()).collect();
+    if web.is_empty() {
+        return;
+    }
+    if let Ok(mut q) = OPENED.lock() {
+        q.extend(web);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Emitter;
+        let _ = app.emit_to(MAIN, "web-page", serde_json::json!({ "type": "open_urls" }));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+fn take_opened() -> Vec<String> {
+    OPENED.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
 }
 
 /// Pass one command to the Swift core, on the main thread.

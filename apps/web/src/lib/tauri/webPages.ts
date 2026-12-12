@@ -31,6 +31,11 @@ export type WebPageCommand =
 	| { cmd: 'permission_answer'; rid: string; allow: boolean }
 	| { cmd: 'login_save' | 'login_dismiss'; rid: string }
 	| { cmd: 'capture'; id: string }
+	| { cmd: 'default_browser' | 'make_default_browser' | 'extensions_list' }
+	| { cmd: 'extensions_on'; on: boolean }
+	| { cmd: 'extension_add'; address: string }
+	| { cmd: 'extension_remove'; ext: string }
+	| { cmd: 'extension_press'; ext: string; x: number; y: number; w: number; h: number }
 	| { cmd: 'reveal'; path: string };
 
 export type WebPageEvent =
@@ -47,6 +52,10 @@ export type WebPageEvent =
 	| { type: 'fill_failed'; id: string; message: string }
 	| { type: 'captured'; id: string; url: string; title: string; text: string; t: number | null }
 	| { type: 'suspended'; id: string }
+	| { type: 'open_urls' }
+	| { type: 'default_browser'; is: boolean }
+	| { type: 'extensions'; on: boolean; list: WebExtension[]; unavailable?: boolean }
+	| { type: 'extension_error'; message: string }
 	| { type: 'download'; state: 'started' | 'done' | 'failed'; name: string; path?: string; error?: string }
 	| { type: 'popup_window'; id: string; opener: string; url: string }
 	| { type: 'popup_closed'; id: string }
@@ -54,6 +63,13 @@ export type WebPageEvent =
 	| { type: 'error'; message: string };
 
 /** One page in the history: its address at its latest visit (unix ms). */
+/** An added browser extension, as its button shows it. */
+export interface WebExtension {
+	id: string;
+	name: string;
+	badge: string;
+}
+
 export interface WebVisit {
 	url: string;
 	title: string | null;
@@ -72,6 +88,13 @@ export async function clearLocalWebHistory(since: Date | null): Promise<number> 
 	if (!isTauri) return 0;
 	const { invoke } = await import('@tauri-apps/api/core');
 	return invoke<number>('web_page', { cmd: { cmd: 'history_clear', since: since?.getTime() ?? null } });
+}
+
+/** The web links opened in the app as your default browser since the last call. */
+export async function takeOpenedLinks(): Promise<string[]> {
+	if (!isTauri) return [];
+	const { invoke } = await import('@tauri-apps/api/core');
+	return invoke<string[]>('web_page', { cmd: { cmd: 'take_opened' } });
 }
 
 let queue: Promise<void> = Promise.resolve();

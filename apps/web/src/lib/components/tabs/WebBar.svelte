@@ -30,6 +30,22 @@
 	const kept = $derived(webKeep.kept[id]);
 	const keptIn = $derived(projectStore.projects.find((p) => p.id === kept?.projectId)?.name ?? 'No project');
 	let projectButton = $state<HTMLElement | null>(null);
+	let extensionsButton = $state<HTMLElement | null>(null);
+
+	/** The added extensions' buttons, as a menu; the popup points at this row's button. */
+	function showExtensions() {
+		const r = extensionsButton?.getBoundingClientRect();
+		if (!r) return;
+		contextMenu.show(
+			{ x: r.right, y: r.bottom + 4 },
+			webPages.extensions.list.map((x) => ({
+				id: `ext-${x.id}`,
+				label: x.badge ? `${x.name} (${x.badge})` : x.name,
+				action: () =>
+					void webPage({ cmd: 'extension_press', ext: x.id, x: r.left, y: r.top, w: r.width, h: r.height }),
+			}))
+		);
+	}
 
 	function pickProject() {
 		const r = projectButton?.getBoundingClientRect();
@@ -182,6 +198,11 @@
 			}}
 			disabled={!page}
 		/>
+		{#if webPages.extensions.on && webPages.extensions.list.length && page?.url}
+			<span bind:this={extensionsButton}>
+				<IconButton size="nested" icon="mynaui:puzzle" label="Extensions" onclick={showExtensions} />
+			</span>
+		{/if}
 	</div>
 {/if}
 

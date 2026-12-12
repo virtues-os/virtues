@@ -10,12 +10,14 @@
  * Recents after the app restarts. A page the core has not made since the
  * restart is made and loaded when it is next shown.
  */
-import { onWebPageEvent, webPage, type WebPageEvent } from '$lib/tauri/webPages';
+import { onWebPageEvent, takeOpenedLinks, webPage, type WebExtension, type WebPageEvent } from '$lib/tauri/webPages';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { siteOf } from '$lib/utils/webAddress';
 import { webKeep } from '$lib/stores/webKeep.svelte';
 
 const STORAGE_KEY = 'virtues-web-pages';
+/** Whether extensions are on in this app: 'on', or absent for off. */
+const EXTENSIONS_KEY = 'virtues-web-extensions';
 /** The most pages kept in the list. Older ones close. */
 const MAX_PAGES = 60;
 
@@ -76,6 +78,16 @@ class WebPagesStore {
 	cursor = $state<{ id: string; field: 'address' | 'find'; n: number } | null>(null);
 	/** A page whose next `show` takes the keyboard: one just sent to its first address. */
 	focusOnShow: string | null = null;
+	/** The added extensions, and whether they are on (Settings → This Mac). */
+	extensions = $state<{ on: boolean; list: WebExtension[]; unavailable: boolean }>({
+		on: false,
+		list: [],
+		unavailable: false,
+	});
+	/** Why adding or starting an extension failed, until the next try. */
+	extensionError = $state<string | null>(null);
+	/** Whether this app opens web links, once the core has said. */
+	isDefaultBrowser = $state<boolean | null>(null);
 	/** What is typed in the address of a page with no address yet: its history list filters by it. */
 	typed = $state<Record<string, string>>({});
 
@@ -85,7 +97,29 @@ class WebPagesStore {
 		if (this.#started) return;
 		this.#started = true;
 		this.#load();
-		void onWebPageEvent((e) => this.#event(e));
+		void onWebPageEvent((e) => this.#event(e)).then(() => {
+			void this.#takeOpened();
+			if (localStorage.getItem(EXTENSIONS_KEY) === 'on') void webPage({ cmd: 'extensions_on', on: true });
+		});
+	}
+
+	/** Turn extensions on or off for pages opened from now on. */
+	setExtensions(on: boolean): void {
+		if (on) localStorage.setItem(EXTENSIONS_KEY, 'on');
+		else localStorage.removeItem(EXTENSIONS_KEY);
+		this.extensions.on = on;
+		this.extensionError = null;
+		void webPage({ cmd: 'extensions_on', on });
+	}
+
+	addExtension(address: string): void {
+		this.extensionError = null;
+		void webPage({ cmd: 'extension_add', address });
+	}
+
+	/** Open the web links macOS sent while Virtues is your default browser. */
+	async #takeOpened(): Promise<void> {
+		for (const url of await takeOpenedLinks()) this.openNew(url);
 	}
 
 	route(id: string): string {
@@ -274,6 +308,18 @@ class WebPagesStore {
 					...this.prompts,
 					{ rid: `n-${crypto.randomUUID()}`, id: this.#owner(e.id), site: '', kind: 'notice', message: e.message },
 				];
+				return;
+			case 'open_urls':
+				void this.#takeOpened();
+				return;
+			case 'extensions':
+				this.extensions = { on: e.on, list: e.list, unavailable: !!e.unavailable };
+				return;
+			case 'extension_error':
+				this.extensionError = e.message;
+				return;
+			case 'default_browser':
+				this.isDefaultBrowser = e.is;
 				return;
 			case 'captured':
 				void webKeep.captured(e);
