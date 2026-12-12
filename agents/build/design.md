@@ -777,7 +777,8 @@ The sidebar is one list (`HomePanel`):
    a check beside the shown ones, and Reset to default. The last shown door
    cannot be hidden. The phone's bar is Chat, Pages and then these doors,
    in the same order and without the hidden ones (`DoorBar`). Each door is
-   its icon alone, and the bar is a pill the composer's height.
+   its icon alone, and the bar is a pill the composer's height. The
+   composer above it is a pill too while it is one row (`ChatInput`).
 2. **Recents**: what you were working on, sorted for the main item. The
    head names what it sorts for after its label: "Recents · Half
    marathon", the main item's project, or "Recents · Today" when the item

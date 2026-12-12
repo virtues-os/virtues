@@ -945,10 +945,11 @@
 		--prose-size: var(--text-body);
 	}
 
-	/* On a phone the composer is one row with 12px corners, and takes the
-	   card's larger corners once the text wraps. */
-	.chat-input-wrapper.phone:has(.one-row) {
-		--shell-radius: var(--radius-xl);
+	/* On a phone one row is a full pill too, like the door bar under it.
+	   Once the text wraps, or the tray opens, it takes the card's corners. */
+	.chat-input-wrapper.phone:not(.tray-open):has(.one-row) {
+		/* design-ok: half the phone's 48px one-row composer, so its ends are round. */
+		--shell-radius: 1.5rem;
 	}
 	/* On the painting the composer is the app's glass (.lq in app.css), like
 	   the home cards and the corner buttons, so it follows the Glass setting.
