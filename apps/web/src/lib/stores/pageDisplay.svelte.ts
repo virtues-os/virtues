@@ -168,11 +168,12 @@ class PageDisplay {
 						: null
 					: "var(--font-sans)";
 		set("--md-article-family", article);
-		// Bold in a chat reply is the serif's semibold cut by default
-		// (prose.css, `.prose--essay`). Another body font keeps its own bold.
+		// Bold in a chat reply set in the serif is the serif's semibold cut
+		// (prose.css, `.prose--essay`). Another body font keeps its own bold,
+		// which is what prose.css draws while these two are unset.
 		const serif = this.fontMode === "serif";
-		set("--md-article-strong-family", serif ? null : "inherit");
-		set("--md-article-strong-weight", serif ? null : "var(--prose-strong-weight, 500)");
+		set("--md-article-strong-family", serif ? "var(--font-serif-lead)" : null);
+		set("--md-article-strong-weight", serif ? "600" : null);
 	}
 
 	/** Put the text size on the root, for reading text everywhere. */
