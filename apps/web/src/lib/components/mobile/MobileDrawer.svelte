@@ -1,15 +1,28 @@
 <script lang="ts">
 	/**
-	 * The phone's menu: your projects and chats, with search and settings.
+	 * The phone's menu: what you were in lately, and your projects.
 	 *
 	 * It lies under the view and shows when the view slides aside
 	 * (MobileShell), so it is as wide as the window less the sliver of the
-	 * view that stays showing. The mark and Virtues sit small at the top with
-	 * Settings and New chat. The list is every active project in your order,
-	 * as the sidebar lists them, then the chats outside any project. The
-	 * project you are in shows its latest chats along a tree line; any other
-	 * project's chats are on its page. The foot, where the thumb is, holds
-	 * search and the + for making something new (DrawerAdd).
+	 * view that stays showing. It is the sidebar's list, drawn for the
+	 * thumb:
+	 *
+	 * - The top row is ∴ and your assistant's name, which opens the server
+	 *   menu the sidebar's top row opens (`serverMenuItems`), and New, which
+	 *   opens the New menu and the three things you can put into the Inbox
+	 *   (DrawerAdd).
+	 * - Recents, named after what it sorts for: the open item's project, or
+	 *   Today. Your pins come first, then everything you opened or changed
+	 *   lately, sorted as the sidebar sorts it (`sidebar/earlier`). Rows that
+	 *   went quiet fold into Earlier, which opens in place by day and ends in
+	 *   Show all.
+	 * - Projects: every active project, in your order. They fold while
+	 *   Earlier is open, as they do in the sidebar.
+	 * - The foot, where the thumb is, is search.
+	 *
+	 * The rows are placed while the menu is shut and keep their places while
+	 * it shows, so nothing moves under your finger. A new chat or page still
+	 * joins.
 	 *
 	 * Search happens here, in place (`mobileLayout.searchOpen`). The shell
 	 * gives the menu the whole width, the foot becomes the field with Cancel
@@ -18,28 +31,38 @@
 	 * a tap on it goes back to the menu. Once you type, the app's results
 	 * (SearchList) take its place, and the keyboard's Go opens the first.
 	 *
-	 * The places (Inbox, Wiki and Skills) are on the door bar, so the menu
-	 * has none.
+	 * The places (Chat, Pages, Inbox, Wiki and Skills) are on the door bar,
+	 * so the menu has none.
 	 *
 	 * Position, the slide and the gesture all belong to MobileShell; this
 	 * component only renders content (the shell moves it for parallax).
 	 */
 
-
-	import { untitled } from "$lib/refs/identity.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
-	import TextAction from "$lib/components/TextAction.svelte";
+	import ThinkingMark from "$lib/components/ThinkingMark.svelte";
+	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
+	import { serverMenuItems } from "$lib/components/tabs/serverMenu";
+	import { getRelated, type Pin } from "$lib/api/client";
+	import { identityOf } from "$lib/refs/identity.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
+	import { contextMenu } from "$lib/stores/contextMenu.svelte";
+	import { assistantName } from "$lib/stores/assistantName.svelte";
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
-	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
+	import { pinsStore } from "$lib/stores/pins.svelte";
+	import { loadRecentSources, recentRows, type RecentRow } from "$lib/sidebar/recents.svelte";
+	import { arrange, earlierDays, placeAll, placeNew, type Placement } from "$lib/sidebar/earlier";
+	import { hasRelated, relatedRoutes } from "$lib/sidebar/related";
+	import { projectOfTab } from "$lib/tabs/itemProject";
+	import { kindGlyph } from "$lib/utils/iconHelpers";
+	import { formatDateTime } from "$lib/utils/dateUtils";
 	import type SearchList from "$lib/components/search/SearchList.svelte";
-	import { tick, untrack } from "svelte";
+	import { onMount, tick, untrack } from "svelte";
 	import DrawerAdd from "./DrawerAdd.svelte";
 
 	// Refresh the list whenever the drawer opens: it is the moment the user is
@@ -54,22 +77,116 @@
 
 	const activeRoute = $derived(windowShellStore.focusedTab?.route ?? "");
 
-	// On open, the row you came from scrolls into view, so a chat from last
-	// week is not hidden below the fold.
+	// On open, the row you came from scrolls into view.
 	let body: HTMLElement | null = $state(null);
 	$effect(() => {
 		if (!mobileLayout.drawerOpen || !body) return;
 		void tick().then(() => {
 			const row = body?.querySelector<HTMLElement>('[aria-current="page"]');
-			row?.scrollIntoView({ block: "center" });
+			row?.scrollIntoView({ block: "nearest" });
 		});
 	});
 
-
 	function go(route: string, label: string) {
-		windowShellStore.open(route, { label });
+		windowShellStore.open(route, { label, focusExisting: true });
 		mobileLayout.closeDrawer();
 	}
+
+	// ── The top row ──
+	const name = $derived(assistantName.name);
+	onMount(() => void assistantName.load());
+
+	let serverOpen = $state(false);
+	$effect(() => {
+		if (!contextMenu.visible) serverOpen = false;
+	});
+	async function openServerMenu() {
+		const items = await serverMenuItems();
+		contextMenu.show({ x: 0, y: 0 }, mobileLayout.closingDrawer(items));
+		serverOpen = true;
+	}
+
+	// ── Recents and Earlier ──
+	// The same rows and order as the sidebar's Recents (HomePanel): what is
+	// related to the open item first, then the rest by when they last
+	// changed or you last opened them.
+	loadRecentSources();
+	const main = $derived(windowShellStore.main);
+	const mainProject = $derived(main ? projectOfTab(main) : null);
+	$effect(() => {
+		const id = mainProject?.id;
+		if (id && !projectStore.getCached(id)) void projectStore.get(id).catch(() => {});
+	});
+	// Sites are out of the sidebar's Recents, and web pages are the Mac's.
+	const recentsLive = $derived(
+		recentRows({ sidebar: true, project: mainProject?.id ?? null }).filter((r) => r.kind !== "skill" && r.kind !== "web"),
+	);
+	// What the server relates to the open item: links either way, and people
+	// both name (`getRelated`). One read per open item, and the next aborts it.
+	const mainRoute = $derived(main?.route ?? "");
+	let linked = $state.raw<{ route: string; routes: readonly string[] }>({ route: "", routes: [] });
+	$effect(() => {
+		const route = mainRoute;
+		if (!hasRelated(route)) return;
+		const ask = new AbortController();
+		getRelated(route, ask.signal).then(
+			(answer) => {
+				if (!ask.signal.aborted) linked = { route, routes: answer.routes };
+			},
+			// A server older than the read answers 404, and one out of reach
+			// fails. Recents then sorts by the project alone.
+			() => {},
+		);
+		return () => ask.abort();
+	});
+	const related = $derived(relatedRoutes(mainProject?.id ?? null, linked.route === mainRoute ? linked.routes : []));
+
+	// Placed again on every change while the menu is shut. While it shows,
+	// only a row it has not seen gets a place.
+	let placed = $state.raw<ReadonlyMap<string, Placement>>(new Map());
+	$effect.pre(() => {
+		const rows = recentsLive;
+		const ctx = { now: Date.now(), related, onScreen: new Set(mainRoute ? [mainRoute] : []) };
+		const open = untrack(() => mobileLayout.drawerOpen);
+		untrack(() => {
+			const next = open ? placeNew(rows, placed, ctx) : placeAll(rows, ctx);
+			if (next !== placed) placed = next;
+		});
+	});
+
+	/** Recents shows up to ten rows below the pins, as the sidebar does at most. */
+	const RECENTS_CAP = 10;
+	/** Earlier's rows and day labels, before Show all. */
+	const EARLIER_ROOM = 12;
+	const pins = $derived(pinsStore.pins);
+	const arranged = $derived(arrange(recentsLive, placed, { pins: pins.length }));
+	const recentsShown = $derived(arranged.recent.slice(0, RECENTS_CAP));
+	const earlierRows = $derived([...arranged.recent.slice(RECENTS_CAP), ...arranged.earlier]);
+	const earlier = $derived(earlierDays(earlierRows, placed, EARLIER_ROOM, Date.now()));
+	/** What Recents sorts for: the open item's project, or today. */
+	const recentFor = $derived(mainProject?.label ?? "Today");
+
+	let earlierOpen = $state(false);
+	// Each time the menu opens, Earlier starts shut.
+	$effect(() => {
+		if (!mobileLayout.drawerOpen) earlierOpen = false;
+	});
+
+	/** A pin's name: the thing's own, as your server and the stores have it. */
+	function pinTitle(pin: Pin): string {
+		return identityOf(pin.url, { kind: pin.kind, title: pin.title ?? pin.label, icon: pin.icon, color: pin.color }).title;
+	}
+	function openPin(pin: Pin) {
+		const title = pinTitle(pin);
+		if (/^https?:\/\//i.test(pin.url)) {
+			window.open(pin.url, "_blank", "noopener");
+			return;
+		}
+		go(pin.url, title);
+	}
+
+	// Every active project in your order, the list the sidebar shows.
+	const projects = $derived(projectStore.projects.filter((p) => !p.archived_at));
 
 	// ── Search, in the menu's place ──
 	const searching = $derived(mobileLayout.searchOpen);
@@ -106,77 +223,28 @@
 	function focusField(node: HTMLInputElement) {
 		node.focus();
 	}
-
-
-	/**
-	 * A server timestamp as a Date. The parse is Safari-proof: WebKit returns
-	 * NaN for the Postgres-style shapes Chromium accepts ("2026-08-27
-	 * 18:22:33", a bare "+00" offset, no timezone at all). Space becomes T,
-	 * "+00" becomes "+00:00", and a timestamp with no zone is declared UTC,
-	 * which is what the server writes.
-	 */
-	function parseTs(iso: string): Date | null {
-		let s = iso || "";
-		if (!s.includes("T")) s = s.replace(" ", "T");
-		if (/[+-]\d\d$/.test(s)) s += ":00";
-		else if (!/([zZ]|[+-]\d\d:\d\d)$/.test(s)) s += "Z";
-		const d = new Date(s);
-		return Number.isNaN(d.getTime()) ? null : d;
-	}
-
-	/** The day a chat was last used, said the way a person would. */
-	function dayLabel(iso: string): string {
-		const d = parseTs(iso);
-		if (!d) return "Earlier";
-		const midnight = new Date();
-		midnight.setHours(0, 0, 0, 0);
-		const day = 24 * 60 * 60 * 1000;
-		const t = d.getTime();
-		if (t >= midnight.getTime()) return "Today";
-		if (t >= midnight.getTime() - day) return "Yesterday";
-		// The short weekday: the label shares the row with the chat's title.
-		if (t >= midnight.getTime() - 6 * day) return d.toLocaleDateString(undefined, { weekday: "short" });
-		return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-	}
-
-	const PROJECT_CHATS = 3;
-	const OTHER_CAP = 8;
-	const activeChatId = $derived(activeRoute.startsWith("/chat/") ? activeRoute.slice("/chat/".length) : null);
-	const activeProjectId = $derived(
-		activeRoute.startsWith("/project/")
-			? activeRoute.slice("/project/".length)
-			: (chatSessions.sessions.find((s) => s.conversation_id === activeChatId)?.project_id ?? null),
-	);
-	// Every active project in your order, the list the sidebar shows; All
-	// projects holds the rest (background and ended).
-	const projects = $derived(projectStore.projects.filter((p) => !p.archived_at));
-	const otherChats = $derived(chatSessions.sessions.filter((s) => !s.project_id).slice(0, OTHER_CAP));
-	function chatsIn(projectId: string) {
-		return chatSessions.sessions.filter((s) => s.project_id === projectId).slice(0, PROJECT_CHATS);
-	}
-
-	function newChat() {
-		go("/chat", "Chat");
-	}
 </script>
 
-<nav class="drawer" aria-label="Projects and chats">
+<nav class="drawer" aria-label="Recents and projects">
 	{#if !searching}
 	<header class="mast">
-		<span class="mark-word">
-			<svg viewBox="0 0 12 10.5" width="13" height="11" fill="currentColor" aria-hidden="true">
-				<circle cx="6" cy="2.4" r="1.5" />
-				<circle cx="2.6" cy="8.1" r="1.5" />
-				<circle cx="9.4" cy="8.1" r="1.5" />
+		<button
+			class="mark-word"
+			class:open={serverOpen}
+			onclick={() => void openServerMenu()}
+			aria-label={name}
+			aria-haspopup="menu"
+			aria-expanded={serverOpen}
+		>
+			<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+				<circle cx="12" cy="6" r="3" />
+				<circle cx="5.36" cy="17.5" r="3" />
+				<circle cx="18.64" cy="17.5" r="3" />
 			</svg>
-			Virtues
-		</span>
-		<button class="square" onclick={() => go("/virtues", "Settings")} aria-label="Settings">
-			<AtlasIcon name="settings" size={20} bare />
+			<span>{name}</span>
+			<Icon icon="mynaui:chevron-down" width={14} class="mark-chev" />
 		</button>
-		<button class="square" onclick={newChat} aria-label="New chat">
-			<AtlasIcon name="new-chat" size={20} bare />
-		</button>
+		<DrawerAdd />
 	</header>
 	{/if}
 
@@ -191,67 +259,70 @@
 	{:else}
 	<div class="list" class:faded={searching}>
 	<div class="body" bind:this={body} inert={searching}>
-		<div class="section">
-			<span>Projects</span>
-			<TextAction inline quiet class="more" onclick={() => go("/projects", "Projects")}>
-				All projects<Icon icon="mynaui:chevron-right" width={12} />
-			</TextAction>
-		</div>
-		{#each projects as t (t.id)}
-			{@const route = `/project/${t.id}`}
+		<button class="section" onclick={() => go("/recents", "Recents")}>
+			<span>Recents</span><span class="for">{recentFor}</span>
+		</button>
+		{#each pins as pin (pin.id)}
+			{@const title = pinTitle(pin)}
 			<button
 				class="row"
-				class:active={activeRoute === route}
-				aria-current={activeRoute === route ? "page" : undefined}
-				onclick={() => go(route, t.name)}
+				class:active={activeRoute === pin.url}
+				aria-current={activeRoute === pin.url ? "page" : undefined}
+				onclick={() => openPin(pin)}
 			>
-				<span class="mark"><ProjectGlyph project={t} size={16} /></span>
-				<span class="text">{t.name}</span>
+				<span class="mark"><AtlasIcon name={kindGlyph(pin.url)} size={18} bare /></span>
+				<span class="text">{title}</span>
+				<span class="end" role="img" aria-label="Pinned"><Icon icon="mynaui:pin" width={14} /></span>
 			</button>
-			{#if t.id === activeProjectId}
-				<!-- The project you are in shows its chats along a tree line. -->
-				<div class="branch">
-					{#each chatsIn(t.id) as s (s.conversation_id)}
-						{@const chatRoute = `/chat/${s.conversation_id}`}
-						<button
-							class="row nested"
-							class:active={activeRoute === chatRoute}
-							aria-current={activeRoute === chatRoute ? "page" : undefined}
-							onclick={() => go(chatRoute, s.title || "Chat")}
-						>
-							<span class="text">{s.title || untitled("chat")}</span>
-							{@render state(s.conversation_id)}
-						</button>
-					{:else}
-						<div class="empty">No chats in this project yet.</div>
-					{/each}
-				</div>
+		{/each}
+		{#each recentsShown as row (row.url)}
+			{@render recent(row)}
+		{:else}
+			{#if pins.length === 0 && earlierRows.length === 0}
+				<div class="empty">What you open and change shows here.</div>
 			{/if}
 		{/each}
-
-		<div class="section">
-			<span>Chats</span>
-			<TextAction inline quiet class="more" onclick={() => go("/chat-history", "All Chats")}>
-				All chats<Icon icon="mynaui:chevron-right" width={12} />
-			</TextAction>
-		</div>
-		{#each otherChats as s (s.conversation_id)}
-			{@const route = `/chat/${s.conversation_id}`}
-			<button
-				class="row"
-				class:active={activeRoute === route}
-				aria-current={activeRoute === route ? "page" : undefined}
-				onclick={() => go(route, s.title || "Chat")}
-			>
-				<!-- An empty mark, so a chat's title starts where a project's name does. -->
-				<span class="mark"></span>
-				<span class="text">{s.title || untitled("chat")}</span>
-				<span class="when">{dayLabel(s.last_message_at || s.first_message_at)}</span>
-				{@render state(s.conversation_id)}
+		{#if earlierRows.length > 0}
+			<button class="row quiet" aria-expanded={earlierOpen} onclick={() => (earlierOpen = !earlierOpen)}>
+				<span class="mark"><AtlasIcon name="earlier" size={18} bare /></span>
+				<span class="text">Earlier</span>
+				<span class="end"><Icon icon={earlierOpen ? "mynaui:chevron-down" : "mynaui:chevron-right"} width={14} /></span>
 			</button>
-		{:else}
-			<div class="empty">Chats you start outside a project collect here.</div>
-		{/each}
+			{#if earlierOpen}
+				<div role="group" aria-label="Earlier">
+					{#each earlier as day (day.label)}
+						<div class="day">{day.label}</div>
+						{#each day.rows as { row, at } (row.url)}
+							{@render recent(row, at)}
+						{/each}
+					{/each}
+					<button class="row quiet all" onclick={() => go("/recents", "Recents")}>
+						<span class="text">Show all</span>
+					</button>
+				</div>
+			{/if}
+		{/if}
+
+		{#if projects.length > 0}
+			<button class="section" onclick={() => go("/projects", "Projects")}>
+				<span>Projects</span>
+				{#if earlierOpen}<Icon icon="mynaui:chevron-right" width={12} />{/if}
+			</button>
+			{#if !earlierOpen}
+				{#each projects as t (t.id)}
+					{@const route = `/project/${t.id}`}
+					<button
+						class="row"
+						class:active={activeRoute === route}
+						aria-current={activeRoute === route ? "page" : undefined}
+						onclick={() => go(route, t.name)}
+					>
+						<span class="mark"><ProjectGlyph project={t} size={18} /></span>
+						<span class="text">{t.name}</span>
+					</button>
+				{/each}
+			{/if}
+		{/if}
 	</div>
 	{#if searching}
 		<!-- The faded list is not for tapping row by row: one tap on it goes
@@ -289,22 +360,32 @@
 				<AtlasIcon name="search" size={18} bare />
 				<span>Search or ask</span>
 			</button>
-			<DrawerAdd />
 		{/if}
 	</footer>
 </nav>
 
-<!-- What a chat's row ends with: a spinner while a reply is being written, a
-     dot when one is waiting unread. The slot is kept either way, so the days
-     line up down the list. -->
-{#snippet state(id: string)}
-	<span class="state">
-		{#if chatActivity.running(id)}
-			<Icon icon="mynaui:spinner" width="14" class="spin state-mark" />
-		{:else if chatActivity.unread(id)}
-			<span class="row-unread" role="img" aria-label="New reply"></span>
+<!-- One row for every kind: its kind's icon, its title, and at the end a
+     chat's state (writing a reply, or a reply unread). Under Earlier (`at`)
+     it ends in the time it was last opened or changed. -->
+{#snippet recent(row: RecentRow, at?: number)}
+	{@const chatId = row.kind === "chat" ? row.session.conversation_id : null}
+	<button
+		class="row"
+		class:active={activeRoute === row.url}
+		aria-current={activeRoute === row.url ? "page" : undefined}
+		onclick={() => go(row.url, row.title)}
+	>
+		<span class="mark"><AtlasIcon name={kindGlyph(row.url)} size={18} bare /></span>
+		<span class="text" class:untitled={row.untitled}>{row.title}</span>
+		{#if chatId && chatActivity.running(chatId)}
+			<span class="end" role="img" aria-label="Replying"><ThinkingMark depth={3} size={14} /></span>
+		{:else if chatId && chatActivity.unread(chatId)}
+			<span class="end"><span class="row-unread" role="img" aria-label="New reply"></span></span>
 		{/if}
-	</span>
+		{#if at !== undefined}
+			<span class="when">{formatDateTime(at, { hour: "numeric", minute: "2-digit" })}</span>
+		{/if}
+	</button>
 {/snippet}
 
 <style>
@@ -321,33 +402,43 @@
 		flex: none;
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		height: 48px;
 		margin: 8px 12px 0;
 	}
+	/* ∴ and the name, as large as a page's title, with the chevron that
+	   says it opens a menu. */
 	.mark-word {
-		flex: 1;
-		display: flex;
+		display: inline-flex;
 		align-items: center;
 		gap: 8px;
-		padding-left: 4px;
-		font-family: var(--font-serif);
-		font-size: 1.25rem;
-	}
-
-	.square {
-		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 44px;
+		min-width: 0;
 		height: 44px;
-		margin: 2px;
-		border: 1px solid var(--color-border);
+		/* The ∴ stands over the rows' icons. */
+		padding: 0 8px;
+		border: 0;
 		border-radius: var(--radius-xl);
-		background: var(--color-surface);
+		background: transparent;
 		color: var(--color-foreground);
+		font-family: var(--font-serif);
+		font-size: 1.3125rem;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
+	}
+	.mark-word span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.mark-word svg {
+		flex: none;
+	}
+	.mark-word :global(.mark-chev) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
+	.mark-word.open {
+		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 	}
 
 	.find {
@@ -367,6 +458,9 @@
 		text-align: left;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
+	}
+	.find > :global(:first-child) {
+		color: var(--sidebar-ink);
 	}
 
 	/* The menu's list, and what covers it while search waits for a first letter. */
@@ -414,21 +508,38 @@
 		padding: 4px 12px 32px;
 	}
 
+	/* A group's label, which opens its page: Recents, then what it sorts
+	   for; Projects. */
 	.section {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		padding: 12px 8px 4px;
-		font-size: 0.75rem;
-		color: var(--color-foreground-muted);
-	}
-	.section :global(.more) {
-		display: inline-flex;
-		align-items: center;
-		gap: 2px;
+		gap: 6px;
+		width: 100%;
 		min-height: 32px;
+		padding: 8px 8px 4px;
+		border: 0;
+		background: transparent;
+		color: var(--color-foreground-muted);
+		font: inherit;
+		font-size: 0.75rem;
+		text-align: left;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.section .for {
+		color: var(--color-foreground-subtle);
+	}
+	.section .for::before {
+		content: "·";
+		margin-right: 6px;
+	}
+	.row + .section,
+	[role="group"] + .section {
+		margin-top: 12px;
 	}
 
+	/* Rows are mid-gray, as in the sidebar. The one you are in is in full
+	   ink on the wash. */
 	.row {
 		display: flex;
 		align-items: center;
@@ -439,7 +550,7 @@
 		border: 0;
 		border-radius: var(--radius-lg);
 		background: transparent;
-		color: var(--color-foreground);
+		color: var(--sidebar-ink);
 		font: inherit;
 		font-size: 1rem;
 		text-align: left;
@@ -448,21 +559,14 @@
 	}
 	.row.active {
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
+		color: var(--sidebar-ink-strong);
 	}
-
-	/* The tree line starts under the project's icon. */
-	.branch {
-		margin: 0 0 4px 16px;
-		padding-left: 12px;
-		border-left: 1px solid var(--color-border);
-	}
-	.row.nested {
-		min-height: 40px;
-		font-size: 0.9375rem;
+	.row.quiet {
 		color: var(--color-foreground-muted);
 	}
-	.row.nested.active {
-		color: var(--color-foreground);
+	/* Show all starts where the titles above it start. */
+	.row.all {
+		padding-left: 40px;
 	}
 
 	.mark {
@@ -470,7 +574,11 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 16px;
+		width: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.row.active .mark {
+		color: inherit;
 	}
 	.text {
 		flex: 1;
@@ -479,37 +587,39 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.empty {
-		padding: 8px;
-		font-size: 0.875rem;
-		color: var(--color-foreground-muted);
-	}
-	/* The day a chat was last used, quiet at the end of its row. */
-	.when {
-		flex: none;
-		font-size: var(--text-caption);
+	.text.untitled {
 		color: var(--color-foreground-subtle);
 	}
-	/* The slot for a row's spinner or unread dot. */
-	.state {
+	/* What a row ends with: the pin, a chat's state, Earlier's chevron. */
+	.end {
 		flex: none;
 		display: flex;
 		align-items: center;
-		justify-content: center;
-		width: 8px;
-		margin-left: -4px;
-	}
-	.nested .state {
-		margin-left: 0;
+		color: var(--color-foreground-muted);
 	}
 	.row-unread {
 		width: 8px;
 		height: 8px;
+		margin-right: 4px;
 		border-radius: var(--radius-full);
 		background: var(--color-primary);
 	}
-	.row :global(.state-mark) {
+	/* Under Earlier, the time a row was last opened or changed. */
+	.when {
 		flex: none;
+		font-size: var(--text-caption);
+		font-variant-numeric: tabular-nums;
+		color: var(--color-foreground-muted);
+	}
+	/* A day under Earlier, over the titles of its rows. */
+	.day {
+		padding: 12px 8px 4px 40px;
+		font-size: 0.75rem;
+		color: var(--color-foreground-subtle);
+	}
+	.empty {
+		padding: 8px;
+		font-size: 0.875rem;
 		color: var(--color-foreground-muted);
 	}
 
@@ -519,7 +629,7 @@
 		flex: none;
 		display: flex;
 		gap: 8px;
-		padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+		padding: 8px 12px calc(16px + env(safe-area-inset-bottom));
 		background: var(--desk);
 	}
 	/* With the keyboard up the home-indicator gap is not needed. */
@@ -559,19 +669,20 @@
 		background: linear-gradient(transparent, var(--desk));
 		pointer-events: none;
 	}
-	/* The press. A square sinks under the finger and springs back; a row
+	/* The press. The name sinks under the finger and springs back; a row
 	   and the search field take the wash only, since a wide control that
 	   shrank would wobble (Button.svelte says the same). */
-	.square {
+	.mark-word {
 		transition:
 			transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
 			background-color 0.2s ease-out;
 	}
 	.row,
+	.section,
 	.find {
 		transition: background-color 0.2s ease-out;
 	}
-	.square:active {
+	.mark-word:active {
 		transform: scale(var(--press-scale));
 		transition-duration: 0.08s;
 	}
@@ -582,12 +693,13 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.row,
-		.square,
+		.section,
+		.mark-word,
 		.find,
 		.body {
 			transition: none;
 		}
-		.square:active {
+		.mark-word:active {
 			transform: none;
 		}
 	}

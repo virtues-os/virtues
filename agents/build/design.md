@@ -848,6 +848,18 @@ in `AtlasIcon`) and the ink comes up. The row under the pointer also takes
 type size of the rows under them, in quieter ink. A head whose group has a
 page opens it from the row and folds from its chevron.
 
+**The phone's menu is this list, drawn for the thumb** (`MobileDrawer`).
+It lies under the view and shows when the view slides aside. The top row
+is ∴ and the assistant's name, which opens the same server menu, and New,
+which opens the New menu's four things and then Note, Photo and File into
+the Inbox (`DrawerAdd`). Under it are Recents, with its pins, its sort and
+Earlier as above, and then every active project. The rows are 44px with
+their kind's icon, mid-gray, and the row of the open item is in full ink on
+the wash. The rows are placed while the menu is shut and hold still while
+it shows. The foot is one field, Search or ask. The menus open as the
+phone's bottom sheet (`MenuSheet`). The menu has no doors, since the bar
+has them, and no filter.
+
 ### Tabs
 
 The main view has no tabs. What you pick in the sidebar is the main item,

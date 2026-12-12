@@ -11,8 +11,9 @@
 	 * view is mounted, and navigating replaces it.
 	 *
 	 * Two things move you around. The door bar (DoorBar) holds the places:
-	 * Chat and the sidebar's doors. The menu holds your projects and chats,
-	 * search and settings. Each is a root, so there is no back stack: a door
+	 * Chat, Pages and the sidebar's doors. The menu (MobileDrawer) holds
+	 * Recents and your projects, search, New and the server menu. Each is a
+	 * root, so there is no back stack: a door
 	 * returns you to its place's front, and the left-edge swipe opens the
 	 * menu.
 	 *
@@ -288,7 +289,7 @@
 		{/if}
 		<header class="topbar">
 			<!-- The ∴ opens the drawer, the way the mark opens the desktop's rail. -->
-			<button class="bar-btn lq" onclick={() => mobileLayout.openDrawer()} aria-label="Projects and chats">
+			<button class="bar-btn lq" onclick={() => mobileLayout.openDrawer()} aria-label="Recents and projects">
 				<svg viewBox="0 0 12 10.5" width="16" height="14" fill="currentColor" aria-hidden="true">
 					<circle cx="6" cy="2.4" r="1.5" />
 					<circle cx="2.6" cy="8.1" r="1.5" />
