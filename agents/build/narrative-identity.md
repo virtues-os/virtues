@@ -120,20 +120,20 @@ caching, and `rules` comes last so it is the most recent text.
 
 | # | tag | carries | author | cadence |
 |---|---|---|---|---|
-| 1 | `base` | one string (`agent/prompt.rs::build_personalized_prompt`): the character and house style, the owner's style notes, `<narrative_identity>` (the document, whole), tool guidance, the mode, and the owner's units | us and the person | slow |
-| 2 | `precedence` | the precedence ladder, as text | us | static |
-| 3 | `circumstances` | the computed present | SQL only, no model | fixed per chat |
-| 4 | `coverage` | which data exists, per table, as a date range, so "there is no data for this" differs from "nothing happened" | SQL only | fixed per chat |
-| 5 | `active_project` | the project the chat is in | the UI | session |
-| 6 | `skill` | the running skill's file body, if any | us | per turn |
-| 7 | `active_context` | the open page's content | the UI | per turn |
-| 8 | `rules` | the subjects the person said never to raise | the person | every turn |
+| 1 | `base` | one string (`agent/prompt.rs::build_personalized_prompt`): the identity, `<why_virtues>`, `<capabilities>`, `<purpose>` (the ranking), the character and the owner's style notes, `<replies>` (ending with the owner's units), `<voice_example>`, `<narrative_identity>` (the document, whole), `<tools>`, and page guidance | us and the person | slow |
+| 2 | `circumstances` | the computed present | SQL only, no model | fixed per chat |
+| 3 | `coverage` | which data exists, per table, as a date range, so "there is no data for this" differs from "nothing happened" | SQL only | fixed per chat |
+| 4 | `active_project` | the project the chat is in | the UI | session |
+| 5 | `skill` | the running skill's file body, if any | us | per turn |
+| 6 | `active_context` | the open page's content | the UI | per turn |
+| 7 | `rules` | the subjects the person said never to raise | the person | every turn |
 
-- **Precedence is stated once** (`prompt_blocks.rs::precedence_line`): rules
-  come first, then narrative identity, then every other section;
-  circumstances describe the situation and contain no instructions.
-  The registry's `rung` values carry the same ranking and must stay in sync
-  with the line.
+- **The ranking is stated once**, in `<purpose>` near the head of `base`
+  (`agent/prompt.rs`): rules come first, then what the person says about
+  themselves, then their record, what they asked, and their time and money.
+  Of everything drawn from the record, only rules are instructions; the
+  narrative identity and circumstances are information. The registry's
+  `rung` values carry the same ranking and must stay in sync with it.
 - **One error policy.** A block that fails is logged and left out. It is never
   filled with a default. An empty block renders nothing, because an empty
   `<rules>` would teach the model the section is noise.

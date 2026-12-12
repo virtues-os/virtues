@@ -1,20 +1,21 @@
 <!--
 	MobileAudioSettings — what the microphone can be told, on the Audio page.
 
-	Three sections and a door:
+	Three sections, each an ordinary Settings section (a serif heading, the
+	shared Card, Switch and Fold):
 	  - Recording hours: Always / Don't record during / Only record during,
 	    then windows, each with the days it starts on. The plugin stores one
 	    default and per-day windows that invert it (see
 	    agents/plan/audio-schedule-places-plan.md); a window here is the days
 	    that share one start and end, folded for editing.
 	  - Never record at: the muted places, each with the radius the phone's
-	    gate uses, and an "Add a place" row that opens the picker. A muted
+	    gate uses, and an Add a place button that opens the picker. A muted
 	    place is a wiki place; this screen and the place's own page on the
 	    desktop are the two doors to the same flag.
-	  - Notify me if recording stops (the gap nudge).
-	  - Listen for "Hey Virtues": the phone's wake phrase, shown only on a
-	    native build that reports it.
-	  - How recording works: the consent text, on its own page.
+	  - Alerts and wake phrase: Notify me if recording stops (the gap
+	    nudge), and Listen for "Hey Virtues", the phone's wake phrase, shown
+	    only on a native build that reports it. How recording works, the
+	    consent text, folds under them.
 
 	Everything here is mute-don't-release: the mic stays armed, chunks stop
 	being written, and the box is told why (a metadata-only marker).
@@ -25,6 +26,9 @@
 	import { syncGreetings } from "$lib/voice/wake";
 	import Icon from "$lib/components/Icon.svelte";
 	import Button from "$lib/components/Button.svelte";
+	import Card from "$lib/components/Card.svelte";
+	import Switch from "$lib/components/settings/Switch.svelte";
+	import Fold from "$lib/components/settings/Fold.svelte";
 	import Segmented from "$lib/components/Segmented.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import MobilePlacePicker from "./MobilePlacePicker.svelte";
@@ -213,274 +217,270 @@
 	$effect(() => {
 		if (hasPlaces) untrack(() => void refreshPlaces());
 	});
-
-	// ── How recording works ─────────────────────────────────────────────
-	let aboutOpen = $state(false);
 </script>
 
-<div class="label">Recording hours</div>
-{#if legacy}
-	<div class="card">
-		<button class="row" type="button" onclick={toggleQuiet}>
-			<span class="r-label">Quiet hours</span>
-			<span class="switch" class:on={quietOn} aria-hidden="true"></span>
-		</button>
+<section class="group">
+	<h2 class="settings-label">Recording hours</h2>
+	{#if legacy}
+		<div class="switch-row">
+			<span class="name">Quiet hours</span>
+			<Switch checked={quietOn} label="Quiet hours" onchange={toggleQuiet} />
+		</div>
 		{#if quietOn}
-			<div class="row static times">
+			<div class="times">
 				<input
 					class="time"
 					type="time"
+					aria-label="Quiet hours start"
 					value={minToTime(audio.quietStart ?? 0)}
 					onchange={(e) => setQuiet(timeToMin(e.currentTarget.value), audio.quietEnd ?? 0)}
 				/>
-				<span class="r-label">to</span>
+				<span class="t-label">to</span>
 				<input
 					class="time"
 					type="time"
+					aria-label="Quiet hours end"
 					value={minToTime(audio.quietEnd ?? 0)}
 					onchange={(e) => setQuiet(audio.quietStart ?? 0, timeToMin(e.currentTarget.value))}
 				/>
 			</div>
 		{/if}
-	</div>
-{:else}
-	<div class="card editor">
-		<div class="seg">
-			<Segmented value={mode} options={MODE_OPTIONS} label="Recording hours" onchange={setMode} />
-		</div>
-		{#if mode !== "always"}
-			{#each windows as w, i (`${w.start}-${w.end}-${i}`)}
-				<div class="win">
-					<div class="times">
-						<span class="t-label">From</span>
-						<input
-							class="time"
-							type="time"
-							value={minToTime(w.start)}
-							onchange={(e) => editWindow(i, { start: timeToMin(e.currentTarget.value) })}
-						/>
-						<span class="t-label">to</span>
-						<input
-							class="time"
-							type="time"
-							value={minToTime(w.end)}
-							onchange={(e) => editWindow(i, { end: timeToMin(e.currentTarget.value) })}
-						/>
-						{#if w.end <= w.start}<span class="next-day">next day</span>{/if}
-					</div>
-					<div class="starts">
-						<span class="t-label">Starts on</span>
-						<div class="chips">
-							{#each DAY_INITIALS as d, di (di)}
-								<button
-									type="button"
-									class="chip"
-									class:on={w.days[di]}
-									aria-pressed={w.days[di]}
-									aria-label={DAYS[di][1]}
-									onclick={() => toggleDay(i, di)}>{d}</button
-								>
-							{/each}
-						</div>
-					</div>
-					{#if windows.length > 1}
-						<div class="win-foot">
-							<TextAction onclick={() => removeWindow(i)}>Remove window</TextAction>
-						</div>
-					{/if}
-				</div>
-			{/each}
-			<div class="add">
-				<TextAction onclick={addWindow}>+ Add another window</TextAction>
+	{:else}
+		<Card>
+			<div class="seg">
+				<Segmented value={mode} options={MODE_OPTIONS} label="Recording hours" onchange={setMode} />
 			</div>
-		{/if}
-	</div>
-	<p class="fine outside">{hoursSentence}</p>
-{/if}
-
-{#if hasPlaces}
-	<div class="label">Never record at</div>
-	<div class="card">
-		{#each places as p (p.id)}
-			{@const open = openPlace === p.id}
-			<button
-				class="row"
-				type="button"
-				aria-expanded={open}
-				onclick={() => (openPlace = open ? null : p.id)}
-			>
-				<div class="r-icon"><Icon icon="mynaui:map-pin" width={16} /></div>
-				<span class="r-label r-name">{p.name || "Unnamed place"}</span>
-				<span class="r-value">{effectiveRadius(p)} m</span>
-				<Icon icon={open ? "mynaui:chevron-up" : "mynaui:chevron-down"} width={18} class="chev" />
-			</button>
-			{#if open}
-				<div class="place-edit">
-					<span class="t-label">Covers</span>
-					<Segmented
-						value={String(effectiveRadius(p))}
-						options={RADIUS_OPTIONS}
-						label="Covers"
-						disabled={placeBusy}
-						onchange={(v) => setRadius(p, Number(v))}
-					/>
-					<TextAction class="remove" onclick={() => unmute(p)} disabled={placeBusy}>Remove</TextAction>
+			{#if mode !== "always"}
+				{#each windows as w, i (`${w.start}-${w.end}-${i}`)}
+					<div class="win">
+						<div class="times">
+							<span class="t-label">From</span>
+							<input
+								class="time"
+								type="time"
+								aria-label="Start"
+								value={minToTime(w.start)}
+								onchange={(e) => editWindow(i, { start: timeToMin(e.currentTarget.value) })}
+							/>
+							<span class="t-label">to</span>
+							<input
+								class="time"
+								type="time"
+								aria-label="End"
+								value={minToTime(w.end)}
+								onchange={(e) => editWindow(i, { end: timeToMin(e.currentTarget.value) })}
+							/>
+							{#if w.end <= w.start}<span class="t-label">next day</span>{/if}
+						</div>
+						<div class="starts">
+							<span class="t-label">Starts on</span>
+							<div class="chips">
+								{#each DAY_INITIALS as d, di (di)}
+									<button
+										type="button"
+										class="chip"
+										class:on={w.days[di]}
+										aria-pressed={w.days[di]}
+										aria-label={DAYS[di][1]}
+										onclick={() => toggleDay(i, di)}>{d}</button
+									>
+								{/each}
+							</div>
+						</div>
+						{#if windows.length > 1}
+							<div class="win-foot">
+								<TextAction onclick={() => removeWindow(i)}>Remove window</TextAction>
+							</div>
+						{/if}
+					</div>
+				{/each}
+				<div class="add">
+					<TextAction onclick={addWindow}>Add another window</TextAction>
 				</div>
 			{/if}
-		{/each}
-		<button class="row" type="button" onclick={() => (pickerOpen = true)} disabled={placeBusy}>
-			<div class="r-icon"><Icon icon="mynaui:plus" width={16} /></div>
-			<span class="r-label">{places.length === 0 ? "Add a place" : "Add another place"}</span>
-			<Icon icon="mynaui:chevron-right" width={18} class="chev" />
-		</button>
-	</div>
-	<p class="fine outside">
-		{#if audio.mutedBy === "place"}
-			You're at one of these places now, so Virtues isn't recording.
-		{:else if places.length === 0}
-			Add a place to stop recording there. While you're inside it, Virtues doesn't record.
-		{:else}
-			While you're inside one of these places, Virtues doesn't record. Your history shows a gap but not where you were.
+		</Card>
+		<p class="note">{hoursSentence}</p>
+	{/if}
+</section>
+
+{#if hasPlaces}
+	<section class="group">
+		<h2 class="settings-label">Never record at</h2>
+		{#if places.length > 0}
+			<Card list>
+				{#each places as p (p.id)}
+					{@const open = openPlace === p.id}
+					<div>
+						<button class="place" type="button" aria-expanded={open} onclick={() => (openPlace = open ? null : p.id)}>
+							<span class="place-name">{p.name || "Unnamed place"}</span>
+							<span class="place-radius">{effectiveRadius(p)} m</span>
+							<Icon icon={open ? "mynaui:chevron-up" : "mynaui:chevron-down"} width={16} class="chev" />
+						</button>
+						{#if open}
+							<div class="place-edit">
+								<span class="t-label">Covers</span>
+								<Segmented
+									value={String(effectiveRadius(p))}
+									options={RADIUS_OPTIONS}
+									label="Covers"
+									disabled={placeBusy}
+									onchange={(v) => setRadius(p, Number(v))}
+								/>
+								<TextAction class="remove" onclick={() => unmute(p)} disabled={placeBusy}>Remove</TextAction>
+							</div>
+						{/if}
+					</div>
+				{/each}
+			</Card>
 		{/if}
-	</p>
+		<p class="note">
+			{#if audio.mutedBy === "place"}
+				You're at one of these places now, so Virtues isn't recording.
+			{:else if places.length === 0}
+				Add a place to stop recording there. While you're inside it, Virtues doesn't record.
+			{:else}
+				While you're inside one of these places, Virtues doesn't record. Your history shows a gap but not where you were.
+			{/if}
+		</p>
+		<Button variant="secondary" class="add-place" onclick={() => (pickerOpen = true)} disabled={placeBusy}>
+			{places.length === 0 ? "Add a place" : "Add another place"}
+		</Button>
+	</section>
 {/if}
 
-<div class="card section">
-	<button class="row" type="button" onclick={toggleNotify}>
-		<span class="r-label">Notify me if recording stops</span>
-		<span class="switch" class:on={audio.notify} aria-hidden="true"></span>
-	</button>
+<section class="group">
+	<h2 class="settings-label">Alerts and wake phrase</h2>
+	<div class="switch-row">
+		<span class="name">Notify me if recording stops</span>
+		<Switch checked={!!audio.notify} label="Notify me if recording stops" onchange={toggleNotify} />
+	</div>
 	{#if audio.wakePhrase !== undefined}
-		<button class="row" type="button" onclick={toggleWakePhrase}>
-			<span class="r-label">Listen for "Hey Virtues"</span>
-			<span class="switch" class:on={audio.wakePhrase} aria-hidden="true"></span>
-		</button>
+		<div class="switch-row">
+			<span class="name">Listen for "Hey Virtues"</span>
+			<Switch checked={!!audio.wakePhrase} label="Listen for Hey Virtues" onchange={toggleWakePhrase} />
+		</div>
 		{#if audio.wakePhrase && audio.wakeTalkBack !== undefined}
-			<button class="row" type="button" onclick={toggleTalkBack}>
-				<span class="r-label">Answer out loud</span>
-				<span class="switch" class:on={audio.wakeTalkBack} aria-hidden="true"></span>
-			</button>
+			<div class="switch-row">
+				<span class="name">Answer out loud</span>
+				<Switch checked={!!audio.wakeTalkBack} label="Answer out loud" onchange={() => void toggleTalkBack()} />
+			</div>
 		{/if}
 	{/if}
-	<button class="row" type="button" onclick={() => (aboutOpen = true)}>
-		<div class="r-icon"><Icon icon="mynaui:info-circle" width={16} /></div>
-		<span class="r-label">How recording works</span>
-		<Icon icon="mynaui:chevron-right" width={18} class="chev" />
-	</button>
-</div>
+	<Fold label="How recording works" sub="What it records, consent, and where your audio goes.">
+		<p class="kind">What it records</p>
+		<p class="about-text">
+			The microphone stays on while your phone is with you. Virtues keeps a recording when
+			there is sound, and notes quiet time without keeping the audio. Other people's voices
+			are included.
+		</p>
+		<p class="kind">Consent</p>
+		<p class="about-text">
+			In some places, recording a conversation needs everyone's consent. Getting it is up to you.
+		</p>
+		<p class="kind">Where your audio goes</p>
+		<p class="about-text">
+			Your phone sends recordings to your server. Your server has a cloud AI model transcribe
+			them, then adds the transcripts to each day's record.
+		</p>
+		<p class="kind">When it isn't recording</p>
+		<p class="about-text">
+			When your recording hours or a place you've added stop recording, Virtues keeps
+			nothing. The mic stays on, so your iPhone's orange microphone dot stays lit and recording
+			picks up again on its own. Your history shows a gap but not where you were.
+		</p>
+	</Fold>
+</section>
 
 {#if pickerOpen}
 	<MobilePlacePicker muted={places} {fix} onDone={pickerDone} onClose={() => (pickerOpen = false)} />
 {/if}
 
-{#if aboutOpen}
-	<div class="about-page">
-		<div class="about-head">
-			<Button variant="ghost" icon="mynaui:chevron-left" onclick={() => (aboutOpen = false)}>Audio</Button>
-		</div>
-		<div class="about-body">
-			<h2>How recording works</h2>
-			<div class="label">What it records</div>
-			<p class="about-text">
-				The microphone stays on while your phone is with you. Virtues keeps a recording when
-				there is sound, and notes quiet time without keeping the audio. Other people's voices
-				are included.
-			</p>
-			<div class="label">Consent</div>
-			<p class="about-text">
-				In some places, recording a conversation needs everyone's consent. Getting it is up to you.
-			</p>
-			<div class="label">Where your audio goes</div>
-			<p class="about-text">
-				Your phone sends recordings to your server. Your server has a cloud AI model transcribe
-				them, then adds the transcripts to each day's record.
-			</p>
-			<div class="label">When it isn't recording</div>
-			<p class="about-text">
-				When your recording hours or a place you've added stop recording, Virtues keeps
-				nothing. The mic stays on, so your iPhone's orange microphone dot stays lit and recording
-				picks up again on its own. Your history shows a gap but not where you were.
-			</p>
-		</div>
-	</div>
-{/if}
-
 <style>
-	.label {
-		font-size: 11px;
+	/* A section of the Audio page, as This iPhone's sections are. */
+	.group {
+		padding: 24px 0 8px;
+	}
+
+	.note {
+		margin: 8px 0 0;
+		max-width: 60ch;
+		font-size: var(--text-small);
+		line-height: 1.5;
 		color: var(--color-foreground-muted);
-		margin: 18px 4px 8px;
 	}
-	.card {
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-xl);
-		overflow: hidden;
-	}
-	.row {
+
+	/* A switch with its name, as SwitchList draws one. */
+	.switch-row {
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		width: 100%;
-		padding: 12px 14px;
-		border: 0;
-		border-top: 1px solid var(--color-border);
-		background: transparent;
-		color: inherit;
-		text-align: left;
-		cursor: pointer;
+		justify-content: space-between;
+		gap: 24px;
+		min-height: 44px;
+		padding: 8px 0;
 	}
-	.row:first-child {
-		border-top: 0;
+
+	.name {
+		min-width: 0;
+		font-size: 15px;
+		color: var(--color-foreground);
 	}
-	.row:disabled {
-		opacity: 0.55;
-	}
-	.row.static {
-		cursor: default;
-	}
-	.card.section {
-		margin-top: 24px;
-	}
-	.editor {
-		padding: 12px 14px;
-	}
+
 	/* The three choices share the card's width. */
 	.seg :global(.segmented) {
 		width: 100%;
 	}
+
 	.seg :global(.segmented button) {
 		flex: 1 1 0;
 		padding-inline: 0;
 	}
-	.win {
-		margin-top: 14px;
-		padding-top: 14px;
-		border-top: 1px solid var(--color-border);
+
+	.win,
+	.add {
+		margin-top: 16px;
 	}
+
 	.t-label {
 		flex: none;
-		font-size: 13px;
+		font-size: var(--text-small);
 		color: var(--color-foreground-muted);
 	}
-	.next-day {
-		font-size: 12px;
-		color: var(--color-primary);
+
+	.times {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
+
+	.time {
+		font: inherit;
+		font-size: var(--text-label);
+		color: var(--color-foreground);
+		background: transparent;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		padding: 4px 8px;
+	}
+
 	.starts {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		margin-top: 10px;
+		margin-top: 12px;
 	}
+
 	.starts .t-label {
 		width: 58px;
 	}
+
 	.chips {
 		display: flex;
 		flex: 1;
 		justify-content: space-between;
 		gap: 4px;
 	}
+
 	.chip {
 		width: 32px;
 		height: 32px;
@@ -490,172 +490,90 @@
 		background: transparent;
 		color: var(--color-foreground-muted);
 		font: inherit;
-		font-size: 13px;
+		font-size: var(--text-small);
 		cursor: pointer;
 	}
+
 	.chip.on {
 		border-color: var(--color-primary);
 		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
 		color: var(--color-primary);
 	}
+
 	.win-foot {
 		display: flex;
 		justify-content: flex-end;
 		margin-top: 8px;
 	}
-	.add {
-		margin-top: 14px;
-		padding-top: 12px;
-		border-top: 1px solid var(--color-border);
-	}
-	.place-edit {
+
+	/* A place: its name and how far it covers; a tap opens its choices. */
+	.place {
 		display: flex;
 		align-items: center;
-		flex-wrap: wrap;
-		gap: 6px;
-		padding: 0 14px 12px 52px;
+		gap: 12px;
+		width: 100%;
+		min-height: 48px;
+		padding: 8px 16px;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		color: inherit;
+		text-align: left;
+		cursor: pointer;
 	}
-	.place-edit .t-label {
-		margin-right: 2px;
-	}
-	.place-edit :global(.remove) {
-		margin-left: auto;
-	}
-	.r-label {
-		font-size: 15px;
+
+	.place-name {
 		flex: 1;
 		min-width: 0;
-	}
-	.r-name {
+		font-size: 15px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.r-value {
-		font-size: 14px;
+
+	.place-radius {
+		font-size: var(--text-label);
 		color: var(--color-foreground-muted);
 		white-space: nowrap;
 	}
-	.row :global(.chev) {
-		color: var(--color-foreground-muted);
+
+	.place :global(.chev) {
 		flex: none;
-	}
-	.r-icon {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 26px;
-		height: 26px;
-		flex: none;
-		border-radius: var(--radius-md);
-		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 		color: var(--color-foreground-muted);
 	}
-	.times {
+
+	.place-edit {
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 8px;
-		justify-content: flex-start;
+		padding: 0 16px 12px;
 	}
-	.times .r-label {
-		flex: none;
-		font-size: 13px;
+
+	.place-edit :global(.remove) {
+		margin-left: auto;
+	}
+
+	.group :global(.add-place) {
+		margin-top: 12px;
+	}
+
+	/* How recording works: a heading word, then its sentences. */
+	.kind {
+		margin: 12px 0 4px;
+		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
 	}
-	.time {
-		font: inherit;
-		font-size: 14px;
-		color: var(--color-foreground);
-		background: transparent;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		padding: 4px 7px;
+
+	.kind:first-child {
+		margin-top: 0;
 	}
-	.fine {
-		font-size: 12px;
-		line-height: 1.45;
-		color: var(--color-foreground-muted);
-		margin: 0;
-	}
-	.fine.outside {
-		padding: 8px 4px 0;
-	}
-	.about-page {
-		position: fixed;
-		inset: 0;
-		z-index: calc(var(--z-page) + 1);
-		display: flex;
-		flex-direction: column;
-		background: var(--color-surface);
-		color: var(--color-foreground);
-		animation: slide var(--motion-enter) var(--ease-premium);
-	}
-	@keyframes slide {
-		from {
-			transform: translateX(28px);
-			opacity: 0;
-		}
-	}
-	/* Under reduced motion the page fades in where it lands. */
-	@keyframes slide-still {
-		from {
-			opacity: 0;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.about-page {
-			animation-name: slide-still;
-		}
-	}
-	.about-head {
-		padding: max(10px, env(safe-area-inset-top)) 8px 4px;
-	}
-	.about-body {
-		flex: 1;
-		overflow-y: auto;
-		padding: 6px 16px max(24px, env(safe-area-inset-bottom));
-	}
-	.about-body h2 {
-		font-family: var(--font-sans);
-		font-size: 19px;
-		font-weight: 550;
-		margin: 4px 4px 4px;
-	}
+
 	.about-text {
-		font-size: 14px;
+		margin: 0;
+		max-width: 60ch;
+		font-size: var(--text-label);
 		line-height: 1.5;
 		color: var(--color-foreground-muted);
-		margin: 0 4px;
-	}
-	.switch {
-		flex: none;
-		width: 38px;
-		height: 22px;
-		border-radius: var(--radius-full);
-		background: var(--color-foreground-muted);
-		opacity: 0.4;
-		position: relative;
-		transition:
-			background var(--motion-state),
-			opacity var(--motion-state);
-	}
-	.switch::after {
-		content: "";
-		position: absolute;
-		top: 2px;
-		left: 2px;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		background: #fff;
-		transition: transform var(--motion-state);
-	}
-	.switch.on {
-		background: var(--color-success);
-		opacity: 1;
-	}
-	.switch.on::after {
-		transform: translateX(16px);
 	}
 </style>

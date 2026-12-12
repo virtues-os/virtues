@@ -1,4 +1,4 @@
-//! The assistant's browser on the server: a pinned Chromium, always
+//! The assistant's browser on the server: Google Chrome (`install`), always
 //! available while the server is on, whatever the owner's Mac is doing.
 //!
 //! **Where it runs.** In the sandbox (`crate::sandbox`), as model code and the
@@ -10,7 +10,9 @@
 //! server's own addresses, so neither a link, a redirect nor a DNS answer can
 //! take the browser to the server's ports, the router or a device at home.
 //! The unit runs Xvfb, a virtual display the live view will capture, and Chrome
-//! headed and in kiosk mode on it.
+//! headed on it, in an ordinary window the size of the display. On a server
+//! with a GPU the unit is given its render node and nothing else of `/dev`,
+//! and Chrome draws pages and WebGL on it through Vulkan ([`render_node`]).
 //!
 //! **How it is driven.** The DevTools protocol over a pipe
 //! (`--remote-debugging-pipe`), wired to the unit's stdin and stdout
@@ -62,12 +64,13 @@ pub const UNIT: &str = "virtues-browser";
 /// How long the browser stays up after its last call.
 pub const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
 
-/// The virtual display. Its height is a multiple of 16, which the hardware
-/// encoder the live view uses needs (agents/record/screen-stream-spike.md).
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 800;
+/// The virtual display, a common laptop screen's size. Its height is a
+/// multiple of 16, which the hardware encoder the live view uses needs
+/// (agents/record/screen-stream-spike.md).
+const WIDTH: u32 = 1536;
+const HEIGHT: u32 = 864;
 
-/// Where the unit sees the Chromium build, read-only.
+/// Where the unit sees Chrome's folder (`install::dir`), read-only.
 const CHROME_INSIDE: &str = "/opt/chrome";
 
 /// The unit's state directory as the unit sees it.
@@ -76,9 +79,9 @@ const STATE_INSIDE: &str = "/var/lib/virtues-browser";
 /// The virtual display's program. The installer installs it.
 const XVFB: &str = "/usr/bin/Xvfb";
 
-/// Where Chrome for Testing reads the policies an administrator sets. The
-/// unit sees [`write_policies`]' folder here, read-only.
-const POLICIES_INSIDE: &str = "/etc/opt/chrome_for_testing/policies";
+/// Where Google Chrome reads the policies an administrator sets. The unit
+/// sees [`write_policies`]' folder here, read-only.
+const POLICIES_INSIDE: &str = "/etc/opt/chrome/policies";
 
 /// The browser's policies. Chrome does not offer to save a password typed
 /// into a page, which it would keep as plain text in the profile
@@ -121,26 +124,26 @@ pub const UNAVAILABLE: &str = "This server cannot run its own browser, so a skil
      It needs Linux with systemd.";
 
 /// Whether this server can run the browser: a Linux server with the sandbox's
-/// systemd backend, a pinned Chromium build for its processor, and Xvfb. The
-/// Chromium build itself is downloaded on first use if it is not there yet.
+/// systemd backend, a processor Google publishes Chrome for, and Xvfb. Chrome
+/// itself is downloaded on first use if it is not there yet.
 pub fn can_run() -> bool {
     cfg!(target_os = "linux")
         && Backend::for_this_server() == Backend::Systemd
         && crate::skill_runner::which_systemd_run().is_some()
         && Path::new(XVFB).is_file()
-        && install::dir().is_some()
+        && install::supported()
 }
 
-/// Download the Chromium build in the background when this server can run
+/// Download Chrome in the background when this server can run
 /// the browser and does not have it yet, so the first browser call does not
-/// wait on a 200 MB download.
+/// wait on a 150 MB download.
 pub fn prefetch() {
     if !can_run() || install::installed() {
         return;
     }
     tokio::spawn(async {
         if let Err(e) = install::ensure().await {
-            tracing::warn!(error = %e, "browser: could not download Chromium; the first browser call will try again");
+            tracing::warn!(error = %e, "browser: could not download Chrome; the first browser call will try again");
         }
     });
 }
@@ -302,7 +305,7 @@ async fn engine(slot: &mut Option<Engine>) -> Result<&mut Engine, String> {
         }
     }
     if slot.is_none() && can_run() && !install::installed() {
-        // The download is about 200 MB and would not fit in one call's
+        // The download is about 150 MB and would not fit in one call's
         // wait; it goes on in the background and a later call starts.
         prefetch();
         return Err(INSTALLING.into());
@@ -379,18 +382,61 @@ pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> R
     in_side_tab(page, SideCall::Fetch { url, headers }, list).await
 }
 
-/// Open `page` in the side tab for its website and read it as a person
-/// does: a pause, then a few scrolls down it with pauses between
-/// ([`page::Page::linger`]). A skill visits the page it asks from before it
-/// asks, so the site sees the requests a visit makes. Answers where the tab
-/// ended up, as `page_url`.
-pub async fn visit(page: &str, list: &[String]) -> Result<(Value, Vec<Request>), String> {
-    in_side_tab(page, SideCall::Visit, list).await
+/// Read `page` in the side tab for its website as a person does, and keep
+/// what the page itself loaded while it was read: each response whose
+/// address holds `capture`. Without `more` the tab opens `page`, pauses and
+/// scrolls a little ([`page::Page::linger`]); with `more` it reads further
+/// down the page it is on ([`page::Page::read_on`]), so a page that loads
+/// more near its end asks for the next part. The skill sends no request of
+/// its own. Answers `{page_url, responses: [{url, status, body, truncated}]}`
+/// and what the browser sent.
+pub async fn read(page: &str, capture: Option<&str>, more: bool, list: &[String]) -> Result<(Value, Vec<Request>), String> {
+    in_side_tab(page, SideCall::Read { capture, more }, list).await
 }
 
 enum SideCall<'a> {
     Fetch { url: &'a str, headers: &'a Value },
-    Visit,
+    Read { capture: Option<&'a str>, more: bool },
+}
+
+/// The most responses one read keeps.
+const MAX_CAPTURED: usize = 20;
+
+/// How long a read waits, after it finished scrolling, for responses it is
+/// keeping to finish loading.
+const CAPTURE_WAIT: Duration = Duration::from_secs(15);
+
+/// The responses a read is keeping, by request id, address and status, and
+/// when the last one arrived.
+#[derive(Default)]
+struct Captures {
+    seen: Vec<(String, String, u64)>,
+    last: Option<Instant>,
+}
+
+/// Follow `session`'s data responses (`cdp::kept`) and keep each whose
+/// address holds `capture`. Ends when the events end or the task is aborted.
+async fn capture_responses(mut events: broadcast::Receiver<cdp::Event>, session: String, capture: String, kept: Arc<Mutex<Captures>>) {
+    loop {
+        let ev = match events.recv().await {
+            Ok(ev) => ev,
+            Err(broadcast::error::RecvError::Lagged(n)) => {
+                tracing::debug!(lost = n, "browser: a read lost network events");
+                continue;
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        if ev["method"] != "Network.responseReceived" || ev["sessionId"].as_str() != Some(session.as_str()) {
+            continue;
+        }
+        let p = &ev["params"];
+        let (Some(id), Some(url)) = (p["requestId"].as_str(), p["url"].as_str()) else { continue };
+        let Ok(mut k) = kept.lock() else { return };
+        if url.contains(&capture) && k.seen.len() < MAX_CAPTURED {
+            k.seen.push((id.to_string(), url.to_string(), p["status"].as_u64().unwrap_or(0)));
+            k.last = Some(Instant::now());
+        }
+    }
 }
 
 /// One call in a website's side tab, held to `list` and with what the
@@ -399,7 +445,7 @@ async fn in_side_tab(page: &str, call: SideCall<'_>, list: &[String]) -> Result<
     let page = checked_url(page)?;
     let url = match &call {
         SideCall::Fetch { url, .. } => Some(checked_url(url)?),
-        SideCall::Visit => None,
+        SideCall::Read { .. } => None,
     };
     for u in std::iter::once(&page).chain(url.as_ref()) {
         let host = url::Url::parse(u).ok().and_then(|p| p.host_str().map(str::to_string)).unwrap_or_default();
@@ -418,7 +464,8 @@ async fn in_side_tab(page: &str, call: SideCall<'_>, list: &[String]) -> Result<
     engine.page_hosts = Some(HashSet::new());
     let out = match (&call, &url) {
         (SideCall::Fetch { headers, .. }, Some(url)) => engine.fetch_in_side_tab(&page, url, headers).await,
-        _ => engine.visit_in_side_tab(&page).await,
+        (SideCall::Read { capture, more }, _) => engine.read_in_side_tab(&page, *capture, *more).await,
+        (SideCall::Fetch { .. }, None) => unreachable!("a fetch's url is checked above"),
     };
     // The list goes back before the connections close, so none opened under
     // this call's list outlives it. What they sent is this call's alone,
@@ -588,7 +635,7 @@ fn with_refusals(op: &str, out: Result<Value, String>, refused: &[crate::egress:
     }
 }
 
-const INSTALLING: &str = "The browser on the server is being downloaded (about 200 MB). Try again in a \
+const INSTALLING: &str = "The browser on the server is being downloaded (about 150 MB). Try again in a \
      minute or two, and tell the owner if it still is not ready.";
 
 /// Stop the browser after [`IDLE_STOP`] without a call. One watcher at a
@@ -662,9 +709,10 @@ impl Engine {
         let proxy = crate::skill_runner::sandboxed::start_proxy(UNIT, grant)
             .map_err(|e| format!("The browser's network could not start: {e}"))?;
         let policies = write_policies().map_err(|e| format!("The browser's policies could not be written: {e}"))?;
-        let unit = browser_unit(&dir, &policies, proxy.path());
+        let gpu = render_node();
+        let unit = browser_unit(&dir, &policies, proxy.path(), gpu.as_ref());
         let sandbox = unit.sandbox().ok_or("The sandbox the browser runs in is not available on this server.")?;
-        let argv = vec!["/bin/bash".to_string(), "-c".to_string(), launch_script()];
+        let argv = vec!["/bin/bash".to_string(), "-c".to_string(), launch_script(gpu.is_some())];
         let tz = TIMEZONE.lock().ok().and_then(|t| t.clone());
         let env: Vec<(&str, &str)> = tz.as_deref().map(|t| vec![("TZ", t)]).unwrap_or_default();
         let mut cmd = sandbox.command(&argv, &env).ok_or("The sandbox the browser runs in is not available on this server.")?;
@@ -715,7 +763,7 @@ impl Engine {
         }
         // Reports every page that exists now as created, then each new one.
         engine.cdp.send(None, "Target.setDiscoverTargets", json!({ "discover": true })).await?;
-        tracing::info!(version = install::VERSION, "browser: started");
+        tracing::info!(version = %install::version(), "browser: started");
         Ok(engine)
     }
 
@@ -850,15 +898,51 @@ impl Engine {
         Ok(out)
     }
 
-    async fn visit_in_side_tab(&mut self, page: &str) -> Result<Value, String> {
+    async fn read_in_side_tab(&mut self, page: &str, capture: Option<&str>, more: bool) -> Result<Value, String> {
         let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
         let (target, session) = self.side_tab(&origin).await?;
         self.show_side_tab(&target).await;
+        // Listening starts before the page is touched, so its first
+        // responses are not missed.
+        let kept: Arc<Mutex<Captures>> = Arc::default();
+        let listener = capture.map(|c| {
+            tokio::spawn(capture_responses(self.cdp.events(), session.clone(), c.to_string(), kept.clone()))
+        });
         let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
-        let mut out = tab.open(page).await?;
-        tab.linger().await?;
-        out["page_url"] = json!(tab.url().await?);
-        Ok(out)
+        let acted = if more {
+            tab.read_on().await
+        } else {
+            match tab.open(page).await {
+                Ok(_) => tab.linger().await,
+                Err(e) => Err(e),
+            }
+        };
+        if let Some(listener) = listener {
+            // A page often asks a moment after it settles: wait until the
+            // responses have been quiet for a while, or a little longer when
+            // none came.
+            let waited = Instant::now();
+            loop {
+                let last = kept.lock().ok().and_then(|k| k.last);
+                let settled = match last {
+                    Some(at) => at.elapsed() >= Duration::from_millis(1_500),
+                    None => waited.elapsed() >= Duration::from_secs(4),
+                };
+                if settled || waited.elapsed() >= CAPTURE_WAIT {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            listener.abort();
+        }
+        acted?;
+        let seen = kept.lock().map(|mut k| std::mem::take(&mut k.seen)).unwrap_or_default();
+        let mut responses = Vec::new();
+        for (id, url, status) in seen {
+            let (body, truncated) = tab.response_body(&id).await?;
+            responses.push(json!({ "url": url, "status": status, "body": body, "truncated": truncated }));
+        }
+        Ok(json!({ "page_url": tab.url().await?, "responses": responses }))
     }
 
     /// Put a side tab in front while nobody watches the live view, so the
@@ -1002,36 +1086,80 @@ fn checked_url(url: &str) -> Result<String, String> {
 /// The browser's unit: the sandbox's boundary with what Chrome's own sandbox
 /// needs added (see the module comment), its profile in a state directory,
 /// and the egress proxy as its only network.
-fn browser_unit(chrome_dir: &Path, policies: &Path, egress: &Path) -> Unit {
+/// The server's GPU, as the device node Chrome draws on and the group that
+/// may open it. A browser without one has no WebGL, which a page reads as a
+/// machine no person browses on.
+#[derive(Debug, Clone, PartialEq)]
+struct RenderNode {
+    path: PathBuf,
+    gid: u32,
+}
+
+/// The first render node under `/dev/dri`, or `None` on a server without a
+/// GPU, where the browser runs as it did before.
+fn render_node() -> Option<RenderNode> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mut nodes: Vec<PathBuf> = std::fs::read_dir("/dev/dri")
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("renderD")))
+            .collect();
+        nodes.sort();
+        let path = nodes.into_iter().next()?;
+        let gid = std::fs::metadata(&path).ok()?.gid();
+        Some(RenderNode { path, gid })
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+fn browser_unit(chrome_dir: &Path, policies: &Path, egress: &Path, gpu: Option<&RenderNode>) -> Unit {
+    let mut binds = vec![
+        Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false },
+        Bind { host: policies.to_path_buf(), inside: POLICIES_INSIDE.into(), writable: false },
+    ];
+    let mut extra = vec![
+        format!("StateDirectory={UNIT}"),
+        "RestrictNamespaces=user pid net".into(),
+        "SystemCallFilter=chroot".into(),
+        "TasksMax=512".into(),
+        "MemoryHigh=1G".into(),
+        "CPUWeight=50".into(),
+        "Nice=5".into(),
+    ];
+    if let Some(gpu) = gpu {
+        // `/dev` stays private: the one node is bound in, the device
+        // allow-list lets it be opened, and the throwaway uid joins the
+        // node's group.
+        let node = gpu.path.display().to_string();
+        binds.push(Bind { host: gpu.path.clone(), inside: node.clone(), writable: true });
+        extra.push(format!("DeviceAllow={node} rw"));
+        extra.push(format!("SupplementaryGroups={}", gpu.gid));
+    }
     Unit {
         timeout_secs: 0,
         memory_max: "1200M",
         working_directory: "/tmp",
-        binds: vec![
-            Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false },
-            Bind { host: policies.to_path_buf(), inside: POLICIES_INSIDE.into(), writable: false },
-        ],
+        binds,
         egress: Some(egress.to_path_buf()),
         name: Some(UNIT),
         cpu_percent: 200,
-        extra: vec![
-            format!("StateDirectory={UNIT}"),
-            "RestrictNamespaces=user pid net".into(),
-            "SystemCallFilter=chroot".into(),
-            "TasksMax=512".into(),
-            "MemoryHigh=1G".into(),
-            "CPUWeight=50".into(),
-            "Nice=5".into(),
-        ],
+        extra,
         ..Unit::default()
     }
 }
 
 /// Start the virtual display, wait for its socket, and run Chrome on it with
 /// the DevTools pipe on descriptors 3 and 4: the unit's stdin and stdout.
-/// Chrome's own output goes to stderr.
-fn launch_script() -> String {
-    let flags = [
+/// Chrome's own output goes to stderr. With `gpu`, Chrome draws through
+/// Vulkan on the unit's render node. `CHROME_VERSION_EXTRA` is what the
+/// package's own `google-chrome` script sets, and how Chrome knows it is the
+/// stable channel.
+fn launch_script(gpu: bool) -> String {
+    let mut flags = vec![
         "--remote-debugging-pipe".to_string(),
         format!("--user-data-dir={STATE_INSIDE}/profile"),
         "--no-first-run".into(),
@@ -1057,15 +1185,21 @@ fn launch_script() -> String {
         // The DevTools pipe alone sets `navigator.webdriver`, which every
         // page can read as "a program drives this browser".
         "--disable-blink-features=AutomationControlled".into(),
-        "--kiosk".into(),
+        // An ordinary window filling the display: a kiosk window has no
+        // tab strip or toolbar, so a page sees its window and its viewport
+        // as one size, which no person's browser shows.
         "--window-position=0,0".into(),
         format!("--window-size={WIDTH},{HEIGHT}"),
-        "about:blank".into(),
     ];
+    if gpu {
+        flags.extend(["--use-angle=vulkan".into(), "--enable-features=Vulkan".into()]);
+    }
+    flags.push("about:blank".into());
     format!(
         "{XVFB} :0 -screen 0 {WIDTH}x{HEIGHT}x24 -nolisten tcp >/dev/null 2>&1 &\n\
          for i in $(seq 100); do [ -S /tmp/.X11-unix/X0 ] && break; sleep 0.05; done\n\
          export DISPLAY=:0\n\
+         export CHROME_VERSION_EXTRA=stable\n\
          exec {CHROME_INSIDE}/chrome {} 3<&0 4>&1 1>&2",
         // Quoted, because `<-loopback>` would read as a redirection.
         flags.iter().map(|f| format!("'{f}'")).collect::<Vec<_>>().join(" ")
@@ -1115,7 +1249,11 @@ pub async fn dev_check(url: &str) -> i32 {
     let mut failed = 0;
     for (op, args) in steps {
         let started = Instant::now();
-        let out = run_op(op, &args).await;
+        // A handoff where a live view can be shown waits for a viewer; the
+        // check moves on after a while.
+        let out = tokio::time::timeout(Duration::from_secs(20), run_op(op, &args))
+            .await
+            .unwrap_or_else(|_| Err("no answer in 20 seconds".into()));
         let ms = started.elapsed().as_millis();
         match &out {
             Ok(v) => {
@@ -1172,19 +1310,38 @@ pub async fn dev_check(url: &str) -> i32 {
     // refused.
     let site = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
     let jar = json!({ "secrets": { "jar": [{ "name": "virtues_check", "value": "x", "domain": site }] } });
-    match run_socket::RunSocket::start(vec![site.clone()], Some(jar)) {
+    // `VIRTUES_CHECK_WEBSITES` adds websites the page loads from, and
+    // `VIRTUES_CHECK_CAPTURE` / `VIRTUES_CHECK_CAPTURE_MORE` say what the two
+    // reads keep: on opening the page, and further down it.
+    let mut sites = vec![site.clone()];
+    sites.extend(std::env::var("VIRTUES_CHECK_WEBSITES").unwrap_or_default().split_whitespace().map(str::to_string));
+    let capture = std::env::var("VIRTUES_CHECK_CAPTURE").unwrap_or_else(|_| "/".into());
+    let capture_more = std::env::var("VIRTUES_CHECK_CAPTURE_MORE").unwrap_or_else(|_| capture.clone());
+    match run_socket::RunSocket::start(sites, Some(jar)) {
         Ok(sock) => {
             for req in [
                 json!({ "op": "seed", "page": url, "replace": false }),
                 json!({ "op": "fetch", "page": url, "url": url, "headers": { "accept": "text/html", "x-check": "{cookie:virtues_check}" } }),
                 json!({ "op": "fetch", "page": url, "url": "https://www.iana.org/" }),
+                json!({ "op": "read", "page": url, "capture": capture }),
+                json!({ "op": "read", "page": url, "capture": capture_more, "more": true }),
             ] {
+                let started = Instant::now();
                 let answer = socket_ask(sock.path(), &req).await;
                 let mut shown = answer.clone();
                 if let Some(b) = shown["ok"]["body"].as_str().map(|b| b.chars().count()) {
                     shown["ok"]["body"] = json!(format!("<{b} chars>"));
                 }
-                println!("socket {}: {shown}", req["op"]);
+                if let Some(rs) = shown["ok"]["responses"].as_array_mut() {
+                    let n = rs.len();
+                    for r in rs.iter_mut() {
+                        let b = r["body"].as_str().map_or(0, |b| b.chars().count());
+                        r["body"] = json!(format!("<{b} chars>"));
+                    }
+                    rs.truncate(3);
+                    shown["ok"]["kept"] = json!(n);
+                }
+                println!("socket {} ({} ms): {shown}", req["op"], started.elapsed().as_millis());
             }
             let sent = sock.finish().await;
             println!("socket run sent: {:?}", sent.iter().map(|r| (&r.host, r.refused.is_some())).collect::<Vec<_>>());
@@ -1221,7 +1378,7 @@ mod tests {
 
     #[test]
     fn the_browser_unit_keeps_the_sandbox_boundary() {
-        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock")).properties();
+        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock"), None).properties();
         for must in [
             "DynamicUser=yes",
             "PrivateNetwork=yes",
@@ -1229,13 +1386,31 @@ mod tests {
             "NoNewPrivileges=yes",
             "InaccessiblePaths=-/var/lib/virtues",
             "BindReadOnlyPaths=/b/chrome:/opt/chrome",
-            "BindReadOnlyPaths=/b/policies:/etc/opt/chrome_for_testing/policies",
+            "BindReadOnlyPaths=/b/policies:/etc/opt/chrome/policies",
             "StateDirectory=virtues-browser",
         ] {
             assert!(props.iter().any(|p| p == must), "missing {must}");
         }
         assert!(!props.iter().any(|p| p.starts_with("User=")), "a named user would replace the throwaway uid");
         assert!(!props.iter().any(|p| p.starts_with("RuntimeMaxSec")), "the browser stops when idle, not on a timer");
+        assert!(!props.iter().any(|p| p.starts_with("DeviceAllow")), "no GPU, no device");
+    }
+
+    #[test]
+    fn a_gpu_is_the_one_device_the_browser_gets() {
+        let gpu = RenderNode { path: PathBuf::from("/dev/dri/renderD128"), gid: 993 };
+        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock"), Some(&gpu)).properties();
+        for must in [
+            "PrivateDevices=yes",
+            "BindPaths=/dev/dri/renderD128:/dev/dri/renderD128",
+            "DeviceAllow=/dev/dri/renderD128 rw",
+            "SupplementaryGroups=993",
+        ] {
+            assert!(props.iter().any(|p| p == must), "missing {must}");
+        }
+        assert!(!props.iter().any(|p| p == "PrivateDevices=no"));
+        assert!(launch_script(true).contains("--use-angle=vulkan"));
+        assert!(!launch_script(false).contains("--use-angle"));
     }
 
     #[test]
@@ -1296,12 +1471,13 @@ mod tests {
 
     #[test]
     fn the_launch_script_uses_the_pipe_and_the_proxy() {
-        let s = launch_script();
+        let s = launch_script(false);
         assert!(s.contains("--remote-debugging-pipe"));
         assert!(!s.contains("--remote-debugging-port"), "no port another process could drive");
         assert!(s.contains("--proxy-bypass-list=<-loopback>"));
         assert!(s.contains("--disable-blink-features=AutomationControlled"), "navigator.webdriver stays false");
         assert!(s.contains("3<&0 4>&1"));
+        assert!(!s.contains("--kiosk"), "a kiosk window shows a page no tab strip or toolbar");
         assert_eq!(HEIGHT % 16, 0, "the hardware encoder needs a height divisible by 16");
     }
 

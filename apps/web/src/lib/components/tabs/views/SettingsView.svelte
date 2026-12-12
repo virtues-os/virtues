@@ -28,7 +28,8 @@
 	  Backup       /virtues/backup         — the newest backup, the drives, restoring
 	  Search       /virtues/search         — whether search answers, what it covers, where it runs
 	  Devices      /virtues/devices        — paired devices, reaching from away, Start over
-	  This device  /virtues/devices/this   — the device you're using (iOS: its own panel)
+	  This device  /virtues/devices/this   — the device you're using (iOS: its own panel,
+	                                         with a page per stream: /virtues/devices/this/audio)
 	               /virtues/devices/:id    — another device, as the box knows it
 	                                         (an iPhone or Mac forwards to Sources)
 	  Server tasks /virtues/server-tasks   — what runs on its own, and how its last runs went
@@ -58,7 +59,7 @@
 	import SystemInfoView from '$lib/components/tabs/views/SystemInfoView.svelte';
 	import DevicesView from '$lib/components/tabs/views/DevicesView.svelte';
 	import DeviceView from '$lib/components/tabs/views/DeviceView.svelte';
-	import ThisDeviceView from '$lib/components/tabs/views/ThisDeviceView.svelte';
+	import MobileDeviceScreen from '$lib/components/mobile/MobileDeviceScreen.svelte';
 	import DeveloperTerminalView from '$lib/components/tabs/views/DeveloperTerminalView.svelte';
 	import SharedLinksView from '$lib/components/tabs/views/SharedLinksView.svelte';
 	import KeysView from '$lib/components/tabs/views/KeysView.svelte';
@@ -208,6 +209,16 @@
 	// `/virtues/`; segment 1 = section, segment 2 = sub-section (Assistant, Devices, Developer).
 	// The query (`?role=` on the model list) is not part of the path.
 	const routePath = $derived(tab.route.split('?')[0]);
+
+	// Every Settings page scrolls in `.content`, so a page opened from far
+	// down another one would open far down too. A new path starts at its top,
+	// set before the new page draws, so a page that scrolls to a row on
+	// arrival (scrollToPendingSetting) still lands on it.
+	let content = $state<HTMLElement | null>(null);
+	$effect.pre(() => {
+		void routePath;
+		if (content) content.scrollTop = 0;
+	});
 	const routeQuery = $derived(tab.route.split('?')[1] ?? '');
 	const raw = $derived(routePath.replace(/^\/virtues\/?/, ''));
 	const section = $derived<Section>(
@@ -223,7 +234,7 @@
 </script>
 
 <div class="settings-view">
-	<main class="content">
+	<main class="content" bind:this={content}>
 		{#if section === 'page'}
 			<SettingsLanding />
 		{:else if section === 'profile'}
@@ -286,7 +297,7 @@
 				<!-- The phone's own page reads plugins only the phone has. iOS
 				     first, because an iPad satisfies `isMacOS` too (it reports a
 				     desktop platform string; see utils/platform.ts). -->
-				<ThisDeviceView />
+				<MobileDeviceScreen page={subPage} />
 			{:else}
 				<!-- ONE page for every other device, including this Mac. It used
 				     to be three, split by vantage — what the box knows vs what the

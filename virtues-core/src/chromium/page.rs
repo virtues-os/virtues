@@ -39,6 +39,11 @@ const SCREENSHOT_WIDTH: f64 = 900.0;
 /// The most of a response body [`Page::fetch`] returns.
 const FETCH_MAX_CHARS: usize = 8 * 1024 * 1024;
 
+/// Wait a random time between `from_ms` and `to_ms`.
+async fn pause(from_ms: u64, to_ms: u64) {
+    tokio::time::sleep(Duration::from_millis(rand::random_range(from_ms..to_ms))).await;
+}
+
 /// One page target and the flat session attached to it.
 pub struct Page<'a> {
     pub cdp: &'a Cdp,
@@ -118,18 +123,77 @@ impl Page<'_> {
     }
 
     /// Stay on the page as a person reading it does: a pause of a few
-    /// seconds, then two to four scrolls down it with pauses between. A page
-    /// that loads more as it is scrolled asks for it, as it would for a
-    /// person.
+    /// seconds, then two to four turns of the wheel down it with pauses
+    /// between. A page that loads more as it is scrolled asks for it, as it
+    /// would for a person.
     pub async fn linger(&self) -> Result<(), String> {
-        let pause = |from_ms: u64, to_ms: u64| tokio::time::sleep(Duration::from_millis(rand::random_range(from_ms..to_ms)));
         pause(2_500, 6_000).await;
         for _ in 0..rand::random_range(2..5) {
-            let by: u32 = rand::random_range(300..800);
-            self.eval(&format!("window.scrollBy(0, {by}); return '';"), true).await?;
+            self.wheel(rand::random_range(300.0..800.0)).await?;
             pause(1_200, 3_500).await;
         }
         Ok(())
+    }
+
+    /// Read further down the page: a short pause, then three to six longer
+    /// turns of the wheel, so a page that loads more near its end asks for
+    /// the next part.
+    pub async fn read_on(&self) -> Result<(), String> {
+        pause(1_500, 4_000).await;
+        for _ in 0..rand::random_range(3..7) {
+            self.wheel(rand::random_range(500.0..1_100.0)).await?;
+            pause(800, 2_500).await;
+        }
+        Ok(())
+    }
+
+    /// Scroll `dy` CSS pixels as a wheel does: the pointer moves to a point
+    /// in the window, then a few wheel events arrive there, which the page
+    /// sees as trusted input.
+    async fn wheel(&self, dy: f64) -> Result<(), String> {
+        let (x, y) = (rand::random_range(400.0..880.0), rand::random_range(250.0..550.0));
+        self.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y })).await?;
+        let steps = rand::random_range(3..7);
+        for _ in 0..steps {
+            let event = json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy / f64::from(steps) });
+            self.send("Input.dispatchMouseEvent", event).await?;
+            tokio::time::sleep(Duration::from_millis(rand::random_range(40..120))).await;
+        }
+        Ok(())
+    }
+
+    /// The body of a response this page received, as text, cut at
+    /// [`FETCH_MAX_CHARS`] and never inside a character. Answers the body and
+    /// whether it was cut. A body still loading is asked for again, for up
+    /// to five seconds.
+    pub async fn response_body(&self, request_id: &str) -> Result<(String, bool), String> {
+        let asked = Instant::now();
+        let got = loop {
+            match self.send("Network.getResponseBody", json!({ "requestId": request_id })).await {
+                Ok(got) => break got,
+                Err(e) if e != super::cdp::STOPPED && asked.elapsed() < Duration::from_secs(5) => {
+                    tracing::debug!(error = %e, "browser: a response body is not ready yet");
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                }
+                Err(e) => return Err(format!("The page's response could not be read: {e}")),
+            }
+        };
+        let raw = got["body"].as_str().unwrap_or_default();
+        let text = if got["base64Encoded"] == true {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(raw).map_err(|e| e.to_string())?;
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            raw.to_string()
+        };
+        if text.len() <= FETCH_MAX_CHARS {
+            return Ok((text, false));
+        }
+        let mut end = FETCH_MAX_CHARS;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        Ok((text[..end].to_string(), true))
     }
 
     /// Make a GET request from this page with its cookies, in the isolated

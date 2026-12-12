@@ -13,7 +13,7 @@
 
   What the page holds depends on the kind (`platformOf`): a Mac, a phone, a
   Windows or Linux computer, an AI agent, or your server's console. The iPhone
-  app's own This device is ThisDeviceView; SettingsView routes it there.
+  app's own This device is MobileDeviceScreen; SettingsView routes it there.
 -->
 <script lang="ts">
 	import type { Tab } from "$lib/tabs/types";

@@ -232,14 +232,15 @@ mod tests {
     }
 
     /// The four shipped chat skills are also the assistant's, so chat on
-    /// any box lists them, and so is new-skill, which holds the guide the
-    /// skill tool's setup sends chat to; deep research and the code skills
-    /// are not. A loaded prompt has its settings filled in.
+    /// any box lists them, and so are new-skill, which holds the guide the
+    /// skill tool's setup sends chat to, and about-virtues, which chat's
+    /// prompt tells it to load when asked about the app; deep research and
+    /// the code skills are not. A loaded prompt has its settings filled in.
     #[sqlx::test]
     async fn chat_lists_the_shipped_skills_the_assistant_may_load(pool: sqlx::PgPool) {
         let def = definition().expect("shipped skills are loadable");
         let names = def["function"]["parameters"]["properties"]["name"]["enum"].as_array().unwrap().clone();
-        for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill"] {
+        for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill", "about-virtues"] {
             assert!(names.contains(&serde_json::json!(name)), "{name} is not listed: {names:?}");
             let r = execute(&pool, &serde_json::json!({ "name": name }), None).await.unwrap();
             let instructions = r.data["instructions"].as_str().unwrap();
