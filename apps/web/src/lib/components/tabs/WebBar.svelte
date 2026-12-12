@@ -52,9 +52,6 @@
 	function go(text: string) {
 		const url = addressFor(text);
 		if (!url || !page) return;
-		// A page with no address yet is made by its next `show`, which then
-		// takes the keyboard.
-		if (!page.url) webPages.focusOnShow = id;
 		webPages.go(id, url);
 		editing = false;
 		addressField?.blur();
@@ -110,7 +107,10 @@
 			placeholder="Go to a site, or search"
 			spellcheck="false"
 			autocapitalize="off"
-			oninput={(e) => (address = e.currentTarget.value)}
+			oninput={(e) => {
+				address = e.currentTarget.value;
+				if (!page?.url) webPages.typed[id] = address;
+			}}
 			onfocus={(e) => {
 				editing = true;
 				address = page?.url ?? '';

@@ -18,6 +18,7 @@
 	 */
 	import { onDestroy, onMount } from 'svelte';
 	import WebBar from '$lib/components/tabs/WebBar.svelte';
+	import WebHistory from '$lib/components/tabs/WebHistory.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import type { Tab } from '$lib/tabs/types';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
@@ -199,7 +200,7 @@
 			{:else if !page}
 				<p class="note">This page was closed.</p>
 			{:else if !page.url}
-				<p class="note">Type an address or a search above.</p>
+				<WebHistory {id} />
 			{/if}
 		</div>
 	</div>

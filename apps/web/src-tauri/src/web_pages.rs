@@ -19,6 +19,9 @@ use tauri::AppHandle;
 const MAIN: &str = "main";
 
 #[cfg(target_os = "macos")]
+mod history;
+
+#[cfg(target_os = "macos")]
 mod core {
     use std::ffi::{c_char, c_void, CStr, CString};
     use std::sync::OnceLock;
@@ -47,6 +50,7 @@ mod core {
             eprintln!("[web_page] event {short}");
         }
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            super::history::on_event(&value);
             let _ = app.emit_to(super::MAIN, "web-page", value);
         }
     }
@@ -68,13 +72,31 @@ mod core {
 }
 
 /// One command to the web pages. Errors on a computer other than a Mac.
+///
+/// The history commands are answered here, from the history file, and
+/// return what they read: `history_list` `{query, limit}` the pages visited,
+/// `history_clear` `{since}` (unix ms, or null for all) how many went. Every
+/// other command goes to the Swift core and returns null.
 #[tauri::command]
-pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<(), String> {
+pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;
         if tracing() && cmd.get("cmd").and_then(|c| c.as_str()) != Some("show") {
             eprintln!("[web_page] command {cmd}");
+        }
+        history::open_once(&app);
+        match cmd.get("cmd").and_then(|c| c.as_str()) {
+            Some("history_list") => {
+                let query = cmd.get("query").and_then(|q| q.as_str()).unwrap_or("");
+                let limit = cmd.get("limit").and_then(|l| l.as_u64()).unwrap_or(200).min(2000) as u32;
+                return history::list(query, limit).map_err(|e| e.to_string());
+            }
+            Some("history_clear") => {
+                let since = cmd.get("since").and_then(|s| s.as_f64());
+                return history::clear(since).map(|n| serde_json::json!(n)).map_err(|e| e.to_string());
+            }
+            _ => {}
         }
         let json = std::ffi::CString::new(cmd.to_string()).map_err(|e| e.to_string())?;
         let win = app.get_webview_window(MAIN).ok_or("the main window is not open")?;
@@ -84,6 +106,7 @@ pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<(), Stri
             // pointers are the main window's and alive.
             unsafe { core::run(&handle, pw.ns_window(), pw.inner(), &json) };
         })
+        .map(|()| serde_json::Value::Null)
         .map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "macos"))]

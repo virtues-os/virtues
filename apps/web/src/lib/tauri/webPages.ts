@@ -47,6 +47,27 @@ export type WebPageEvent =
 	| { type: 'shortcut'; key: string; shift: boolean; alt: boolean; ctrl: boolean }
 	| { type: 'error'; message: string };
 
+/** One page in the history: its address at its latest visit (unix ms). */
+export interface WebVisit {
+	url: string;
+	title: string | null;
+	at: number;
+}
+
+/** The pages visited on this Mac, newest first; `query` matches address or title. */
+export async function listWebHistory(query: string, limit = 200): Promise<WebVisit[]> {
+	if (!isTauri) return [];
+	const { invoke } = await import('@tauri-apps/api/core');
+	return invoke<WebVisit[]>('web_page', { cmd: { cmd: 'history_list', query, limit } });
+}
+
+/** Delete this Mac's history from `since` on, or all of it. Returns how many visits went. */
+export async function clearLocalWebHistory(since: Date | null): Promise<number> {
+	if (!isTauri) return 0;
+	const { invoke } = await import('@tauri-apps/api/core');
+	return invoke<number>('web_page', { cmd: { cmd: 'history_clear', since: since?.getTime() ?? null } });
+}
+
 let queue: Promise<void> = Promise.resolve();
 
 async function send(command: WebPageCommand): Promise<void> {

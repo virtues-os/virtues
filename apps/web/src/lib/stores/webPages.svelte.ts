@@ -66,6 +66,8 @@ class WebPagesStore {
 	cursor = $state<{ id: string; field: 'address' | 'find'; n: number } | null>(null);
 	/** A page whose next `show` takes the keyboard: one just sent to its first address. */
 	focusOnShow: string | null = null;
+	/** What is typed in the address of a page with no address yet: its history list filters by it. */
+	typed = $state<Record<string, string>>({});
 
 	#started = false;
 
@@ -143,6 +145,10 @@ class WebPagesStore {
 	go(id: string, url: string): void {
 		const page = this.pages[id];
 		if (!page || !url) return;
+		// A page with no address yet is made by its next `show`, which then
+		// takes the keyboard.
+		if (!page.url) this.focusOnShow = id;
+		delete this.typed[id];
 		page.url = url;
 		page.error = null;
 		this.#save();

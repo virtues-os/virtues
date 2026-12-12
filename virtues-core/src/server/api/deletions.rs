@@ -1,7 +1,8 @@
 //! Deleting ingested records (`crate::api::deletions`): the routes the chat's
-//! deletion card, Query and Settings · Deleted records call.
+//! deletion card, Query, Settings · Deleted records and the web pages' Clear
+//! history call.
 //!
-//! Allowing a deletion and deleting rows in Query both need the
+//! Allowing a deletion, deleting rows in Query and clearing history need the
 //! app's owner proof: any process on a paired Mac reaches the server as that
 //! Mac, and only the app can sign.
 //! Reading a deletion, setting one aside and lifting its tombstones do not.
@@ -33,6 +34,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/deletions/:id/cancel", post(cancel_handler))
         .route("/api/deletions/:id/tombstones", delete(lift_handler))
         .route("/api/developer/rows/delete", post(delete_rows_handler))
+        .route("/api/web-history/clear", post(clear_web_history_handler))
         // TODO(2026-11-19): move these two routes beside the day's other
         // routes in `wiki.rs`.
         .route(
@@ -135,6 +137,31 @@ async fn lift_handler(State(state): State<AppState>, Path(id): Path<String>) -> 
         deletions::lift(state.db.pool(), &id)
             .await
             .map(|lifted| serde_json::json!({ "lifted": lifted })),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct ClearWebHistory {
+    /// Clear from this time on; absent clears all of it.
+    since: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// POST /api/web-history/clear — delete and tombstone the Virtues app's own
+/// web page visits, from `since` on or all of them. Returns `{ records }`.
+async fn clear_web_history_handler(
+    State(state): State<AppState>,
+    user: AuthUser,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    Json(request): Json<ClearWebHistory>,
+) -> Response {
+    if let Err(refused) = crate::api::owner_proof::check(state.db.pool(), &user, "POST", uri.path(), &headers).await {
+        return refused;
+    }
+    api_response(
+        deletions::clear_web_history(state.db.pool(), request.since)
+            .await
+            .map(|records| serde_json::json!({ "records": records })),
     )
 }
 

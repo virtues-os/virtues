@@ -780,6 +780,37 @@ async fn remove_raw_copies(pool: &PgPool, deletion_id: &str, removed: &mut Remov
 /// Delete rows named by id, from Query. Records the deletion so
 /// its tombstones have one to point at, and returns what went.
 pub async fn delete_rows(pool: &PgPool, table_name: &str, ids: &[String]) -> Result<Removed> {
+    delete_ids(pool, table_name, ids, "rows you picked in Query").await
+}
+
+/// Which app's browser visits are its own: the `browser` the Mac collector
+/// gives the Virtues app's web pages.
+pub const VIRTUES_BROWSER: &str = "virtues";
+
+/// Clear the Virtues app's own web page history from `since` on, or all of
+/// it. Other browsers' visits stay: Virtues copies those, and clearing them
+/// is their browser's job. Returns how many visits went.
+pub async fn clear_web_history(pool: &PgPool, since: Option<DateTime<Utc>>) -> Result<u64> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM data_activity_web_browsing \
+         WHERE metadata->>'browser' = $1 AND ($2::timestamptz IS NULL OR occurred_at >= $2) \
+         ORDER BY occurred_at",
+    )
+    .bind(VIRTUES_BROWSER)
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    let mut records = 0;
+    for chunk in ids.chunks(MAX_IDS) {
+        records += delete_ids(pool, "data_activity_web_browsing", chunk, "web pages you cleared from history")
+            .await?
+            .records;
+    }
+    Ok(records)
+}
+
+/// Delete rows named by id outright, with `why` as the deletion's summary.
+async fn delete_ids(pool: &PgPool, table_name: &str, ids: &[String], why: &str) -> Result<Removed> {
     let target = Target { table: table_name.to_string(), predicate: None, ids: Some(ids.to_vec()) };
     let table = checked(pool, &target).await?;
     let id = format!("del_{}", uuid::Uuid::new_v4().simple());
@@ -788,7 +819,7 @@ pub async fn delete_rows(pool: &PgPool, table_name: &str, ids: &[String]) -> Res
          VALUES ($1, $2, $3, 'running', now())",
     )
     .bind(&id)
-    .bind(format!("{}: rows you picked in Query", table.label))
+    .bind(format!("{}: {why}", table.label))
     .bind(json!([{ "table": table.name, "ids": ids }]))
     .execute(pool)
     .await?;
@@ -1776,5 +1807,40 @@ mod tests {
             0,
             "a proposal never allowed goes with its chat"
         );
+    }
+
+    async fn visit(pool: &PgPool, id: &str, browser: &str, at: &str) {
+        sqlx::query(
+            "INSERT INTO data_activity_web_browsing (id, url, domain, page_title, occurred_at, source_stream_id, source_table, source_provider, metadata) \
+             VALUES ($1, 'https://example.org/' || $1, 'example.org', 'An invented page', $2::timestamptz, 'test:' || $1, 'test', 'mac', \
+                     jsonb_build_object('browser', $3::text))",
+        )
+        .bind(id)
+        .bind(at)
+        .bind(browser)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// Clear history takes the Virtues app's own visits from `since` on and
+    /// leaves every other browser's, and tombstones what it took.
+    #[sqlx::test]
+    async fn clear_web_history_takes_only_virtues_visits(pool: PgPool) {
+        visit(&pool, "v-old", VIRTUES_BROWSER, "2030-01-01T09:00:00Z").await;
+        visit(&pool, "v-new", VIRTUES_BROWSER, "2030-01-02T09:00:00Z").await;
+        visit(&pool, "s-new", "safari", "2030-01-02T10:00:00Z").await;
+
+        let since = "2030-01-02T00:00:00Z".parse().unwrap();
+        assert_eq!(clear_web_history(&pool, Some(since)).await.unwrap(), 1);
+        let left: Vec<String> = sqlx::query_scalar("SELECT id FROM data_activity_web_browsing ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, ["s-new", "v-old"]);
+
+        assert_eq!(clear_web_history(&pool, None).await.unwrap(), 1);
+        assert_eq!(count(&pool, "SELECT count(*) FROM data_activity_web_browsing").await, 1);
+        assert_eq!(count(&pool, "SELECT count(*) FROM app_tombstones WHERE source_table = 'data_activity_web_browsing'").await, 2);
     }
 }

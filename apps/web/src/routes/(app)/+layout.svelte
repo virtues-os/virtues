@@ -346,7 +346,8 @@
 
 		// ⌥⇧⌘I opens Web Inspector in the Mac app, release builds included,
 		// so a slow page can be recorded where it is slow.
-		// ⌘T opens a new web page in the Mac app (stores/webPages).
+		// ⌘T opens a new web page in the Mac app (stores/webPages), and ⌘Y one
+		// that shows your history, as every new web page does.
 		void canWebPages().then((yes) => {
 			if (!yes) return;
 			webPages.start();
@@ -354,6 +355,13 @@
 				id: "web.new",
 				keys: "mod+t",
 				label: "New web page",
+				group: "Window",
+				run: () => void webPages.openNew(),
+			});
+			shortcuts.register({
+				id: "web.history",
+				keys: "mod+y",
+				label: "Show history",
 				group: "Window",
 				run: () => void webPages.openNew(),
 			});

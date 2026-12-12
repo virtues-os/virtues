@@ -6875,6 +6875,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
