@@ -1,7 +1,7 @@
 /**
  * The project an item is filed in. The main header names it before the
- * item's name (ActionToolbar), and the sidebar's Recents sorts for it
- * (HomePanel).
+ * item's name (ActionToolbar), and Recents sorts for it: the sidebar's
+ * (HomePanel) and the phone menu's (MobileDrawer).
  *
  * It is the project in the item's path, which a chat's or a task's view
  * publishes (`paneActions.setCrumbs`), or else the first project holding

@@ -468,11 +468,12 @@
 	.bar-title {
 		flex: 0 1 auto;
 		min-width: 0;
-		margin-right: auto;
 		display: flex;
 		align-items: center;
 		height: 40px;
-		margin: 2px;
+		/* 8px from the ∴; the auto right margin keeps it at the left. */
+		margin-block: 2px;
+		margin-inline: 6px auto;
 		padding: 0 8px;
 		border-radius: var(--radius-lg);
 		overflow: hidden;

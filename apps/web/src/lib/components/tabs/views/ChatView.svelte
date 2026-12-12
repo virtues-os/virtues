@@ -350,9 +350,10 @@
 
 	// A chat filed in a project is a page under it: the toolbar's name opens
 	// Projects / the project / this chat. The tab already says the chat's own
-	// name, so the path stops at the project.
+	// name, so the path stops at the project. The phone sets it too, for its
+	// menu's Recents (itemProject.ts).
 	$effect(() => {
-		if (!chatProject || isGhost || mobileLayout.isMobile) return;
+		if (!chatProject || isGhost) return;
 		return paneActions.setCrumbs(tab.id, {
 			glyph: "projects",
 			crumbs: [projectsCrumb(), projectCrumb(chatProject.id, chatProject.name || untitled("project"))],
