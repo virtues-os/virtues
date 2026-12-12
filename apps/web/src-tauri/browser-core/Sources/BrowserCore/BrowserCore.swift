@@ -57,6 +57,8 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
     /// Sized popups ("Sign in with…") open in a small window of their own.
     var panels: [String: (panel: NSPanel, view: WKWebView)] = [:]
     var permissions: [String: (WKPermissionDecision) -> Void] = [:]
+    /// The page each unanswered question came from, by its request id.
+    var asking: [String: String] = [:]
     var downloads: [ObjectIdentifier: URL] = [:]
     var keyMonitor: Any?
 
@@ -88,6 +90,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
             let passed = MainActor.assumeIsolated { Core.shared.passShortcut(e) }
             return passed ? nil : ev
         }
+        Suspender.shared.start()
         emit(["type": "ready"])
     }
 
@@ -158,6 +161,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         c.websiteDataStore = store
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.preferences.isElementFullscreenEnabled = true
+        Logins.shared.install(c)
         return c
     }
 
@@ -209,10 +213,12 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
     /// made yet is made and loads `url`.
     func show(_ id: String, _ m: [String: Any]) {
         let wv = pages[id] ?? {
+            if Suspender.shared.restore(id), let v = pages[id] { return v }
             let v = makePage(id)
             if let s = m["url"] as? String, !s.isEmpty { load(v, s) }
             return v
         }()
+        Suspender.shared.shown(id)
         wv.frame = frame(x: m["x"] as? Double ?? 0, y: m["y"] as? Double ?? 0,
                          w: m["w"] as? Double ?? 0, h: m["h"] as? Double ?? 0)
         // Rounded like the space the app left for it.
@@ -227,8 +233,10 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
 
     /// Hide one page, or every page when no id is given.
     func hide(_ id: String?) {
-        let hiding = id.map { pages[$0].map { [$0] } ?? [] } ?? Array(pages.values)
+        let ids = id.map { pages[$0] == nil ? [] : [$0] } ?? Array(pages.keys)
+        let hiding = ids.compactMap { pages[$0] }
         for v in hiding { v.isHidden = true }
+        for i in ids { Suspender.shared.hidden(i) }
         if let r = window?.firstResponder as? NSView, hiding.contains(where: { r.isDescendant(of: $0) }),
            let ui { window?.makeFirstResponder(ui) }
     }
@@ -250,8 +258,10 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
     }
 
     func close(_ id: String) {
+        Suspender.shared.forget(id)
         guard let wv = pages.removeValue(forKey: id) else { return }
         observers.removeValue(forKey: id)
+        Logins.shared.forget(id)
         wv.stopLoading()
         wv.removeFromSuperview()
         emit(["type": "closed", "id": id])
@@ -275,12 +285,24 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         case "stop": wv?.stopLoading()
         case "focus": if let wv { window?.makeFirstResponder(wv) }
         case "find": find(wv, id: id, m)
+        case "capture": capture(wv, id: id)
         case "find_clear":
             wv?.evaluateJavaScript("window.getSelection().removeAllRanges()")
         case "permission_answer":
             if let rid = m["rid"] as? String, let h = permissions.removeValue(forKey: rid) {
+                asking[rid] = nil
                 h((m["allow"] as? Bool ?? false) ? .grant : .deny)
             }
+        case "logins_offer":
+            let logins = (m["logins"] as? [[String: Any]] ?? []).compactMap { l -> Offer? in
+                guard let lid = l["lid"] as? String else { return nil }
+                return Offer(lid: lid, username: l["username"] as? String ?? "")
+            }
+            Logins.shared.offer(id, origin: m["origin"] as? String ?? "", logins: logins)
+        case "fill":
+            // Sent by Rust only, after Touch ID (web_pages/logins.rs).
+            Logins.shared.fill(id, origin: m["origin"] as? String ?? "",
+                               username: m["username"] as? String ?? "", password: m["password"] as? String ?? "")
         case "reveal":
             if let p = m["path"] as? String {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)])
@@ -289,6 +311,9 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
             emit(["type": "error", "message": "unknown command \(cmd)"])
         }
     }
+
+    /// Whether a page has a question you have not answered.
+    func waitingOn(_ id: String) -> Bool { asking.values.contains(id) }
 
     func find(_ wv: WKWebView?, id: String, _ m: [String: Any]) {
         guard let wv else { return }
@@ -468,6 +493,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
         let rid = UUID().uuidString
         permissions[rid] = decisionHandler
+        asking[rid] = id(of: webView)
         let kind: String
         switch type {
         case .camera: kind = "camera"

@@ -19,6 +19,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import WebBar from '$lib/components/tabs/WebBar.svelte';
 	import WebHistory from '$lib/components/tabs/WebHistory.svelte';
+	import { webKeep } from '$lib/stores/webKeep.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import type { Tab } from '$lib/tabs/types';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
@@ -60,20 +61,23 @@
 	function onKeydown(e: KeyboardEvent) {
 		if (!active || !e.metaKey || e.ctrlKey) return;
 		const key = e.key.toLowerCase();
+		const plain = !e.shiftKey;
 		const handled =
-			key === 'l' && !e.shiftKey
+			key === 'l' && plain
 				? (webPages.focusAddress(id), true)
-				: key === 'f' && !e.shiftKey
+				: key === 'f' && plain
 					? (webPages.openFind(id), true)
-					: key === 'g'
-						? (webPages.find(id, e.shiftKey), true)
-						: key === 'r' && !e.shiftKey
-							? (nav('reload'), true)
-							: key === '[' && !e.shiftKey && page?.back
-								? (nav('back'), true)
-								: key === ']' && !e.shiftKey && page?.forward
-									? (nav('forward'), true)
-									: false;
+					: key === 'd' && plain && page?.url
+						? (webKeep.keep(id), true)
+						: key === 'g'
+							? (webPages.find(id, e.shiftKey), true)
+							: key === 'r' && plain
+								? (nav('reload'), true)
+								: key === '[' && plain && page?.back
+									? (nav('back'), true)
+									: key === ']' && plain && page?.forward
+										? (nav('forward'), true)
+										: false;
 		if (handled) {
 			e.preventDefault();
 			e.stopImmediatePropagation();

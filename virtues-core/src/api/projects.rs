@@ -838,7 +838,7 @@ pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectIt
     // chat in the project can search it (`search::query::resolve_project_scope`).
     // The link is filed either way; a bookmark that fails is logged.
     if url.starts_with("https://") || url.starts_with("http://") {
-        let req = crate::api::bookmarks::SaveBookmarkRequest { url: url.to_string(), note: None, tags: None };
+        let req = crate::api::bookmarks::SaveBookmarkRequest { url: url.to_string(), note: None, tags: None, piece: None, title: None };
         if let Err(e) = crate::api::bookmarks::save_bookmark(pool, req).await {
             tracing::warn!(project = %project_id, error = %e, "a link filed in a project could not be saved as a bookmark");
         }

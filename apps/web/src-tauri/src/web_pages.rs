@@ -20,6 +20,8 @@ const MAIN: &str = "main";
 
 #[cfg(target_os = "macos")]
 mod history;
+#[cfg(target_os = "macos")]
+mod logins;
 
 #[cfg(target_os = "macos")]
 mod core {
@@ -44,15 +46,19 @@ mod core {
         // SAFETY: the core passes a NUL-terminated string valid for this call.
         let text = unsafe { CStr::from_ptr(json) }.to_string_lossy();
         let Some(app) = APP.get() else { return };
-        if super::tracing() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return };
+        let kind = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        // A sent sign-in carries a password: it is never printed.
+        if super::tracing() && kind != "login_submitted" {
             // A frozen page's picture is a long data URL.
             let short: String = text.chars().take(400).collect();
             eprintln!("[web_page] event {short}");
         }
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-            super::history::on_event(&value);
-            let _ = app.emit_to(super::MAIN, "web-page", value);
+        super::history::on_event(&value);
+        if super::logins::on_event(app, &value) {
+            return;
         }
+        let _ = app.emit_to(super::MAIN, "web-page", value);
     }
 
     /// Set up the core once, then pass it the command. Runs on the main
@@ -75,13 +81,14 @@ mod core {
 ///
 /// The history commands are answered here, from the history file, and
 /// return what they read: `history_list` `{query, limit}` the pages visited,
-/// `history_clear` `{since}` (unix ms, or null for all) how many went. Every
-/// other command goes to the Swift core and returns null.
+/// `history_clear` `{since}` (unix ms, or null for all) how many went.
+/// `login_save` and `login_dismiss` `{rid}` answer an offer to save a
+/// password (`logins.rs`). Every other command goes to the Swift core and
+/// returns null.
 #[tauri::command]
 pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "macos")]
     {
-        use tauri::Manager;
         if tracing() && cmd.get("cmd").and_then(|c| c.as_str()) != Some("show") {
             eprintln!("[web_page] command {cmd}");
         }
@@ -96,24 +103,35 @@ pub async fn web_page(app: AppHandle, cmd: serde_json::Value) -> Result<serde_js
                 let since = cmd.get("since").and_then(|s| s.as_f64());
                 return history::clear(since).map(|n| serde_json::json!(n)).map_err(|e| e.to_string());
             }
+            Some(c @ ("login_save" | "login_dismiss")) => {
+                let rid = cmd.get("rid").and_then(|r| r.as_str()).unwrap_or("");
+                return logins::answer(&app, c, rid).await;
+            }
+            Some(c) if !logins::from_page_allowed(c) => return Err(format!("{c} is not a command the page sends")),
             _ => {}
         }
-        let json = std::ffi::CString::new(cmd.to_string()).map_err(|e| e.to_string())?;
-        let win = app.get_webview_window(MAIN).ok_or("the main window is not open")?;
-        let handle = app.clone();
-        win.with_webview(move |pw| {
-            // SAFETY: inside `with_webview`, on the main thread, where both
-            // pointers are the main window's and alive.
-            unsafe { core::run(&handle, pw.ns_window(), pw.inner(), &json) };
-        })
-        .map(|()| serde_json::Value::Null)
-        .map_err(|e| e.to_string())
+        to_core(&app, cmd).map(|()| serde_json::Value::Null)
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, cmd);
         Err("Web pages open in the Mac app.".into())
     }
+}
+
+/// Pass one command to the Swift core, on the main thread.
+#[cfg(target_os = "macos")]
+fn to_core(app: &AppHandle, cmd: serde_json::Value) -> Result<(), String> {
+    use tauri::Manager;
+    let json = std::ffi::CString::new(cmd.to_string()).map_err(|e| e.to_string())?;
+    let win = app.get_webview_window(MAIN).ok_or("the main window is not open")?;
+    let handle = app.clone();
+    win.with_webview(move |pw| {
+        // SAFETY: inside `with_webview`, on the main thread, where both
+        // pointers are the main window's and alive.
+        unsafe { core::run(&handle, pw.ns_window(), pw.inner(), &json) };
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// `VIRTUES_WEB_TRACE=1` prints each command but `show`, and each event, to

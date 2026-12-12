@@ -13,6 +13,7 @@
 import { onWebPageEvent, webPage, type WebPageEvent } from '$lib/tauri/webPages';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { siteOf } from '$lib/utils/webAddress';
+import { webKeep } from '$lib/stores/webKeep.svelte';
 
 const STORAGE_KEY = 'virtues-web-pages';
 /** The most pages kept in the list. Older ones close. */
@@ -31,11 +32,18 @@ export interface WebPage {
 	error: string | null;
 }
 
+/**
+ * What a page's row asks or says: a site's question (`kind` camera,
+ * microphone, or both), an offer to save a password you sent (`save`,
+ * `update`), or a message about a fill (`notice`).
+ */
 export interface WebPrompt {
 	rid: string;
 	id: string;
 	site: string;
 	kind: string;
+	username?: string;
+	message?: string;
 }
 
 export interface WebDownload {
@@ -181,9 +189,24 @@ class WebPagesStore {
 	}
 
 	answer(rid: string, allow: boolean): void {
+		const prompt = this.prompts.find((p) => p.rid === rid);
 		this.prompts = this.prompts.filter((p) => p.rid !== rid);
-		void webPage({ cmd: 'permission_answer', rid, allow });
+		if (!prompt || prompt.kind === 'notice') return;
+		// A password you sent is saved, or forgotten, by the app's Rust.
+		if (prompt.kind === 'save' || prompt.kind === 'update') {
+			void webPage({ cmd: allow ? 'login_save' : 'login_dismiss', rid });
+		} else {
+			void webPage({ cmd: 'permission_answer', rid, allow });
+		}
 	}
+
+	/** The page whose row speaks for `id`: a sign-in window's opener, else itself. */
+	#owner(id: string): string {
+		return this.#popups[id] ?? id;
+	}
+
+	/** The page each open sign-in window came from. */
+	#popups: Record<string, string> = {};
 
 	#event(e: WebPageEvent): void {
 		switch (e.type) {
@@ -233,7 +256,33 @@ class WebPagesStore {
 				this.frozen[e.id] = e.image;
 				return;
 			case 'permission':
-				this.prompts = [...this.prompts, { rid: e.rid, id: e.id, site: e.site, kind: e.kind }];
+				this.prompts = [...this.prompts, { rid: e.rid, id: this.#owner(e.id), site: e.site, kind: e.kind }];
+				return;
+			case 'login_offer': {
+				const id = this.#owner(e.id);
+				// A newer offer for the page replaces one not yet answered.
+				const old = this.prompts.filter((p) => p.id === id && (p.kind === 'save' || p.kind === 'update'));
+				for (const p of old) void webPage({ cmd: 'login_dismiss', rid: p.rid });
+				this.prompts = [
+					...this.prompts.filter((p) => !old.includes(p)),
+					{ rid: e.rid, id, site: e.site, kind: e.update ? 'update' : 'save', username: e.username },
+				];
+				return;
+			}
+			case 'fill_failed':
+				this.prompts = [
+					...this.prompts,
+					{ rid: `n-${crypto.randomUUID()}`, id: this.#owner(e.id), site: '', kind: 'notice', message: e.message },
+				];
+				return;
+			case 'captured':
+				void webKeep.captured(e);
+				return;
+			case 'popup_window':
+				this.#popups[e.id] = e.opener;
+				return;
+			case 'popup_closed':
+				delete this.#popups[e.id];
 				return;
 			case 'download':
 				this.download = { name: e.name, path: e.path ?? null, state: e.state, error: e.error ?? null };

@@ -29,6 +29,8 @@ export type WebPageCommand =
 	| { cmd: 'back' | 'forward' | 'reload' | 'stop' | 'focus' | 'find_clear'; id: string }
 	| { cmd: 'find'; id: string; text: string; backwards?: boolean }
 	| { cmd: 'permission_answer'; rid: string; allow: boolean }
+	| { cmd: 'login_save' | 'login_dismiss'; rid: string }
+	| { cmd: 'capture'; id: string }
 	| { cmd: 'reveal'; path: string };
 
 export type WebPageEvent =
@@ -41,6 +43,10 @@ export type WebPageEvent =
 	| { type: 'nav_error'; id: string; url: string; error: string }
 	| { type: 'find'; id: string; text: string; found: boolean }
 	| { type: 'permission'; rid: string; id: string; site: string; kind: string }
+	| { type: 'login_offer'; rid: string; id: string; site: string; username: string; update: boolean }
+	| { type: 'fill_failed'; id: string; message: string }
+	| { type: 'captured'; id: string; url: string; title: string; text: string; t: number | null }
+	| { type: 'suspended'; id: string }
 	| { type: 'download'; state: 'started' | 'done' | 'failed'; name: string; path?: string; error?: string }
 	| { type: 'popup_window'; id: string; opener: string; url: string }
 	| { type: 'popup_closed'; id: string }

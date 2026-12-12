@@ -5,7 +5,8 @@
 	 * toolbar's middle (ActionToolbar). Both rows are the pane row every item
 	 * has, so a web page differs from a chat or a page only in what it says.
 	 *
-	 * The row says one thing at a time: a site's question while it waits,
+	 * The row says one thing at a time: a site's question, an offer to save
+	 * a password you sent, or a message about a fill while it waits,
 	 * else the find field while it is open, else Reload and the address. The
 	 * row keeps its height for all three, so the page never moves.
 	 */
@@ -15,6 +16,9 @@
 	import { webPages } from '$lib/stores/webPages.svelte';
 	import { addressFor, siteOf } from '$lib/utils/webAddress';
 	import { webPage } from '$lib/tauri/webPages';
+	import { webKeep } from '$lib/stores/webKeep.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 
 	let { id }: { id: string } = $props();
 
@@ -22,6 +26,23 @@
 	/** The question shown now; a second one waits for this one's answer. */
 	const ask = $derived(webPages.prompts.find((p) => p.id === id));
 	const finding = $derived(webPages.finding[id] !== undefined);
+	/** The piece ⌘D just kept, while its row is open. */
+	const kept = $derived(webKeep.kept[id]);
+	const keptIn = $derived(projectStore.projects.find((p) => p.id === kept?.projectId)?.name ?? 'No project');
+	let projectButton = $state<HTMLElement | null>(null);
+
+	function pickProject() {
+		const r = projectButton?.getBoundingClientRect();
+		if (!r) return;
+		contextMenu.show({ x: r.left, y: r.bottom + 4 }, [
+			...projectStore.projects.map((p) => ({
+				id: `keep-${p.id}`,
+				label: p.name,
+				action: () => void webKeep.move(id, p.id),
+			})),
+			{ id: 'keep-none', label: 'No project', action: () => void webKeep.move(id, null) },
+		]);
+	}
 
 	let addressField = $state<HTMLInputElement | null>(null);
 	let findField = $state<HTMLInputElement | null>(null);
@@ -62,11 +83,44 @@
 	}
 </script>
 
-{#if ask}
+{#if ask?.kind === 'notice'}
+	<div class="web-bar ask" role="status">
+		<span class="say">{ask.message}</span>
+		<TextAction onclick={() => webPages.answer(ask.rid, false)}>OK</TextAction>
+	</div>
+{:else if ask?.kind === 'save' || ask?.kind === 'update'}
+	<div class="web-bar ask" role="alertdialog" aria-label="Save password">
+		<span class="say">
+			{ask.kind === 'update' ? 'Update your saved password' : 'Save your password'}
+			{ask.username ? `for ${ask.username} on ${ask.site}` : `for ${ask.site}`}?
+		</span>
+		<Button variant="secondary" onclick={() => webPages.answer(ask.rid, false)}>Not now</Button>
+		<Button onclick={() => webPages.answer(ask.rid, true)}>{ask.kind === 'update' ? 'Update' : 'Save'}</Button>
+	</div>
+{:else if ask}
 	<div class="web-bar ask" role="alertdialog" aria-label="Permission">
 		<span class="say">{ask.site} wants to {PROMPT_WORDS[ask.kind] ?? `use your ${ask.kind}`}.</span>
 		<Button variant="secondary" onclick={() => webPages.answer(ask.rid, false)}>Don't allow</Button>
 		<Button onclick={() => webPages.answer(ask.rid, true)}>Allow</Button>
+	</div>
+{:else if kept}
+	<div class="web-bar ask" role="group" aria-label="Kept">
+		<span class="say kept-what">{kept.error ?? kept.what}</span>
+		<input
+			class="field why"
+			value={kept.why}
+			placeholder="Why you kept it"
+			spellcheck="true"
+			oninput={(e) => (kept.why = e.currentTarget.value)}
+			onblur={() => void webKeep.saveWhy(id)}
+			onkeydown={(e) => {
+				if (e.key === 'Enter' || e.key === 'Escape') void webKeep.done(id);
+			}}
+		/>
+		<span bind:this={projectButton}>
+			<TextAction onclick={pickProject}>{keptIn}</TextAction>
+		</span>
+		<TextAction onclick={() => void webKeep.done(id)}>Done</TextAction>
 	</div>
 {:else if finding}
 	<div class="web-bar" role="search">
@@ -181,6 +235,16 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	/* The kept row: what was kept takes a third, the why the rest. */
+	.kept-what {
+		flex: 0 1 auto;
+		max-width: 34%;
+	}
+
+	.why {
+		flex: 1;
 	}
 
 	.muted {
