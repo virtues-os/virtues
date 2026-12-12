@@ -159,7 +159,7 @@ struct Engine {
     sessions: HashMap<String, String>,
     /// Events were lost, so `pages` may be wrong until rebuilt from Chrome.
     targets_stale: bool,
-    /// Background tabs a skill program's requests go through, one per
+    /// Side tabs a skill program's requests go through, one per
     /// website, kept out of `pages` so the agent's tab stays the active one.
     side_tabs: HashMap<String, (String, String)>,
     last_used: Instant,
@@ -372,7 +372,7 @@ pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> R
     in_side_tab(page, SideCall::Fetch { url, headers }, list).await
 }
 
-/// Open `page` in the background tab for its website and read it as a person
+/// Open `page` in the side tab for its website and read it as a person
 /// does: a pause, then a few scrolls down it with pauses between
 /// ([`page::Page::linger`]). A skill visits the page it asks from before it
 /// asks, so the site sees the requests a visit makes. Answers where the tab
@@ -386,7 +386,7 @@ enum SideCall<'a> {
     Visit,
 }
 
-/// One call in a website's background tab, held to `list` and with what the
+/// One call in a website's side tab, held to `list` and with what the
 /// browser sent recorded.
 async fn in_side_tab(page: &str, call: SideCall<'_>, list: &[String]) -> Result<(Value, Vec<Request>), String> {
     let page = checked_url(page)?;
@@ -535,14 +535,20 @@ pub async fn site_session(url: &str, domains: &[String]) -> Result<(Vec<Value>, 
     Ok((jar, agent))
 }
 
-/// Close the background tabs skill programs used.
+/// Close the side tabs skill programs used.
 pub async fn close_side_tabs() {
     let mut slot = ENGINE.lock().await;
     let Some(engine) = slot.as_mut() else { return };
+    let closed = !engine.side_tabs.is_empty();
     for (_, (target, _)) in engine.side_tabs.drain() {
         if let Err(e) = engine.cdp.send(None, "Target.closeTarget", json!({ "targetId": target })).await {
             tracing::debug!(error = %e, "browser: a side tab was already gone");
         }
+    }
+    // A side tab may have been in front; the live view shows the assistant's
+    // tab again.
+    if let (true, Some(tab)) = (closed, engine.pages.last()) {
+        let _ = engine.cdp.send(None, "Target.activateTarget", json!({ "targetId": tab })).await;
     }
 }
 
@@ -815,11 +821,12 @@ impl Engine {
         self.side_tabs.values().any(|(t, _)| t == id)
     }
 
-    /// Make a request from a background tab on `page`'s website, opening the
+    /// Make a request from a side tab on `page`'s website, opening the
     /// tab or loading `page` in it first when it is not on that website.
     async fn fetch_in_side_tab(&mut self, page: &str, url: &str, headers: &Value) -> Result<Value, String> {
         let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
         let (target, session) = self.side_tab(&origin).await?;
+        self.show_side_tab(&target).await;
         let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
         let at = tab.url().await?;
         let on_site = url::Url::parse(&at).is_ok_and(|u| u.origin().ascii_serialization() == origin);
@@ -834,6 +841,7 @@ impl Engine {
     async fn visit_in_side_tab(&mut self, page: &str) -> Result<Value, String> {
         let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
         let (target, session) = self.side_tab(&origin).await?;
+        self.show_side_tab(&target).await;
         let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
         let mut out = tab.open(page).await?;
         tab.linger().await?;
@@ -841,7 +849,20 @@ impl Engine {
         Ok(out)
     }
 
-    /// The background tab for `origin`, opened when there is none.
+    /// Put a side tab in front while nobody watches the live view, so the
+    /// website's page is visible, as a page a person reads is. While someone
+    /// watches, the tab stays behind the one the viewer is using.
+    async fn show_side_tab(&self, target: &str) {
+        if view::VIEWERS.load(Ordering::Relaxed) > 0 {
+            return;
+        }
+        if let Err(e) = self.cdp.send(None, "Target.activateTarget", json!({ "targetId": target })).await {
+            tracing::debug!(error = %e, "browser: could not bring a side tab forward");
+        }
+    }
+
+    /// The side tab for `origin`, opened behind the active tab when there is
+    /// none.
     async fn side_tab(&mut self, origin: &str) -> Result<(String, String), String> {
         Ok(match self.side_tabs.get(origin) {
             Some(t) => t.clone(),
@@ -1021,6 +1042,9 @@ fn launch_script() -> String {
         "--disable-breakpad".into(),
         "--no-pings".into(),
         "--disable-dev-shm-usage".into(),
+        // The DevTools pipe alone sets `navigator.webdriver`, which every
+        // page can read as "a program drives this browser".
+        "--disable-blink-features=AutomationControlled".into(),
         "--kiosk".into(),
         "--window-position=0,0".into(),
         format!("--window-size={WIDTH},{HEIGHT}"),
@@ -1264,6 +1288,7 @@ mod tests {
         assert!(s.contains("--remote-debugging-pipe"));
         assert!(!s.contains("--remote-debugging-port"), "no port another process could drive");
         assert!(s.contains("--proxy-bypass-list=<-loopback>"));
+        assert!(s.contains("--disable-blink-features=AutomationControlled"), "navigator.webdriver stays false");
         assert!(s.contains("3<&0 4>&1"));
         assert_eq!(HEIGHT % 16, 0, "the hardware encoder needs a height divisible by 16");
     }

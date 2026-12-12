@@ -24,7 +24,7 @@
 //! written either way.
 //!
 //! When the server runs its own browser, the request is made from a
-//! background tab on instagram.com there instead (`virtues_skills::browser`):
+//! side tab on instagram.com there instead (`virtues_skills::browser`):
 //! the site sees its own page asking, with the tab's cookies, its own
 //! `x-ig-www-claim` and Chrome's headers. The stored sign-in starts the
 //! browser's session, and the browser keeps whatever the site changes in it.
