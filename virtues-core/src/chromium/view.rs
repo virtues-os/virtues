@@ -6,7 +6,7 @@
 //! own transient unit ([`UNIT`]) that joins the browser unit's namespaces
 //! (`JoinsNamespaceOf=`), so it reaches the display socket in the browser's
 //! private `/tmp` and nothing else of it. It grabs the page area only, under
-//! Chrome for Testing's bar, so a point in the picture is a point on the
+//! Chrome's tab strip and toolbar, so a point in the picture is a point on the
 //! page.
 //!
 //! The hardware encoder is used when the server has one (`h264_v4l2m2m`),
@@ -203,7 +203,7 @@ async fn stop_stream() {
     }
 }
 
-/// The page area on the virtual display: Chrome for Testing's bar sits
+/// The page area on the virtual display: Chrome's tab strip and toolbar sit
 /// above it. Its height is cut to a multiple of 16 for the encoder.
 async fn page_area() -> Result<Area, String> {
     let (cdp, session) = super::view_target().await?;

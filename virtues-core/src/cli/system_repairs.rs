@@ -1133,7 +1133,7 @@ fn sidecar_limits(_data_dir: &std::path::Path) -> Outcome {
 #[cfg(target_os = "linux")]
 fn browser_packages(_data_dir: &std::path::Path) -> Outcome {
     use std::process::Command;
-    if crate::chromium::install::dir().is_none() || !std::path::Path::new("/usr/bin/apt-get").is_file() {
+    if !crate::chromium::install::supported() || !std::path::Path::new("/usr/bin/apt-get").is_file() {
         return Outcome::Converged;
     }
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();

@@ -70,7 +70,7 @@ pub const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
 const WIDTH: u32 = 1536;
 const HEIGHT: u32 = 864;
 
-/// Where the unit sees the Chromium build, read-only.
+/// Where the unit sees Chrome's folder (`install::dir`), read-only.
 const CHROME_INSIDE: &str = "/opt/chrome";
 
 /// The unit's state directory as the unit sees it.
@@ -79,9 +79,9 @@ const STATE_INSIDE: &str = "/var/lib/virtues-browser";
 /// The virtual display's program. The installer installs it.
 const XVFB: &str = "/usr/bin/Xvfb";
 
-/// Where Chrome for Testing reads the policies an administrator sets. The
-/// unit sees [`write_policies`]' folder here, read-only.
-const POLICIES_INSIDE: &str = "/etc/opt/chrome_for_testing/policies";
+/// Where Google Chrome reads the policies an administrator sets. The unit
+/// sees [`write_policies`]' folder here, read-only.
+const POLICIES_INSIDE: &str = "/etc/opt/chrome/policies";
 
 /// The browser's policies. Chrome does not offer to save a password typed
 /// into a page, which it would keep as plain text in the profile
@@ -124,26 +124,26 @@ pub const UNAVAILABLE: &str = "This server cannot run its own browser, so a skil
      It needs Linux with systemd.";
 
 /// Whether this server can run the browser: a Linux server with the sandbox's
-/// systemd backend, a pinned Chromium build for its processor, and Xvfb. The
-/// Chromium build itself is downloaded on first use if it is not there yet.
+/// systemd backend, a processor Google publishes Chrome for, and Xvfb. Chrome
+/// itself is downloaded on first use if it is not there yet.
 pub fn can_run() -> bool {
     cfg!(target_os = "linux")
         && Backend::for_this_server() == Backend::Systemd
         && crate::skill_runner::which_systemd_run().is_some()
         && Path::new(XVFB).is_file()
-        && install::dir().is_some()
+        && install::supported()
 }
 
-/// Download the Chromium build in the background when this server can run
+/// Download Chrome in the background when this server can run
 /// the browser and does not have it yet, so the first browser call does not
-/// wait on a 200 MB download.
+/// wait on a 150 MB download.
 pub fn prefetch() {
     if !can_run() || install::installed() {
         return;
     }
     tokio::spawn(async {
         if let Err(e) = install::ensure().await {
-            tracing::warn!(error = %e, "browser: could not download Chromium; the first browser call will try again");
+            tracing::warn!(error = %e, "browser: could not download Chrome; the first browser call will try again");
         }
     });
 }
@@ -305,7 +305,7 @@ async fn engine(slot: &mut Option<Engine>) -> Result<&mut Engine, String> {
         }
     }
     if slot.is_none() && can_run() && !install::installed() {
-        // The download is about 200 MB and would not fit in one call's
+        // The download is about 150 MB and would not fit in one call's
         // wait; it goes on in the background and a later call starts.
         prefetch();
         return Err(INSTALLING.into());
@@ -635,7 +635,7 @@ fn with_refusals(op: &str, out: Result<Value, String>, refused: &[crate::egress:
     }
 }
 
-const INSTALLING: &str = "The browser on the server is being downloaded (about 200 MB). Try again in a \
+const INSTALLING: &str = "The browser on the server is being downloaded (about 150 MB). Try again in a \
      minute or two, and tell the owner if it still is not ready.";
 
 /// Stop the browser after [`IDLE_STOP`] without a call. One watcher at a
@@ -763,7 +763,7 @@ impl Engine {
         }
         // Reports every page that exists now as created, then each new one.
         engine.cdp.send(None, "Target.setDiscoverTargets", json!({ "discover": true })).await?;
-        tracing::info!(version = install::VERSION, "browser: started");
+        tracing::info!(version = %install::version(), "browser: started");
         Ok(engine)
     }
 
@@ -1155,7 +1155,9 @@ fn browser_unit(chrome_dir: &Path, policies: &Path, egress: &Path, gpu: Option<&
 /// Start the virtual display, wait for its socket, and run Chrome on it with
 /// the DevTools pipe on descriptors 3 and 4: the unit's stdin and stdout.
 /// Chrome's own output goes to stderr. With `gpu`, Chrome draws through
-/// Vulkan on the unit's render node.
+/// Vulkan on the unit's render node. `CHROME_VERSION_EXTRA` is what the
+/// package's own `google-chrome` script sets, and how Chrome knows it is the
+/// stable channel.
 fn launch_script(gpu: bool) -> String {
     let mut flags = vec![
         "--remote-debugging-pipe".to_string(),
@@ -1197,6 +1199,7 @@ fn launch_script(gpu: bool) -> String {
         "{XVFB} :0 -screen 0 {WIDTH}x{HEIGHT}x24 -nolisten tcp >/dev/null 2>&1 &\n\
          for i in $(seq 100); do [ -S /tmp/.X11-unix/X0 ] && break; sleep 0.05; done\n\
          export DISPLAY=:0\n\
+         export CHROME_VERSION_EXTRA=stable\n\
          exec {CHROME_INSIDE}/chrome {} 3<&0 4>&1 1>&2",
         // Quoted, because `<-loopback>` would read as a redirection.
         flags.iter().map(|f| format!("'{f}'")).collect::<Vec<_>>().join(" ")
@@ -1383,7 +1386,7 @@ mod tests {
             "NoNewPrivileges=yes",
             "InaccessiblePaths=-/var/lib/virtues",
             "BindReadOnlyPaths=/b/chrome:/opt/chrome",
-            "BindReadOnlyPaths=/b/policies:/etc/opt/chrome_for_testing/policies",
+            "BindReadOnlyPaths=/b/policies:/etc/opt/chrome/policies",
             "StateDirectory=virtues-browser",
         ] {
             assert!(props.iter().any(|p| p == must), "missing {must}");
