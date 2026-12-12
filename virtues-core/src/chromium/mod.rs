@@ -379,18 +379,61 @@ pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> R
     in_side_tab(page, SideCall::Fetch { url, headers }, list).await
 }
 
-/// Open `page` in the side tab for its website and read it as a person
-/// does: a pause, then a few scrolls down it with pauses between
-/// ([`page::Page::linger`]). A skill visits the page it asks from before it
-/// asks, so the site sees the requests a visit makes. Answers where the tab
-/// ended up, as `page_url`.
-pub async fn visit(page: &str, list: &[String]) -> Result<(Value, Vec<Request>), String> {
-    in_side_tab(page, SideCall::Visit, list).await
+/// Read `page` in the side tab for its website as a person does, and keep
+/// what the page itself loaded while it was read: each response whose
+/// address holds `capture`. Without `more` the tab opens `page`, pauses and
+/// scrolls a little ([`page::Page::linger`]); with `more` it reads further
+/// down the page it is on ([`page::Page::read_on`]), so a page that loads
+/// more near its end asks for the next part. The skill sends no request of
+/// its own. Answers `{page_url, responses: [{url, status, body, truncated}]}`
+/// and what the browser sent.
+pub async fn read(page: &str, capture: Option<&str>, more: bool, list: &[String]) -> Result<(Value, Vec<Request>), String> {
+    in_side_tab(page, SideCall::Read { capture, more }, list).await
 }
 
 enum SideCall<'a> {
     Fetch { url: &'a str, headers: &'a Value },
-    Visit,
+    Read { capture: Option<&'a str>, more: bool },
+}
+
+/// The most responses one read keeps.
+const MAX_CAPTURED: usize = 20;
+
+/// How long a read waits, after it finished scrolling, for responses it is
+/// keeping to finish loading.
+const CAPTURE_WAIT: Duration = Duration::from_secs(15);
+
+/// The responses a read is keeping, by request id, address and status, and
+/// when the last one arrived.
+#[derive(Default)]
+struct Captures {
+    seen: Vec<(String, String, u64)>,
+    last: Option<Instant>,
+}
+
+/// Follow `session`'s data responses (`cdp::kept`) and keep each whose
+/// address holds `capture`. Ends when the events end or the task is aborted.
+async fn capture_responses(mut events: broadcast::Receiver<cdp::Event>, session: String, capture: String, kept: Arc<Mutex<Captures>>) {
+    loop {
+        let ev = match events.recv().await {
+            Ok(ev) => ev,
+            Err(broadcast::error::RecvError::Lagged(n)) => {
+                tracing::debug!(lost = n, "browser: a read lost network events");
+                continue;
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        if ev["method"] != "Network.responseReceived" || ev["sessionId"].as_str() != Some(session.as_str()) {
+            continue;
+        }
+        let p = &ev["params"];
+        let (Some(id), Some(url)) = (p["requestId"].as_str(), p["url"].as_str()) else { continue };
+        let Ok(mut k) = kept.lock() else { return };
+        if url.contains(&capture) && k.seen.len() < MAX_CAPTURED {
+            k.seen.push((id.to_string(), url.to_string(), p["status"].as_u64().unwrap_or(0)));
+            k.last = Some(Instant::now());
+        }
+    }
 }
 
 /// One call in a website's side tab, held to `list` and with what the
@@ -399,7 +442,7 @@ async fn in_side_tab(page: &str, call: SideCall<'_>, list: &[String]) -> Result<
     let page = checked_url(page)?;
     let url = match &call {
         SideCall::Fetch { url, .. } => Some(checked_url(url)?),
-        SideCall::Visit => None,
+        SideCall::Read { .. } => None,
     };
     for u in std::iter::once(&page).chain(url.as_ref()) {
         let host = url::Url::parse(u).ok().and_then(|p| p.host_str().map(str::to_string)).unwrap_or_default();
@@ -418,7 +461,8 @@ async fn in_side_tab(page: &str, call: SideCall<'_>, list: &[String]) -> Result<
     engine.page_hosts = Some(HashSet::new());
     let out = match (&call, &url) {
         (SideCall::Fetch { headers, .. }, Some(url)) => engine.fetch_in_side_tab(&page, url, headers).await,
-        _ => engine.visit_in_side_tab(&page).await,
+        (SideCall::Read { capture, more }, _) => engine.read_in_side_tab(&page, *capture, *more).await,
+        (SideCall::Fetch { .. }, None) => unreachable!("a fetch's url is checked above"),
     };
     // The list goes back before the connections close, so none opened under
     // this call's list outlives it. What they sent is this call's alone,
@@ -850,15 +894,51 @@ impl Engine {
         Ok(out)
     }
 
-    async fn visit_in_side_tab(&mut self, page: &str) -> Result<Value, String> {
+    async fn read_in_side_tab(&mut self, page: &str, capture: Option<&str>, more: bool) -> Result<Value, String> {
         let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
         let (target, session) = self.side_tab(&origin).await?;
         self.show_side_tab(&target).await;
+        // Listening starts before the page is touched, so its first
+        // responses are not missed.
+        let kept: Arc<Mutex<Captures>> = Arc::default();
+        let listener = capture.map(|c| {
+            tokio::spawn(capture_responses(self.cdp.events(), session.clone(), c.to_string(), kept.clone()))
+        });
         let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
-        let mut out = tab.open(page).await?;
-        tab.linger().await?;
-        out["page_url"] = json!(tab.url().await?);
-        Ok(out)
+        let acted = if more {
+            tab.read_on().await
+        } else {
+            match tab.open(page).await {
+                Ok(_) => tab.linger().await,
+                Err(e) => Err(e),
+            }
+        };
+        if let Some(listener) = listener {
+            // A page often asks a moment after it settles: wait until the
+            // responses have been quiet for a while, or a little longer when
+            // none came.
+            let waited = Instant::now();
+            loop {
+                let last = kept.lock().ok().and_then(|k| k.last);
+                let settled = match last {
+                    Some(at) => at.elapsed() >= Duration::from_millis(1_500),
+                    None => waited.elapsed() >= Duration::from_secs(4),
+                };
+                if settled || waited.elapsed() >= CAPTURE_WAIT {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            listener.abort();
+        }
+        acted?;
+        let seen = kept.lock().map(|mut k| std::mem::take(&mut k.seen)).unwrap_or_default();
+        let mut responses = Vec::new();
+        for (id, url, status) in seen {
+            let (body, truncated) = tab.response_body(&id).await?;
+            responses.push(json!({ "url": url, "status": status, "body": body, "truncated": truncated }));
+        }
+        Ok(json!({ "page_url": tab.url().await?, "responses": responses }))
     }
 
     /// Put a side tab in front while nobody watches the live view, so the
@@ -1115,7 +1195,11 @@ pub async fn dev_check(url: &str) -> i32 {
     let mut failed = 0;
     for (op, args) in steps {
         let started = Instant::now();
-        let out = run_op(op, &args).await;
+        // A handoff where a live view can be shown waits for a viewer; the
+        // check moves on after a while.
+        let out = tokio::time::timeout(Duration::from_secs(20), run_op(op, &args))
+            .await
+            .unwrap_or_else(|_| Err("no answer in 20 seconds".into()));
         let ms = started.elapsed().as_millis();
         match &out {
             Ok(v) => {
@@ -1172,19 +1256,38 @@ pub async fn dev_check(url: &str) -> i32 {
     // refused.
     let site = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
     let jar = json!({ "secrets": { "jar": [{ "name": "virtues_check", "value": "x", "domain": site }] } });
-    match run_socket::RunSocket::start(vec![site.clone()], Some(jar)) {
+    // `VIRTUES_CHECK_WEBSITES` adds websites the page loads from, and
+    // `VIRTUES_CHECK_CAPTURE` / `VIRTUES_CHECK_CAPTURE_MORE` say what the two
+    // reads keep: on opening the page, and further down it.
+    let mut sites = vec![site.clone()];
+    sites.extend(std::env::var("VIRTUES_CHECK_WEBSITES").unwrap_or_default().split_whitespace().map(str::to_string));
+    let capture = std::env::var("VIRTUES_CHECK_CAPTURE").unwrap_or_else(|_| "/".into());
+    let capture_more = std::env::var("VIRTUES_CHECK_CAPTURE_MORE").unwrap_or_else(|_| capture.clone());
+    match run_socket::RunSocket::start(sites, Some(jar)) {
         Ok(sock) => {
             for req in [
                 json!({ "op": "seed", "page": url, "replace": false }),
                 json!({ "op": "fetch", "page": url, "url": url, "headers": { "accept": "text/html", "x-check": "{cookie:virtues_check}" } }),
                 json!({ "op": "fetch", "page": url, "url": "https://www.iana.org/" }),
+                json!({ "op": "read", "page": url, "capture": capture }),
+                json!({ "op": "read", "page": url, "capture": capture_more, "more": true }),
             ] {
+                let started = Instant::now();
                 let answer = socket_ask(sock.path(), &req).await;
                 let mut shown = answer.clone();
                 if let Some(b) = shown["ok"]["body"].as_str().map(|b| b.chars().count()) {
                     shown["ok"]["body"] = json!(format!("<{b} chars>"));
                 }
-                println!("socket {}: {shown}", req["op"]);
+                if let Some(rs) = shown["ok"]["responses"].as_array_mut() {
+                    let n = rs.len();
+                    for r in rs.iter_mut() {
+                        let b = r["body"].as_str().map_or(0, |b| b.chars().count());
+                        r["body"] = json!(format!("<{b} chars>"));
+                    }
+                    rs.truncate(3);
+                    shown["ok"]["kept"] = json!(n);
+                }
+                println!("socket {} ({} ms): {shown}", req["op"], started.elapsed().as_millis());
             }
             let sent = sock.finish().await;
             println!("socket run sent: {:?}", sent.iter().map(|r| (&r.host, r.refused.is_some())).collect::<Vec<_>>());

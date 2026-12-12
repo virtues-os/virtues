@@ -67,11 +67,41 @@ pub async fn fetch(page: &str, url: &str, headers: &[(&str, &str)]) -> Result<Fe
     })
 }
 
-/// Open `page` in the side tab for its website and read it as a person
-/// does, with a pause and a few scrolls, before asking from it with
-/// [`fetch`]. Returns where the tab ended up: a site that ended the session
-/// sends it to a login page.
-pub async fn visit(page: &str) -> Result<String> {
-    let out = ask(json!({ "op": "visit", "page": page })).await?;
-    Ok(out["page_url"].as_str().unwrap_or_default().to_string())
+/// A response the page itself loaded while [`read`] read it.
+#[derive(Debug)]
+pub struct Loaded {
+    pub url: String,
+    pub status: u16,
+    pub body: String,
+}
+
+/// What [`read`] saw.
+#[derive(Debug)]
+pub struct Read {
+    /// Where the tab ended up: a site that ended the session sends it to a
+    /// login page.
+    pub page_url: String,
+    pub responses: Vec<Loaded>,
+}
+
+/// Read `page` in the side tab for its website as a person does, or with
+/// `more` read further down the page the tab is on, and keep the responses
+/// the page itself loaded meanwhile whose address holds `capture`. The
+/// site sees its own page asking, with its own headers; the skill sends no
+/// request of its own.
+pub async fn read(page: &str, capture: &str, more: bool) -> Result<Read> {
+    let out = ask(json!({ "op": "read", "page": page, "capture": capture, "more": more })).await?;
+    let mut responses = Vec::new();
+    for r in out["responses"].as_array().into_iter().flatten() {
+        let url = r["url"].as_str().unwrap_or_default().to_string();
+        if r["truncated"] == true {
+            return Err(anyhow!("the answer from {url} was too large to read"));
+        }
+        responses.push(Loaded {
+            url,
+            status: r["status"].as_u64().unwrap_or(0) as u16,
+            body: r["body"].as_str().unwrap_or_default().to_string(),
+        });
+    }
+    Ok(Read { page_url: out["page_url"].as_str().unwrap_or_default().to_string(), responses })
 }
