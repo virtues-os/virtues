@@ -226,7 +226,12 @@ history beyond a local file.
 
    Default browser built on `wave` 2026-12-11, not tried: the Info.plist
    declares web links, a link opened that way becomes a web page,
-   and Settings → This Mac asks macOS to make Virtues the default. Passkeys
+   and Settings → This Mac asks macOS to make Virtues the default.
+   Launched as the default browser with no link to open, the app starts on
+   a new web page with the cursor in its address, as Apple's criteria for
+   the entitlement ask; a reload does not open another. Apple's request was
+   sent 2026-12-11 (App ID `com.virtues.desktop`, registered that day).
+   Passkeys
    need no code: WebKit offers them once the signed app carries
    `com.apple.developer.web-browser.public-key-credential`, which goes into
    `entitlements.plist` only after Apple grants it, since a signed app
