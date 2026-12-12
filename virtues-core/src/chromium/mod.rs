@@ -1,4 +1,4 @@
-//! The assistant's browser on the server: a pinned Chromium, always
+//! The assistant's browser on the server: Google Chrome (`install`), always
 //! available while the server is on, whatever the owner's Mac is doing.
 //!
 //! **Where it runs.** In the sandbox (`crate::sandbox`), as model code and the
