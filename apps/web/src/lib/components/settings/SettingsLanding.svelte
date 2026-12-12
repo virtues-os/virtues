@@ -76,7 +76,7 @@
 	function openLink(link: LandingLink) {
 		if (link.setting) openSetting(link.setting, spoken);
 		// Sources has its own page outside Settings, named after itself.
-		else if (!link.route.startsWith('/virtues')) windowShellStore.navigate(link.route, { label: link.label });
+		else if (!link.route.startsWith('/virtues')) windowShellStore.open(link.route, { label: link.label });
 		else openSettingsPage(link.route, spoken);
 	}
 

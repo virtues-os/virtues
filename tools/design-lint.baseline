@@ -3,14 +3,14 @@
 #     bash tools/design-lint.sh --update-baseline
 # Raising a number here is how the ratchet stops being one — fix the page instead,
 # or annotate the single line with `design-ok: <why>` if the grammar allows it.
-31 shadow
-11 tiny-type
-4 half-px-type
+29 shadow
+8 tiny-type
+3 half-px-type
 21 mono
-21 mono-literal
-123 hex-literal
-33 rgb-literal
-8 radius
+9 mono-literal
+79 hex-literal
+32 rgb-literal
+7 radius
 274 off-grid
-55 no-reduced-motion
+10 no-reduced-motion
 0 serif-impossible

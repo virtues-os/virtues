@@ -69,7 +69,7 @@
 
 	function go(route: string, close: () => void) {
 		close();
-		windowShellStore.openTabFromRoute(route, { focusExisting: true });
+		windowShellStore.open(route, { focusExisting: true });
 	}
 </script>
 

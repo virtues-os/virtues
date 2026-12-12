@@ -250,13 +250,16 @@ export function usePageStatus(mark: () => StatusMark | null | undefined): { read
  * under its view (see `usePageActions`). The toolbar names the page from
  * the path's last segment. While `inToolbar` is false the component draws
  * its own breadcrumb.
+ *
+ * The phone has no toolbar, but the path is set there too: its menu reads
+ * the open item's project from it (itemProject.ts).
  */
 export function usePageCrumbs(path: () => CrumbPath | null | undefined): { readonly inToolbar: boolean } {
 	const tabId = getContext<(() => string) | undefined>(TAB_ID);
 	const inToolbar = $derived(!!tabId && !mobileLayout.isMobile);
 	$effect(() => {
 		const p = path();
-		if (!inToolbar || !p || !tabId) return;
+		if (!p || !tabId) return;
 		return paneActions.setCrumbs(tabId(), p);
 	});
 	return {

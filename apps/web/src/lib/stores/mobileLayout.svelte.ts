@@ -15,6 +15,7 @@
  */
 
 import type { ProjectSummary } from '$lib/api/client';
+import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 
 const MOBILE_BREAKPOINT = 768;
 
@@ -92,6 +93,23 @@ export const mobileLayout = {
 	closeDrawer() {
 		drawerOpen = false;
 		searchOpen = false;
+	},
+	/**
+	 * A menu opened from the drawer whose items open a view (the server menu,
+	 * New): each item closes the drawer first, so what it opens shows.
+	 */
+	closingDrawer(items: ContextMenuItem[]): ContextMenuItem[] {
+		return items.map((item) => {
+			const run = item.action;
+			if (!run) return item;
+			return {
+				...item,
+				action: () => {
+					mobileLayout.closeDrawer();
+					return run();
+				},
+			};
+		});
 	},
 	/**
 	 * Search, in the menu's place: the menu takes the whole width and its

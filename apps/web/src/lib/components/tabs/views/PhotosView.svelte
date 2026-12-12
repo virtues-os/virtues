@@ -101,7 +101,7 @@
 	function open(p: PhotoApi, e: MouseEvent) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(routeOf(p), { label: titleOf(p) });
+		windowShellStore.open(routeOf(p), { label: titleOf(p) });
 	}
 </script>
 

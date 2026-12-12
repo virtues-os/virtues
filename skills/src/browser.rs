@@ -67,7 +67,7 @@ pub async fn fetch(page: &str, url: &str, headers: &[(&str, &str)]) -> Result<Fe
     })
 }
 
-/// Open `page` in the background tab for its website and read it as a person
+/// Open `page` in the side tab for its website and read it as a person
 /// does, with a pause and a few scrolls, before asking from it with
 /// [`fetch`]. Returns where the tab ended up: a site that ended the session
 /// sends it to a login page.

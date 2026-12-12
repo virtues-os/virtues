@@ -17,7 +17,7 @@ const dialog = vi.hoisted(() => ({ confirmAction: vi.fn() }));
 vi.mock('$lib/stores/dialog.svelte', () => dialog);
 // Its link to the run history opens a tab through the window shell, which
 // loads the whole app. Nothing here presses it.
-vi.mock('$lib/stores/window-shell.svelte', () => ({ windowShellStore: { openRouteBeside: vi.fn() } }));
+vi.mock('$lib/stores/window-shell.svelte', () => ({ windowShellStore: { openBeside: vi.fn() } }));
 
 const { default: ServerTaskOpen } = await import('./ServerTaskOpen.svelte');
 

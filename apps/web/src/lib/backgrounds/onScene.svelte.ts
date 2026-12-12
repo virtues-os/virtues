@@ -1,18 +1,18 @@
 /**
  * Words that stand straight on the background take the ink that reads over
- * the part of the picture behind them. A picture that fills the window can
- * be a pale sky behind the headline and a dark wood behind the notes line,
- * so each element is measured on its own.
+ * the part of the picture behind them. A picture that fills the new chat's
+ * card can be a pale sky behind the headline and a dark wood behind the
+ * notes line, so each element is measured on its own.
  *
  * `use:onScene` sets `data-on-scene` to `light` or `dark`, which gives the
  * element the `--on-scene*` colors (themes.css) once the picture has loaded.
- * It sets nothing over the plain desk or a background that fades up from
- * the bottom: the theme's own ink reads over those.
+ * It sets nothing over plain paper or a background that fades up from the
+ * bottom: the theme's own ink reads over those.
  */
 import { background } from '$lib/stores/background.svelte';
 import { DIM_BRIGHTNESS, inkOver, type SceneInk } from './resolve';
 
-/** A picture that fills the window, as much of it as measuring needs. */
+/** A picture that fills the card, as much of it as measuring needs. */
 interface FullPicture {
 	key: string;
 	sample: string;
@@ -22,7 +22,7 @@ interface FullPicture {
 	ink: SceneInk;
 }
 
-/** What fills the window now, or null when nothing does. */
+/** What fills the card now, or null when nothing does. */
 function fullPicture(): FullPicture | null {
 	const shown = background.arrived;
 	return shown.kind === 'picture' && !shown.strip ? shown : null;

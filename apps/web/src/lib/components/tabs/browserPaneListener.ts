@@ -31,20 +31,19 @@ export async function listenForBrowserOpen(): Promise<() => void> {
 }
 
 /**
- * Show the Browser tab on `url`, the page the shell is showing. A Browser tab
- * already open changes page in place and comes to the front of its pane, so
- * the owner's focus stays where it is; otherwise one opens beside the
- * current view.
+ * Show the Browser tab on `url`, the page the shell is showing. The window's
+ * one Browser tab changes page in place and comes to the front of the side
+ * pane; otherwise one opens there.
  */
 export function showBrowserTab(url: string): void {
 	const route = `/browser?url=${encodeURIComponent(url)}`;
 	const label = browserLabel(url);
-	const open = windowShellStore.findTab((t) => t.type === 'browser');
+	const open = windowShellStore.findOnScreen((t) => t.type === 'browser');
 	if (open) {
 		// No address: bring the tab forward on the page it shows.
-		if (url) windowShellStore.updateTab(open.tab.id, { route, label });
-		windowShellStore.setActiveTabInPane(open.tab.id, open.paneId as 'left' | 'right');
+		if (url) windowShellStore.updateTab(open.id, { route, label });
+		windowShellStore.showTab(open.id);
 		return;
 	}
-	windowShellStore.openAside({ type: 'browser', route, label, icon: 'mynaui:globe' });
+	windowShellStore.openBeside(route, { label });
 }

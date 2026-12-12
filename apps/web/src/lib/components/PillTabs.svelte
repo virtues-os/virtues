@@ -13,6 +13,11 @@
 	 *
 	 * The fill is measured from the chosen tab, so a count that changes or a
 	 * row that wraps moves it too. The first placement lands without sliding.
+	 *
+	 * `stretch` gives each tab an equal share of the row and the touch
+	 * height, as the phone's Skills page has it. `scroll` keeps the row on
+	 * one line that scrolls sideways, as the phone's Inbox kinds do, and
+	 * brings the chosen tab into view.
 	 */
 	import Icon from '$lib/components/Icon.svelte';
 	import { SNAPPY_STYLE } from '$lib/utils/springEasing';
@@ -22,6 +27,8 @@
 		options,
 		label,
 		onchange,
+		stretch = false,
+		scroll = false,
 	}: {
 		value: T;
 		/** `count`, when given, is said after the label: how many the tab holds. */
@@ -29,6 +36,10 @@
 		/** The row's accessible name. */
 		label: string;
 		onchange: (value: T) => void;
+		/** Equal tabs across the whole row, at the touch height. */
+		stretch?: boolean;
+		/** One line that scrolls sideways instead of wrapping. */
+		scroll?: boolean;
 	} = $props();
 
 	function onkeydown(e: KeyboardEvent) {
@@ -51,11 +62,25 @@
 		fill = el ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight } : null;
 	}
 
+	/** Scrolls a sideways row just far enough to show the chosen tab and
+	 *  the row's inset beside it. */
+	function reveal() {
+		const el = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+		if (!scroll || !row || !el) return;
+		const inset = parseFloat(getComputedStyle(row).paddingLeft) || 0;
+		const left = el.offsetLeft - inset;
+		const right = el.offsetLeft + el.offsetWidth + inset - row.clientWidth;
+		const behavior = sliding && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto';
+		if (row.scrollLeft > left) row.scrollTo({ left, behavior });
+		else if (row.scrollLeft < right) row.scrollTo({ left: right, behavior });
+	}
+
 	// A new choice, or a label or count that changed, places the fill again.
 	$effect(() => {
 		void value;
 		void options;
 		measure();
+		reveal();
 	});
 
 	$effect(() => {
@@ -79,7 +104,7 @@
 	});
 </script>
 
-<div bind:this={row} class="pill-tabs" role="tablist" aria-label={label} tabindex="-1" style={SNAPPY_STYLE} {onkeydown}>
+<div bind:this={row} class="pill-tabs" class:stretch class:scroll role="tablist" aria-label={label} tabindex="-1" style={SNAPPY_STYLE} {onkeydown}>
 	{#if fill}
 		<span
 			class="fill"
@@ -162,6 +187,32 @@
 	.pill:hover {
 		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
+	}
+	.stretch {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+	}
+	.stretch .pill {
+		height: 36px;
+		font-size: var(--text-label);
+	}
+	/* One line that scrolls sideways. The caller may run the row out to
+	   the screen's edges and set --pill-tabs-inset, so the first tab still
+	   lines up with the text beside it. */
+	.scroll {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		padding-inline: var(--pill-tabs-inset, 0px);
+		scrollbar-width: none;
+	}
+	.scroll::-webkit-scrollbar {
+		display: none;
+	}
+	.scroll .pill {
+		flex: none;
+		white-space: nowrap;
 	}
 	.count {
 		margin-left: 6px;

@@ -1,10 +1,15 @@
 /**
- * Shared sidebar state — reactive store consumed by UnifiedSidebar (owner)
- * and the window header, which toggles it and lines its tabs up with it.
+ * Shared sidebar state — reactive store consumed by UnifiedSidebar (owner),
+ * the sidebar's top row (WindowHeader) and the main view's header
+ * (ActionToolbar), which shows the sidebar again while it is hidden.
  */
 
 const STORAGE_KEY = "virtues-sidebar-collapsed";
 const WIDTH_KEY = "virtues-sidebar-width";
+const HIDDEN_KEY = "virtues-sidebar-hidden-style";
+
+/** What the sidebar leaves when hidden: its icons (SidebarRail), or nothing. */
+export type HiddenStyle = "icons" | "none";
 
 /**
  * The sidebar's width.
@@ -36,17 +41,27 @@ export const DESK_GAP_PX = 12;
 export const SIDEBAR_INSET = DESK_GAP_PX;
 /** Air between the sidebar and the pane beside it. */
 export const PANE_GAP_PX = 10;
-
 /**
- * The rail, the sidebar closed to its glyphs: a glass column 40px wide
- * (themes.css, --rail-w). Each row is a 32px square 4px in from its edges,
- * with a 16px glyph in the middle.
+ * The hidden sidebar's width: its icons (SidebarRail) stand on the window's
+ * background exactly where the open sidebar's row icons do, so the same icon
+ * does not shift as the sidebar opens and closes, with a pane gap after.
+ * A row stands 4px in from the column's edge (UnifiedSidebar), and the rail's
+ * 32px button centres its 16px icon where the row's 8px padding puts it.
  */
-export const RAIL_GLASS_PX = 40;
+export const RAIL_ROW_INSET_PX = 4;
+export const SIDEBAR_RAIL_PX = DESK_GAP_PX + RAIL_ROW_INSET_PX + 32 + PANE_GAP_PX;
+
 /** A header control's height and a tab's (themes.css, --chrome-tab-h). */
 export const CHROME_TAB_PX = 34;
-/** The aside's width with the sidebar closed: the air, the rail, the gap. */
-export const RAIL_WIDTH = SIDEBAR_INSET + RAIL_GLASS_PX + PANE_GAP_PX;
+/**
+ * The main view's header (ActionToolbar), the first row of its card. The
+ * window's top row is this row: the sidebar's first row and the side pane's
+ * strip stand on its centre line, and so do the Mac app's traffic lights
+ * (src-tauri traffic_lights.rs, CENTRE_Y). The line is the window's air, the
+ * card's 1px edge and half this row from the window's top edge, 37px. The
+ * app layout hands it to CSS as `--main-header-h`.
+ */
+export const MAIN_HEADER_PX = 48;
 
 function clampWidth(v: number): number {
 	if (!Number.isFinite(v)) return SIDEBAR_DEFAULT_WIDTH;
@@ -54,11 +69,12 @@ function clampWidth(v: number): number {
 }
 
 let collapsed = $state(false);
+let hiddenStyle = $state<HiddenStyle>("icons");
 let width = $state(SIDEBAR_DEFAULT_WIDTH);
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-// True while the seam is being dragged. Not persisted. The window header
-// lines its tab strips up with the cards below, and it drops its width
-// transition while this is on so the strips follow the pointer.
+// True while the seam is being dragged. Not persisted. The ∴ in the
+// sidebar's top row (HeaderMark) drops its width transition while this is
+// on, so it follows the pointer.
 let resizing = $state(false);
 // True while the top row's menu is open (HeaderMark). Not persisted. The
 // sidebar's list steps back behind the menu while it is on (HomePanel).
@@ -70,6 +86,7 @@ if (typeof localStorage !== "undefined") {
 	if (stored !== null) {
 		collapsed = stored === "true";
 	}
+	if (localStorage.getItem(HIDDEN_KEY) === "none") hiddenStyle = "none";
 	const storedWidth = localStorage.getItem(WIDTH_KEY);
 	if (storedWidth !== null) {
 		// Clamp on read as well as on write: the bounds can move between
@@ -79,6 +96,9 @@ if (typeof localStorage !== "undefined") {
 		width = clampWidth(OLD_DEFAULT_WIDTHS.includes(n) ? SIDEBAR_DEFAULT_WIDTH : n);
 	}
 }
+
+/** Called just before the sidebar opens or closes, while the page still shows the old state. */
+const beforeChange = new Set<() => void>();
 
 export const sidebarState = {
 	get collapsed() {
@@ -90,6 +110,7 @@ export const sidebarState = {
 		// shell that moves with the sidebar picks the same one.
 		if (typeof document !== "undefined" && val !== collapsed) {
 			document.documentElement.dataset.sidebarMotion = val ? "closing" : "opening";
+			for (const run of beforeChange) run();
 		}
 		collapsed = val;
 		if (typeof localStorage !== "undefined") {
@@ -98,6 +119,31 @@ export const sidebarState = {
 	},
 	toggle() {
 		sidebarState.collapsed = !collapsed;
+	},
+	/**
+	 * Run `fn` just before each open and close, while the page still shows
+	 * the old state: what moves with the sidebar measures where it stands.
+	 * Returns the call that stops it.
+	 */
+	beforeChange(fn: () => void): () => void {
+		beforeChange.add(fn);
+		return () => beforeChange.delete(fn);
+	},
+
+	get hiddenStyle(): HiddenStyle {
+		return hiddenStyle;
+	},
+	set hiddenStyle(val: HiddenStyle) {
+		hiddenStyle = val;
+		if (typeof localStorage !== "undefined") localStorage.setItem(HIDDEN_KEY, val);
+	},
+	/** Whether the hidden sidebar shows its icons now. */
+	get railShown() {
+		return collapsed && hiddenStyle === "icons";
+	},
+	/** The sidebar's width while hidden: the rail, or the window's air. */
+	get hiddenWidth() {
+		return hiddenStyle === "icons" ? SIDEBAR_RAIL_PX : SIDEBAR_INSET;
 	},
 
 	/** Panel width in px, always within [MIN, MAX]. */
@@ -128,14 +174,5 @@ export const sidebarState = {
 	},
 	set headMenuOpen(val: boolean) {
 		headMenuOpen = val;
-	},
-
-	/**
-	 * Where the pane starts, in px from the window's left edge: one gap past
-	 * the rail with the sidebar closed, and one gap past the sidebar with it
-	 * open. The window header aligns the left pane's tabs to this.
-	 */
-	get cardLeft() {
-		return collapsed ? RAIL_WIDTH : SIDEBAR_INSET + width + PANE_GAP_PX;
 	},
 };

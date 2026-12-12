@@ -183,7 +183,7 @@
 	});
 
 	function openSource(id: string, name: string) {
-		windowShellStore.navigate(`/sources/${id}`, { label: name });
+		windowShellStore.open(`/sources/${id}`, { label: name });
 	}
 	const openSettings = (route: string) => openSettingsPage(route, DEFAULT_ASSISTANT_NAME);
 	/** A line's own page: its source, or every stream for the line that has none. */
@@ -452,7 +452,7 @@
 					{#each g.rows as row (row.id)}
 						<div class="title" style:top="{row.y - 22}px">
 							{#if row.quiet}
-								<button type="button" class="name link" onclick={() => windowShellStore.navigate('/sources', { label: 'Sources' })}>{row.name}</button>
+								<button type="button" class="name link" onclick={() => windowShellStore.open('/sources', { label: 'Sources' })}>{row.name}</button>
 							{:else}
 								<button type="button" class="name link" onclick={() => openLine(row.id, row.name)}>{row.name}</button>
 							{/if}

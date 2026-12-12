@@ -109,7 +109,7 @@
 				head: last.title || 'Untitled chat',
 				line: lastText,
 				open: () =>
-					windowShellStore.openTabFromRoute(`/chat/${last.conversation_id}`, {
+					windowShellStore.open(`/chat/${last.conversation_id}`, {
 						label: last.title || undefined,
 						focusExisting: true
 					}),
@@ -122,7 +122,7 @@
 				kicker: 'Sleep, last night',
 				head: hoursMinutes(nights.last),
 				line: nights.usual ? USUAL_LINE[nights.usual] : null,
-				open: nights.lastUrl ? () => windowShellStore.openTabFromRoute(nights!.lastUrl!, { focusExisting: true }) : null,
+				open: nights.lastUrl ? () => windowShellStore.open(nights!.lastUrl!, { focusExisting: true }) : null,
 				url: nights.lastUrl,
 				sleep: true,
 				before: 'Last night you slept ',

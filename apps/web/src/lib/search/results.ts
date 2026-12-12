@@ -31,6 +31,7 @@
  * `#settings` or `#commands` shows that kind only. `#projects` and `#tags`
  * still work.
  */
+import { siteAddress } from '$lib/utils/webAddress';
 import type { LocalSearchHit } from '$lib/api/client';
 import { matchRank } from '$lib/search/match';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
@@ -137,12 +138,6 @@ export function parseQuery(raw: string): { scope: Scope | null; text: string } {
 	const token = trimmed.match(/^#(\w+)/)?.[1]?.toLowerCase();
 	const scope = token ? (SCOPES[token] ?? null) : null;
 	return { scope, text: scope ? trimmed.replace(/^#\w+\s*/, '') : trimmed };
-}
-
-/** "virtues.com" or "https://…", as the URL to open. */
-export function addressOf(text: string): string | null {
-	if (!/^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(text)) return null;
-	return /^https?:\/\//i.test(text) ? text : `https://${text}`;
 }
 
 const QUESTION_WORDS = new Set([
@@ -326,7 +321,7 @@ export function searchGroups(input: {
 	if (!text) return emptyGroups(input.here);
 
 	const groups: SearchGroup[] = [];
-	const url = addressOf(text);
+	const url = siteAddress(text);
 	const question = !url && isQuestion(text);
 	const ask: SearchGroup = { label: null, rows: [{ kind: 'ask', query: text }] };
 
@@ -392,7 +387,7 @@ export function contentGlyph(hit: LocalSearchHit): string {
 	return ROOMS[hit.ontology]?.glyph ?? 'atlas:sources';
 }
 
-const RECORD_NOUN: Record<RecentKind, string> = { chat: 'Chat', page: 'Page', project: 'Project', skill: 'Site' };
+const RECORD_NOUN: Record<RecentKind, string> = { chat: 'Chat', page: 'Page', project: 'Project', skill: 'Site', web: 'Web page' };
 
 /** `content_bookmark` → "Bookmark": the kind as a noun, without the table's prefix. */
 function contentNoun(hit: LocalSearchHit): string {

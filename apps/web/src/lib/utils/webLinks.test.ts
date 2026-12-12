@@ -1,14 +1,19 @@
 // @vitest-environment happy-dom
 /**
- * Where a link to the web opens in the app on a computer (`webLinks.ts`): the
- * Browser tab on a click, the default browser on ⌘-click, a middle click, the
+ * Where a link to the web opens in the app on a computer (`webLinks.ts`): a
+ * web page beside the item in the Mac app, the Browser tab in a Mac shell
+ * without web pages, the default browser on ⌘-click, a middle click, the
  * menu, or while the assistant is using the Browser. Links on the box and
  * links in an editor are left to their own handlers.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/utils/platform', () => ({ isTauri: true, isIOS: false }));
+vi.mock('$lib/utils/platform', () => ({ isTauri: true, isIOS: false, isMacOS: true }));
+// Most tests here are a Mac shell without web pages, where a click opens
+// the Browser tab; the web page test turns them on.
+vi.mock('$lib/tauri/webPages', () => ({ canWebPages: vi.fn(async () => false) }));
+vi.mock('$lib/stores/webPages.svelte', () => ({ webPages: { openNew: vi.fn(), openBeside: vi.fn() } }));
 vi.mock('svelte-sonner', () => ({ toast: { info: vi.fn() } }));
 vi.mock('$lib/stores/contextMenu.svelte', () => ({ contextMenu: { show: vi.fn() } }));
 vi.mock('$lib/stores/browserAgent.svelte', () => ({ browserAgent: { driving: false } }));
@@ -24,6 +29,8 @@ import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { browserAgent } from '$lib/stores/browserAgent.svelte';
 import { showBrowserTab } from '$lib/components/tabs/browserPaneListener';
 import { browserPaneOpen, canBrowserPane, openExternal } from '$lib/tauri/bridge';
+import { canWebPages } from '$lib/tauri/webPages';
+import { webPages } from '$lib/stores/webPages.svelte';
 import { setBackendOrigin } from '$lib/config/backend';
 import { ASSISTANT_BROWSING_NOTICE, isWebLink, listenForWebLinks, openWebLink } from './webLinks';
 
@@ -33,6 +40,7 @@ const BOX = 'http://127.0.0.1:7117';
 beforeEach(() => {
 	vi.clearAllMocks();
 	browserAgent.driving = false;
+	vi.mocked(canWebPages).mockResolvedValue(false);
 	vi.mocked(canBrowserPane).mockResolvedValue(true);
 	vi.mocked(browserPaneOpen).mockResolvedValue(undefined);
 	setBackendOrigin(BOX);
@@ -57,6 +65,14 @@ describe('isWebLink', () => {
 });
 
 describe('openWebLink', () => {
+	it('opens the page as a web page beside the item where the Mac app has them', async () => {
+		vi.mocked(canWebPages).mockResolvedValue(true);
+		await openWebLink(PAGE);
+		expect(webPages.openBeside).toHaveBeenCalledWith(PAGE);
+		expect(browserPaneOpen).not.toHaveBeenCalled();
+		expect(openExternal).not.toHaveBeenCalled();
+	});
+
 	it('opens the page in the Browser tab on the Mac', async () => {
 		await openWebLink(PAGE);
 		expect(browserPaneOpen).toHaveBeenCalledWith(PAGE);

@@ -30,7 +30,7 @@ vi.mock('$lib/components/pages/nodes/FigureNode.svelte', () => ({ default: () =>
 vi.mock('$lib/stores/contextMenu.svelte', () => ({ contextMenu: { show: vi.fn(), reachFirstRow: vi.fn() } }));
 vi.mock('$lib/stores/linkEditor.svelte', () => ({ linkEditor: { show: vi.fn() } }));
 vi.mock('$lib/stores/window-shell.svelte', () => ({
-	windowShellStore: { openRouteBeside: vi.fn(), openTabFromRoute: vi.fn(), openInNewTab: vi.fn() },
+	windowShellStore: { open: vi.fn(), openBeside: vi.fn() },
 }));
 vi.mock('svelte-sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('$lib/api/client', async (orig) => ({
@@ -98,8 +98,8 @@ afterEach(() => {
 	vi.mocked(contextMenu.show).mockClear();
 	vi.mocked(contextMenu.reachFirstRow).mockClear();
 	vi.mocked(linkEditor.show).mockClear();
-	vi.mocked(windowShellStore.openTabFromRoute).mockClear();
-	vi.mocked(windowShellStore.openRouteBeside).mockClear();
+	vi.mocked(windowShellStore.open).mockClear();
+	vi.mocked(windowShellStore.openBeside).mockClear();
 });
 
 /** An editor on a shared page, as the app mounts one. */
@@ -475,14 +475,14 @@ describe('links', () => {
 		const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
 		a.dispatchEvent(click);
 		expect(click.defaultPrevented).toBe(true);
-		expect(windowShellStore.openTabFromRoute).toHaveBeenCalledWith('/person/person_1', { label: 'Nick' });
+		expect(windowShellStore.open).toHaveBeenCalledWith('/person/person_1', { label: 'Nick' });
 
 		editor.view.posAtCoords = () => ({ pos: posIn(editor, 'Nick', 1), inside: -1 });
 		const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 });
 		a.dispatchEvent(menu);
 		expect(menu.defaultPrevented).toBe(true);
 		const items = vi.mocked(contextMenu.show).mock.calls[0][1].map((i) => i.id);
-		expect(items).toEqual(['open', 'open-new-tab', 'open-beside', 'copy-link']);
+		expect(items).toEqual(['open', 'open-beside', 'copy-link']);
 	});
 });
 
@@ -512,14 +512,14 @@ describe('a click with ⌘ or Ctrl', () => {
 		expect(editor.state.doc.child(0).textContent).toBe('First paragraph, kept.');
 	});
 
-	it('on a ref opens it in a new tab beside this one, leaving this tab where it was', () => {
-		vi.mocked(windowShellStore.openInNewTab).mockClear();
-		vi.mocked(windowShellStore.openTabFromRoute).mockClear();
+	it('on a ref opens it beside, leaving this page where it was', () => {
+		vi.mocked(windowShellStore.openBeside).mockClear();
+		vi.mocked(windowShellStore.open).mockClear();
 		const editor = bound('<p>Ask <a href="/person/person_1">Nick</a> today.</p>', [links()]);
 		const at = posIn(editor, 'Nick', 1);
 		modClick(editor, editor.view.dom.querySelector('a')!, at, -1);
-		expect(windowShellStore.openInNewTab).toHaveBeenCalledWith('/person/person_1', 'Nick');
-		expect(windowShellStore.openTabFromRoute).not.toHaveBeenCalled();
+		expect(windowShellStore.openBeside).toHaveBeenCalledWith('/person/person_1', { label: 'Nick' });
+		expect(windowShellStore.open).not.toHaveBeenCalled();
 	});
 
 	it('on a widget selects it, as a plain click does', () => {

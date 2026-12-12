@@ -45,7 +45,6 @@
 	import { usePageActions, usePageStatus } from '$lib/stores/paneActions.svelte';
 	import { SLOTS } from '$lib/stores/modelSlots.svelte';
 	import { pagesStore } from '$lib/stores/pages.svelte';
-	import { inNewTab } from '$lib/utils/newActions';
 	import { skillBlockText } from '$lib/document/skill';
 	import { toast } from 'svelte-sonner';
 
@@ -175,7 +174,7 @@
 	});
 
 	function openPage(id: string) {
-		windowShellStore.openTabFromRoute(`/page/${id}`, { focusExisting: true });
+		windowShellStore.open(`/page/${id}`, { focusExisting: true });
 	}
 
 	/** "Today at 7:00", "Yesterday at 7:00", "Mon 5 Oct at 7:00". */
@@ -265,12 +264,7 @@
 
 	function openConversation() {
 		if (!chatId || !action) return;
-		windowShellStore.openAside({
-			type: 'chat',
-			label: action.name,
-			route: `/chat/${chatId}`,
-			icon: 'atlas:skills'
-		});
+		windowShellStore.openBeside(`/chat/${chatId}`, { label: action.name, icon: 'atlas:skills' });
 	}
 
 	// "Run now" fires `trigger = "manual"`, which the runner refuses unless the
@@ -435,7 +429,7 @@
 	// Reconnect when the sign-in lapsed; otherwise another try is the fix.
 	const fix = $derived(failedNow ? runFix(failedNow.error ?? null) : null);
 	function openFix() {
-		if (fix) windowShellStore.openTabFromRoute(fix.href, { focusExisting: true });
+		if (fix) windowShellStore.open(fix.href, { focusExisting: true });
 	}
 
 	/** "Tuesday, 6 October". */
@@ -485,7 +479,7 @@
 		addingToPage = true;
 		try {
 			const page = await pagesStore.createNewPage(action.name, undefined, skillBlockText(action.id));
-			inNewTab()(`/page/${page.id}`, page.title);
+			windowShellStore.openBeside(`/page/${page.id}`, { label: page.title });
 		} catch {
 			toast.error("Your server couldn't make the page", { description: 'Nothing changed. Try again' });
 		} finally {

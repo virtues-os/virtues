@@ -3,7 +3,7 @@
 	 * The split page that two homes share: the Inbox and the Projects page's
 	 * Graph (`home`). Each home shows only its own views:
 	 *
-	 *   Inbox    List, Table, Calendar and Map. Tasks live here
+	 *   Inbox    List, Table, Calendar, Map and Graph. Tasks live here
 	 *   Projects  Graph. The Projects page draws its own List.
 	 *
 	 * The page is always split. The left side is how you find a thing, and
@@ -41,7 +41,6 @@
 	import PillTabs from '$lib/components/PillTabs.svelte';
 	import { usePageActions, usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { crumbsForRoute } from '$lib/tabs/crumbs';
-	import Background from '$lib/components/Background.svelte';
 	import { fade, slide } from '$lib/utils/transitions';
 	import { readCapture } from '$lib/tasks/capture';
 	import { inComposition } from '$lib/utils/ime';
@@ -128,7 +127,7 @@
 		{ id: 'map', label: 'Map' },
 	];
 	const HOME_VIEWS: Record<Home, View[]> = {
-		inbox: ['list', 'table', 'calendar', 'map'],
+		inbox: ['list', 'table', 'calendar', 'map', 'graph'],
 		threads: ['graph'],
 	};
 	const VIEW_ICON: Record<View, string> = {
@@ -423,9 +422,8 @@
 	);
 	/** The rows of the List's tab, one list with no headings. */
 	function filterRows(f: InboxFilter): InboxItem[] {
-		if (f === 'later') return laterItems(items);
-		if (f === 'done') return doneRows;
-		return pill === 'all' ? waitingRows : waitingRows.filter((it) => pillOf(it) === pill);
+		const rows = f === 'later' ? laterItems(items) : f === 'done' ? doneRows : pill === 'all' ? waitingRows : waitingRows.filter((it) => pillOf(it) === pill);
+		return view === 'graph' && graphProject ? rows.filter((it) => projectOf(it)?.id === graphProject) : rows;
 	}
 	/**
 	 * The one section of the List's tab, with where it folds. Now and Later
@@ -925,7 +923,9 @@
 	 * where there is room beside it, so the month takes the right side. A
 	 * narrow page draws the month alone.
 	 */
-	const listLeft = $derived(view === 'list' || ((view === 'calendar' || view === 'map') && wide));
+	const listLeft = $derived(view === 'list' || ((view === 'calendar' || view === 'map' || (view === 'graph' && filtered)) && wide));
+	/** The project the Graph is on. The List beside it shows only that project's things. */
+	let graphProject = $state<string | null>(null);
 	/** The Table's rows in the order it has them sorted, which it reports. */
 	let tableOrder = $state<InboxItem[]>([]);
 	/** Each project's time on that calendar, in minutes, for the List's headings. */
@@ -1078,7 +1078,7 @@
 
 	function openItem(it: InboxItem) {
 		const to = itemRoute(it);
-		if (to) windowShellStore.openTabFromRoute(to.route, { label: to.label, focusExisting: true });
+		if (to) windowShellStore.open(to.route, { label: to.label, focusExisting: true });
 		else if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
 	}
 
@@ -1109,7 +1109,7 @@
 		const to = newTabClick ? itemRoute(it) : null;
 		newTabClick = false;
 		if (to) {
-			windowShellStore.openInNewTab(to.route, to.label);
+			windowShellStore.openBeside(to.route, { label: to.label });
 			return;
 		}
 		// Beside the calendar a thing opens in a popover, so the calendar stays.
@@ -1234,9 +1234,9 @@
 	);
 	/**
 	 * The List is empty: nothing of yours is waiting at all, today or later.
-	 * Then the whole Inbox shows your background, with the capture line over
-	 * it. What your server needs to keep running is not yours to sort, so it
-	 * does not count; a quiet button on the picture opens it. The other
+	 * Then the Inbox says so in one line on its paper, over the capture line.
+	 * What your server needs to keep running is not yours to sort, so it
+	 * does not count; a quiet button under the line opens it. The other
 	 * filters say so in their list instead.
 	 */
 	const upkeepRows = $derived(sections.find((s) => s.key === 'upkeep')?.rows ?? []);
@@ -1244,11 +1244,11 @@
 		filtered && view === 'list' && filter === 'now' && pill === 'all' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
 	);
 	/**
-	 * Whether the right side is drawn. The Graph shows a chosen thing on its
-	 * own card, so it has none.
+	 * Whether the right side is drawn. In the Inbox the Graph sits there,
+	 * beside the List; on the Projects home it fills the page, so there is
+	 * none. The Table runs the page's width until you choose a row.
 	 */
-	/** The Table runs the page's width until you choose a row. */
-	const showReader = $derived(view !== 'graph' && !(view === 'table' && !current && !project));
+	const showReader = $derived((view !== 'graph' || listLeft) && !(view === 'table' && !current && !project));
 	/** The command box is on show: something that takes one is open beside the list. */
 	const commandShown = $derived(!!docked && wide && !atEmpty && showReader);
 	/** What D or T last asked the task page to open. It is for that task only. */
@@ -1424,9 +1424,9 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- The add box: one typed line becomes a task. It is a field at the
-     bottom of the view, on glass over the empty Inbox's picture. -->
+     bottom of the view. -->
 {#snippet captureLine()}
-	<div class="capture docked" class:lq={atEmpty}>
+	<div class="capture docked">
 		<span class="capture-ring" aria-hidden="true"></span>
 		<input
 			bind:value={captureText}
@@ -1467,7 +1467,7 @@
 		</div>
 		{#if filter === 'now'}
 			<div class="pills">
-				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} />
+				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} scroll={phone} />
 			</div>
 		{/if}
 	{/if}
@@ -1487,7 +1487,7 @@
 		<div class="inbox-empty-acts">
 			<Button variant="primary" onclick={newTaskHere}>New task</Button>
 			<Button variant="secondary" onclick={() => void newProject()}>New project</Button>
-			<TextAction onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Add a source</TextAction>
+			<TextAction onclick={() => windowShellStore.open('/sources', { focusExisting: true })}>Add a source</TextAction>
 		</div>
 	</div>
 {/snippet}
@@ -1568,13 +1568,12 @@
 <div class="door" class:empty-door={atEmpty} class:phone bind:clientWidth={doorWidth} onclickcapture={noteClick}>
 	{#if atEmpty}
 		<div class="empty-scene" transition:fade>
-			<Background position="70% 100%" />
 			<div class="zero-words">
-				<p class="zero-line lq">Nothing is waiting on you.</p>
+				<p class="zero-line">Nothing is waiting on you.</p>
 				{#if upkeepRows.length > 0}
-					<button type="button" class="zero-note lq" onclick={() => pick(upkeepRows[0].key)}>Your server needs a look</button>
+					<button type="button" class="zero-note" onclick={() => pick(upkeepRows[0].key)}>Your server needs a look</button>
 				{:else if anyReminded}
-					<button type="button" class="zero-note lq" onclick={() => setFilter('later')}>What you set for later is under Later.</button>
+					<button type="button" class="zero-note" onclick={() => setFilter('later')}>What you set for later is under Later.</button>
 				{/if}
 			</div>
 		</div>
@@ -1615,23 +1614,22 @@
 					Your server couldn't load your tasks. Check that it's running, then
 					<TextAction inline onclick={() => void tasksStore.load()}>try again</TextAction>.
 				</p>
-			{:else if view === 'graph' && !tasksStore.loaded}
+			{:else if view === 'graph' && !listLeft && !tasksStore.loaded}
 				<div class="body" aria-hidden="true"></div>
-			{:else if view === 'graph'}
+			{:else if view === 'graph' && !listLeft}
 				<InboxGraph
 					{items}
 					projects={activeProjects}
 					{projectOf}
 					picked={picked?.key ?? null}
-					lens={arrange}
-					onLens={(l) => setArrange(l)}
 					onPick={pick}
 					onOpen={(key) => {
 						const it = items.find((i) => i.key === key);
 						if (it) openItem(it);
 					}}
 					onProject={pickProject}
-					onRest={() => (choice = { kind: 'rest' })}
+					onFocus={(id) => (graphProject = id)}
+					dockInset={addShown && !listLeft ? 64 : 0}
 					onNew={newTaskHere}
 					newOnField={wide}
 				/>
@@ -1650,7 +1648,7 @@
 					{#each [0, 1, 2, 3] as i (i)}<div class="placeholder"></div>{/each}
 				</div>
 			{:else if atEmpty}
-				<!-- The background fills the Inbox (below the bar); the filter
+				<!-- The line stands in the Inbox (below the bar); the filter
 				     and the capture line stay, so there is always a way to the
 				     rest and a way to add one. -->
 				<div class="body">{#if phone}{@render listHead()}{/if}</div>
@@ -1689,8 +1687,8 @@
 						onProject={pickProject}
 						onSubject={(link) =>
 							newTabClick
-								? windowShellStore.openInNewTab(subjectUrl(link), subjectName(link))
-								: windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
+								? windowShellStore.openBeside(subjectUrl(link), { label: subjectName(link) })
+								: windowShellStore.open(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
 						onMoveProject={arrange === 'threads' ? moveProjects : undefined}
 						onMoveTask={arrange === 'threads' ? moveTask : undefined}
 						onLater={(key, when) => {
@@ -1795,6 +1793,26 @@
 							<ProjectPreview {project} onOpen={() => openProject(project)} onStep={stepProject} onTask={pickTask} />
 						</div>
 					{/key}
+				{:else if view === 'graph'}
+					<!-- The list is on the left, so the right side holds the field until you choose something. -->
+					<div class="cal-pane">
+						<InboxGraph
+							{items}
+							projects={activeProjects}
+							{projectOf}
+							picked={null}
+							onPick={pick}
+							onOpen={(key) => {
+								const it = items.find((i) => i.key === key);
+								if (it) openItem(it);
+							}}
+							onProject={(id) => {
+								const p = everyProject.find((x) => x.id === id);
+								if (p) openProject(p);
+							}}
+							onFocus={(id) => (graphProject = id)}
+						/>
+					</div>
 				{:else if view === 'map'}
 					<!-- The list is on the left, so the right side holds the map until you choose something. -->
 					<div class="cal-pane"><InboxMap stateKey={tab.id} {items} {now} picked={null} onPick={pick} {projectOf} /></div>
@@ -1999,6 +2017,12 @@
 	.pills {
 		margin: 0 0 12px;
 	}
+	/* On a phone the kinds stay on one line that scrolls sideways, out to
+	   the screen's edges. The first one still starts where the rows do. */
+	.door.phone .pills {
+		--pill-tabs-inset: var(--list-gutter, 24px);
+		margin-inline: calc(-1 * var(--pill-tabs-inset));
+	}
 	/* The capture line: a row like the others, with a field for a title. */
 	.capture {
 		display: flex;
@@ -2075,20 +2099,17 @@
 		margin: 0;
 		padding: 0 16px 0 14px;
 		box-sizing: border-box;
+		border: 1px solid var(--color-border);
 		border-radius: var(--radius-full);
+		background: var(--color-surface);
 		gap: 12px;
 		transition: border-color var(--motion-hover-out) var(--ease-premium);
 	}
 	.door.phone .capture.docked {
 		height: 48px;
 	}
-	/* Over the empty Inbox's picture the field is glass, which has its own edge. */
-	.capture.docked:not(.lq) {
-		border: 1px solid var(--color-border);
-		background: var(--color-surface);
-	}
-	.capture.docked:not(.lq):hover,
-	.capture.docked:not(.lq):focus-within {
+	.capture.docked:hover,
+	.capture.docked:focus-within {
 		border-color: var(--color-border-strong);
 		background: var(--color-surface);
 	}
@@ -2149,24 +2170,21 @@
 	}
 
 	/* The right side: the chosen thing, whole. */
-	/* Nothing needs you today: your background fills the right side, and
-	   one line stands on it in glass, which reads over any picture. */
-	/* The List is empty: the picture fills the Inbox under its bar, and the
-	   list's side gives up its width. */
+	/* The List is empty: the Inbox is plain paper, its line stands in the
+	   middle under the bar, and the list's side gives up its width. The
+	   picture shows on a new chat only. */
 	.empty-scene {
 		position: absolute;
 		inset: 48px 0 0;
 		z-index: 0;
-		--strip-height: 40%;
-		--strip-mask: var(--window-scene-mask);
 		pointer-events: none;
 	}
 	.empty-door :global(.main) {
 		position: relative;
 		z-index: 1;
 		background: none;
-		/* The page lies over the picture; only its controls take clicks, so
-		   the buttons on the picture are reachable. */
+		/* The page lies over the line; only its controls take clicks, so
+		   the button under the line is reachable. */
 		pointer-events: none;
 	}
 	.empty-door :global(.main .bar),
@@ -2192,11 +2210,20 @@
 		padding: 6px 16px;
 		border: 0;
 		border-radius: var(--radius-full);
+		background: none;
 		font: inherit;
 		font-size: var(--text-label);
-		color: var(--color-foreground);
+		color: var(--color-foreground-muted);
 		cursor: pointer;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
 		animation: zero-rise-plain 900ms var(--ease-premium) 400ms backwards;
+	}
+	.zero-note:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
 	}
 	@keyframes zero-rise-plain {
 		from {

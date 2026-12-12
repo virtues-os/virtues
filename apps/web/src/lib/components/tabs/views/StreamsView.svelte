@@ -47,7 +47,7 @@
 	const sourceName = (s: LakeStream) => names.get(s.source_id) ?? s.source_name;
 
 	function openSource(s: LakeStream) {
-		windowShellStore.navigate(`/sources/${s.source_id}`, { label: sourceName(s) });
+		windowShellStore.open(`/sources/${s.source_id}`, { label: sourceName(s) });
 	}
 </script>
 

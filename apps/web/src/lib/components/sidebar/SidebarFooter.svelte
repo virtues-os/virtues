@@ -16,18 +16,10 @@
 	import { feedbackDialog } from "$lib/stores/feedback.svelte";
 
 	interface Props {
-		collapsed?: boolean;
 		animationDelay?: number;
-		/** Where the rail's Feedback icon stands, in px from the column's top:
-		 *  just under the rail's last row. 0 until the rail has measured. */
-		railTop?: number;
 	}
 
-	let {
-		collapsed = false,
-		animationDelay = 0,
-		railTop = 0,
-	}: Props = $props();
+	let { animationDelay = 0 }: Props = $props();
 
 	// A staged app update, waiting for a relaunch. The shell stages silently
 	// (the Chrome model) and applies on the next launch — but this app is a
@@ -134,9 +126,7 @@
 
 <div
 	class="footer"
-	class:collapsed
-	class:unplaced={collapsed && railTop === 0}
-	style="animation-delay: {animationDelay}ms; --stagger-delay: {animationDelay}ms; --rail-feedback-top: {railTop}px"
+	style="animation-delay: {animationDelay}ms; --stagger-delay: {animationDelay}ms"
 >
 	<!-- TWO tracks, and each gets its own chip when it has something to say.
 	     This was one chip with the app update winning outright, on the argument
@@ -150,7 +140,7 @@
 
 	     Neither ever acts on its own: an update that interrupts what you were
 	     typing is worse than an update that waits. -->
-	{#if stagedVersion && !collapsed}
+	{#if stagedVersion}
 		<button
 			type="button"
 			class="relaunch"
@@ -161,7 +151,7 @@
 			<span class="relaunch-version">v{stagedVersion}</span>
 		</button>
 	{/if}
-	{#if uiStale && !collapsed}
+	{#if uiStale}
 		<button
 			type="button"
 			class="relaunch"
@@ -175,16 +165,13 @@
 		</button>
 	{/if}
 
-	<!-- Feedback: the sidebar's last row, and the rail's last icon. It opens
-	     the dialog that sends a note to the Virtues team. It carries the
-	     rows' class so the arrow keys reach it and the rail narrows it to
-	     its glyph (UnifiedSidebar). -->
+	<!-- Feedback: the sidebar's last row. It opens the dialog that sends a
+	     note to the Virtues team. It carries the rows' class so the arrow
+	     keys reach it (UnifiedSidebar). -->
 	<button
 		type="button"
 		class="panel-row feedback-row"
 		onclick={() => feedbackDialog.open()}
-		data-tip={collapsed ? "Send feedback" : undefined}
-		data-tip-side="right"
 	>
 		<AtlasIcon name="feedback" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 		<span class="panel-row-text">Feedback</span>
@@ -231,9 +218,9 @@
 			color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	/* Open, the row stands 4px in from the glass on both sides, as the rows
+	/* The row stands 4px in from the column on both sides, as the rows
 	   above it do. The footer's own inset is 8px, for the chips. */
-	.footer:not(.collapsed) .feedback-row {
+	.footer .feedback-row {
 		width: 100%;
 		margin-left: -4px;
 	}
@@ -245,7 +232,7 @@
 	}
 
 	.feedback-row:active {
-		background: var(--lq-row-selected);
+		background: var(--active-bg);
 		transition-duration: var(--motion-press);
 	}
 
@@ -302,19 +289,4 @@
 		border-color: var(--color-info);
 	}
 
-	/* Closed, the footer leaves the column's bottom and stands under the
-	   rail's last row, inside the rail's glass (UnifiedSidebar measures
-	   where). The chips are not drawn in the rail, so it holds one icon. */
-	.footer.collapsed {
-		position: absolute;
-		top: var(--rail-feedback-top);
-		left: 0;
-		margin-top: 0;
-		padding: 0 4px;
-	}
-
-	/* Until the rail has measured its rows there is no place to stand. */
-	.footer.unplaced {
-		visibility: hidden;
-	}
 </style>

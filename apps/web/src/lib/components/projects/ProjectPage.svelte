@@ -317,7 +317,7 @@
 			void openWebLink(url);
 			return;
 		}
-		windowShellStore.openRouteBeside(url);
+		windowShellStore.openBeside(url);
 	}
 
 	// ── adding: drops, uploads and the picker ─────────────────────────────

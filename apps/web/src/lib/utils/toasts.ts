@@ -92,7 +92,7 @@ function quoted(name: string | null | undefined): string {
  * tab the person never had open.
  */
 export function routeIfOpen(route: string): string | undefined {
-	return windowShellStore.findTab((t) => t.route === route) ? route : undefined;
+	return windowShellStore.findOnScreen((t) => t.route === route) ? route : undefined;
 }
 
 /**
@@ -111,7 +111,7 @@ export async function refreshAfterRestore(kind: TrashedKind): Promise<void> {
 }
 
 function openTrash(): void {
-	windowShellStore.openTabFromRoute(TRASH_ROUTE, { focusExisting: true });
+	windowShellStore.open(TRASH_ROUTE, { focusExisting: true });
 }
 
 export interface TrashedOptions {
@@ -136,7 +136,7 @@ async function undoTrash(opts: TrashedOptions): Promise<void> {
 		playSound('restored');
 		await opts.onRestored?.();
 		if (opts.reopen) {
-			windowShellStore.openTabFromRoute(opts.reopen, { focusExisting: true });
+			windowShellStore.open(opts.reopen, { focusExisting: true });
 		}
 	} catch (e) {
 		console.error('[toasts] restore failed:', e);
@@ -196,7 +196,7 @@ async function undoTrashAll(kind: TrashedKind, all: TrashedOptions[]): Promise<v
 	if (results.some((r) => r.status === 'fulfilled')) playSound('restored');
 	all.forEach((opts, i) => {
 		if (results[i].status === 'fulfilled' && opts.reopen) {
-			windowShellStore.openTabFromRoute(opts.reopen, { focusExisting: true });
+			windowShellStore.open(opts.reopen, { focusExisting: true });
 		}
 	});
 	const failed = results.filter((r) => r.status === 'rejected');

@@ -13,7 +13,8 @@ unfinished.
 Order of precedence: the owner's instructions, then this file, then taste.
 Check every claim here against the code before you build on it. When this
 file and the CSS disagree, the CSS is what ships and this file is the bug.
-Every number below was read off the tree on 2026-11-17.
+Every number below was read off the tree on 2026-11-17, and those in
+[Motion](#motion) on 2026-12-11.
 
 ### How /design works
 
@@ -48,7 +49,7 @@ Every visual decision is made for the five personas in
 | Narrative seeker (primary) | Reading text in the serif at a comfortable measure. Words lead, chrome recedes. |
 | Quantified self (primary) | Charts and tables in the reply and on the page, in the same tokens as everything else, with tabular figures. |
 | Tech prosumer | Craft at the last few pixels: motion, glass, alignment, nothing a pixel off. |
-| Recovery | No streaks, counts, overdue alarms or game mechanics, anywhere. |
+| Recovery | No streak you can break, no nag about a lapse, no overdue alarm, anywhere. Counts are fine. |
 | Data sovereign | Nothing on screen marks work as on or off the server. Where data goes is written down in the manual and [privacy-boundary.md](privacy-boundary.md). |
 
 When you report or review a design, say what each persona gets from it,
@@ -376,8 +377,8 @@ paragraph at 60ch, a dialog) is not the page's width and stays as it is.
 **A page has one measure, and its padding lives on the outer scroller.**
 Center the measure inside that padding, never pad from inside it, or two
 pages that claim the same width start their text at different x. When a
-layout responds to width, use a container query, not a media query: in a
-split the pane runs out of room, not the window.
+layout responds to width, use a container query, not a media query: with
+the side pane open the main view runs out of room, not the window.
 
 ### Controls
 
@@ -385,7 +386,7 @@ Every box you click is one of three heights, from `themes.css`:
 
 | Token | For |
 |---|---|
-| `--control-h` | every control: a Button, an IconButton, a field, a select, a tab, the header's glass buttons |
+| `--control-h` | every control: a Button, an IconButton, a field, a select, the header's glass buttons |
 | `--control-nested-h` | a control inside a card, a row or a field: a tab's ×, a row's ⋯, Copy code |
 | `--control-touch-h` | a control on a touch screen |
 
@@ -405,9 +406,9 @@ them, so a row lands every 34px.
 |---|---|
 | `--radius-xs` | a drop line's end |
 | `--radius-sm` | a box inside a box, such as a tab's × |
-| `--radius-md` | a labeled button, a menu, a popover, a menu's rows, a sidebar row and its hover fill (`--card-radius`, `--sidebar-interactive-radius`) |
-| `--radius-lg` | a tab, the header's glass controls, a text field, the search field |
-| `--radius-xl` | a pane, the sidebar's glass, a card in the pane, a home tile |
+| `--radius-md` | a labeled button, a menu, a popover, a menu's rows, a sidebar row and its hover fill (`--card-radius`, `--sidebar-interactive-radius`), a side tab |
+| `--radius-lg` | the main and side cards, the header's glass controls, a text field, the search field |
+| `--radius-xl` | a card in the pane, a home tile |
 | `--radius-full` | a pill: a badge, a chip, a toggle's track, the page bar's actions, home's row of places; and a circle for an `IconButton` |
 
 The composer is the one exception today: `ChatInput.svelte` gives it its own
@@ -431,8 +432,8 @@ length.
 **One shadow.** `--shadow-float` is on every layer that floats over a page:
 menus, popovers, dialogs. Glass carries its own lift (`--lq-lift`), described
 under [Glass](#glass). Nothing else casts a shadow: not a card in the pane, not
-the chrome. Two layers still break this today: `Modal` draws its own deeper
-shadow, and the search palette adds a second one to `--shadow-float`.
+the chrome. A shadow is never mixed from the ink: on Dark the ink is light, and
+the shadow comes out as a white haze.
 
 **Separation goes whitespace, then a step of 3 to 5% lightness, then
 elevation.** Stop at the first one that works. Do not reach for a 1px rule.
@@ -452,7 +453,7 @@ The ladder is in `themes.css`, low to high:
 | `--z-dropdown` | dropdowns, menus, a field's list of matches |
 | `--z-popover` | a ref preview, a selection popover, a hover note |
 | `--z-page` | a full-screen page on the phone, and a page opened from it one above |
-| `--z-overlay` | split panes, side panels, the tab bar, the floating layer |
+| `--z-overlay` | the sidebar's first row, the side pane's strip, side panels, the floating layer |
 | `--z-modal` | dialogs, search |
 | `--z-lightbox` | fullscreen media |
 | `--z-context-menu` | the right-click menu, and `--z-context-submenu` one above it |
@@ -472,6 +473,29 @@ has no step for them.
 
 ### Motion
 
+Motion is how the app feels in the hand. The bar is a control that answers
+on the frame you press it, nothing you have to wait for, and anything moving
+that you can catch halfway. The owner named Linear, Vercel and Family as the
+feel to match (2026-12-10).
+
+#### Should it move at all
+
+Decide this before choosing a curve. Most motion that feels wrong should not
+be there.
+
+| How often you see it | Motion |
+|---|---|
+| Many times an hour: a shortcut, switching side tabs, typing, ⌘K | None, or an instant change. Switching tabs is one frame. |
+| Several times a session: hover, press, a menu opening | Short, on the tokens below. |
+| Rarely: a page opened from search, a first run | May carry more weight. |
+
+**Motion needs a purpose.** It shows where a thing came from or went,
+confirms a press, keeps your place while the layout changes, or says work is
+running. Motion with none of these is removed, not tuned. An action you take
+from the keyboard never waits on an animation.
+
+#### Timing
+
 The shell's tokens, always on `--ease-premium`:
 
 | Token | For |
@@ -488,15 +512,89 @@ The shell's tokens, always on `--ease-premium`:
 ```specimen Motion
 ```
 
+Springs, for a control that moves to a new place:
+
+| Spring | Where it is | For |
+|---|---|---|
+| `SNAPPY` (stiffness 450, damping 32) | `lib/utils/springEasing.ts`, also as `SNAPPY_CURVE` for Svelte and `SNAPPY_STYLE` for CSS | a fill gliding between choices, the sidebar's rows re-sorting. It reaches its mark quickly and passes it by a hair before it settles. |
+| `--ease-glass` | `themes.css` | a pressed glass control coming back up. The one overshoot in the shell, for scale only, never for a size that moves its neighbors. |
+| `--ease-sidebar` | `themes.css` | the sidebar opening and closing (below). |
+
+- **Interface motion finishes within `--motion-layout`.** A spring is judged
+  by when it reaches its mark, not by its settling tail.
+- **Nothing arriving or answering eases in.** A curve that starts slow
+  delays the moment you are watching. `--ease-exit` is the one curve that
+  accelerates, and it is only for leaving. The fold in `HomePanel` still
+  fades its rows in on a literal `ease-in`; it should be `--ease-premium`,
+  as the same fold in `InThisChat` is.
+- **Leaving is quicker than arriving.** What you dismissed is out of the
+  way before you look for what is under it.
+- **A new timing is a token.** Curves from an outside guide are not ours. A
+  new one goes in `themes.css` in the change that first uses it, beside the
+  ones above.
+
 The sidebar opens in 240ms and closes in 200ms (`data-sidebar-motion` on
-the root). Leaving is quicker than arriving. Its glass moves on the same clock with no spring, and the row
+the root). Its glass moves on the same clock with no spring, and the row
 labels fade in as the panel opens, 8ms apart. A panel that lands empty and
 fills in later reads as slow.
+
+#### Press and hover
 
 A pressed control sinks a little, always to `--press-scale` (97%, as on
 the website): an IconButton, the ∴, the header's corner buttons, a tab, a
 pill. A row takes the press fill and keeps its size, because a wide row that
-shrinks reads as a wobble; its glyph sinks instead and springs back.
+shrinks reads as a wobble; its glyph sinks instead and springs back. No
+press goes below 95%: past that it reads as a bounce.
+
+**A chosen thing is one fill that glides.** In a list, a menu, a selector
+or a pill group, one fill moves to the row or option you are on, so a run
+down a list reads as one motion (`lib/actions/glide.ts`, `PillTabs`,
+`Segmented`). Coming from nothing lit, it fades up where it lands. See
+[Interaction](#interaction).
+
+**Hover is for a pointer that can hover.** On a touch screen a tap sets
+`:hover` and leaves it on until the next tap elsewhere. The build wraps
+every rule whose selector has `:hover` at its top level in
+`@media (hover: hover) and (pointer: fine)` (`hoverGate` in
+`apps/web/vite.config.ts`), so write `:hover` plainly and don't add the
+query yourself. A `:hover` inside `:not()`, `:is()`, `:where()` or `:has()`
+is not wrapped, because there it means "while not hovered" or "hovered or
+focused", and the other half must still apply on touch.
+
+#### Things that appear
+
+- **A popover grows from what opened it.** `FloatingContent` and the
+  context menu set `transform-origin` from their placement, so a menu under
+  a button grows down from the button. A dialog has no anchor and grows from
+  its center.
+- **Nothing appears from `scale(0)`.** Start a little smaller, about 96%,
+  with the opacity at zero. A thing that grows from a point looks like it
+  came from nowhere.
+- **A tooltip waits once.** `TooltipLayer` waits 800ms for the first one,
+  then for 1500ms after one closes the next shows at once, so reading along
+  a row of icons is not a wait per icon.
+
+#### Interruptible
+
+**Anything moving can be caught.** Click it again, press Escape while it
+opens, point at another row: it turns around from where it is. A CSS
+transition and a spring both do this; an `@keyframes` animation restarts
+from its first frame. Use keyframes only for things that run on their own
+to the end, such as the `Bone` highlight and the working pulse.
+
+**A drag follows the pointer one to one**, and on release its speed decides
+where it goes, not only its distance. A sheet flung down closes even when
+it moved a short way.
+
+#### Performance
+
+**Animate `transform` and `opacity`.** They move on the compositor and
+leave the page's layout alone. A width, a height, a top or a padding moves
+every neighbor on every frame. The exceptions are where the layout itself
+is what changes: the sidebar narrowing, a pane resizing, a fold opening,
+and `clip-path` for a reveal.
+
+#### Pages
 
 **A page arrives rather than cutting** (`lib/tabs/arrive.ts`): when a tab's
 page changes it rises a few pixels as it fades up, quickly enough that
@@ -512,9 +610,26 @@ the height of anything whose contents swap. Don't start in a state you are
 about to leave.
 
 **Under `prefers-reduced-motion`, keep the information and drop the
-travel.** A CSS media block cannot reach Svelte's JS transitions, so those
-zero their own duration. `design-lint.sh` counts animating files with no
-answer (`no-reduced-motion`).
+travel.** A fade can stay; a slide becomes a fade. A CSS media block cannot
+reach Svelte's JS transitions, so those zero their own duration.
+`design-lint.sh` counts files that move something with no answer
+(`no-reduced-motion`): a transition on `transform` or `all`, keyframes that
+transform, or a Svelte transition not taken from `lib/utils/transitions`,
+whose helpers already answer it. A color or opacity fade is not counted.
+
+#### Checking motion
+
+- Play it at a tenth of its speed (the Animations panel in the browser's
+  developer tools). Look for a jump at the start or end, and for two things
+  meant to move together that finish at different moments.
+- Interrupt it halfway, every way it can be interrupted.
+- Try it on a phone for anything you touch. A simulator does not show a
+  stuck hover or a laggy tap.
+
+Where an outside guide on feel disagrees with this file, this file wins.
+The ones that have come up: a focus ring ([Interaction](#interaction)), a
+medium or semibold label ([Type](#type)), a layered or second shadow
+([Elevation](#elevation)), and its own easing curves.
 
 ---
 
@@ -527,45 +642,53 @@ The window has three materials: the desk, paper and glass.
 
 ### Desk
 
-`--desk` is the ground. The window header and the sidebar sit on it. Behind
-everything is the picture (`routes/(app)/+layout.svelte`), which fills the
-window, or stands along its bottom edge when it is painted to fade up into
-the desk ([backgrounds.md](backgrounds.md), "Where a picture goes"). It is in full color in Light; Dark dims it
-through `--window-scene-filter`. The panes cover most of it.
+`--desk` is the ground: #0A0A0B in Dark and #F2F2F0 in Light. The sidebar
+stands on it with no panel of its own, and the cards stand on it. The cards
+are the only raised surfaces.
+
+The picture is not on the desk. It shows in the main card while the main
+view is a new chat (`SplitContainer`), and behind the Inbox when nothing is
+waiting on you ([backgrounds.md](backgrounds.md), "Where a picture goes"). It is in full color in Light; Dark dims it through
+`--window-scene-filter`.
 
 ### Paper
 
-A pane is a sheet of paper (`--page`) at `--radius-xl`, standing
-`--window-air` in from the window's edges and `--pane-gap` from
-the sidebar and from the other pane in a split. A card separates from the
-desk by tone, not a line: the desk is a step darker than the page in both
-themes. Home has no paper: its tiles stand on the desk.
+The main view and the side pane are each a card, a sheet of paper
+(`--page`) at `--radius-lg` (10px), standing `--window-air` in from the
+window's edges and 10px from the sidebar (`PANE_GAP_PX`). With the side
+pane open the two cards meet with no gap: the side card's left edge is the
+one hairline between them, and the corners at the seam are square
+(`SplitContainer`). The paper is #141415 in Dark and
+#FFFFFF in Light, a step lighter than the desk, and a hairline
+(`--card-edge`) draws the card's edge where the step is too small to show
+it. A new chat keeps its paper, and the picture is drawn on it. A page that
+fits its content draws its own narrower paper, and the card goes clear so
+the desk shows either side.
 
 **Reading text is always on paper, never on glass.**
 
 ### Glass
 
-Glass is for what floats over the desk and the painting: the ∴, the rail and
-the open sidebar, the tabs, the header's corner buttons, the home tiles. It is
-one recipe, `.lq` in `app.css` with its `--lq-` tokens in `themes.css`. Do
-not add a second glass.
+Glass is for the few things that float: the selected side tab, the corner
+buttons, the home tiles, and on the phone its bars. The sidebar is not
+glass, and neither is the ∴ at its top. It is one recipe, `.lq` in
+`app.css` with its `--lq-` tokens in `themes.css`. Do not add a second
+glass.
 
-- **One density and one lift.** The sidebar, the selected tab, the corner
-  buttons, the ∴ and the home tiles are the same glass. It is dense enough
-  that a label stays readable over the painting, and a flat fill, because a
-  gradient as tall as the sidebar shows bands in Chrome. Dark's is denser
-  than Light's.
-- **Selected inside glass** is a flat tint, never a second pane of glass. No
-  card on a card, no shadow on a shadow.
+- **One density and one lift.** Every glass is the same. It is dense
+  enough that a label stays readable over the picture, and a flat fill,
+  because a gradient down a tall surface shows bands in Chrome. Dark's is
+  denser than Light's. Most glass sits over plain paper, and in Light it
+  keeps the paper's tone, a shade lighter, and shows its edge.
 - The rim (`--lq-rim`) and the lift (`--lq-lift`) are set per theme in
   `themes.css`; Dark's are plainer than Light's.
 
-**The Glass setting** (Settings, Appearance) is None, Low, Medium or High,
-per browser (`lib/stores/glass.svelte.ts`, `data-glass` on the root, set
-before first paint in `app.html`). Every fill thins by its share times
-`--lq-see`, which is 1 at Medium; Low and High set it lower and higher in
-`app.css`. None swaps the fills for the plain surface and drops the backdrop
-filters. `prefers-reduced-transparency` means None.
+**The Glass setting** (Settings, Appearance) is a switch, on by default and
+kept per browser (`lib/stores/glass.svelte.ts`). On, every fill thins the
+surface by its share times `--lq-see`, which `app.css` sets to 2.1. Off puts
+`data-glass="none"` on the root, set before the first paint in `app.html`:
+the fills become the plain surface and the backdrop filters go, and the rim
+and the lift stay. `prefers-reduced-transparency` is the same as Off.
 
 **A backdrop root turns glass into a flat tint.** Any ancestor with
 `clip-path`, `filter`, `mask`, `opacity` below 1 or a `view-transition-name`
@@ -581,109 +704,238 @@ displacement in `backdrop-filter`.
 
 ### Window header
 
-The header row is `--chrome-row-h` tall. Its controls are `--control-h`, with
-the rest of the row split as air above and below them, so the panes start
-one header row down. In the
-Mac app the traffic lights sit on the row's center line (`CENTRE_Y` in
-`src-tauri/src/traffic_lights.rs`, 27), so a change to the row height changes
-that constant too.
+The window's top row is the main header (`ActionToolbar`), the first row of
+the main card. It is `--main-header-h` tall (`MAIN_HEADER_PX`, 48px), and
+the cards stand `--window-air` down from the window's top edge. The
+sidebar's first row and the side pane's strip stand on the main header's
+line, so the ∴, the page's name and the side tabs read as one row across
+the window. That line is 37px down: the air, the card's 1px edge and half
+the row. In the Mac app the traffic lights sit on it (`CENTRE_Y` in
+`src-tauri/src/traffic_lights.rs`), so a change to the row's height or to
+the air changes that constant too. The air above the cards moves the window
+in the Mac app.
 
 From left to right:
 
-- **The top row** (`HeaderMark`), in the sidebar's grey, on the sidebar's
-  glass. It has one job in each state. Open, it is the sidebar's first row:
-  the ∴ on the column of the rows' icons, your assistant's name (the one
-  set in Settings, Virtues by default) in the sans where their labels
-  start, with no chevron. That row
-  opens the server menu (`serverMenu.ts`): your server's name ("Nick's
+- **The sidebar's first row** (`WindowHeader`, `HeaderMark`), in the
+  sidebar's grey, on the desk. The ∴ stands on the column of the
+  rows' icons, and your assistant's name (the one set in Settings, Virtues
+  by default) where their labels start, with no chevron. The name is a
+  title, so it is set in the heading font (`--font-serif-ui`): serif when
+  headings are serif, and whatever Settings · Appearance picks otherwise. That
+  row opens the server menu (`serverMenu.ts`): your server's name ("Nick's
   server") with its version under it, which opens Updates, then Settings,
   Sources, Devices and Help. The menu is as wide as the sidebar's rows, and
   the list steps back behind it (42% and a 1px blur), as it does behind the
-  New menu. At the row's end stand two
-  icons, Search (⌘K) and Hide the sidebar (⌘B). Closed, the top of the rail
-  is the sidebar glyph, and it only shows the sidebar (⌘B). The rail ends
-  under the Feedback icon, which stands below its last project, and has no
-  Settings row: Settings is in the top
-  row's menu and on ⌘,. In the Mac app,
-  where the window's buttons take the start of the row, the open row is the
-  ∴ alone as a square before those icons, and the closed glyph stands
-  beside the buttons on its own glass.
-- **The tabs**, one strip per pane, starting at that pane's edge.
+  New menu. At the row's end stand three icons: Search (⌘K), New, and
+  Hide the sidebar (⌘B). New opens the New menu under the row, as wide as
+  the sidebar's rows: Chat, Page, Task and Project, and Web page (⌘T) in
+  the Mac app, each with its shortcut,
+  each opening in the main view, with Chat focused so Enter makes one
+  (`showNewMenu`). The rest of the sidebar steps back while it is open.
+  New shows pressed while its menu is open and while the main view is a new
+  chat, which no Recents row stands for. In the Mac app, where the window's
+  buttons take the start of the row, the ∴ is a square alone before those
+  icons. In full screen macOS hides the buttons, and the row is laid out as
+  in a browser. The row goes with the sidebar: hidden, Show the sidebar,
+  Search and New move to the main header's left end.
+- **The main header** across the main card (see
+  [Action toolbar](#action-toolbar)).
+- **The side pane's strip** across the side card, while the side pane is
+  open (see [Tabs](#tabs)).
 
 ### Sidebar
 
-Closed, the sidebar is a floating glass rail `--rail-w` wide that
-fits its icons. Open, it is a full-height panel of regular glass. Both reach
-up into the header row. Every row stands 4px in from the glass with 8px of
-padding, open or closed, so icons and the ∴ sit 12px in and nothing moves
-sideways when it toggles. Closing shrinks the width and the height together.
+The sidebar stands flat on the desk, with no panel of its own. It is open
+by default, for a new user too. Hidden (⌘B, Hide in its first row, or a
+click on its edge), it leaves its icons by default, and the main header
+starts with the icon that shows it again. Hiding narrows it on
+`--motion-sidebar`, and the words fade out before its edge reaches them.
 
-Rows are `--sidebar-interactive-height`, 2px apart, so a row lands every
-`--control-h`. The ∴ is a control (`--chrome-tab-h`), 2px taller than a row,
-and stands as close above the doors as the rows stand to each other, so it
-reads as the first row. The column starts below the header row, which is
-taller than the control, so in a browser the gap is 10px.
+**The hidden sidebar's icons** (`SidebarRail`, `railMove.ts`). The door
+and project icons stay on the desk in a column, flat, with no panel. They
+are the open sidebar's own icons, moved there on `--motion-sidebar` with
+no entrance of their own: they are measured before the change and slide
+to their new places, and back on opening. While they show, the window
+takes the **top strip** (`.strip` on `SplitContainer`): the header row
+runs across the window on the desk, the main header's rule goes, and the
+icon column and the cards start under the row. The window's buttons never
+move, and no card is cut around them. Right-click Show the sidebar, Hide
+the sidebar or an icon to pick between Show icons when hidden and Hide
+completely, which leaves nothing on the desk (`hiddenMenu.ts`,
+`sidebarState.hiddenStyle`, kept on this device).
+Every row stands 4px in from the column's sides with 8px of padding, so
+the icons and the ∴ stand on one column.
+
+**Only the selected row is bright.** Rows rest in the sidebar's mid grey
+(`--sidebar-ink`). The row of the main item takes `--active-bg` and the
+full ink (`--sidebar-ink-strong`). A door is the selected row while the
+main view is its front page, and the Inbox stays selected on any of its
+tabs and views.
+
+Rows are `--sidebar-interactive-height`, 4px apart. The column starts under
+the sidebar's first row: the first door stands 4px under the ∴'s control
+(`--chrome-tab-h`), as the rows stand to each other, so the ∴ reads as the
+first row.
 
 The sidebar is one list (`HomePanel`):
 
-1. **Doors**: New, Search, Inbox, Wiki (`DOORS` in
-   `lib/stores/sidebarDoors.svelte.ts`). New opens its menu, Search opens
-   the palette and shows its key command under the pointer, and the Inbox
-   and the Wiki open their front pages; none lists its contents. Tasks,
-   Pages and Bookmarks have no door: the Inbox has the Table, Calendar and
-   Map, the Recents row opens every chat and page, and the Wiki lists
-   Bookmarks. A door can be reordered and hidden on the desktop (drag, Alt
-   and an arrow, or Move up and Move down in its menu), saved on the profile
-   as `sidebar_doors`. Customize sidebar lists every door with a check
-   beside the shown ones, and Reset to default. The last shown door cannot
-   be hidden. The phone's bar keeps its own places (Chat, Inbox, Tasks,
-   Pages, Wiki) and drops Inbox or Wiki when its door is hidden.
-2. **Projects**: every active project, in the owner's order. A project is a
+1. **Doors**: Inbox, Wiki and Skills (`DOORS` in
+   `lib/stores/sidebarDoors.svelte.ts`). Each opens its front page; none
+   lists its contents. Search and New are icons in the first row, not
+   doors. Tasks, Pages and Bookmarks have no door: the Inbox has the Table,
+   Calendar and Map, the Recents row opens every chat and page, and the
+   Wiki lists Bookmarks. A door can be reordered and hidden on the desktop
+   (drag, Alt and an arrow, or Move up and Move down in its menu), saved on
+   the profile as `sidebar_doors`. Customize sidebar lists every door with
+   a check beside the shown ones, and Reset to default. The last shown door
+   cannot be hidden. The phone's bar is Chat, Pages and then these doors,
+   in the same order and without the hidden ones (`DoorBar`). Each door is
+   its icon alone, and the bar is a pill the composer's height. The
+   composer above it is a pill too while it is one row (`ChatInput`).
+2. **Recents**: what you were working on, sorted for the main item. The
+   head names what it sorts for after its label: "Recents · Half
+   marathon", the main item's project, or "Recents · Today" when the item
+   has none. A filter in the head narrows the list to one kind, names the
+   kind in the label ("Recent chats") and is remembered. The label opens
+   every row (`/recents`, or the chats or pages list while the filter is
+   on).
+   - **Your pins come first**, kept with Pin from a row's or a side tab's
+     menu, in your order, each with a pin at its end
+     (`lib/stores/pins.svelte.ts`). Alt and an arrow move a pin. A pinned
+     thing is listed once, as a pin.
+   - **Then chats and pages**: chats in no project or in the main item's
+     project, and pages (`lib/sidebar/recents.svelte.ts`). Rows related to
+     the main item come first, then the rest, newest first by the later of
+     their last change and your last visit. Related means filed in the main
+     item's project (the project's own page, its chats and the things in
+     it), and at most five more routes the server relates to the main item:
+     linked to or from it, or naming a person it names
+     (`lib/sidebar/related.ts`, `LINKED_MAX`, `getRelated`). A server
+     without that read sorts by the project alone.
+   - **Rows move only when the main item changes** (`lib/sidebar/earlier.ts`).
+     They are placed 150ms after the last change to the main item or to what
+     is related to it, so the rows move once, and keep their places until it
+     changes again. A new chat or page joins at the top. While the pointer
+     or keyboard focus is in the sidebar the rows keep their places, and
+     they move when it leaves. A re-sort glides on the snappy spring
+     (`SNAPPY_CURVE`, about 425ms), for the moves and for a row crossing
+     between Recents and Earlier, and a row that joins without a partner
+     fades in. Under reduced motion the rows change places without moving.
+   - **Recents shows as many rows as fit**, up to ten. When rows have gone
+     quiet, it keeps the newest of them until it shows five, pins included.
+   - **Earlier** is the last row of Recents. A row nobody opened or changed
+     for a day folds into it, unless it is pinned, related to the main item
+     or on screen: the main item and a page open beside it count as opened
+     while they show. Rows Recents has no room for are listed there too.
+     Earlier opens in place, grouped by the day each row was last opened or
+     changed (Today, Yesterday, a weekday, then a date), each row with its
+     time, up to ten rows. It ends in Show all, which opens what the label
+     opens. Projects fold while it is open, without changing their
+     remembered fold, and Projects' chevron closes it and shows them.
+     Whether Earlier is open is not remembered. Nothing in Recents or
+     Earlier shows a count.
+   - The row of the main item is the selected one, whichever surface has
+     focus.
+3. **Projects**: every active project, in the owner's order. A project is a
    tile tinted 16% in its own color, holding its glyph. One opens at a time
-   to show what is in it, newest first. A project row takes a dropped row or
-   tab, which files it there. Projects move by drag or by Alt and an arrow.
+   to show what is in it, newest first. A project row takes a dropped row,
+   tab or the main header's name, which files it there. Projects move by drag or by Alt and an arrow.
    The row opens the Projects page.
-3. **Pinned**: what you chose to keep with Pin, from a row's or a tab's
-   menu, in the order you pinned it (`lib/stores/pins.svelte.ts`). Each row
-   wears its kind's glyph. Alt and an arrow move a pin. Hidden while empty.
-4. **Recents**: chats in no project and pages you opened or changed, newest
-   first, leaving out anything pinned (`lib/sidebar/recents.svelte.ts`).
-   It shows as many as fit, up to ten. The row opens all of them
-   (`/recents`, or the chats or pages list while the filter is on). A filter
-   in the row narrows it to one kind and is remembered.
 
 Every group folds from its label and the fold is remembered. A group with
 nothing in it is not drawn.
 
 Under the list, at the sidebar's bottom, stands **Feedback**
 (`SidebarFooter`): a row with the word Beta at its end, which opens the
-Feedback dialog. In the rail it is one icon under the last project, inside
-the rail's glass. It is not a door: it cannot be hidden or reordered.
+Feedback dialog. It is not a door: it cannot be hidden or reordered.
 
 **The sidebar is quieter than the pane.** No borders, no fills of its own, no
 badges, no rules. Type and spacing make the structure. Nothing in the sidebar
 may be more prominent than the page.
 
-**Hover fills the icon, and the row in the open sidebar.** Under the pointer
-and on the active row the line glyph becomes its solid version
-(`SOLID_GLYPHS` and `fillable` in `AtlasIcon`) and the ink comes up. In the
-open sidebar the row under the pointer also takes `--hover-bg`, an item and
-a section head alike (owner, 2026-12-02). The rail takes no fill: a box
-behind a lone icon looked boxy there.
+**Hover fills the icon and the row.** Under the pointer and on the active
+row the line glyph becomes its solid version (`SOLID_GLYPHS` and `fillable`
+in `AtlasIcon`) and the ink comes up. The row under the pointer also takes
+`--hover-bg`, an item and a section head alike (owner, 2026-12-02).
 
-**A section head is a row.** Projects, Pinned and Recents are the height,
-corner and type size of the rows under them, in quieter ink. A head whose
-group has a page opens it from the row and folds from its chevron.
+**A section head is a row.** Projects and Recents are the height, corner and
+type size of the rows under them, in quieter ink. A head whose group has a
+page opens it from the row and folds from its chevron.
+
+**The phone's menu is this list, drawn for the thumb** (`MobileDrawer`).
+It lies under the view and shows when the view slides aside. The top row
+is ∴ and the assistant's name, which opens the same server menu, and New,
+which opens the New menu's four things and then Note, Photo and File into
+the Inbox (`DrawerAdd`). Under it are Recents, with its pins, its sort and
+Earlier as above, and then every active project. The rows are 44px with
+their kind's icon, mid-gray, and the row of the open item is in full ink on
+the wash. The rows are placed while the menu is shut and hold still while
+it shows. The foot is one field, Search or ask. The menus open as the
+phone's bottom sheet (`MenuSheet`). The menu has no doors, since the bar
+has them, and no filter.
+
+**The phone's Skills page is one column of cards of words** (`SkillsView`,
+`SkillCard` with `compact`). Yours and Virtues span the page. A card has
+no picture, so no skill's page loads in a frame: it is the name, with the
+switch at its end for one that came with your server, then what the
+latest run left or what the skill is for, in two lines at most, then when
+it runs. A tap anywhere but the switch opens the skill. New skill is the +
+in the top bar, and the page has no search field, since search is in the
+menu.
 
 ### Tabs
 
-Every tab is the same width whatever its title (`WindowTabBar`), at
-`--radius-lg`, so the strip reads as a row of equal slots and a tab does not
-jump when its chat names itself. The selected tab is on the sidebar's glass
-(`.lq`). Tabs you are not on have no fill until you point at them.
-Pointing at a tab opens its hover card (`TabHoverCard`) with the full title
-and its actions. In a split, the active tab of the pane you are not working
-in dims its ink.
+The main view has no tabs. What you pick in the sidebar is the main item,
+the main view shows it, and the window's Back and Forward step through the
+items you showed (`lib/stores/window-shell.svelte.ts`). Each item keeps its
+own page history, and Back walks it before it steps to the item before.
+
+Tabs are in the side pane, the card on the right, and they belong to the
+main item. Each main item keeps its own set: pick another item and the pane
+shows that item's set, go back and the first set returns. Closing the pane
+keeps its tabs. The toggle at the main header's end and ⌘\ open it again on
+them, or on a new chat when the set is empty (`toggleSidePane`).
+
+- **What opens beside**: Open beside in the menu of a row, a link or a
+  mention (`openMenuItems`, with ⌘-click as its shortcut), ⌘-click on a
+  project or Recents row, what you pick in search opened from the strip's
+  +, and a page or site the assistant makes in a chat, which opens in that
+  chat's side pane and opens the pane by itself (`openBesideChat`). A link
+  inside the side pane opens there. A press in the sidebar or the main view
+  acts on the main item. Opening beside leaves focus where it was, and
+  something that is already the main item comes to the front there instead
+  of opening twice (`openBeside`).
+- **The pane's width** is 480px until you drag its edge, and at least
+  320px. In a small window it narrows to leave the main view 360px. The
+  width is saved in the browser with the rest of the window
+  (`virtues-window-shell`).
+- **The strip** (`WindowTabBar`) is the side card's first row, as tall as
+  the main header and with the same rule under it. In the Mac app the
+  window's one in-app browser tab stands first, under every main item. Then
+  come the item's tabs, then +, and the pane's close at the right end. +
+  opens search, and what you pick opens as a tab in the side pane
+  (`search.into`). A right-click on + shows the new-tab menu
+  (`newTabMenuItems`): Chat, Page, Task and Project, Today and Yesterday,
+  the browser in the Mac app, and Go to. Each opens as a side tab, or comes
+  to the front where it already shows (`openerOn`). On a
+  clear card (a page that fits its content) the strip stands on the desk
+  and draws no rule. The side pane never shows the picture: a new chat
+  there is plain paper.
+- **A side tab's menu** has Open here, Copy link, Pin and Close. Open here
+  makes the tab the main item, as dragging it onto the main view does.
+  Pointing at a tab opens its hover card (`TabHoverCard`) with the full
+  title and its actions: Rename, Open here, Compact and Close.
+- **Keys**: ⌘⇧[ and ⌘⇧] step through the side tabs, and ⌘⇧T reopens a
+  closed one.
+- **The phone has no side pane.** It shows one view, and what would open
+  beside opens in place.
+
+Every tab is the same width whatever its title, 28px tall at
+`--radius-md`, so the strip reads as a row of equal slots and a tab does not
+jump when its chat names itself. The selected tab is on glass (`.lq`).
+Tabs you are not on have no fill until you point at them. While the
+main view has focus, the selected side tab dims its ink.
 
 - **Switching tabs is instant.** Fill and ink change in one frame; only the
   hover fades.
@@ -697,37 +949,58 @@ in dims its ink.
   working ∴ in place of its icon. A reply that landed in the background puts
   the unread dot on the icon's corner. A title that does not fit fades over
   its last 24px instead of ending in an ellipsis.
-- **The window's only tab, when it is an empty new chat, has no close.**
-  Closing it would only open another new chat.
+- **The strip's only tab hides its × until you point at it.** Shown at
+  rest, it would offer to close the one page in the pane.
 
 ### Action toolbar
 
 Every page on the desktop has an action toolbar along its top
 (`ActionToolbar`, drawn by `TabContent` above every view, so no view lays out
-its own).
+its own). In the main view it is the main header, the window's top row. In
+the side pane it is a shorter row under the strip.
 
-- **Left**: back and forward for this tab.
-- **Middle**: the page's name, and no path. It is the last segment of where
-  the page is (`tabs/crumbs.ts`, or a path a view publishes with
-  `paneActions.setCrumbs`), or the tab's name when that leaves the page out.
-  It shows only while the page's own heading (the element marked
-  `data-page-heading`) is out of sight: a page opens on its heading with the
-  middle empty, and the name fades in as the heading scrolls away. A page
-  with no heading shows the name all the time. Click the name to see where
-  the page lives: its parents top down, each opening its page, then the page
-  itself, checked, then Rename (`pathMenuItems`). Double-click the name to
-  rename it in place, right-click for its actions. A view that gives its
-  page choices (the Inbox's views) makes the name their menu instead.
-- **Above the heading**: while the heading is on screen, the line above it
-  (`PageParent`) names the nearest parent and opens the same menu. Wiki
-  pages draw it through `WikiCrumbs`, and a task's own page draws it above
-  its title. Other pages don't draw it; their name in the bar still opens
-  the menu once the heading scrolls away.
+The main header, from left to right:
+
+- **Left**: with the sidebar hidden, the icon that shows it (⌘B), after the
+  Mac app's traffic lights, then Search (⌘K) and New. This New opens the
+  same menu under itself, at its own width, and shows pressed as the
+  sidebar's does. Then Back and Forward for the window.
+- **Middle**: the project and the page's name, all the time: "Half
+  marathon › Shoes for the long runs". The project is the path's project
+  segment, or else the first project holding the page
+  (`projectStore.holding`), and it opens the project. The name is the last
+  segment of where the page is (`tabs/crumbs.ts`, or a path a view
+  publishes with `paneActions.setCrumbs`), or the tab's name when that
+  leaves the page out. Click the name to see where the page lives: its
+  parents top down, each opening its page, then the page itself, checked,
+  then Rename (`pathMenuItems`). Double-click the name to rename it in
+  place, right-click for its actions. A view that gives its page choices
+  (the Inbox's views) makes the name their menu instead. Drag the name, as
+  a side tab drags, onto a project row to file the page there or onto a
+  composer to mention it (`dndManager.liftName`). It dims while it is in
+  the air and a small pill with the page's icon and name follows the
+  pointer. A press that moves less than 4px is a click. Escape cancels.
+- **Above the heading**: the line above a page's heading (`PageParent`)
+  names the nearest parent and opens the same menu. Wiki pages draw it
+  through `WikiCrumbs`, and a task's own page draws it above its title.
+  Other pages don't draw it; their name in the header opens the menu.
 - **Right**: the page's status (`usePageStatus`), such as "Saving",
   "Offline" or "Couldn't save" (a saved page shows nothing), then what the
-  page lets you do: controls handed over with
-  `usePageActions`, then buttons from `paneActions.set`, two inline and the
-  rest behind a `···`.
+  page lets you do: controls handed over with `usePageActions`, then
+  buttons from `paneActions.set`, two inline and the rest behind a `···`,
+  then the page's width on a page that declares one (`usePageWidth`), and
+  last the side pane's toggle (⌘\).
+
+On a new chat the main header keeps only Back and Forward and draws no rule,
+so the new chat's card is one surface under its picture.
+
+The side pane's toolbar is 36px tall and shows no name, because the tab
+above it names the page. It holds Back and Forward for that tab, the status
+as a line of text, then the view's controls, Pin, and More, which holds the
+page's actions and its width. More shows only when it adds something: a
+view whose controls carry their own More gets none for the width alone.
+While the side pane is open, the toolbar of the surface you are not in dims
+until you point at it.
 
 The status says the page's state, and for a skill which model slot runs
 it. It never marks work as on or off your server.
@@ -737,8 +1010,12 @@ top, and the chat keeps its corner button.
 
 ### Search
 
-The palette (`SearchModal`) opens centred on the window, near the top, on a
-blurred veil.
+The palette (`SearchModal`) opens centered on the window, near the top, on a
+blurred veil. What you pick opens in the main view, from ⌘K and every other
+way in, except from the side strip's +, where it opens as a tab in the side
+pane (`search.into`). Its rows, its commands, its settings rows and Ask
+Virtues all follow that, and the footer says where: Return reads "Open
+beside" from the +, and "Open" from everywhere else.
 On the phone and under reduced transparency the veil has no blur.
 
 ### Glyphs
@@ -848,11 +1125,11 @@ gap is open work.
 | `Switch`, `Select` | A toggle and a choice among named options. | `Select` (`lib/components`) is 34px on the field edge and opens a menu of `MenuItem` rows on `lib/floating`, with keyboard, typeahead and groups; `variant="bare"` sits in a sentence or an underlined form. No native `<select>` is left: it draws the operating system's menu, which ignores the theme. `Switch` lives under `settings/`. | Promote `Switch` to `lib/components`. |
 | Checkbox | A box you tick. | None: `TaskCheck` and `TaskCard` each build `role=checkbox`, beside about 10 native ones. | Add one. |
 | `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Four older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker). | Move the four onto it. |
-| `PillTabs` | Tabs that choose what a list shows. | `lib/components/PillTabs.svelte`: fully rounded pills, the chosen one on `--fill-bg`, a tablist moved with Left and Right. Used by a project's kinds (All, Tasks, Records, Story) and the Projects page's Active and Archived. | Kept; a list's other tab rows move onto it. |
+| `PillTabs` | Tabs that choose what a list shows. | `lib/components/PillTabs.svelte`: fully rounded pills, the chosen one on `--fill-bg`, a tablist moved with Left and Right. Used by the Inbox's tabs and kinds, a project's kinds (All, Tasks, Records, Story), the Projects page's Active and Archived, and the Skills page's Yours and Virtues. `stretch` gives each tab an equal share of the row at 36px, as on the phone's Skills page. `scroll` keeps the row on one line that scrolls sideways and brings the chosen tab into view, as the phone's Inbox kinds do; the caller sets `--pill-tabs-inset` when the row runs out to the screen's edges. | Kept; a list's other tab rows move onto it. |
 | `Chip` | A small label, filter or step. | `lib/components/Chip.svelte`: a filter button (`selected` is the selected wash), a step (`variant`: `primary` fills with ink, at most one in a row; `secondary` has an edge), a link in the accent, or a label on the fill. Used by Bookmarks and by the next steps under a chat reply (`ReplyFoot`). Beside it still: `Badge`, `LinkChip`, `ProjectChip`, `DataGridFilterChip`, `ref-badge.css`, and `.chip` in 13 files. | Move those onto `Chip`. |
 | `MenuItem`, context menu | A row in a menu. A row with a `description` is two lines, label over a muted 13px line, with more padding than a one-line row (8px above, 9px below). | `MenuItem` in 22 files, the context menu and its submenus among them; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |
 | `Popover` | Anything anchored to a control. | `lib/floating` in about 24 files; about 15 overlays hand-build their own. | Everything anchored uses it. |
-| `Modal` | A dialog. `DialogHost` draws confirm and prompt on it. | 16 files; SearchModal, MediaLightbox and MobileDrawer build their own. Its close is a hand-made 28px button, and it draws its own shadow and uses raw `--surface` and `--border`. | Close on `IconButton`, `--shadow-float`, `--color-` tokens. |
+| `Modal` | A dialog. `DialogHost` draws confirm and prompt on it. | 16 files; SearchModal, MediaLightbox and MobileDrawer build their own. Its close is a hand-made 28px button, and it uses raw `--surface` and `--border`. | Close on `IconButton`, `--color-` tokens. |
 | Tooltip | A name for something whose words are hidden or cut off. | `data-tip` through `TooltipLayer` (29), and the browser's `title=` (185). | `data-tip` only, and only where words are hidden. |
 | `Card` | A framed surface. | 5 files. | Kept. |
 | List row | One row in a list. | `.row` written about 188 times; `SettingRow`, `LinkRow`. `UniversalDataGrid` for list pages (19 files). | One row primitive; the grid stays for list pages. |
@@ -928,12 +1205,12 @@ lines above and below.
   use the same fill, which follows the menu's focus from the pointer or
   the keyboard; their rows draw no hover fill of their own there.
   `Segmented` does the same for its choice: the picked option sits on one
-  thumb that slides to the new one. The top row takes the same fill, drawn at the height of Search
-  and Hide so it clears the glass's top edge. In the closed rail the fill
-  is a circle behind the glyph, on the rows and on the sidebar glyph at the
-  top.
-- **A control's glyph previews its action under the pointer.** The sidebar
-  glyph's divider slides left on Hide and right on Show (`PanelGlyph`).
+  thumb that slides to the new one. The top row takes the same fill,
+  drawn at the height of Search, New and Hide beside it.
+- **A control's glyph previews its action under the pointer.** The panel
+  glyph's divider slides the way the panel is about to go (`PanelGlyph`):
+  on Hide the sidebar, Show the sidebar and the side pane's toggle, which
+  draws its divider at the right edge.
   It runs once per hover and never loops. The ∴ itself stays still under the pointer.
 - **Modifier hints wait for a bare accelerator**, never for a key held alone.
   ⌘⇧4 holds ⌘ for as long as it takes to drag a screenshot.
@@ -958,6 +1235,11 @@ Every drag uses the same marks, from `themes.css`:
   the source after.
 - **Only a place that will take the drop lights up.** Elsewhere the cursor
   says no.
+- **A composer names what a drop will mention.** While a row, a side tab or
+  the main header's name is over an empty composer, its placeholder reads
+  "Drop to mention" and the item's name, cut at a word after 24 characters
+  (`ChatInput`). A drag from another window shows "Drop to mention" alone:
+  its data can be read only when it lands.
 - **A drop that worked does not fly home.**
 - **Marks fade in on `--motion-hover-in` and out on `--motion-hover-out`.**
   Things that move on a drop slide on `--motion-state`.
@@ -996,8 +1278,8 @@ Each of these shipped and had to be undone.
 7. **No color without a meaning.** A compacted tab does not get the accent.
 8. **No mark of where work runs**: no cloud marks, no "off your server"
    labels, no lanes. They worried people and nobody used them.
-9. **No streaks, counts, overdue alarms or game mechanics.** Someone in
-   recovery sees every page.
+9. **No streak you can break, no nag about a lapse, no overdue alarm.**
+   Someone in recovery sees every page, and these land as guilt.
 10. **No wrapper fade** around a page that already staggers its blocks in.
     It doubled the ghosting.
 
@@ -1030,7 +1312,7 @@ in a comment on or above it. Never cut a baseline from the shared checkout
 | `--surface-elevated` as a hover, active or selected state | 0 | |
 | a hand-made copy of a primitive | 0 | |
 | distinct font sizes on one list or drawer, its title aside | at most 2 | |
-| animating files with no `prefers-reduced-motion` answer | 0 | `no-reduced-motion` |
+| files that move something with no reduced-motion answer | 0 | `no-reduced-motion` |
 
 ---
 
@@ -1045,8 +1327,39 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   showed.
 - **Flush panes** that met the sidebar edge to edge with a 1px split line.
   Replaced by inset paper cards.
-- **A one-row header** with the page's tools in the window corner. The tools
-  went back to the action toolbar under each tab.
+- **A one-row header** with the page's tools in the window corner, while
+  the tabs kept the row (2026-11-15). The tools went back to the action
+  toolbar under each tab the same day. The main header is one row again
+  since 2026-12-11, with no tabs over the main view: the row belongs to the
+  one page under it, so the tools stay above the page they act on.
+- **The tab row over the main view** (2026-12-11). Tabs on top beside a
+  sidebar gave two lists of where you are, and the tabs repeated Recents.
+  The main view shows what the sidebar picks, the main header names it,
+  and tabs are only in the side pane, where they belong to the main item.
+  Its toolbar row under the tabs went with it into the main header.
+- **The floating glass sidebar, and the picture behind the whole window**
+  (2026-12-11). The sidebar was a panel of glass over a picture that
+  filled the window, and a new chat had no paper, so its words stood on the
+  picture. The owner chose a sidebar that stands flat on the desk, with the
+  paper as the only raised surface, as in Linear. The picture shows on a
+  new chat, inside the main card. Other pages, the Inbox and the side pane
+  are plain.
+- **The glass rail** (2026-12-11). The hidden sidebar left a strip of glass
+  with the door and project icons, the sidebar glyph at its top and
+  Feedback under the last project. A new user's sidebar no longer starts
+  hidden: open, it shows more at once than the rail did. The same day the
+  owner brought the icons back for the hidden sidebar, flat on the desk and
+  not raised, "with a menu option for this vs fully closed", as the same
+  icons moving to their new place. For the window's buttons the owner
+  turned down, in order, a wider column, the buttons over the page's
+  corner, a page edge that steps around them, and the buttons moved onto
+  the page's header. The top strip is what was kept.
+- **Glass on the ∴** (2026-12-11). The ∴ had a glass square of its own
+  while it stood alone beside the Mac app's window buttons, and it went
+  with the rail. In the sidebar's first row the ∴ and the name are one
+  button shaped like the rows under it, and the owner kept it flat. A
+  glass chip there would look like a second selected item beside the
+  selected side tab, and over the plain desk it has nothing to blur.
 - **A status capsule** in the header for the server's state. Beside the ∴ it
   read as a second mark.
 - **A pointer-following glow in the sidebar, and a hover fill in the rail.**
@@ -1054,15 +1367,15 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   fill again on 2026-12-02. The rail took one again on 2026-12-03, as a
   circle: the fill that went was a rounded square, which looked boxy behind
   a lone icon, and with the arrow cursor the icon filling in was the only
-  sign of the target.
+  sign of the target. The rail itself went on 2026-12-11.
 - **A "∴ Virtues" logo lockup in the header row, and New chat beside the
   ∴.** The ∴ widening into the sidebar's first row, with "Virtues" on the
   labels' line, replaced both.
 - **"Virtues" in the serif on the top row, and the ∴ at the top of the
   rail** (2026-12-03). The row named the app while its menu was about your
   server, and the rail's ∴ showed the sidebar, which the panel icon also
-  did. The row now names your assistant in the sans, and the rail's top is
-  the sidebar glyph. "Nick's server" was tried first and read as cold.
+  did. The row now names your assistant, in the heading font. "Nick's
+  server" was tried first and read as cold.
 - **The home page** (`/home`, 2026-10-06). Home and chat had become one
   place, and the page was a second front door. A day's account is the
   wiki's day article.
@@ -1077,6 +1390,10 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   Progress on the reading axis needs no rail.
 - **Recents as a list** of rooms already in the nav. Recent holds things,
   never doors.
+- **New as a door** (2026-12-11). New was the first door, a row that opened
+  the New menu. It is an icon in the sidebar's first row, between Search and
+  Hide, and opens the same menu, so the doors are the three places. A saved
+  arrangement that still names the New door skips it.
 
 ---
 
@@ -1090,3 +1407,6 @@ Check whether a word is taken before reusing it.
 - **`tab.pinned`** is tab compaction (Compact and Expand in a tab's menu).
 - **"The desk"** is the window's ground (`--desk`). It is not a section of
   the sidebar.
+- **"Side pane"** is the card on the right that holds the main item's tabs,
+  the word the app's labels use ("Open the side pane"). Don't call it a
+  split, a panel or the right pane.

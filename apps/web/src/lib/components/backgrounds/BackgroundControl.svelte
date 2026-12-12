@@ -189,14 +189,14 @@
 	}
 
 
-	/* A glass label as tall as the closed sidebar's Settings square across
-	   the window, so the two bottom corners sit on one line. It names the
-	   picture, brightens under the pointer and sinks under a press. */
+	/* A glass label in the main card's bottom corner, on the picture. It
+	   names the picture, brightens under the pointer and sinks under a
+	   press. */
 	.corner-button {
 		display: inline-flex;
 		align-items: center;
 		max-width: 240px;
-		height: calc(var(--rail-w) - 8px);
+		height: 32px;
 		padding: 0 14px;
 		overflow: hidden;
 		border: none;

@@ -169,7 +169,7 @@
 			return event.defaultPrevented;
 		};
 		if (ask()) return;
-		windowShellStore.openRouteBeside(`/chat/${chatId}`);
+		windowShellStore.openBeside(`/chat/${chatId}`);
 		await tick();
 		// The chat loads its transcript before it can scroll to a message.
 		for (let i = 0; i < 10 && !ask(); i++) await new Promise((r) => setTimeout(r, 150));
@@ -186,7 +186,7 @@
 	// the other pane stays where it is; a web page opens outside the app. A row
 	// with nothing to open (a chart, a search) shows where it is in the chat.
 	function open(item: AsideItem) {
-		if (item.route) windowShellStore.openInNewTab(item.route, item.label);
+		if (item.route) windowShellStore.openBeside(item.route, { label: item.label });
 		else if (item.url && /^https?:\/\//.test(item.url)) void openWebLink(item.url);
 		else if (item.url) window.open(item.url, "_blank", "noopener");
 		else showWhere(item);
@@ -504,7 +504,7 @@
 
 	.fold.expanded > :global(.sidebar-expandable-inner) {
 		opacity: 1;
-		transition: opacity calc(var(--fold-open) * 0.6) ease-in calc(var(--fold-open) * 0.15);
+		transition: opacity calc(var(--fold-open) * 0.6) var(--ease-premium) calc(var(--fold-open) * 0.15);
 	}
 
 	.fold > :global(.sidebar-expandable-inner) > :global(*) {

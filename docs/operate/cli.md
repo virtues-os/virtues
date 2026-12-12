@@ -155,6 +155,7 @@ Prints the exact manifest of everything it found before touching anything, and
 asks you to type the server's hostname to confirm. A distro PostgreSQL server
 and Avahi are left alone. The PostgreSQL that Virtues bundles, which new
 installs use, is removed with its data. On Linux, if a firewall is on, it
-closes the rules the installer opened for TCP 8000, mDNS and UDP 51820. A rule
-that was already open before the install stays open. On a Mac, it removes
+closes the rules the installer opened for TCP 8000 and mDNS, and UDP 51820 if
+an earlier installer opened it. A rule that was already open before the install
+stays open. On a Mac, it removes
 Virtues from the macOS firewall.

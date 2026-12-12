@@ -64,7 +64,7 @@
 			return;
 		}
 		if (!OPENABLE.has(parseRoute(path).type)) return;
-		windowShellStore.openTabFromRoute(path, { focusExisting: true });
+		windowShellStore.open(path, { focusExisting: true });
 	}
 
 	// A token lasts an hour on the server. The frame loads again with a new

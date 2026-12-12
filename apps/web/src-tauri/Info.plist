@@ -23,6 +23,10 @@
   runner rather than tools/build-mac-app.sh — so any pre-build compile step
   would silently not run where it matters most. Regenerate them with
   `make icons` after changing the mark.
+
+  The web link types let you choose Virtues as your default browser
+  (agents/plan/mac-browser-plan.md, slice 7). A link opened that way
+  becomes a web page in the app (web_pages.rs `opened`).
 -->
 <plist version="1.0">
 <dict>
@@ -32,8 +36,26 @@
     <string>AppIcon</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Virtues sends the messages you ask your assistant to send through Messages.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Virtues uses your camera when a web page you allow asks for it.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Virtues uses your microphone when a web page you allow asks for it.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Virtues finds your server on this network so it can connect to it directly.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Web site URL</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>http</string>
+                <string>https</string>
+            </array>
+        </dict>
+    </array>
     <key>NSBonjourServices</key>
     <array>
         <string>_virtues._tcp</string>

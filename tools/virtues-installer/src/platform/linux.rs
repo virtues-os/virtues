@@ -174,7 +174,7 @@ impl Platform for Linux {
             format!("  • Inference sidecar (CPU only, llama-server): {}", cfg.embed_gguf),
             appliance(cfg, "Hostname → virtues"),
             "  • The server advertises _http._tcp on :8000 itself, under the machine's name".to_string(),
-            appliance(cfg, "Firewall, when firewalld or ufw is on: 8000/tcp, mDNS, 51820/udp"),
+            appliance(cfg, "Firewall, when firewalld or ufw is on: 8000/tcp and mDNS"),
             "  • System user 'virtues' + data dir + Postgres role/db/pgvector".to_string(),
             format!("  • Virtues binary → {}", cfg.binary_path().display()),
             format!("  • Env file at {}", cfg.env_file_path().display()),

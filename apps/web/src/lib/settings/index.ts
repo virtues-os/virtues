@@ -25,7 +25,7 @@ import { matchRank } from '$lib/search/match';
 
 /** The assistant's name until you give it one, as the server has it
  *  (`assistant_profile::DEFAULT_ASSISTANT_NAME`). */
-export const DEFAULT_ASSISTANT_NAME = 'Virtues';
+export const DEFAULT_ASSISTANT_NAME = 'Ada';
 
 export type SectionId = 'you' | 'assistant' | 'tools' | 'spending' | 'data' | 'appearance' | 'billing' | 'server' | 'updates' | 'devices' | 'device';
 

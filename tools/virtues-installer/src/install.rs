@@ -538,19 +538,21 @@ pub async fn ensure_utf8_locale(persist: bool) -> Result<()> {
 }
 
 // ────────────────────────────────────────────────────────────────────────
-// Firewall — the ports pairing and the app need
+// Firewall — what the app's search and a typed code need
 // ────────────────────────────────────────────────────────────────────────
 
-/// The server's iroh UDP port, which the apps use to reach it directly on
-/// the same network. Must match `virtues_iroh::DEFAULT_IROH_PORT`, which
-/// this crate does not depend on.
-const IROH_PORT: u16 = 51820;
-
-/// Open what a device on the same network needs when a firewall is on:
-/// TCP 8000 (pairing, the app's address), mDNS on UDP 5353 (the server's own
-/// advertisement, `server::presence` in core, answers there) and the iroh UDP
-/// port. Fedora Server and RHEL turn firewalld on by default, and with it
-/// closed, pairing fails while the install reports success.
+/// Open what starts a connection from the network when a firewall is on:
+/// TCP 8000, which the app's search for servers and a typed code use, and
+/// mDNS on UDP 5353, where the server's own responder answers `<name>.local`
+/// (`server::presence` in core). Fedora Server and RHEL turn firewalld on by
+/// default.
+///
+/// The iroh port (UDP 51820) stays closed. A device with the server id, from
+/// the QR code or a pasted pairing line, pairs through the relay and then
+/// connects directly by hole punching, which a firewall that lets replies in
+/// doesn't stop (agents/plan/relay-pairing-plan.md, measured 2026-12-11). So
+/// pairing works with the firewall closed, and these two ports only add the
+/// easier ways in.
 ///
 /// Only firewalld or ufw that is already running is looked at. With `apply`
 /// (`--appliance`) it adds what is missing; without it, it changes nothing
@@ -570,12 +572,11 @@ pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
         c.args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         c.status().is_ok_and(|s| s.success())
     };
-    let iroh = format!("{IROH_PORT}/udp");
     let mut added = Vec::new();
 
     if quiet_ok("firewall-cmd", &["--state"]) {
-        let wanted = [("port", "8000/tcp".to_string()), ("service", "mdns".to_string()), ("port", iroh.clone())];
-        let missing: Vec<&(&str, String)> = wanted
+        let wanted = [("port", "8000/tcp"), ("service", "mdns")];
+        let missing: Vec<&(&str, &str)> = wanted
             .iter()
             .filter(|(kind, what)| !quiet_ok("firewall-cmd", &["--permanent", &format!("--query-{kind}={what}")]))
             .collect();
@@ -584,7 +585,7 @@ pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
             missing.iter().map(|(kind, what)| format!(" --add-{kind}={what}")).collect::<String>()
         );
         if missing.is_empty() {
-            ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
+            ui::ok("Firewall (firewalld): 8000/tcp and mDNS are open");
         } else if !apply {
             ui::skip_and_keep(&firewall_advice(&command));
         } else {
@@ -598,7 +599,7 @@ pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
                 ok &= done;
             }
             if ok {
-                ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
+                ui::ok("Firewall (firewalld): 8000/tcp and mDNS are open");
             } else {
                 ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
             }
@@ -613,10 +614,10 @@ pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
         .filter(|s| s.contains("Status: active"));
     if let Some(status) = status {
         let open_already = |rule: &str| status.lines().any(|l| l.split_whitespace().next() == Some(rule));
-        let missing: Vec<&str> = ["8000/tcp", "5353/udp", iroh.as_str()].into_iter().filter(|r| !open_already(r)).collect();
+        let missing: Vec<&str> = ["8000/tcp", "5353/udp"].into_iter().filter(|r| !open_already(r)).collect();
         let command = missing.iter().map(|r| format!("sudo ufw allow {r}")).collect::<Vec<_>>().join(" && ");
         if missing.is_empty() {
-            ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
+            ui::ok("Firewall (ufw): 8000/tcp and mDNS (5353/udp) are open");
         } else if !apply {
             ui::skip_and_keep(&firewall_advice(&command));
         } else {
@@ -629,7 +630,7 @@ pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
                 }
             }
             if ok {
-                ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
+                ui::ok("Firewall (ufw): 8000/tcp and mDNS (5353/udp) are open");
             } else {
                 ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
             }
@@ -639,11 +640,12 @@ pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
 }
 
 /// The line an install without `--appliance` prints for a running firewall
-/// that keeps devices on the network from the server.
+/// that is missing a rule. It comes back under the pairing code
+/// (`ui::skip_and_keep`).
 fn firewall_advice(command: &str) -> String {
     format!(
-        "Firewall: left as it is, so devices on your network can't find or reach this server yet. \
-         To open what they need, run {command}, or install again with --appliance."
+        "Your firewall is on, so the app can't find this server or take a typed code. \
+         Paste a pairing line, or scan the QR code. To open the firewall instead, run {command}"
     )
 }
 

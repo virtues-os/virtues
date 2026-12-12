@@ -233,7 +233,7 @@
 
 	function openRow(row: Row) {
 		const ref = rowRef(row);
-		if (ref) windowShellStore.openRouteBeside(ref, fmt(columns[0]).cell(row[columns[0]]));
+		if (ref) windowShellStore.openBeside(ref, { label: fmt(columns[0]).cell(row[columns[0]]) });
 	}
 </script>
 

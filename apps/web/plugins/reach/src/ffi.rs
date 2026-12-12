@@ -359,6 +359,27 @@ pub extern "C" fn virtues_set_notice_handler(handler: Option<crate::notices::Han
   crate::notices::set_handler(handler);
 }
 
+/// Register the function that says what `stream` is doing, or NULL to remove
+/// it. It is asked before each upload and its answer rides the
+/// `X-Virtues-Streams` header (`crate::stream_state`). It runs on a
+/// background thread and must not block.
+///
+/// # Safety
+/// `stream` must be a valid NUL-terminated C string for the call's duration.
+#[no_mangle]
+pub extern "C" fn virtues_set_stream_state_provider(
+  stream: *const c_char,
+  provider: Option<crate::stream_state::Provider>,
+) {
+  if stream.is_null() {
+    return;
+  }
+  let Ok(stream) = unsafe { CStr::from_ptr(stream) }.to_str() else {
+    return;
+  };
+  crate::stream_state::set_provider(stream, provider);
+}
+
 /// Ask for the box's notices on the warm connection and hand them to the
 /// handler as seen, as the app leaves the foreground, so what the owner read
 /// in the app does not buzz on the next background upload. Never dials: with
@@ -389,6 +410,9 @@ pub(crate) fn keep_symbols() {
   std::hint::black_box(notices as *const ());
   let seed: extern "C" fn(i32) = virtues_seed_notices;
   std::hint::black_box(seed as *const ());
+  let states: extern "C" fn(*const c_char, Option<crate::stream_state::Provider>) =
+    virtues_set_stream_state_provider;
+  std::hint::black_box(states as *const ());
   std::hint::black_box(enqueue as *const ());
   std::hint::black_box(shared as *const ());
   std::hint::black_box(queued as *const ());

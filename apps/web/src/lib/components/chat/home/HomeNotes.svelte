@@ -38,7 +38,7 @@
 				key: `attention:${item.key}`,
 				text: item.title,
 				action: 'Open',
-				run: () => windowShellStore.openTabFromRoute(item.route, { label: item.title, focusExisting: true })
+				run: () => windowShellStore.open(item.route, { label: item.title, focusExisting: true })
 			});
 		}
 		for (const n of notesStore.items) {
@@ -46,7 +46,7 @@
 				key: `note:${n.key}`,
 				text: n.text,
 				action: n.action,
-				run: () => windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true }),
+				run: () => windowShellStore.open(n.action_route, { focusExisting: true }),
 				dismiss: () => void notesStore.dismiss(n)
 			});
 		}
@@ -56,7 +56,7 @@
 				key: `reply:${s.conversation_id}`,
 				text: `New reply in ${title}`,
 				action: 'Open',
-				run: () => windowShellStore.openTabFromRoute(`/chat/${s.conversation_id}`, { label: title, focusExisting: true })
+				run: () => windowShellStore.open(`/chat/${s.conversation_id}`, { label: title, focusExisting: true })
 			});
 		}
 		return out.filter((n) => !hidden.includes(n.key));

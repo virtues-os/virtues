@@ -28,6 +28,7 @@ import { SKILLS_ROUTE, homeRoute, opensSkillsPage, readAddress, type AddressWord
 import ChatViewEager from '$lib/components/tabs/views/ChatView.svelte';
 const ChatView: ViewLoader = eager(ChatViewEager);
 const BrowserView: ViewLoader = () => import('$lib/components/tabs/views/BrowserView.svelte');
+const WebPageView: ViewLoader = () => import('$lib/components/tabs/views/WebPageView.svelte');
 const HistoryView: ViewLoader = () => import('$lib/components/tabs/views/HistoryView.svelte');
 const RecentsView: ViewLoader = () => import('$lib/components/tabs/views/RecentsView.svelte');
 const WikiView: ViewLoader = () => import('$lib/components/tabs/views/WikiView.svelte');
@@ -49,7 +50,7 @@ const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView
  * together: `/inbox?view=table&filter=later`.
  */
 function inboxRoute(view: string | null | undefined, filter: string | null | undefined): string {
-	const v = view && ['table', 'calendar', 'map'].includes(view) ? view : null;
+	const v = view && ['table', 'calendar', 'map', 'graph'].includes(view) ? view : null;
 	const f = filter && ['later', 'done'].includes(filter) ? filter : null;
 	const query = [v && `view=${v}`, f && `filter=${f}`].filter(Boolean).join('&');
 	return query ? `/inbox?${query}` : '/inbox';
@@ -173,6 +174,23 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		icon: 'mynaui:globe',
 		defaultLabel: 'Browser',
 		component: BrowserView,
+	},
+
+	// One open web page as a main item (Mac): /web/<id>, listed in Recents
+	// (stores/webPages). agents/plan/mac-browser-plan.md.
+	web: {
+		match: (path) => /^\/web\/w-[a-z0-9-]+$/.test(path),
+		parse: (path) => ({
+			type: 'web',
+			label: 'Web page',
+			icon: 'mynaui:globe',
+			entityId: path.slice('/web/'.length),
+		}),
+		serialize: (id) => (id ? `web_${id}` : 'web'),
+		deserialize: (serialized) => (serialized.startsWith('web_') ? `/web/${serialized.slice(4)}` : '/'),
+		icon: 'mynaui:globe',
+		defaultLabel: 'Web page',
+		component: WebPageView,
 	},
 
 	// RECENTS: /recents. Every chat and page, newest first. The sidebar's
@@ -1128,6 +1146,7 @@ export function parseRoute(route: string): ParsedRoute {
 	const orderedTypes: TabType[] = [
 		// Specific patterns first
 		'browser', // /browser?url=…
+		'web', // /web/<id>
 		'source', // Source list and detail views
 		'skills', // The Skills page; before 'virtues', which holds one of its earlier addresses
 		'skill', // A site's, a skill's or a server task's page

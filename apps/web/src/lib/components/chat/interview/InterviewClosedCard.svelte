@@ -42,12 +42,12 @@
 	}: Props = $props();
 
 	function openDocument() {
-		if (pageId) windowShellStore.openRouteBeside(`/page/${pageId}`, 'In your own words');
-		else windowShellStore.openRouteBeside('/wiki/identity', 'In your own words');
+		if (pageId) windowShellStore.openBeside(`/page/${pageId}`, { label: 'In your own words' });
+		else windowShellStore.openBeside('/wiki/identity', { label: 'In your own words' });
 	}
 
 	function openChapters() {
-		windowShellStore.openRouteBeside('/wiki/chapters', 'Chapters');
+		windowShellStore.openBeside('/wiki/chapters', { label: 'Chapters' });
 	}
 
 	const chaptersNote = $derived(

@@ -415,7 +415,7 @@
 			await appendToPage(pageId, highlightMarkdown(a));
 			sendAnno = null;
 			activeAnno = null;
-			windowShellStore.openTabFromRoute(`/page/${pageId}`);
+			windowShellStore.open(`/page/${pageId}`);
 		} catch (err) {
 			console.error("[PdfPane] send to page failed:", err);
 		} finally {
@@ -439,7 +439,7 @@
 			const page = await createPage(title, highlightMarkdown(a));
 			sendAnno = null;
 			activeAnno = null;
-			windowShellStore.openTabFromRoute(`/page/${page.id}`);
+			windowShellStore.open(`/page/${page.id}`);
 		} catch (err) {
 			console.error("[PdfPane] new page from highlight failed:", err);
 		} finally {

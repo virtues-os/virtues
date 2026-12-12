@@ -14,6 +14,10 @@
 	 *
 	 * The picture and the name both open the skill. `end` is a control on the
 	 * name's row, such as the switch a skill that came with your server has.
+	 *
+	 * `compact` is the phone's card: no picture, so no frame loads. It is a
+	 * card of words: the name, what its latest run left or what it is for,
+	 * and the line. A tap anywhere on it opens the skill, except on `end`.
 	 */
 	import type { Snippet } from 'svelte';
 	import type { Skill } from '$lib/api/client';
@@ -28,6 +32,7 @@
 		onopen,
 		onmenu,
 		end,
+		compact = false,
 	}: {
 		skill: Skill;
 		/** The line under the name: when it runs, how its last run went, or what it needs. */
@@ -37,6 +42,8 @@
 		onopen: () => void;
 		onmenu?: (e: MouseEvent) => void;
 		end?: Snippet;
+		/** The phone's card of words, with no picture. */
+		compact?: boolean;
 	} = $props();
 
 	// The size the page is drawn at before it is scaled to the card.
@@ -60,10 +67,26 @@
 	});
 
 	const made = $derived(skill.has_face ? '' : lastMade(skill));
+	/** The compact card's middle line: what the latest run left, or what the skill is for. */
+	const said = $derived(lastMade(skill) || skill.description || '');
 	// One that has something to run and is turned off is drawn at half strength.
 	const off = $derived(!skill.enabled && !isPlainSite(skill));
 </script>
 
+{#if compact}
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="skill-card compact" class:off oncontextmenu={onmenu}>
+	<div class="head">
+		<!-- The name's button covers the card, so the whole card opens the skill. -->
+		<button type="button" class="name cover" onclick={onopen}>{skill.name}</button>
+		{#if end}<span class="end">{@render end()}</span>{/if}
+	</div>
+	{#if said}
+		<span class="said-line" class:for={!lastMade(skill)}>{said}</span>
+	{/if}
+	<span class="line" class:needs>{line}</span>
+</div>
+{:else}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="skill-card" oncontextmenu={onmenu}>
 	<!-- The name below is the card's button for the keyboard and a screen reader. -->
@@ -104,6 +127,7 @@
 	{/if}
 	<span class="line" class:needs>{line}</span>
 </div>
+{/if}
 
 <style>
 	.skill-card {
@@ -218,8 +242,57 @@
 	.line.needs {
 		color: var(--color-foreground-muted);
 	}
+
+	/* The phone's card: words on a surface with a hairline edge. */
+	.compact {
+		position: relative;
+		padding: 12px 16px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-xl);
+		background: var(--color-surface);
+		transition:
+			transform var(--motion-release) var(--ease-premium),
+			opacity var(--motion-state) var(--ease-premium);
+	}
+	.compact.off {
+		opacity: 0.5;
+	}
+	.compact:has(.cover:active) {
+		transform: scale(var(--press-scale));
+		transition-duration: var(--motion-press);
+	}
+	.compact .name {
+		font-size: 1rem;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.cover::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: var(--radius-xl);
+	}
+	/* The switch stands over the cover, so a tap on it is the switch's. */
+	.end {
+		position: relative;
+		z-index: 1;
+		display: flex;
+	}
+	.said-line {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		font-size: var(--text-label);
+		line-height: 1.4;
+		color: var(--sidebar-ink);
+	}
+	.said-line.for {
+		color: var(--color-foreground-muted);
+	}
 	@media (prefers-reduced-motion: reduce) {
-		.shot:active {
+		.shot:active,
+		.compact:has(.cover:active) {
 			transform: none;
 		}
 	}

@@ -47,6 +47,7 @@
     "allow-browser-pane-bounds",
     "allow-browser-pane-go",
     "allow-browser-pane-agent",
+    "allow-web-page",
     "allow-local-agent-stores",
     "allow-local-agent-snapshot",
     "allow-chatgpt-sign-in",

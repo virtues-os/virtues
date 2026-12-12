@@ -1,6 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { createLogger, defineConfig, loadEnv, type Logger, type Plugin } from 'vite';
+import { createLogger, defineConfig, loadEnv, type CSSOptions, type Logger, type Plugin } from 'vite';
 
 /**
  * `make dev` starts this server beside virtues-core, which is still compiling
@@ -54,6 +54,61 @@ function katexWoff2Only(): Plugin {
 	};
 }
 
+/**
+ * A hover style applies only where a pointer can hover (design.md, "Press
+ * and hover"). On a phone or a touch screen a tap sets :hover and leaves it
+ * set until the next tap elsewhere, so a row stayed lit after you lifted
+ * your finger. This wraps every rule whose selector names :hover in
+ * `@media (hover: hover) and (pointer: fine)`, at build time, for app.css
+ * and every component's <style> alike, so no rule has to remember to.
+ *
+ * Only a :hover at the top level of a selector is gated. Inside :not(),
+ * :is(), :where() or :has() it means something else ("while not hovered",
+ * "hovered or focused"), and gating it would drop the other half on touch.
+ * A rule already inside a hover query (Tailwind's hover: variant) is left
+ * alone. A rule with gated and ungated selectors is split in two.
+ */
+const HOVER_MEDIA = '(hover: hover) and (pointer: fine)';
+
+function hoverAtTopLevel(selector: string): boolean {
+	let depth = 0;
+	for (let i = 0; i < selector.length; i++) {
+		const c = selector[i];
+		if (c === '(') depth++;
+		else if (c === ')') depth--;
+		else if (depth === 0 && selector.startsWith(':hover', i)) return true;
+	}
+	return false;
+}
+
+/* Vite bundles PostCSS and does not export its types, so the plugin's type
+   is read off Vite's css.postcss option. */
+type PostcssPlugin = NonNullable<Exclude<CSSOptions['postcss'], string | undefined>['plugins']>[number];
+
+function hoverGate(): PostcssPlugin {
+	return {
+		postcssPlugin: 'virtues-hover-gate',
+		Rule(rule, { AtRule }) {
+			if (!rule.selector.includes(':hover')) return;
+			type Ancestor = { type: string; name?: string; params?: string; parent?: unknown };
+			for (let p = rule.parent as Ancestor | undefined; p; p = p.parent as Ancestor | undefined) {
+				if (p.type === 'atrule' && (p.params?.includes('hover') || /keyframes/i.test(p.name ?? ''))) return;
+			}
+			const gated = rule.selectors.filter(hoverAtTopLevel);
+			if (gated.length === 0) return;
+			const media = new AtRule({ name: 'media', params: HOVER_MEDIA });
+			if (gated.length === rule.selectors.length) {
+				rule.replaceWith(media);
+				media.append(rule);
+			} else {
+				media.append(rule.clone({ selectors: gated }));
+				rule.selectors = rule.selectors.filter((s) => !hoverAtTopLevel(s));
+				rule.after(media);
+			}
+		},
+	};
+}
+
 export default defineConfig(({ mode }) => {
 	// Load env file from project root (../..)
 	const env = loadEnv(mode, '../..', '');
@@ -62,6 +117,7 @@ export default defineConfig(({ mode }) => {
 		envDir: '../..', // Load .env from project root
 		customLogger: quietBackendDown(env.BACKEND_URL || 'http://localhost:8000'),
 		plugins: [katexWoff2Only(), tailwindcss(), sveltekit()],
+		css: { postcss: { plugins: [hoverGate()] } },
 		define: {
 			// Build identity, baked at build time — mirrors the box's build.rs.
 			// GIT_COMMIT = full sha; GIT_DESCRIBE = the release tag (CI sets

@@ -4,7 +4,7 @@
  * lives on; a section page then scrolls to the row once
  * (`takePendingSetting`, read when the page mounts).
  */
-import { windowShellStore } from '$lib/stores/window-shell.svelte';
+import { windowShellStore, type Surface } from '$lib/stores/window-shell.svelte';
 import { SETTINGS, findSetting, sectionAt, titleOf } from './index';
 
 // The row to scroll to, and when it was asked for: a page opened in a tab
@@ -34,7 +34,7 @@ function findsRowOnArrival(route: string): boolean {
 
 /** Go to a Settings page, by route. */
 export function openSettingsPage(route: string, assistantName: string): void {
-	windowShellStore.navigate(route, { label: settingsLabel(route, assistantName) });
+	windowShellStore.open(route, { label: settingsLabel(route, assistantName) });
 }
 
 /** Go to the setting's page, and scroll to its row there when it is a row on a section page. */
@@ -45,12 +45,17 @@ export function openSetting(id: string, assistantName: string): void {
 	openSettingsPage(setting.route, assistantName);
 }
 
-/** The same, in a tab of its own (from ⌘K, which opens over whatever you are in). */
-export function openSettingInTab(id: string, assistantName: string): void {
+/**
+ * The same, from search, which opens over whatever you are in: in the main
+ * view, or as a tab in the side pane when search was opened from its +.
+ */
+export function openSettingOn(surface: Surface, id: string, assistantName: string): void {
 	const setting = findSetting(id);
 	if (!setting) return;
 	pending = findsRowOnArrival(setting.route) ? { id, at: Date.now() } : null;
-	void windowShellStore.openTabFromRoute(setting.route, { label: settingsLabel(setting.route, assistantName), focusExisting: true });
+	const label = settingsLabel(setting.route, assistantName);
+	if (surface === 'side') windowShellStore.openBeside(setting.route, { label });
+	else windowShellStore.open(setting.route, { label, focusExisting: true, surface: 'main' });
 }
 
 /** The row a section page should light on arrival, once. */

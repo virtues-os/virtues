@@ -1,6 +1,6 @@
 # Backgrounds
 
-The picture behind home is a setting, and every kind of background goes
+The picture on a new chat is a setting, and every kind of background goes
 through the same path. Read this before you add a style, a renderer or a new
 way to choose one. The manual's page is
 [docs/use/backgrounds.md](../../docs/use/backgrounds.md); what leaves the
@@ -22,8 +22,9 @@ file     = picture × appearance (Light or Dark)
   a Dark version, or its renderer derives one: an image pack with one
   version marks its dark version `dim`, and a drawn style draws in the
   theme's ink.
-- **`site:<skill id>`** makes one of your sites the background. Home draws it
-  behind a new chat (ChatView); `Background.svelte` draws nothing for it.
+- **`site:<skill id>`** makes one of your sites the background. A new chat
+  in the main view draws it behind itself (ChatView); `Background.svelte`
+  draws nothing for it.
 
 The setting is stored in `ui_preferences.background`, so every device shows
 the same picture. `''` shows Watercolors, changing daily (`DEFAULT_STYLE` in
@@ -65,7 +66,7 @@ for everyone.
 
 The store (`lib/stores/background.svelte.ts`) lists built-in styles first,
 then the server's (`allStyles`). Oil paintings and Photographs fill the
-window, so they are not offered: `isOffered` in `builtin.ts` leaves them out
+card, so they are not offered: `isOffered` in `builtin.ts` leaves them out
 of `allStyles` and `available`, and a setting that names one shows the
 default. The catalog still lists them, and a server that has one keeps its
 folder. A drawn style resolves at once. A downloaded style or a starter
@@ -133,7 +134,7 @@ a few blurred ellipses on it, placed as fractions of the picture's width and
 height. Each gradient carries its own colors for Light and for Dark, mid
 tones in Light and deep ones in Dark, so the theme's ink reads over both.
 They are a picture's colors and follow no theme token. A gradient never
-moves and fills the window with no fade (`isStrip` in the store), so
+moves and fills the card with no fade (`isStrip` in the store), so
 `GradientField.svelte` draws it once for a size, a theme and a
 picture and does not use `DrawnField`. A new gradient goes in `GRADIENTS`,
 in `GradientId` and in `GRADIENT_TITLES` in `builtin.ts`.
@@ -150,8 +151,9 @@ A renderer must:
   change redraws at once.
 - **Fill its layer.** `Background.svelte` sizes it (see "Where a picture
   goes").
-- **Cost little while it moves.** The window's glass blurs whatever is under
-  it, and a frame that changes makes the blur redraw. Draw at most 20 frames
+- **Cost little while it moves.** The glass over the picture (the home
+  tiles, the corner button) blurs whatever is under it, and a frame that
+  changes makes the blur redraw. Draw at most 20 frames
   a second, 10 while another app has the focus, nothing while
   `document.hidden`, and one still frame under `motion.reduced`.
   `components/backgrounds/DrawnField.svelte` does all of this: a renderer's
@@ -162,25 +164,42 @@ A renderer must:
 
 ## Where a picture goes
 
-The window shows a picture along its bottom edge, 44% of its height
-(`--strip-height` on `.window-scene`), fading up into the desk under
+The picture shows on a new chat, and behind the Inbox when nothing is
+waiting on you. Chats and other pages show none, and neither does a new
+chat in the side pane.
+
+- **On a computer** the main card draws it while the main view is a new
+  chat (`.window-scene` in `SplitContainer`), under the view, so the
+  sidebar and the side card stay on the plain desk. It fades in when the
+  main view becomes a new chat and out when the chat begins or another item
+  takes its place, and it stays mounted so it does not load again. When the
+  window opens it settles out of a slight zoom, once.
+- **In the side pane** a new chat is plain paper: no picture, no site
+  background and no picture button (`pictured` in `ChatView`).
+- **On the phone** the new chat draws it itself (`home-scene` in
+  `ChatView`), with a second copy under the keyboard.
+- **The Inbox** draws it behind its empty list when nothing is waiting on
+  you (`InboxView`).
+
+The picture stands along the card's bottom edge, 44% of its height
+(`--strip-height` on `.window-scene`), fading up into the paper under
 `--window-scene-mask`. The fade is the top third of the strip and the rest
 is the picture in full. A picture whose manifest says `fade: top`
 (Watercolors, painted with the top unpainted) and the drawn styles with
 marks (Dots, ASCII, the washes) stand there (`isStrip` in the store). A
-gradient is the exception: it fills the window with no fade. A new style of
+gradient is the exception: it fills the card with no fade. A new style of
 pictures must be painted or cropped for the bottom edge, or it is not
 offered (`isOffered`).
 
-`Background.svelte` still has a branch that fills the window with a picture
+`Background.svelte` still has a branch that fills the card with a picture
 that lacks `fade: top`, cropped around its `focus`. No offered style uses
 it, and a dated TODO at `isStrip` covers removing it together with
 `onScene`.
 
 Words that stand on the background without glass (the headline, the notes
-line, the unselected tabs) use `use:onScene`
-(`lib/backgrounds/onScene.svelte.ts`), which sets an ink that reads over the
-picture behind them. Give it to anything new that stands there.
+line) use `use:onScene` (`lib/backgrounds/onScene.svelte.ts`), which sets
+an ink that reads over a picture that fills the card. Give it to anything
+new that stands there.
 
 ## Adding a style
 

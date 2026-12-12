@@ -26,7 +26,7 @@ async function openTapped(): Promise<void> {
 	const { route } = await invoke<{ route?: string | null }>('plugin:location-probe|take_opened_route');
 	if (!route) return;
 	// As the menu opens a place: the one window navigates, and the menu closes.
-	windowShellStore.openTabFromRoute(route);
+	windowShellStore.open(route);
 	mobileLayout.closeDrawer();
 }
 

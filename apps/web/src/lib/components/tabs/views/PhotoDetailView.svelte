@@ -89,7 +89,7 @@
 	function openRoute(e: MouseEvent, route: string) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(route);
+		windowShellStore.open(route);
 	}
 
 	/** The model's name as a person reads it: no provider prefix. */

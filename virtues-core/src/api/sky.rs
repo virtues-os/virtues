@@ -24,6 +24,10 @@
 //! the out of the ordinary rises. It is the weighted share of your past
 //! visits at about that time that were at that place, with the recency and
 //! time-of-week weighting `dayline::novelty` uses.
+//!
+//! A week read also carries each day's conversations (message, email and
+//! voice sessions), with the project each is filed in, for the Graph. The
+//! chat sky draws only the moments.
 
 use std::collections::HashMap;
 
@@ -113,7 +117,42 @@ pub struct SkyDay {
     pub moments: Vec<Moment>,
     /// The weather now, when the day is today and a reading is fresh.
     pub weather: Option<SkyWeather>,
+    /// The day's conversations, filled by `get_week` only: the chat sky
+    /// draws `moments`, and the Graph draws both.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conversations: Vec<SkyConversation>,
 }
+
+/// A conversation as the Graph draws it: a message thread's day, an email
+/// thread, or a voice conversation. Filing puts conversations in projects
+/// far more often than single records, so without them a project has few
+/// points to show.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct SkyConversation {
+    /// The session's id.
+    pub id: String,
+    /// `message`, `email` or `voice`.
+    pub kind: &'static str,
+    pub start_hour: f64,
+    pub end_hour: f64,
+    pub label: String,
+    /// `/conversation/<id>`.
+    pub url: String,
+    /// The first open project it is filed in, by name.
+    pub project: Option<SkyProject>,
+    /// The people and places it is about, people first, at most `LINKS_MAX`.
+    pub links: Vec<SkyLink>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SkyProject {
+    pub id: String,
+    pub name: String,
+}
+
+/// A day with more conversations than this keeps the ones in a project, then
+/// the longest. A day of email can run to hundreds of threads.
+const CONVERSATIONS_MAX: usize = 40;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Moment {
@@ -287,7 +326,7 @@ async fn day_with(pool: &PgPool, date: NaiveDate, past: Option<&[PastVisit]>) ->
     link_moments(&clock, &mut moments, &titles, &people, &purchases);
 
 
-    Ok(SkyDay { date, zone, now_hour: is_today.then(|| clock.hours(now)), moments, weather })
+    Ok(SkyDay { date, zone, now_hour: is_today.then(|| clock.hours(now)), moments, weather, conversations: Vec::new() })
 }
 
 /// The Monday-to-Sunday week holding `date`, each day assembled as `get_day`
@@ -297,12 +336,160 @@ pub async fn get_week(pool: &PgPool, date: NaiveDate) -> Result<SkyWeek> {
     let zone = crate::timezone::day_timezone(pool, start).await?;
     let first = DayClock::new(start, &zone);
     let past = past_visits(pool, first.start - Duration::days(ROUTINE_LOOKBACK_DAYS), first.start + Duration::days(7), &zone).await?;
-    let days: Vec<SkyDay> = futures::stream::iter((0..7).map(|i| day_with(pool, start + Duration::days(i), Some(&past))))
+    let mut days: Vec<SkyDay> = futures::stream::iter((0..7).map(|i| day_with(pool, start + Duration::days(i), Some(&past))))
         .buffered(WEEK_DAYS_AT_ONCE)
         .try_collect()
         .await?;
+    add_conversations(pool, &mut days).await?;
     let threads = threads_for(pool, &days, |d, m| format!("{}|{}", d.date, m.id)).await?;
     Ok(SkyWeek { start, days, threads: rank_threads(threads) })
+}
+
+/// A conversation row before it is placed on its day.
+struct ConversationIn {
+    id: String,
+    kind: &'static str,
+    started_at: DateTime<Utc>,
+    ended_at: DateTime<Utc>,
+    title: Option<String>,
+}
+
+/// Fills each day's `conversations`: the message, email and voice sessions
+/// that started in it, with the project each is filed in and who and where
+/// it is about. Automated email, and message sessions where only one side
+/// spoke (codes, alerts), are left out.
+async fn add_conversations(pool: &PgPool, days: &mut [SkyDay]) -> Result<()> {
+    let clocks: Vec<DayClock> = days.iter().map(|d| DayClock::new(d.date, &d.zone)).collect();
+    let (Some(first), Some(last)) = (clocks.first(), clocks.last()) else { return Ok(()) };
+    let rows = sqlx::query(
+        "SELECT 'message' AS kind, id, started_at, ended_at, NULLIF(title, '') AS title \
+           FROM data_message_session WHERE started_at >= $1 AND started_at < $2 AND is_conversation \
+         UNION ALL \
+         SELECT 'email', id, started_at, ended_at, COALESCE(NULLIF(title, ''), NULLIF(subject, '')) \
+           FROM data_email_session WHERE started_at >= $1 AND started_at < $2 AND NOT is_automated \
+         UNION ALL \
+         SELECT 'voice', id, started_at, ended_at, NULLIF(title, '') \
+           FROM data_audio_session WHERE started_at >= $1 AND started_at < $2 \
+         ORDER BY started_at",
+    )
+    .bind(first.start)
+    .bind(last.end)
+    .fetch_all(pool)
+    .await?;
+    let mut found = Vec::with_capacity(rows.len());
+    for r in rows {
+        let kind = match r.try_get::<String, _>("kind")?.as_str() {
+            "message" => "message",
+            "email" => "email",
+            _ => "voice",
+        };
+        found.push(ConversationIn {
+            id: r.try_get("id")?,
+            kind,
+            started_at: r.try_get("started_at")?,
+            ended_at: r.try_get("ended_at")?,
+            title: r.try_get("title")?,
+        });
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
+    let urls: Vec<String> = ids.iter().map(|id| format!("/conversation/{id}")).collect();
+
+    // A project holds a conversation as a filed record or as an item you placed.
+    let mut projects: HashMap<String, SkyProject> = HashMap::new();
+    let rows = sqlx::query(
+        "SELECT split_part(i.url, '?', 1) AS url, p.id, p.name \
+         FROM (SELECT project_id, url FROM app_project_items \
+               UNION ALL SELECT project_id, url FROM wiki_project_records) i \
+         JOIN app_projects p ON p.id = i.project_id \
+         WHERE split_part(i.url, '?', 1) = ANY($1) AND p.deleted_at IS NULL AND p.archived_at IS NULL \
+         ORDER BY p.name",
+    )
+    .bind(&urls)
+    .fetch_all(pool)
+    .await?;
+    for r in rows {
+        let url: String = r.try_get("url")?;
+        if let std::collections::hash_map::Entry::Vacant(slot) = projects.entry(url) {
+            slot.insert(SkyProject { id: r.try_get("id")?, name: r.try_get("name")? });
+        }
+    }
+
+    let mut links: HashMap<String, Vec<SkyLink>> = HashMap::new();
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (r.source_id, r.entity_type, r.entity_id) \
+                r.source_id, r.entity_type, r.entity_id, COALESCE(pp.name, pl.name) AS name, r.created_at \
+         FROM wiki_refs r \
+         LEFT JOIN wiki_people pp ON r.entity_type = 'person' AND pp.id = r.entity_id \
+         LEFT JOIN wiki_places pl ON r.entity_type = 'place' AND pl.id = r.entity_id \
+         WHERE r.source_table IN ('data_message_session', 'data_email_session', 'data_audio_session') \
+           AND r.source_id = ANY($1) AND r.entity_type IN ('person', 'place') \
+           AND COALESCE(pp.name, pl.name) <> '' \
+         ORDER BY r.source_id, r.entity_type, r.entity_id, r.created_at",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    for r in rows {
+        let source: String = r.try_get("source_id")?;
+        let kind: String = r.try_get("entity_type")?;
+        let id: String = r.try_get("entity_id")?;
+        let name: Option<String> = r.try_get("name")?;
+        let kind: &'static str = if kind == "person" { "person" } else { "place" };
+        links.entry(source).or_default().push(SkyLink { url: format!("/{kind}/{id}"), label: name.unwrap_or_default(), kind });
+    }
+    for l in links.values_mut() {
+        l.sort_by_key(|l| l.kind != "person");
+        l.truncate(LINKS_MAX);
+    }
+
+    for (day, clock) in days.iter_mut().zip(&clocks) {
+        let mut mine: Vec<&ConversationIn> =
+            found.iter().filter(|c| clock.start <= c.started_at && c.started_at < clock.end).collect();
+        if mine.len() > CONVERSATIONS_MAX {
+            let filed = |c: &ConversationIn| projects.contains_key(&format!("/conversation/{}", c.id));
+            mine.sort_by(|a, b| filed(b).cmp(&filed(a)).then((b.ended_at - b.started_at).cmp(&(a.ended_at - a.started_at))));
+            mine.truncate(CONVERSATIONS_MAX);
+            mine.sort_by_key(|c| c.started_at);
+        }
+        day.conversations = mine
+            .into_iter()
+            .map(|c| {
+                let url = format!("/conversation/{}", c.id);
+                let links = links.get(&c.id).cloned().unwrap_or_default();
+                let label = conversation_label(c.kind, c.title.as_deref(), &links);
+                SkyConversation {
+                    id: c.id.clone(),
+                    kind: c.kind,
+                    start_hour: clock.hours(c.started_at),
+                    end_hour: clock.hours(c.ended_at.max(c.started_at)),
+                    label,
+                    project: projects.get(&url).cloned(),
+                    url,
+                    links,
+                }
+            })
+            .collect();
+    }
+    Ok(())
+}
+
+/// The conversation's own title, or what it is and the first person in it.
+fn conversation_label(kind: &str, title: Option<&str>, links: &[SkyLink]) -> String {
+    if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
+        return t.to_string();
+    }
+    let what = match kind {
+        "message" => "Messages",
+        "email" => "Email",
+        _ => "Voice conversation",
+    };
+    match links.iter().find(|l| l.kind == "person" && !l.label.is_empty()) {
+        Some(p) => format!("{what} with {}", p.label),
+        None => what.to_string(),
+    }
 }
 
 pub(crate) fn week_monday(date: NaiveDate) -> NaiveDate {
@@ -1317,6 +1504,78 @@ mod tests {
 
     /// The links' queries against a migrated database: the attendee, the
     /// purchase made in person (not the online one), and the night's row.
+    #[test]
+    fn a_conversation_without_a_title_is_named_by_its_first_person() {
+        let p = SkyLink { url: "/person/person_d".into(), label: "David Okafor".into(), kind: "person" };
+        let pl = SkyLink { url: "/place/pl_rosa".into(), label: "Café Rosa".into(), kind: "place" };
+        assert_eq!(conversation_label("message", None, &[pl.clone(), p.clone()]), "Messages with David Okafor");
+        assert_eq!(conversation_label("voice", Some("  "), &[pl]), "Voice conversation");
+        assert_eq!(conversation_label("email", Some("Tile samples"), &[p]), "Tile samples");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_week_carries_its_conversations_and_their_projects(pool: PgPool) {
+        let date = NaiveDate::from_ymd_opt(2024, 3, 14).unwrap();
+        let zone = crate::timezone::day_timezone(&pool, date).await.unwrap();
+        let (s, _) = crate::api::day_summary::day_bounds(date, Some(&zone));
+        let t = |h: i64, m: i64| s + Duration::hours(h) + Duration::minutes(m);
+        let run = |sql: &'static str| sqlx::query(sql);
+        run("INSERT INTO wiki_people (id, name) VALUES ('person_d', 'David Okafor')").execute(&pool).await.unwrap();
+        run("INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, source_provider) \
+             VALUES ('ms_1', 'conv_1', $1, $2, 2, 'Which tile did you pick?', true, 'test'), \
+                    ('ms_2', 'conv_2', $1, $2, 1, 'Your code is 000000.', false, 'test')")
+        .bind(t(9, 0))
+        .bind(t(9, 40))
+        .execute(&pool)
+        .await
+        .unwrap();
+        run("INSERT INTO data_email_session (id, conversation_id, subject, is_automated, started_at, ended_at, member_count, content, source_provider) VALUES \
+             ('es_1', 'th_1', 'Quote for the kitchen', false, $1, $2, 2, 'The quote is attached.', 'test'), \
+             ('es_2', 'th_2', 'Your weekly digest', true, $1, $2, 1, 'Top stories.', 'test')")
+        .bind(t(11, 0))
+        .bind(t(11, 5))
+        .execute(&pool)
+        .await
+        .unwrap();
+        run("INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider) \
+             VALUES ('as_1', $1, $2, 1, 2, 'Talked through the cabinets.', 'test', 'test')")
+        .bind(t(15, 0))
+        .bind(t(15, 30))
+        .execute(&pool)
+        .await
+        .unwrap();
+        run("INSERT INTO app_projects (id, name) VALUES ('proj_k', 'Kitchen remodel')").execute(&pool).await.unwrap();
+        run("INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role) VALUES \
+             ('r1', 'person', 'person_d', 'data_message_session', 'ms_1', 'about'), \
+             ('r2', 'project', 'proj_k', 'data_message_session', 'ms_1', 'about'), \
+             ('r3', 'project', 'proj_k', 'data_audio_session', 'as_1', 'about')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let week = get_week(&pool, date).await.unwrap();
+        let day = week.days.iter().find(|d| d.date == date).expect("the Thursday");
+        let ids: Vec<&str> = day.conversations.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["ms_1", "es_1", "as_1"], "automated email and one-sided messages are left out, the rest in order");
+
+        let msg = &day.conversations[0];
+        assert_eq!((msg.kind, msg.url.as_str()), ("message", "/conversation/ms_1"));
+        assert_eq!(msg.label, "Messages with David Okafor");
+        assert_eq!(msg.project.as_ref().map(|p| p.name.as_str()), Some("Kitchen remodel"));
+        assert_eq!(msg.links.first().map(|l| l.url.as_str()), Some("/person/person_d"));
+        let c = DayClock::new(date, &zone);
+        assert_eq!(msg.start_hour, c.hours(t(9, 0)));
+        assert!((msg.end_hour - msg.start_hour - 40.0 / 60.0).abs() < 0.01, "the clock rounds hours");
+
+        assert_eq!(day.conversations[1].label, "Quote for the kitchen");
+        assert!(day.conversations[1].project.is_none());
+        assert_eq!(day.conversations[2].kind, "voice");
+        assert_eq!(day.conversations[2].project.as_ref().map(|p| p.id.as_str()), Some("proj_k"));
+
+        let only_day = get_day(&pool, date).await.unwrap();
+        assert!(only_day.conversations.is_empty(), "the chat sky's day read carries none");
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn a_day_read_from_the_database_carries_its_refs_and_links(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2024, 3, 14).unwrap();

@@ -104,12 +104,7 @@
 	}
 
 	function openSkill(a: Skill, panel?: 'history') {
-		windowShellStore.openAside({
-			type: 'skill',
-			label: a.name,
-			route: panel ? optionsOf(a, panel) : pageOf(a),
-			icon: 'atlas:skills',
-		});
+		windowShellStore.openBeside(panel ? optionsOf(a, panel) : pageOf(a), { label: a.name });
 	}
 
 	function chatOf(a: Skill): string | null {
@@ -131,7 +126,7 @@
 	}
 
 	function act(a: Skill, action: SkillAction) {
-		if (action.kind === 'fix') void windowShellStore.openTabFromRoute(action.href, { focusExisting: true });
+		if (action.kind === 'fix') void windowShellStore.open(action.href, { focusExisting: true });
 		else void run(a);
 	}
 
@@ -144,7 +139,7 @@
 				id: 'chat',
 				label: 'Open conversation',
 				icon: 'mynaui:message',
-				action: () => void windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:skills' }),
+				action: () => void windowShellStore.openBeside(`/chat/${chat}`, { label: a.name, icon: 'atlas:skills' }),
 			});
 		}
 		items.push({ id: 'open', label: 'Open', icon: 'atlas:skills', action: () => openSkill(a) });
@@ -226,7 +221,7 @@
 				<button
 					type="button"
 					class="settings-link"
-					onclick={() => windowShellStore.openTabFromRoute(SKILLS_ROUTE, { label: 'Skills', focusExisting: true })}>Skills</button
+					onclick={() => windowShellStore.open(SKILLS_ROUTE, { label: 'Skills', focusExisting: true })}>Skills</button
 				>.
 			</p>
 		{/if}

@@ -1,4 +1,13 @@
 <script lang="ts">
+	/**
+	 * The side pane's strip, the first row of the side card (SplitContainer)
+	 * and level with the main header: the window's browser first, then the
+	 * main item's own side tabs, then +, and the pane's close at the right
+	 * end. The main view has no tabs (window-shell).
+	 *
+	 * The strip stands on the card's paper. When the card is clear (a page
+	 * that fits its content), it stands on the desk and draws no rule.
+	 */
 	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
 	import { flip } from "$lib/utils/transitions";
 	import { reducedMotion } from "$lib/stores/motion.svelte";
@@ -7,7 +16,6 @@
 	import type { DndEvent } from "svelte-dnd-action";
 	import Icon from "$lib/components/Icon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
-	import { onScene } from "$lib/backgrounds/onScene.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import type { Tab } from "$lib/stores/window-shell.svelte";
 	import {
@@ -17,13 +25,13 @@
 	} from "$lib/stores/dndManager.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
-	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
-	import { projectMenuItems, targetForTab } from "$lib/utils/projectActions";
-	import { identityOf, ownedRef, renameRef, setRefLook } from "$lib/refs/identity.svelte";
+	import { identityOf, ownedRef, renameRef } from "$lib/refs/identity.svelte";
 	import { accentCss } from "$lib/sidebar/pin-colors";
-	import { isEmoji, kindIcon } from "$lib/utils/iconHelpers";
+	import { isEmoji } from "$lib/utils/iconHelpers";
+	import { tabGlyph } from "$lib/tabs/tabGlyph";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { newTabMenuItems } from "$lib/utils/newActions";
+	import { search } from "$lib/stores/search.svelte";
 	import { canBrowserPane } from "$lib/tauri/bridge";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { routeToEntityId } from "$lib/utils/urlUtils";
@@ -31,6 +39,12 @@
 	import TabHoverCard, { type TabCardAction } from "./TabHoverCard.svelte";
 	import { cubicBezier, easePremium, motionMs } from "$lib/utils/motion";
 	import { pinMenuItem } from "$lib/pins/pinAction";
+	import { copyText } from "$lib/utils/clipboard";
+	import { shareableHref } from "$lib/document/share";
+	import { toast } from "svelte-sonner";
+
+	/** Whether the side card's paper is clear, so the strip stands on the desk. */
+	let { clear = false }: { clear?: boolean } = $props();
 
 	const FLIP_DURATION_MS = 150;
 
@@ -44,12 +58,6 @@
 		return identityOf(tab.route, { title: tab.label, icon: null, color: null });
 	}
 
-	interface Props {
-		paneId?: "left" | "right"; // When set, renders as a pane tab bar in split mode
-	}
-
-	let { paneId }: Props = $props();
-
 	// Rename state
 	let renamingTabId = $state<string | null>(null);
 	let renameValue = $state("");
@@ -57,11 +65,8 @@
 	// DnD items state - we need mutable state for svelte-dnd-action
 	let dndItems = $state<DndTabItem[]>([]);
 
-	// Zone identifier for this tab bar instance
-	const zoneId: ZoneId = $derived({
-		type: "tab-bar" as const,
-		paneId,
-	});
+	// Zone identifier for the strip
+	const zoneId: ZoneId = { type: "tab-bar", surface: "side" };
 
 	// Derive tabs and active state based on mode
 	// Tabs shrink together as they fill the strip. Once each would get less
@@ -75,33 +80,12 @@
 		barWidth > 0 && dndItems.length > 1 && (barWidth - STRIP_RESERVE_PX) / dndItems.length < COMPACT_TAB_PX,
 	);
 
-	const tabs = $derived(
-		paneId
-			? (paneId === "left"
-					? windowShellStore.leftPane?.tabs
-					: windowShellStore.rightPane?.tabs) || []
-			: windowShellStore.tabs,
-	);
+	const tabs = $derived(windowShellStore.sideTabs);
+	const activeTabId = $derived(windowShellStore.sideTab?.id ?? null);
+	const isActivePane = $derived(windowShellStore.focus === "side");
 
-	const activeTabId = $derived(
-		paneId
-			? paneId === "left"
-				? windowShellStore.leftPane?.activeTabId
-				: windowShellStore.rightPane?.activeTabId
-			: windowShellStore.activeTabId,
-	);
-
-	const isActivePane = $derived(
-		paneId ? windowShellStore.activePaneId === paneId : true,
-	);
-
-	const isSplitMode = $derived(windowShellStore.isSplit);
-
-
-	// The + starts a chat. When the pane already has an empty one, that would
-	// only bring it to the front, so the + offers every kind of new tab
-	// instead. A right-click on the + always offers them.
-	const hasEmptyChat = $derived(!!windowShellStore.emptyChatIn(paneId));
+	// The + opens search, and what you pick there opens as a tab in this
+	// pane. A right-click on the + offers the new things as a menu.
 	let browserAvailable = $state(false);
 	onMount(() => {
 		void canBrowserPane().then((ok) => (browserAvailable = ok));
@@ -112,16 +96,13 @@
 		if (!contextMenu.visible) newTabMenuOpen = false;
 	});
 
-	function handleNewTab(e: MouseEvent) {
-		if (hasEmptyChat) showNewTabMenu(e);
-		else windowShellStore.newChat(paneId);
-	}
+	const searchingHere = $derived(search.open && search.into === "side");
 
 	function showNewTabMenu(e: MouseEvent) {
 		e.preventDefault();
 		e.stopPropagation();
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		contextMenu.show({ x: rect.left, y: rect.bottom }, newTabMenuItems(paneId, { browser: browserAvailable }), {
+		contextMenu.show({ x: rect.left, y: rect.bottom }, newTabMenuItems("side", { browser: browserAvailable }), {
 			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
 			placement: "bottom-start",
 		});
@@ -157,175 +138,67 @@
 	});
 
 	function handleTabClick(id: string) {
-		if (paneId) {
-			windowShellStore.setActiveTabInPane(id, paneId);
-		} else {
-			windowShellStore.setActiveTab(id);
-		}
+		windowShellStore.showTab(id);
 	}
 
 	function handleTabClose(e: MouseEvent, id: string) {
 		e.stopPropagation();
-		if (paneId) {
-			windowShellStore.closeTabInPane(id, paneId);
-		} else {
-			windowShellStore.closeTab(id);
-		}
+		windowShellStore.closeTab(id);
 	}
 
 	function handleMiddleClick(e: MouseEvent, id: string) {
 		if (e.button === 1) {
 			e.preventDefault();
-			if (paneId) {
-				windowShellStore.closeTabInPane(id, paneId);
-			} else {
-				windowShellStore.closeTab(id);
-			}
+			windowShellStore.closeTab(id);
 		}
 	}
 
+	/**
+	 * A side tab's menu: Open here, Copy link, Pin and Close. Rename and
+	 * Compact are on the tab's hover card, and a double-click renames.
+	 */
 	function handleContextMenu(e: MouseEvent, tabId: string) {
 		e.preventDefault();
 
 		const tab = tabs.find((t) => t.id === tabId);
 		if (!tab) return;
-
-		const tabIndex = tabs.findIndex((t) => t.id === tabId);
-		const hasTabsToRight = tabIndex !== -1 && tabIndex < tabs.length - 1;
-		const hasTabsToLeft = tabIndex > 0;
-
-		// A chat, page or project is renamed and re-iconed as itself. Any
-		// other tab has no name of its own to change: a rename here used to
-		// set the tab's label and nothing else, and the view put its real
-		// name back on the next load.
-		const owned = ownedRef(tab.route ?? "");
 		const look = tabLook(tab);
-
-		// Build context menu items
 		const items: ContextMenuItem[] = [];
-		items.push(
-			// Compact/Expand
-			{
-				id: "compact",
-				label: tab.pinned ? "Expand" : "Compact",
-				icon: tab.pinned
-					? "mynaui:move-horizontal"
-					: "mynaui:move-horizontal",
-				action: () => windowShellStore.toggleCompact(tabId),
-			},
-		);
-		if (owned) {
+
+		// Open here makes the tab the main item. Dragging it onto the main
+		// view does the same. The browser stays beside.
+		if (!mobileLayout.isMobile && tab.type !== "browser") {
 			items.push({
-				id: "rename",
-				label: "Rename",
-				icon: "mynaui:edit",
-				action: () => {
-					renamingTabId = tabId;
-					renameValue = look.title;
-				},
+				id: "open-here",
+				label: "Open here",
+				icon: "mynaui:panel-left",
+				action: () => windowShellStore.moveToMain(tabId),
 			});
 		}
-
-		// Change icon: the thing's own icon and color, set everywhere it shows.
-		// One entry for both, because the picker holds icon and color together.
-		// A conversation or a run of browsing has a name of its own but no icon.
-		if (owned && owned.kind !== "conversation" && owned.kind !== "browsing") {
+		if (tab.route) {
 			items.push({
-				id: "change-icon",
-				label: "Change icon",
-				icon: "mynaui:smile",
-				action: () => {
-					iconPickerStore.show(
-						look.icon,
-						(icon) => {
-							setRefLook(tab.route, { icon }).catch((err) =>
-								console.error("[WindowTabBar] Failed to change icon:", err),
-							);
-						},
-						{
-							anchor: { x: e.clientX, y: e.clientY, width: 0, height: 0 },
-							color: look.color,
-							label: look.title,
-							fallback: kindIcon(tab.route),
-							// Persisted on click, without closing — so you can
-							// try a color against the grid before choosing the
-							// glyph, which is the point of one panel.
-							onColorSelect: (color) => {
-								setRefLook(tab.route, { color }).catch((err) =>
-									console.error("[WindowTabBar] Failed to change icon color:", err),
-								);
-							},
-						},
-					);
-				},
-			});
-		}
-
-
-		// The menu way to split: dragging a tab to a pane's edge does the same,
-		// and moving a side's last tab across makes the window whole again.
-		// A lone tab has nothing to sit beside, so it gets no entry.
-		if (!mobileLayout.isMobile && (isSplitMode || tabs.length > 1)) {
-			const toRight = paneId !== "right";
-			items.push({
-				id: "move-across",
-				label: toRight ? "Move to right side" : "Move to left side",
-				icon: toRight ? "mynaui:panel-right" : "mynaui:panel-left",
-				action: () => windowShellStore.moveTabAcross(tabId),
-			});
-		}
-
-		// Divider + Close actions. The window's only tab, an empty new chat,
-		// has nothing to close to (canClose).
-		if (windowShellStore.canClose(tabId)) {
-			items.push({
-				id: "close",
-				label: "Close",
-				dividerBefore: true,
-				action: () => {
-					if (paneId) {
-						windowShellStore.closeTabInPane(tabId, paneId);
-					} else {
-						windowShellStore.closeTab(tabId);
+				id: "copy-link",
+				label: "Copy link",
+				icon: "mynaui:link",
+				action: async () => {
+					try {
+						await copyText(shareableHref(tab.route));
+						toast.success("Link copied");
+					} catch {
+						toast.error("Your browser didn't allow copying. Try again from the page.");
 					}
 				},
 			});
-		}
-
-		// Close Others (only if more than 1 tab)
-		if (tabs.length > 1) {
-			items.push({
-				id: "close-others",
-				label: "Close Others",
-				action: () => windowShellStore.closeOtherTabs(tabId, paneId),
-			});
-		}
-
-		if (hasTabsToLeft) {
-			items.push({
-				id: "close-to-left",
-				label: "Close to the Left",
-				action: () => windowShellStore.closeTabsToLeft(tabId, paneId),
-			});
-		}
-
-		// Close to Right (only if tabs exist to the right)
-		if (hasTabsToRight) {
-			items.push({
-				id: "close-to-right",
-				label: "Close to the Right",
-				action: () => windowShellStore.closeTabsToRight(tabId, paneId),
-			});
-		}
-
-		// File it in a project (an unsent chat files its draft), and pin it.
-		// The tab exists for every route, so anything you can open you can
-		// pin from here.
-		if (tab.route) {
-			items.push(...projectMenuItems(targetForTab(tab)));
-			const pin = pinMenuItem({ url: tab.route, label: look.title, icon: tab.icon }, { dividerBefore: true });
+			const pin = pinMenuItem({ url: tab.route, label: look.title, icon: tab.icon });
 			if (pin) items.push(pin);
 		}
+		items.push({
+			id: "close",
+			label: "Close",
+			icon: "mynaui:x",
+			dividerBefore: items.length > 0,
+			action: () => windowShellStore.closeTab(tabId),
+		});
 
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
@@ -578,30 +451,24 @@
 				}),
 			});
 		}
-		if (isSplitMode || tabs.length > 1) {
-			const toRight = paneId !== "right";
+		if (tab.type !== "browser") {
 			actions.push({
-				id: "move-across",
-				label: toRight ? "Move to right side" : "Move to left side",
-				icon: toRight ? "mynaui:panel-right" : "mynaui:panel-left",
-				run: act(() => windowShellStore.moveTabAcross(tab.id)),
+				id: "open-here",
+				label: "Open here",
+				icon: "mynaui:panel-left",
+				run: act(() => windowShellStore.moveToMain(tab.id)),
 			});
 		}
-		if (windowShellStore.canClose(tab.id)) {
-			actions.push({
-				id: "close",
-				label: "Close",
-				icon: "mynaui:x",
-				run: act(() => {
-					if (paneId) windowShellStore.closeTabInPane(tab.id, paneId);
-					else windowShellStore.closeTab(tab.id);
-				}),
-			});
-		}
+		actions.push({
+			id: "close",
+			label: "Close",
+			icon: "mynaui:x",
+			run: act(() => windowShellStore.closeTab(tab.id)),
+		});
 		// Compact fills the row when the tab has room for it, so the card
 		// keeps three or four actions.
 		if (actions.length < 4) {
-			actions.splice(actions.length - (windowShellStore.canClose(tab.id) ? 1 : 0), 0, {
+			actions.splice(actions.length - 1, 0, {
 				id: "compact",
 				label: tab.pinned ? "Expand" : "Compact",
 				icon: "mynaui:move-horizontal",
@@ -663,44 +530,16 @@
 	function liftDraggedTab(el: HTMLElement | undefined) {
 		el?.classList.add("tab-lifted");
 	}
-
-	// Get icon for tab type
-	function getDefaultIcon(type: string): string {
-		switch (type) {
-			case "chat":
-				return "atlas:chats";
-			case "history":
-				return "mynaui:clock-circle";
-			case "wiki":
-				return "mynaui:book";
-			case "wiki-list":
-				return "mynaui:list-check";
-			case "data-sources":
-				return "mynaui:database";
-			case "data-sources-add":
-				return "mynaui:plus-circle";
-			case "data-jobs":
-				return "mynaui:refresh";
-			case "storage":
-				return "mynaui:hard-drive";
-			case "usage":
-				return "mynaui:chart-bar";
-			case "profile":
-				return "mynaui:user-settings";
-			default:
-				return "mynaui:file";
-		}
-	}
 </script>
 
 <div
 	data-tauri-drag-region
 	class="tab-bar"
-	use:onScene
+	class:clear
 	class:compact={tabsCompact}
 	bind:clientWidth={barWidth}
 	role="toolbar"
-	aria-label="Tab bar"
+	aria-label="Side pane tabs"
 	tabindex="0"
 >
 
@@ -729,7 +568,7 @@
 		{#each dndItems as item, tabIndex (item.id)}
 			{@const tab = item.tab}
 			{@const identity = tabLook(tab)}
-			{@const glyph = identity.icon || (ownedRef(tab.route) ? kindIcon(tab.route) : item.icon) || getDefaultIcon(tab.type)}
+			{@const glyph = tabGlyph(tab)}
 			{@const chatId = chatOf(tab)}
 			<div
 				class="tab"
@@ -806,7 +645,7 @@
 						</span>
 					{/if}
 				{/if}
-				{#if !tab.pinned && windowShellStore.canClose(tab.id)}
+				{#if !tab.pinned}
 					<button
 						class="tab-close"
 						onclick={(e) => handleTabClose(e, tab.id)}
@@ -821,16 +660,25 @@
 
 	<button
 		class="new-tab-btn"
-		class:open={newTabMenuOpen}
-		onclick={handleNewTab}
+		class:open={newTabMenuOpen || searchingHere}
+		onclick={() => search.show("", { into: "side" })}
 		oncontextmenu={showNewTabMenu}
-		aria-label={hasEmptyChat ? "New tab" : "New chat"}
-		aria-haspopup="menu"
-		aria-expanded={newTabMenuOpen}
-		data-tip={newTabMenuOpen ? undefined : hasEmptyChat ? "New tab" : "New chat"}
-		data-tip-key={hasEmptyChat ? undefined : "mod+n"}
+		aria-label="Add a tab"
+		aria-haspopup="dialog"
+		aria-expanded={newTabMenuOpen || searchingHere}
+		data-tip={newTabMenuOpen || searchingHere ? undefined : "Add a tab"}
 	>
 		<AtlasIcon name="plus" size={16} bare />
+	</button>
+
+	<!-- Closes the side pane. Its tabs stay with the main item. -->
+	<button
+		class="new-tab-btn close-pane-btn"
+		onclick={() => windowShellStore.closeSidePane()}
+		aria-label="Close the side pane"
+		data-tip="Close the side pane"
+	>
+		<AtlasIcon name="close" size={16} bare />
 	</button>
 
 	{#if cardTab && cardAnchor && cardActionList.length >= 3}
@@ -847,22 +695,27 @@
 </div>
 
 <style>
+	/* The strip is as tall as the main header beside it, with the same
+	   rule under it, so the two rows read as one line across the window. */
 	.tab-bar {
 		container-type: inline-size;
 		container-name: tabbar;
+		--strip-tab-h: 28px;
 		display: flex;
-		gap: 4px;
-		/* The first tab starts on the pane's left edge, so the strip lines
-		   up with the pane below it, and the tabs sit on the row's centre
-		   line, level with the ∴ and the corner. The strip is on the
-		   painting and paints nothing. */
-		padding: 0 8px 0 0;
-		height: var(--chrome-row-h);
+		gap: 2px;
+		padding: 0 8px;
+		height: var(--main-header-h, 48px);
 		align-items: center;
 		background: transparent;
+		border-bottom: 1px solid var(--color-border);
 		flex-shrink: 0;
 		position: relative;
 		z-index: var(--z-overlay); /* Above global drag overlays */
+	}
+
+	/* On the desk there is no paper for a rule to divide. */
+	.tab-bar.clear {
+		border-bottom-color: transparent;
 	}
 
 	.tabs-scroll {
@@ -896,7 +749,7 @@
 		display: none;
 	}
 
-	/* A tab is a pill on the painting. The one you are on is the shell's
+	/* A tab is a pill on the strip. The one you are on is the shell's
 	   glass (`.lq`, app.css); the others are their icon and label,
 	   with a wash under the pointer. */
 	.tab {
@@ -905,13 +758,12 @@
 		gap: 8px;
 		padding: 0 12px;
 		position: relative;
-		height: var(--chrome-tab-h);
+		height: var(--strip-tab-h);
 		border: none;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-md);
 		/* No background of its own: the tab you are on takes the glass's
 		   (`.lq`), which a background here would override. */
-		color: var(--on-scene-muted, var(--color-foreground-muted));
-		text-shadow: var(--on-scene-shade, none);
+		color: var(--color-foreground-muted);
 		/* The sidebar rows' size, so the header and the column read as one. */
 		font-size: 13px;
 		/* The arrow, as a browser tab has. The drag library sets an inline
@@ -938,7 +790,7 @@
 	}
 
 	.tab:hover {
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
 	}
 
 	.tab:not(.active):hover {
@@ -1279,13 +1131,13 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--chrome-tab-h);
-		height: var(--chrome-tab-h);
+		width: var(--strip-tab-h);
+		height: var(--strip-tab-h);
 		padding: 0;
 		border: none;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-md);
 		background: transparent;
-		color: var(--on-scene-muted, var(--color-foreground-muted));
+		color: var(--color-foreground-muted);
 		font-size: 16px;
 		cursor: pointer;
 		flex-shrink: 0;
@@ -1301,14 +1153,14 @@
 	   of depending on two surface tokens staying far enough apart. */
 	.new-tab-btn:hover {
 		background: var(--hover-bg);
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
 	}
 
 	/* Lit while its menu is open, as a hovered + is. */
 	.new-tab-btn.open {
 		background: var(--hover-bg);
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
 	}
 
 	.new-tab-btn:active {
@@ -1318,7 +1170,12 @@
 	}
 
 	.new-tab-btn:focus-visible {
-		color: var(--on-scene, var(--color-foreground));
+		color: var(--color-foreground);
+	}
+
+	/* The pane's close stands at the strip's right end. */
+	.close-pane-btn {
+		margin-left: auto;
 	}
 
 	/* The slot a dragged tab will take. The library keeps the tab's own

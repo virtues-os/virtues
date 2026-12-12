@@ -156,11 +156,11 @@
 	});
 
 	function go(route: string, label: string) {
-		windowShellStore.navigate(route, { label });
+		windowShellStore.open(route, { label });
 	}
 
 	function open(k: Kept) {
-		windowShellStore.openTabFromRoute(k.route);
+		windowShellStore.open(k.route);
 	}
 
 	// --- Space ---

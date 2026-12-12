@@ -10,8 +10,8 @@
 //!   website, each cookie the browser lacks, or all of them with `replace`.
 //!   The program never handles the cookie values for this.
 //! - `{"op": "fetch", "page": URL, "url": URL, "headers": {..}}` makes a GET
-//!   from a background tab on `page`'s website ([`super::fetch`]).
-//! - `{"op": "visit", "page": URL}` opens `page` in that background tab and
+//!   from a side tab on `page`'s website ([`super::fetch`]).
+//! - `{"op": "visit", "page": URL}` opens `page` in that side tab and
 //!   reads it as a person does ([`super::visit`]).
 //!
 //! An answer is `{"ok": ..}` or `{"error": "sentence"}`.

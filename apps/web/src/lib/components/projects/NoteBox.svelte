@@ -10,7 +10,7 @@
 
 	export function openInsight(n: Note) {
 		const { route, label } = insightRoute(n);
-		windowShellStore.openTabFromRoute(route, { label, focusExisting: true });
+		windowShellStore.open(route, { label, focusExisting: true });
 	}
 </script>
 
@@ -34,7 +34,7 @@
 		{#if note.action_route !== here}
 			<Button
 				variant="secondary"
-				onclick={() => windowShellStore.openTabFromRoute(note.action_route, { focusExisting: true })}
+				onclick={() => windowShellStore.open(note.action_route, { focusExisting: true })}
 			>
 				{note.action}
 			</Button>

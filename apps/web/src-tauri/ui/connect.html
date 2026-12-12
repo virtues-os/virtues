@@ -1120,19 +1120,28 @@
           </form>
           <div class="msg" id="msg"></div>`;
         document.getElementById('back').addEventListener('click', () => (state.fromSetup ? history.back() : renderEntry()));
-        // A line pasted from `virtues pair` carries both: split it here.
+        // A line pasted from `virtues pair` carries both: split it here. It
+        // also carries the server's id, which lets the pairing go through the
+        // relay when this device can't reach the address. The id belongs to
+        // that address only, so editing the address drops it.
         const addr = document.getElementById('server');
+        let pinned = null;
         addr.addEventListener('input', () => {
           const both = Router.splitPasted(addr.value);
-          if (!both) return;
+          if (!both) {
+            if (pinned && addr.value.trim() !== pinned.address) pinned = null;
+            return;
+          }
           addr.value = both.address;
+          pinned = both.serverId ? { address: both.address, serverId: both.serverId } : null;
           document.getElementById('code').value = both.code.slice(0, 3) + ' ' + both.code.slice(3);
           document.getElementById('go').focus();
         });
         addr.focus();
         document.getElementById('form').addEventListener('submit', (e) => {
           e.preventDefault();
-          submitPair(document.getElementById('server').value.trim());
+          const server = document.getElementById('server').value.trim();
+          submitPair(server, pinned && pinned.address === server ? pinned.serverId : undefined);
         });
       }
 
@@ -1153,7 +1162,8 @@
 
       // `server` is the chosen server's origin (chip flow) or whatever the
       // manual form holds. The caller decides; this just pairs against it.
-      async function submitPair(server) {
+      // `serverId` comes only from a pasted line, and pins that server.
+      async function submitPair(server, serverId) {
         const msg = document.getElementById('msg');
         const go = document.getElementById('go');
         const say = (t, cls) => { if (msg) { msg.className = 'msg ' + (cls || ''); msg.textContent = t; } };
@@ -1165,7 +1175,7 @@
         if (go) go.disabled = true;
         say('Pairing…');
         try {
-          const status = await invoke('plugin:reach|pair', { payload: { server, code } });
+          const status = await invoke('plugin:reach|pair', { payload: { server, code, serverId } });
           if (status.paired) {
             say('Paired - opening your server…', 'ok');
             await finishPairing(say);

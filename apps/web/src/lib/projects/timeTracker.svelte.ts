@@ -74,7 +74,7 @@ export function startProjectTime(): () => void {
 
 	function tick() {
 		const now = Date.now();
-		const projects = live() ? projectsOfRoute(windowShellStore.activeTab?.route ?? '') : [];
+		const projects = live() ? projectsOfRoute(windowShellStore.focusedTab?.route ?? '') : [];
 		for (const id of [...open.keys()]) {
 			if (!projects.includes(id)) close(id);
 		}

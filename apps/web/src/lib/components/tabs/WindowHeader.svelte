@@ -1,161 +1,194 @@
 <script lang="ts">
 	/**
-	 * The window header: one row across the whole window, over the painting.
+	 * The sidebar's first row. It stands on the window's top row: the main
+	 * view's header (ActionToolbar) and the side pane's strip
+	 * (SplitContainer) share its centre line, so the ∴, the page's name and
+	 * the side tabs read as one row across the window.
 	 *
-	 * At the left is HeaderMark, standing directly over the rail. Closed, it
-	 * is the sidebar glyph and shows the sidebar. Open, it is the sidebar's
-	 * first row, named for your assistant, and opens the server menu, and two
-	 * icons stand at the row's end: Search (⌘K) and the one that hides the
-	 * sidebar (⌘B). In the Mac app, where the traffic lights take the row's
-	 * start, the ∴ is a square before those icons when open, and the sidebar
-	 * glyph stands beside the lights when closed. Over the
-	 * panes the row holds each pane's tab strip,
-	 * lined up with the pane below it, so a tab always sits on top of its own
-	 * content. Back and forward are on each page's action toolbar
-	 * (ActionToolbar), since they act on that page's tab.
+	 * HeaderMark starts the row: named for your assistant, it opens the
+	 * server menu. Three icons stand at the row's end: Search (⌘K), New, and
+	 * the one that hides the sidebar (⌘B). New opens the menu of the four
+	 * things you can make, under the row and as wide as the sidebar's rows,
+	 * and stays pressed while it is open and while the main view is a new
+	 * chat, which no Recents row stands for. In the Mac app, where the
+	 * traffic lights take the row's start, the ∴ is a square before those
+	 * icons. In full screen macOS hides the lights, and the row goes back to
+	 * the sidebar's first row, as in a browser.
+	 *
+	 * The row goes with the sidebar: a hidden sidebar leaves no rail, and the
+	 * main header then starts with the lights, the icon that shows the
+	 * sidebar again, and Search and New beside it (ActionToolbar).
+	 *
+	 * The window's top air, above the cards, is part of the header too, so
+	 * it moves the window in the Mac app.
 	 */
 	import HeaderMark from './HeaderMark.svelte';
 	import PanelGlyph from './PanelGlyph.svelte';
-	import WindowTabBar from './WindowTabBar.svelte';
-	import { windowShellStore, SPLIT_GUTTER_PX } from '$lib/stores/window-shell.svelte';
-	import { sidebarState, SIDEBAR_INSET, RAIL_GLASS_PX, CHROME_TAB_PX } from '$lib/stores/sidebarState.svelte';
+	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { sidebarState, SIDEBAR_INSET, CHROME_TAB_PX } from '$lib/stores/sidebarState.svelte';
+	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
 	import { trafficLights } from '$lib/tauri/trafficLights.svelte';
 	import { search } from '$lib/stores/search.svelte';
+	import { contextMenu } from '$lib/stores/contextMenu.svelte';
+	import { showNewMenu } from '$lib/utils/newActions';
+	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
 	import AtlasIcon, { SHELL_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
 
-	/** Air between the ∴ and the first tab when they meet. */
-	const LEAD_GAP_PX = 8;
-	/** Between the last traffic light and the ∴. */
-	const LIGHTS_GAP_PX = 12;
-	/** How far a sidebar row stands in from the glass's edge, open or closed (UnifiedSidebar). */
+	/** How far a sidebar row stands in from the column's edge (UnifiedSidebar). */
 	const ROW_INSET_PX = 4;
-	/** Between the ∴ and the icons, and between the two icons. */
+	/** Between the ∴ and the icons, and between the icons. */
 	const TOOL_GAP_PX = 2;
-	/** Search and the hide icon: the size of a sidebar row's own controls. */
+	/** Search, New and the hide icon: the size of a sidebar row's own controls. */
 	const TOOL_PX = 28;
-	/** The room the two icons take at the open sidebar's first row's end,
-	 *  ending as far in as a row's controls do. */
-	const TOOLS_ROOM_PX = 2 * (TOOL_PX + TOOL_GAP_PX) + (CHROME_TAB_PX - TOOL_PX) / 2;
+	/** The room the three icons take at the row's end, ending as far in as a
+	 *  row's controls do. */
+	const TOOLS_ROOM_PX = 3 * (TOOL_PX + TOOL_GAP_PX) + (CHROME_TAB_PX - TOOL_PX) / 2;
 
-	const isSplit = $derived(windowShellStore.isSplit);
-	const leftWidth = $derived(isSplit ? windowShellStore.leftPane?.width || 50 : 100);
-	const rightWidth = $derived(isSplit ? windowShellStore.rightPane?.width || 50 : 0);
-	const gutterPx = $derived(isSplit ? SPLIT_GUTTER_PX : 0);
-
-	const cardLeft = $derived(sidebarState.cardLeft);
-
-	/**
-	 * HeaderMark is the sidebar's first line, on its glass. Closed, it is
-	 * the top of the rail, as wide as a rail row. Open, it is a row as wide
-	 * as the sidebar's rows, standing where they stand.
-	 *
-	 * In the Mac app the title bar is an overlay and the traffic lights sit
-	 * in this row, on its centre line (src-tauri traffic_lights.rs), inside
-	 * the open sidebar's glass. The ∴ then stands alone at the right end of
-	 * that row, as a square the size of the corner buttons, without the
-	 * name. Closed, the rail cannot hold the lights, so the sidebar glyph
-	 * follows them on its own glass. In full screen macOS hides the lights,
-	 * and the row goes back to the sidebar's first row, as in a browser.
-	 */
 	const sidebarOpen = $derived(!sidebarState.collapsed);
 	const besideLights = $derived(trafficLights.shown);
+
+	/**
+	 * Beside the Mac app's lights the ∴ is a square at the row's end, before
+	 * the icons. Without them it is the row's start, as wide as the rows
+	 * below it leave the icons room for.
+	 */
 	const leadLeft = $derived(
 		besideLights
-			? sidebarOpen
-				? SIDEBAR_INSET + sidebarState.width - ROW_INSET_PX - CHROME_TAB_PX - TOOLS_ROOM_PX
-				: trafficLights.end + LIGHTS_GAP_PX
-			: SIDEBAR_INSET + ROW_INSET_PX
+			? SIDEBAR_INSET + sidebarState.width - ROW_INSET_PX - CHROME_TAB_PX - TOOLS_ROOM_PX
+			: SIDEBAR_INSET + ROW_INSET_PX,
 	);
 	const markWidth = $derived(
-		besideLights
-			? CHROME_TAB_PX
-			: sidebarOpen
-				? sidebarState.width - 2 * ROW_INSET_PX - TOOLS_ROOM_PX
-				: RAIL_GLASS_PX - 2 * ROW_INSET_PX
+		besideLights ? CHROME_TAB_PX : sidebarState.width - 2 * ROW_INSET_PX - TOOLS_ROOM_PX,
 	);
 
-	let leadWidth = $state(0);
-	const overlap = $derived(Math.max(0, leadLeft + leadWidth + LEAD_GAP_PX - cardLeft));
+	/** The main view is a new chat, empty and not temporary: New stands for it. */
+	const onNewChat = $derived.by(() => {
+		const route = windowShellStore.main?.route;
+		return !!route && isNewChat(route) && !isTemporaryRoute(route);
+	});
 
+	let newMenuOpen = $state(false);
+	$effect(() => {
+		if (!contextMenu.visible) newMenuOpen = false;
+	});
+	// The rest of the sidebar steps back while the menu is up, as it does
+	// behind the server menu (HomePanel's `behind-menu`).
+	$effect(() => {
+		if (!newMenuOpen) return;
+		sidebarState.headMenuOpen = true;
+		return () => (sidebarState.headMenuOpen = false);
+	});
+
+	/** The New menu (`showNewMenu`), under the row and as wide as the sidebar's rows. */
+	function openNewMenu(button: HTMLElement) {
+		const r = button.getBoundingClientRect();
+		const left = SIDEBAR_INSET + ROW_INSET_PX;
+		showNewMenu({ x: left, y: r.top, width: sidebarState.width - 2 * ROW_INSET_PX, height: r.height }, true);
+		newMenuOpen = true;
+	}
 </script>
 
-<!-- The empty parts of the row move the window in the Mac app: the
+<!-- The empty parts of the header move the window in the Mac app: the
      attribute marks an element, not its children, so each layer that can be
-     the one under the pointer carries it. Buttons and tabs do not. -->
-<header
-	data-tauri-drag-region
-	class="window-header"
-	class:resizing={sidebarState.resizing || windowShellStore.paneResizing}
-	style:--card-left="{cardLeft}px"
->
-	<div
-		class="lead"
-		data-tauri-drag-region
-		style:left="{leadLeft}px"
-		style:--tool-gap="{TOOL_GAP_PX}px"
-		style:--tool-size="{TOOL_PX}px"
-		bind:clientWidth={leadWidth}
-	>
-		<HeaderMark width={markWidth} standalone={besideLights && !sidebarOpen} named={!besideLights} menu={sidebarOpen} />
-		<!-- Part of the open sidebar's first row. They fold away with it,
-		     staying mounted so they fade on the sidebar's clock. -->
-		<button
-			type="button"
-			class="row-tool"
-			class:shown={sidebarOpen}
-			onclick={() => search.show()}
-			aria-label="Search"
-			aria-hidden={!sidebarOpen}
-			tabindex={sidebarOpen ? 0 : -1}
-			data-tip="Search"
-			data-tip-key="mod+k"
-		>
-			<AtlasIcon name="search" size={SHELL_GLYPH_PX} bare />
-		</button>
-		<button
-			type="button"
-			class="row-tool"
-			class:shown={sidebarOpen}
-			onclick={() => sidebarState.toggle()}
-			aria-label="Hide the sidebar"
-			aria-hidden={!sidebarOpen}
-			tabindex={sidebarOpen ? 0 : -1}
-			data-tip="Hide the sidebar"
-			data-tip-key="mod+b"
-		>
-			<PanelGlyph dir="hide" />
-		</button>
-	</div>
+     the one under the pointer carries it. Buttons do not. -->
+<header class="window-header">
+	<div class="air" data-tauri-drag-region></div>
 
-	<div class="strips" data-tauri-drag-region>
+	<!-- A press here acts on the main view, as the sidebar does. Hidden, the
+	     row is inert, so the main header under it takes the pointer. -->
+	<div
+		class="row"
+		class:shown={sidebarOpen}
+		data-tauri-drag-region
+		inert={!sidebarOpen}
+		style:width="{SIDEBAR_INSET + sidebarState.width}px"
+		onpointerdowncapture={() => windowShellStore.setFocus('main')}
+		role="presentation"
+	>
 		<div
+			class="lead"
 			data-tauri-drag-region
-			class="strip"
-			style:width="calc({leftWidth}% - {gutterPx / 2}px)"
-			style:padding-left="{overlap}px"
+			style:left="{leadLeft}px"
+			style:--tool-gap="{TOOL_GAP_PX}px"
+			style:--tool-size="{TOOL_PX}px"
 		>
-			<WindowTabBar paneId={isSplit ? 'left' : undefined} />
-		</div>
-		<!-- The gutter and the right strip stay mounted at zero width with one
-		     pane, so they open and close on the cards' clock. -->
-		<div class="gutter" style:width="{gutterPx}px" aria-hidden="true"></div>
-		<div class="strip" data-tauri-drag-region style:width="calc({rightWidth}% - {gutterPx / 2}px)">
-			{#if isSplit}
-				<WindowTabBar paneId="right" />
-			{/if}
+			<HeaderMark width={markWidth} named={!besideLights} />
+			<button
+				type="button"
+				class="row-tool"
+				onclick={() => search.show()}
+				aria-label="Search"
+				data-tip="Search"
+				data-tip-key="mod+k"
+			>
+				<AtlasIcon name="search" size={SHELL_GLYPH_PX} bare />
+			</button>
+			<button
+				type="button"
+				class="row-tool"
+				class:pressed={newMenuOpen || onNewChat}
+				onclick={(e) => openNewMenu(e.currentTarget)}
+				aria-label="New"
+				aria-haspopup="menu"
+				aria-expanded={newMenuOpen}
+				data-tip={newMenuOpen ? undefined : 'New'}
+			>
+				<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
+			</button>
+			<button
+				type="button"
+				class="row-tool"
+				onclick={() => sidebarState.toggle()}
+				oncontextmenu={showHiddenSidebarMenu}
+				aria-label="Hide the sidebar"
+				data-tip="Hide the sidebar"
+				data-tip-key="mod+b"
+			>
+				<PanelGlyph dir="hide" />
+			</button>
 		</div>
 	</div>
 </header>
 
 <style>
+	/* Out of the flow: the cards run up to the window's top air beside it,
+	   and the sidebar's column starts under the row (UnifiedSidebar). Above
+	   the sidebar and the cards, which come later in the page and would
+	   otherwise paint over what opens from here (the server menu). */
 	.window-header {
-		position: relative;
-		/* Above the sidebar and the cards, which come later in the page and
-		   would otherwise paint over what opens from here (the inbox, a
-		   tab's menu). */
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: 0;
 		z-index: var(--z-overlay);
-		flex: none;
-		height: var(--chrome-row-h);
+	}
+
+	.air {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: var(--window-air);
+	}
+
+	/* On the main header's line: as tall as it, and as far down, which is
+	   the air and the card's 1px edge. It goes before the sidebar's edge
+	   reaches it, as the sidebar's words do, and comes back with them. */
+	.row {
+		position: absolute;
+		top: calc(var(--window-air) + 1px);
+		left: 0;
+		height: var(--main-header-h);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 100ms var(--ease-exit);
+	}
+
+	.row.shown {
+		opacity: 1;
+		pointer-events: auto;
+		transition: opacity 160ms var(--ease-premium);
 	}
 
 	.lead {
@@ -165,45 +198,17 @@
 		z-index: 1;
 		display: flex;
 		align-items: center;
-		transition: left var(--motion-sidebar) var(--ease-sidebar);
+		gap: var(--tool-gap);
 	}
 
-	/* The strips span exactly the panes below them: from the pane's left edge
-	   to the window's right edge. They move on the sidebar's own clock, like the
-	   pane does, so a tab never slides out from over its content. */
-	.strips {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		left: var(--card-left);
-		right: var(--window-air);
-		display: flex;
-		transition: left var(--motion-sidebar) var(--ease-sidebar);
-	}
-
-	/* The strips open and close with the cards below them (SplitContainer),
-	   on the same clock, so a tab never runs ahead of its pane. */
-	.strip {
-		min-width: 0;
-		/* The left padding clears the header's controls, which only changes
-		   as the sidebar opens or closes, so it moves on the sidebar's clock. */
-		transition:
-			padding-left var(--motion-sidebar) var(--ease-sidebar),
-			width var(--motion-layout) var(--ease-premium);
-	}
-
-	/* Search and Hide: squares the size of a row's controls at the end of the open
-	   sidebar's first row. They sit on the sidebar's glass, so they have
-	   none of their own, and tint under the pointer as a row's own button
-	   does. Closed, they have no width, so the sidebar glyph stands alone on
-	   the rail. */
+	/* Search and Hide: squares the size of a row's controls at the row's
+	   end. They stand on the desk with the rows, so they have no surface of
+	   their own, and tint under the pointer as a row's own button does. */
 	.row-tool {
 		flex: none;
-		width: 0;
+		width: var(--tool-size);
 		height: var(--tool-size);
-		margin-left: 0;
 		padding: 0;
-		overflow: hidden;
 		border: none;
 		/* A row control's corner (HomePanel `--row-action-radius`). */
 		border-radius: calc(var(--sidebar-interactive-radius) - 3px);
@@ -212,61 +217,36 @@
 		align-items: center;
 		justify-content: center;
 		color: var(--sidebar-ink);
-		opacity: 0;
-		pointer-events: none;
 		transition:
-			width var(--motion-sidebar) var(--ease-sidebar),
-			margin-left var(--motion-sidebar) var(--ease-sidebar),
-			opacity 100ms ease-in,
-			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.row-tool.shown {
-		width: var(--tool-size);
-		margin-left: var(--tool-gap);
-		opacity: 1;
-		pointer-events: auto;
-		/* In with the sidebar's words, as the panel opens. */
-		transition:
-			width var(--motion-sidebar) var(--ease-sidebar),
-			margin-left var(--motion-sidebar) var(--ease-sidebar),
-			opacity 160ms var(--ease-premium),
 			background-color var(--motion-hover-out) var(--ease-premium),
 			color var(--motion-hover-out) var(--ease-premium),
 			transform var(--motion-release) var(--ease-glass);
 	}
 
-	.row-tool.shown:hover {
+	.row-tool:hover {
 		color: var(--sidebar-ink-strong);
 		background: var(--hover-bg);
-		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 160ms, var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
+		transition-duration: var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
+	}
+
+	/* New while its menu is open, or while the main view is a new chat: the
+	   tint of the selected row, since it stands for the thing on screen. */
+	.row-tool.pressed,
+	.row-tool.pressed:hover {
+		background: var(--active-bg);
+		color: var(--sidebar-ink-strong);
 	}
 
 	/* Pressed, it sinks, as the header's corner buttons do (design.md,
 	   "Motion"), and springs back on release. */
-	.row-tool.shown:active {
+	.row-tool:active {
 		transform: scale(var(--press-scale));
-		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 160ms, var(--motion-hover-in), var(--motion-hover-in), var(--motion-press);
-	}
-
-	.resizing .strips,
-	.resizing .strip,
-	.resizing .gutter,
-	.resizing .lead,
-	.resizing .row-tool {
-		transition: none;
-	}
-
-	.gutter {
-		flex: none;
-		transition: width var(--motion-layout) var(--ease-premium);
+		transition-duration: var(--motion-hover-in), var(--motion-hover-in), var(--motion-press);
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.lead,
-		.strips,
-		.strip,
+		.row,
+		.row.shown,
 		.row-tool {
 			transition: none;
 		}

@@ -197,7 +197,7 @@
 		if (file.is_folder) {
 			navigateToFolder(file.path);
 		} else {
-			windowShellStore.openRouteBeside(`/drive/${file.id}`, file.filename);
+			windowShellStore.openBeside(`/drive/${file.id}`, { label: file.filename });
 		}
 	}
 
@@ -310,7 +310,7 @@
 	}
 
 	function navigateToTrash() {
-		windowShellStore.openTabFromRoute("/trash");
+		windowShellStore.open("/trash");
 	}
 
 	// Context menu for files/folders
@@ -570,7 +570,7 @@
 				<div class="h-3 bg-border rounded-full overflow-hidden flex">
 					{#if drivePercent > 0}
 						<div
-							class="h-full bg-primary transition-all duration-300"
+							class="h-full bg-primary transition-[width] duration-(--motion-layout) ease-(--ease-premium)"
 							style="width: {Math.min(drivePercent, 100)}%"
 						></div>
 					{/if}
@@ -654,7 +654,7 @@
 							class="h-1.5 bg-primary/20 rounded-full overflow-hidden"
 						>
 							<div
-								class="h-full bg-primary rounded-full transition-all duration-150"
+								class="h-full bg-primary rounded-full transition-[width] duration-(--motion-state) ease-(--ease-premium)"
 								style="width: {uploadProgress}%"
 							></div>
 						</div>

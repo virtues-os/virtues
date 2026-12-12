@@ -49,6 +49,7 @@ export type TabType =
 	| 'design' // /design
 	// System namespace
 	| 'browser' // The in-app browser, beside the current view (Mac): /browser?url=…
+	| 'web' // One open web page as a main item (Mac): /web/<id>
 	| 'virtues'; // System pages: /virtues/{account|assistant|usage|server-tasks|sql|terminal}
 
 /**
@@ -84,9 +85,13 @@ export interface Tab {
 // Things were retired (a container masquerading as an entity); the guard outlived
 // them, comparing TabType against a string it can never equal.
 
-// Pane state - unified model where every tab lives in a pane
-export interface PaneState {
-	id: string; // 'left', 'right', or could be UUID for future N-pane
+/**
+ * One pane of a saved shell: the phone saves its one window in this shape,
+ * and the desktop saved its two panes in it before the side pane (read once
+ * by the window shell's migration).
+ */
+export interface SavedPane {
+	id: string; // 'left' or 'right'
 	tabs: Tab[];
 	activeTabId: string | null;
 	width: number; // percentage (e.g., 50 or 100)

@@ -23,7 +23,7 @@
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		contextMenu.show(
 			{ x: rect.left, y: rect.bottom },
-			pathMenuItems(path, page, (route) => windowShellStore.navigate(route)),
+			pathMenuItems(path, page, (route) => windowShellStore.open(route)),
 			{
 				anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
 				placement: "bottom-start",

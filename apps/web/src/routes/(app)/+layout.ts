@@ -13,8 +13,7 @@ const OFFLINE_DATA = {
 	session: null,
 	preferredName: null,
 	sessionExpires: null,
-	homeTimezone: null,
-	onboardingStatus: 'active'
+	homeTimezone: null
 };
 
 /**
@@ -253,8 +252,7 @@ const loadShell: LayoutLoad = async ({ fetch, url }) => {
 				session: sessionData,
 				preferredName: profile.preferred_name || null,
 				sessionExpires: sessionData.expires || null,
-				homeTimezone: profile.home_timezone || null,
-				onboardingStatus: profile.onboarding_status || 'active'
+				homeTimezone: profile.home_timezone || null
 			};
 		}
 
@@ -262,8 +260,7 @@ const loadShell: LayoutLoad = async ({ fetch, url }) => {
 			session: sessionData,
 			preferredName: null,
 			sessionExpires: sessionData.expires || null,
-			homeTimezone: null,
-			onboardingStatus: 'active'
+			homeTimezone: null
 		};
 	} catch (error) {
 		// Re-throw redirects

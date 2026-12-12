@@ -79,6 +79,10 @@ export const cancelDeletion = (id: string) => apiSend<Deletion>('POST', path(id,
 /** Let a finished deletion's records be collected again. */
 export const liftTombstones = (id: string) => apiSend<{ lifted: number }>('DELETE', path(id, '/tombstones'));
 
+/** Delete the Virtues app's own web page visits on your server, from `since` on or all of them. */
+export const clearWebHistory = (since: Date | null) =>
+	apiSendProven<{ records: number }>('POST', '/web-history/clear', { since: since?.toISOString() ?? null });
+
 /** Delete rows of one data table by id, from Query. */
 export const deleteRows = (table: string, ids: string[]) =>
 	apiSendProven<DeletionReceipt>('POST', '/developer/rows/delete', { table, ids });

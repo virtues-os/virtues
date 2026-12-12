@@ -174,7 +174,7 @@
 				toast.error(`Your server made "${name}" but couldn't save all of it`, { description: 'Check its end date and links on its page' });
 			}
 			await newProjectDialog.onMade?.(made);
-			const show = newProjectDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
+			const show = newProjectDialog.onOpen ?? ((route: string, label: string) => windowShellStore.open(route, { label }));
 			draft = blank(null);
 			passed = [];
 			newProjectDialog.close();

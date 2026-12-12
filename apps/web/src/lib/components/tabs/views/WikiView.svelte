@@ -123,7 +123,7 @@
 	// The lifeline left the wiki, and the day on a map is now the Inbox's
 	// Map view. Its old door lands there.
 	$effect(() => {
-		if (routeSegment === 'lifeline') windowShellStore.navigate('/inbox?view=map', { label: 'Inbox' });
+		if (routeSegment === 'lifeline') windowShellStore.open('/inbox?view=map', { label: 'Inbox' });
 	});
 
 	// --- Years ---
@@ -338,7 +338,7 @@
 		try {
 			const made = await createPerson(name);
 			await loadAllEntities();
-			windowShellStore.openTabFromRoute(made.route, { label: name, focusExisting: true });
+			windowShellStore.open(made.route, { label: name, focusExisting: true });
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Could not create that person';
 		}
@@ -444,11 +444,11 @@
 
 	// Handle day click from heatmap / chronicle / links
 	function openDay(slug: string) {
-		windowShellStore.openTabFromRoute(`/day/day_${slug}`);
+		windowShellStore.open(`/day/day_${slug}`);
 	}
 
 	function openEntity(entity: UnifiedEntity) {
-		windowShellStore.openTabFromRoute(entity.route);
+		windowShellStore.open(entity.route);
 	}
 
 	const today = new Date();

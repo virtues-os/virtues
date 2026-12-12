@@ -7,6 +7,24 @@ import UIKit
 // The shared outbox and the link to the server (the reach plugin's ffi.rs).
 @_silgen_name("virtues_enqueue")
 private func virtues_enqueue(_ stream: UnsafePointer<CChar>, _ json: UnsafePointer<CChar>) -> Int32
+
+// The reach plugin (ffi.rs, same linkage) asks this before each upload and
+// sends the answer to the server, so the server knows what this stream is
+// doing. The function writes one word into the buffer and returns its length.
+@_silgen_name("virtues_set_stream_state_provider")
+private func virtues_set_stream_state_provider(
+  _ stream: UnsafePointer<CChar>,
+  _ provider: (@convention(c) (UnsafeMutablePointer<CChar>?, Int32) -> Int32)?)
+
+private func writeStreamState(_ state: String, _ buffer: UnsafeMutablePointer<CChar>?, _ size: Int32) -> Int32 {
+  guard let buffer = buffer, size > 1 else { return -1 }
+  return state.withCString { s in
+    let n = min(strlen(s), Int(size) - 1)
+    memcpy(buffer, s, n)
+    buffer[n] = 0
+    return Int32(n)
+  }
+}
 @_silgen_name("virtues_outbox_queued")
 private func virtues_outbox_queued(_ stream: UnsafePointer<CChar>) -> Int64
 @_silgen_name("virtues_pairing_key")
@@ -76,7 +94,14 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
   /// The last pass left out a favorite whose picture was not available.
   private var picturesMissing = false
 
-  private override init() {}
+  private override init() {
+    super.init()
+    "photos".withCString { name in
+      virtues_set_stream_state_provider(name) { buffer, size in
+        writeStreamState(PhotosCollector.shared.isCollecting ? "on" : "off", buffer, size)
+      }
+    }
+  }
 
   // MARK: Status
 

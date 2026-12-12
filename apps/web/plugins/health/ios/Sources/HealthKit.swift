@@ -5,6 +5,24 @@ import HealthKit
 @_silgen_name("virtues_enqueue")
 private func virtues_enqueue(_ stream: UnsafePointer<CChar>, _ json: UnsafePointer<CChar>) -> Int32
 
+// The reach plugin (ffi.rs, same linkage) asks this before each upload and
+// sends the answer to the server, so the server knows what this stream is
+// doing. The function writes one word into the buffer and returns its length.
+@_silgen_name("virtues_set_stream_state_provider")
+private func virtues_set_stream_state_provider(
+  _ stream: UnsafePointer<CChar>,
+  _ provider: (@convention(c) (UnsafeMutablePointer<CChar>?, Int32) -> Int32)?)
+
+private func writeStreamState(_ state: String, _ buffer: UnsafeMutablePointer<CChar>?, _ size: Int32) -> Int32 {
+  guard let buffer = buffer, size > 1 else { return -1 }
+  return state.withCString { s in
+    let n = min(strlen(s), Int(size) - 1)
+    memcpy(buffer, s, n)
+    buffer[n] = 0
+    return Int32(n)
+  }
+}
+
 private let iso: ISO8601DateFormatter = {
   let f = ISO8601DateFormatter()
   f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -80,7 +98,13 @@ public final class HealthCollector {
   /// of the general one.
   private let cycleEnabledKey = "virtues.health.cycle.enabled"
 
-  private init() {}
+  private init() {
+    "healthkit".withCString { name in
+      virtues_set_stream_state_provider(name) { buffer, size in
+        writeStreamState(HealthCollector.shared.isCollecting ? "on" : "off", buffer, size)
+      }
+    }
+  }
 
   public var isCollecting: Bool { collecting }
 

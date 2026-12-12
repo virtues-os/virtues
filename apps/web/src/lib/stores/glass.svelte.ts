@@ -1,7 +1,8 @@
 /**
- * Glass: whether the painting shows through the shell's glass (the sidebar
- * and rail, the selected tab, the corner buttons, the home cards), set in
- * Settings · Appearance.
+ * Glass: whether what is behind the shell's glass shows through it (the
+ * selected side tab, the corner buttons, the home cards), set in
+ * Settings · Appearance. The sidebar is not glass, so the setting leaves
+ * it alone.
  *
  * Kept per browser, like Reduce motion, since it is about the screen in
  * front of you. Glass is on by default. When it is off the root carries

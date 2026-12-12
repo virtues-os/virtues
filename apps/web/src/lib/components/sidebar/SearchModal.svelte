@@ -9,8 +9,9 @@
 	 *
 	 * On the desktop it stands centred on the window. The veil behind it
 	 * (FocusVeil) covers the sidebar as well as the pages, so the window is
-	 * what the eye measures against, and it opens like a camera pulling
-	 * focus. The create dialogs open the same way.
+	 * what the eye measures against. It fades in with nothing else moving,
+	 * because it opens many times an hour. The create dialogs open the same
+	 * way.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
@@ -38,10 +39,11 @@
 		if (!open) return;
 		query = search.startQuery;
 		mode = "search";
-		here = windowShellStore.activeTab?.route ?? null;
+		here = windowShellStore.focusedTab?.route ?? null;
 	});
 
-	/** What Return does to the selected row, for the footer. */
+	/** What Return does to the selected row, for the footer. Opened from the
+	 *  side strip's +, what you pick opens as a side tab, and the footer says so. */
 	const enterLabel = $derived(
 		mode === "theme"
 			? "Choose"
@@ -49,7 +51,9 @@
 				? "Ask"
 				: selected?.kind === "command"
 					? "Run"
-					: "Open",
+					: search.into === "side"
+						? "Open beside"
+						: "Open",
 	);
 
 	// The cursor goes after a scope the field opened with (`#pages `).
@@ -109,9 +113,9 @@
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
-		box-shadow:
-			var(--shadow-float),
-			0 24px 64px color-mix(in srgb, var(--color-foreground) 12%, transparent);
+		/* The one floating shadow. A second one mixed from the ink drew a
+		   white haze around the card on Dark, where the ink is light. */
+		box-shadow: var(--shadow-float);
 		overflow: hidden;
 		transform-origin: 50% 50%;
 	}

@@ -401,7 +401,7 @@
 	const firstMonth = $derived(!!local && !local.byo?.configured && inFirstMonth(local.server_created_at));
 
 	function openCost() {
-		windowShellStore.navigate('/virtues/assistant/spending/cost', { label: 'Settings · What AI has cost' });
+		windowShellStore.open('/virtues/assistant/spending/cost', { label: 'Settings · What AI has cost' });
 	}
 </script>
 

@@ -285,12 +285,23 @@
 		flex-direction: column;
 		background: var(--color-surface);
 		color: var(--color-foreground);
-		animation: rise 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+		animation: rise var(--motion-enter) var(--ease-premium);
 	}
 	@keyframes rise {
 		from {
 			transform: translateY(24px);
 			opacity: 0;
+		}
+	}
+	/* Under reduced motion the page fades in where it lands. */
+	@keyframes rise-still {
+		from {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.picker {
+			animation-name: rise-still;
 		}
 	}
 	/* Cancel, the title, and an empty column as wide as Cancel's, so the

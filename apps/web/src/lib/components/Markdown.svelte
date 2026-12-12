@@ -111,7 +111,7 @@
 		const label = openSources[0]?.title ?? cards.open?.anchor.textContent ?? undefined;
 		cards.close();
 		if (linkTarget(ref).kind === 'external') void openWebLink(ref);
-		else windowShellStore.openRouteBeside(ref, label);
+		else windowShellStore.openBeside(ref, { label });
 	}
 
 	// TeX (`$…$`, `$$…$$`) is drawn by KaTeX, which Streamdown's math
@@ -255,7 +255,7 @@
 						data-cite-route={url}
 						aria-haspopup="dialog"
 						onclick={(e) => {
-							if (e.metaKey || e.ctrlKey) windowShellStore.openRouteBeside(url, token.text);
+							if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(url, { label: token.text });
 							else cards.show(url, e.currentTarget, e.detail === 0);
 						}}
 					>{@render children()}</button>
@@ -263,7 +263,7 @@
 					<!-- A query ref with no result in hand (an answer whose
 					     tool calls are not loaded): the rows open beside, read
 					     from the stored chat. -->
-					<button type="button" class="ref-link" onclick={() => windowShellStore.openRouteBeside(url, token.text)}
+					<button type="button" class="ref-link" onclick={() => windowShellStore.openBeside(url, { label: token.text })}
 						>{@render children()}</button
 					>
 				{:else if web}

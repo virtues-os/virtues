@@ -41,7 +41,7 @@ pub mod run_socket;
 pub mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -75,6 +75,41 @@ const STATE_INSIDE: &str = "/var/lib/virtues-browser";
 
 /// The virtual display's program. The installer installs it.
 const XVFB: &str = "/usr/bin/Xvfb";
+
+/// Where Chrome for Testing reads the policies an administrator sets. The
+/// unit sees [`write_policies`]' folder here, read-only.
+const POLICIES_INSIDE: &str = "/etc/opt/chrome_for_testing/policies";
+
+/// The browser's policies. Chrome does not offer to save a password typed
+/// into a page, which it would keep as plain text in the profile
+/// (`--password-store=basic`), and it does not sign in to Google itself.
+fn policies() -> Value {
+    json!({
+        "PasswordManagerEnabled": false,
+        "BrowserSignin": 0,
+    })
+}
+
+/// Write [`policies`] where the unit reads them, and return the folder to
+/// mount at [`POLICIES_INSIDE`]. Written on every start, so a changed policy
+/// reaches the next browser.
+fn write_policies() -> std::io::Result<PathBuf> {
+    let dir = install::root().join("policies");
+    let managed = dir.join("managed");
+    std::fs::create_dir_all(&managed)?;
+    let file = managed.join("virtues.json");
+    std::fs::write(&file, policies().to_string())?;
+    // The unit's throwaway uid reads them.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [&dir, &managed] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755))?;
+        }
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+    }
+    Ok(dir)
+}
 
 /// A handoff no one can take: a skill's run, which the owner is not
 /// watching, or a server with no live view.
@@ -124,7 +159,7 @@ struct Engine {
     sessions: HashMap<String, String>,
     /// Events were lost, so `pages` may be wrong until rebuilt from Chrome.
     targets_stale: bool,
-    /// Background tabs a skill program's requests go through, one per
+    /// Side tabs a skill program's requests go through, one per
     /// website, kept out of `pages` so the agent's tab stays the active one.
     side_tabs: HashMap<String, (String, String)>,
     last_used: Instant,
@@ -180,10 +215,11 @@ static SCOPE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 impl Scope {
-    /// Hold the browser to `list`. Every tab the browser had is closed and
-    /// its cache cleared first: a page an earlier task left open, or one in
-    /// the cache, would show the run a website off its list with no request
-    /// for the proxy to refuse.
+    /// Hold the browser to `list`. Every tab the browser had is closed first,
+    /// and the task's tabs do not read the cache: a page an earlier task left
+    /// open, or one in the cache, would show the run a website off its list
+    /// with no request for the proxy to refuse. The cache itself stays for
+    /// the owner and for skill programs, which come back to their websites.
     pub async fn new(list: Vec<String>) -> Self {
         let mut slot = ENGINE.lock().await;
         let id = SCOPE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -213,6 +249,12 @@ impl Scope {
         if let Some(engine) = slot.as_ref() {
             engine.proxy.close_open(CLOSE_GRACE).await;
             let _ = engine.take_requests();
+            // The tabs the task leaves read the cache again.
+            for session in engine.sessions.values() {
+                if let Err(e) = engine.cdp.send(Some(session), "Network.setCacheDisabled", json!({ "cacheDisabled": false })).await {
+                    tracing::debug!(error = %e, "browser: a tab was already gone");
+                }
+            }
         }
         self.finished = true;
         end_scope(self.id).unwrap_or_default()
@@ -337,7 +379,7 @@ pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> R
     in_side_tab(page, SideCall::Fetch { url, headers }, list).await
 }
 
-/// Open `page` in the background tab for its website and read it as a person
+/// Open `page` in the side tab for its website and read it as a person
 /// does: a pause, then a few scrolls down it with pauses between
 /// ([`page::Page::linger`]). A skill visits the page it asks from before it
 /// asks, so the site sees the requests a visit makes. Answers where the tab
@@ -351,7 +393,7 @@ enum SideCall<'a> {
     Visit,
 }
 
-/// One call in a website's background tab, held to `list` and with what the
+/// One call in a website's side tab, held to `list` and with what the
 /// browser sent recorded.
 async fn in_side_tab(page: &str, call: SideCall<'_>, list: &[String]) -> Result<(Value, Vec<Request>), String> {
     let page = checked_url(page)?;
@@ -500,14 +542,20 @@ pub async fn site_session(url: &str, domains: &[String]) -> Result<(Vec<Value>, 
     Ok((jar, agent))
 }
 
-/// Close the background tabs skill programs used.
+/// Close the side tabs skill programs used.
 pub async fn close_side_tabs() {
     let mut slot = ENGINE.lock().await;
     let Some(engine) = slot.as_mut() else { return };
+    let closed = !engine.side_tabs.is_empty();
     for (_, (target, _)) in engine.side_tabs.drain() {
         if let Err(e) = engine.cdp.send(None, "Target.closeTarget", json!({ "targetId": target })).await {
             tracing::debug!(error = %e, "browser: a side tab was already gone");
         }
+    }
+    // A side tab may have been in front; the live view shows the assistant's
+    // tab again.
+    if let (true, Some(tab)) = (closed, engine.pages.last()) {
+        let _ = engine.cdp.send(None, "Target.activateTarget", json!({ "targetId": tab })).await;
     }
 }
 
@@ -613,7 +661,8 @@ impl Engine {
         grant.websites = Some(websites().clone());
         let proxy = crate::skill_runner::sandboxed::start_proxy(UNIT, grant)
             .map_err(|e| format!("The browser's network could not start: {e}"))?;
-        let unit = browser_unit(&dir, proxy.path());
+        let policies = write_policies().map_err(|e| format!("The browser's policies could not be written: {e}"))?;
+        let unit = browser_unit(&dir, &policies, proxy.path());
         let sandbox = unit.sandbox().ok_or("The sandbox the browser runs in is not available on this server.")?;
         let argv = vec!["/bin/bash".to_string(), "-c".to_string(), launch_script()];
         let tz = TIMEZONE.lock().ok().and_then(|t| t.clone());
@@ -763,6 +812,11 @@ impl Engine {
         // page events carry the dialogs `answer_dialogs` answers.
         self.cdp.send(Some(&session), "Network.enable", json!({})).await?;
         self.cdp.send(Some(&session), "Page.enable", json!({})).await?;
+        // A tab opened during a skill's task, such as a popup, does not
+        // read the cache either (`Scope::new`).
+        if websites().read().is_ok_and(|w| w.is_some()) {
+            self.cdp.send(Some(&session), "Network.setCacheDisabled", json!({ "cacheDisabled": true })).await?;
+        }
         self.sessions.insert(target.clone(), session.clone());
         Ok((target, session))
     }
@@ -779,11 +833,12 @@ impl Engine {
         self.side_tabs.values().any(|(t, _)| t == id)
     }
 
-    /// Make a request from a background tab on `page`'s website, opening the
+    /// Make a request from a side tab on `page`'s website, opening the
     /// tab or loading `page` in it first when it is not on that website.
     async fn fetch_in_side_tab(&mut self, page: &str, url: &str, headers: &Value) -> Result<Value, String> {
         let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
         let (target, session) = self.side_tab(&origin).await?;
+        self.show_side_tab(&target).await;
         let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
         let at = tab.url().await?;
         let on_site = url::Url::parse(&at).is_ok_and(|u| u.origin().ascii_serialization() == origin);
@@ -798,6 +853,7 @@ impl Engine {
     async fn visit_in_side_tab(&mut self, page: &str) -> Result<Value, String> {
         let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
         let (target, session) = self.side_tab(&origin).await?;
+        self.show_side_tab(&target).await;
         let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
         let mut out = tab.open(page).await?;
         tab.linger().await?;
@@ -805,7 +861,20 @@ impl Engine {
         Ok(out)
     }
 
-    /// The background tab for `origin`, opened when there is none.
+    /// Put a side tab in front while nobody watches the live view, so the
+    /// website's page is visible, as a page a person reads is. While someone
+    /// watches, the tab stays behind the one the viewer is using.
+    async fn show_side_tab(&self, target: &str) {
+        if view::VIEWERS.load(Ordering::Relaxed) > 0 {
+            return;
+        }
+        if let Err(e) = self.cdp.send(None, "Target.activateTarget", json!({ "targetId": target })).await {
+            tracing::debug!(error = %e, "browser: could not bring a side tab forward");
+        }
+    }
+
+    /// The side tab for `origin`, opened behind the active tab when there is
+    /// none.
     async fn side_tab(&mut self, origin: &str) -> Result<(String, String), String> {
         Ok(match self.side_tabs.get(origin) {
             Some(t) => t.clone(),
@@ -843,8 +912,8 @@ impl Engine {
         Ok(session)
     }
 
-    /// One blank tab and an empty cache, for a skill's task: what an
-    /// earlier task left open or cached is not the run's to read.
+    /// One blank tab that does not read the cache, for a skill's task: what
+    /// an earlier task left open or cached is not the run's to read.
     async fn fresh_start(&mut self) -> Result<(), String> {
         self.follow_targets();
         let made = self.cdp.send(None, "Target.createTarget", json!({ "url": "about:blank" })).await?;
@@ -863,8 +932,8 @@ impl Engine {
                 tracing::debug!(error = %e, "browser: a tab was already gone");
             }
         }
-        let (_, session) = self.active().await?;
-        self.cdp.send(Some(&session), "Network.clearBrowserCache", json!({})).await?;
+        // Attached under the task's list, so it does not read the cache.
+        self.active().await?;
         Ok(())
     }
 
@@ -933,12 +1002,15 @@ fn checked_url(url: &str) -> Result<String, String> {
 /// The browser's unit: the sandbox's boundary with what Chrome's own sandbox
 /// needs added (see the module comment), its profile in a state directory,
 /// and the egress proxy as its only network.
-fn browser_unit(chrome_dir: &Path, egress: &Path) -> Unit {
+fn browser_unit(chrome_dir: &Path, policies: &Path, egress: &Path) -> Unit {
     Unit {
         timeout_secs: 0,
         memory_max: "1200M",
         working_directory: "/tmp",
-        binds: vec![Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false }],
+        binds: vec![
+            Bind { host: chrome_dir.to_path_buf(), inside: CHROME_INSIDE.into(), writable: false },
+            Bind { host: policies.to_path_buf(), inside: POLICIES_INSIDE.into(), writable: false },
+        ],
         egress: Some(egress.to_path_buf()),
         name: Some(UNIT),
         cpu_percent: 200,
@@ -982,6 +1054,9 @@ fn launch_script() -> String {
         "--disable-breakpad".into(),
         "--no-pings".into(),
         "--disable-dev-shm-usage".into(),
+        // The DevTools pipe alone sets `navigator.webdriver`, which every
+        // page can read as "a program drives this browser".
+        "--disable-blink-features=AutomationControlled".into(),
         "--kiosk".into(),
         "--window-position=0,0".into(),
         format!("--window-size={WIDTH},{HEIGHT}"),
@@ -1146,7 +1221,7 @@ mod tests {
 
     #[test]
     fn the_browser_unit_keeps_the_sandbox_boundary() {
-        let props = browser_unit(Path::new("/b/chrome"), Path::new("/e/browser.sock")).properties();
+        let props = browser_unit(Path::new("/b/chrome"), Path::new("/b/policies"), Path::new("/e/browser.sock")).properties();
         for must in [
             "DynamicUser=yes",
             "PrivateNetwork=yes",
@@ -1154,6 +1229,7 @@ mod tests {
             "NoNewPrivileges=yes",
             "InaccessiblePaths=-/var/lib/virtues",
             "BindReadOnlyPaths=/b/chrome:/opt/chrome",
+            "BindReadOnlyPaths=/b/policies:/etc/opt/chrome_for_testing/policies",
             "StateDirectory=virtues-browser",
         ] {
             assert!(props.iter().any(|p| p == must), "missing {must}");
@@ -1224,7 +1300,13 @@ mod tests {
         assert!(s.contains("--remote-debugging-pipe"));
         assert!(!s.contains("--remote-debugging-port"), "no port another process could drive");
         assert!(s.contains("--proxy-bypass-list=<-loopback>"));
+        assert!(s.contains("--disable-blink-features=AutomationControlled"), "navigator.webdriver stays false");
         assert!(s.contains("3<&0 4>&1"));
         assert_eq!(HEIGHT % 16, 0, "the hardware encoder needs a height divisible by 16");
+    }
+
+    #[test]
+    fn chrome_does_not_offer_to_save_passwords() {
+        assert_eq!(policies()["PasswordManagerEnabled"], json!(false));
     }
 }

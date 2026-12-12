@@ -93,7 +93,7 @@
 				: p.producer_kind === 'chat'
 					? `/chat/${p.producer_id}`
 					: homeRoute(p.producer_id, 'site');
-		windowShellStore.openTabFromRoute(route, { label: p.title });
+		windowShellStore.open(route, { label: p.title });
 	}
 
 	async function copy(p: Publication) {

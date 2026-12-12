@@ -10,7 +10,7 @@
 	 * page you have open.
 	 */
 	import { onDestroy, untrack } from "svelte";
-	import { fly } from "svelte/transition";
+	import { fly } from "$lib/utils/transitions";
 	import Icon from "$lib/components/Icon.svelte";
 	import DotCloud from "./DotCloud.svelte";
 	import { SMALL, cloudPhase } from "$lib/voice/cloud";
@@ -32,7 +32,7 @@
 
 	// What you are looking at, kept current for the session while one runs.
 	const looking = $derived.by(() => {
-		const tab = windowShellStore.activeTab;
+		const tab = windowShellStore.focusedTab;
 		if (!tab) return lookingAt(null);
 		const parsed = parseRoute(tab.route);
 		return lookingAt({
@@ -59,18 +59,19 @@
 	let wasIdle = true;
 	$effect(() => {
 		const idle = vs.phase === "idle";
-		if (wasIdle && !idle) startedIn = untrack(() => windowShellStore.activeTabId);
+		if (wasIdle && !idle) startedIn = untrack(() => windowShellStore.focusedTab?.id ?? null);
 		wasIdle = idle;
 	});
 
 	function back() {
 		if (!vs.chatId) return;
 		const chatId = vs.chatId;
-		const byRoute = windowShellStore.findTab((t) => t.route === `/chat/${chatId}`);
-		const started = startedIn ? windowShellStore.findTab((t) => t.id === startedIn) : undefined;
+		const byRoute = windowShellStore.findOnScreen((t) => t.route === `/chat/${chatId}`);
+		// The tab it started in may have left the screen since; it comes back.
+		const started = startedIn ? windowShellStore.getTab(startedIn) : undefined;
 		const tab = byRoute ?? started;
-		if (tab) windowShellStore.setActiveTab(tab.tab.id);
-		else windowShellStore.openOrFocusChat(chatId);
+		if (tab) windowShellStore.showTab(tab.id);
+		else windowShellStore.open(`/chat/${chatId.startsWith("chat_") ? chatId : `chat_${chatId}`}`, { label: "Chat", focusExisting: true });
 	}
 </script>
 

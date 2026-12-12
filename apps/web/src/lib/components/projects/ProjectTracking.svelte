@@ -155,7 +155,7 @@
 							{n.when}{#if n.action_route !== here}{n.when ? ' · ' : ''}<TextAction
 									quiet
 									inline
-									onclick={() => windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true })}>{n.action}</TextAction
+									onclick={() => windowShellStore.open(n.action_route, { focusExisting: true })}>{n.action}</TextAction
 								>{/if}
 						</p>
 					</div>

@@ -15,6 +15,7 @@
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
+	import { openMenuItems } from "$lib/utils/openMenuItems";
 	import { notifyTrashed, notifyTrashedAll, routeIfOpen, type TrashedOptions } from "$lib/utils/toasts";
 	import { toast } from "svelte-sonner";
 	import { Button, Page } from "$lib";
@@ -128,37 +129,23 @@
 
 	function openPage(page: PageSummary) {
 		pagesStore.markAsRecent(page.id);
-		windowShellStore.openTabFromRoute(`/page/${page.id}`, {
+		windowShellStore.open(`/page/${page.id}`, {
 			label: page.title,
-			preferEmptyPane: true,
 		});
 	}
 
 	function openProject(name: string, e: MouseEvent) {
 		const id = projectIds.get(name);
 		if (!id) return;
-		windowShellStore.openTabFromRoute(`/project/${id}`, {
-			forceNew: e.metaKey || e.ctrlKey,
-			label: name,
-			preferEmptyPane: true,
-		});
+		const route = `/project/${id}`;
+		if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(route, { label: name });
+		else windowShellStore.open(route, { label: name });
 	}
 
 	function handleContextMenu(page: PageSummary, e: MouseEvent) {
 		e.preventDefault();
 		const items: ContextMenuItem[] = [
-			{
-				id: "open-new-tab",
-				label: "Open in New Tab",
-				icon: "mynaui:external-link",
-				action: () => {
-					windowShellStore.openTabFromRoute(`/page/${page.id}`, {
-						forceNew: true,
-						label: page.title,
-						preferEmptyPane: true,
-					});
-				},
-			},
+			...openMenuItems(`/page/${page.id}`, page.title),
 			...getProjectMenuItems(`/page/${page.id}`),
 			{
 				id: "delete",
@@ -209,9 +196,8 @@
 			const page = await pagesStore.createNewPage("Untitled");
 			pagesStore.addPage({ ...page, excerpt: "", threads: [] });
 			pagesStore.markAsRecent(page.id);
-			windowShellStore.openTabFromRoute(`/page/${page.id}`, {
+			windowShellStore.open(`/page/${page.id}`, {
 				label: page.title,
-				preferEmptyPane: true,
 			});
 		} catch (err) {
 			console.error("Failed to create page:", err);

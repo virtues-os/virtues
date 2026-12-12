@@ -152,6 +152,7 @@
 					return { kind: "page", title: rec.title, meta: `Edited ${dateOf(rec.page.updated_at)}${projects ? `, in ${projects}` : ""}`, text: rec.page.excerpt || null };
 				}
 				if (rec.kind === "project") return projectPreview(rec.project.id, rec.title);
+				if (rec.kind === "web") return { kind: "plain", title: rec.title, meta: null, text: rec.web.url || null };
 				return { kind: "plain", title: rec.title, meta: null, text: rec.skill.description };
 			}
 			case "bookmark": {
@@ -305,7 +306,7 @@
 			case "entity":
 				return entityTypeIcon(row.entity.kind);
 			case "record":
-				return { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills" }[row.record.kind];
+				return { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills", web: "mynaui:globe" }[row.record.kind];
 			case "content":
 				return contentGlyph(row.hit);
 			case "bookmark":

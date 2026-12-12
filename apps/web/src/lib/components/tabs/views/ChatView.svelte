@@ -350,9 +350,10 @@
 
 	// A chat filed in a project is a page under it: the toolbar's name opens
 	// Projects / the project / this chat. The tab already says the chat's own
-	// name, so the path stops at the project.
+	// name, so the path stops at the project. The phone sets it too, for its
+	// menu's Recents (itemProject.ts).
 	$effect(() => {
-		if (!chatProject || isGhost || mobileLayout.isMobile) return;
+		if (!chatProject || isGhost) return;
 		return paneActions.setCrumbs(tab.id, {
 			glyph: "projects",
 			crumbs: [projectsCrumb(), projectCrumb(chatProject.id, chatProject.name || untitled("project"))],
@@ -362,11 +363,10 @@
 
 	/** The project's own menu, from the chip: right-click here, a tap on the phone's bar. */
 	/** The essay layout's "Add to project": the project list from the chat menu's filing item. */
-	/** The project open in another pane, which is the likeliest home for this chat. */
+	/** The project on screen beside this chat, which is the likeliest home for it. */
 	const projectBeside = $derived.by(() => {
-		for (const pane of windowShellStore.panes) {
-			const open = pane.tabs.find((t) => t.id === pane.activeTabId);
-			const id = open && open.id !== tab.id ? open.route.match(/^\/project\/([^/?#]+)/)?.[1] : undefined;
+		for (const open of windowShellStore.shownTabs) {
+			const id = open.id !== tab.id ? open.route.match(/^\/project\/([^/?#]+)/)?.[1] : undefined;
 			if (id) return projectStore.byId(id);
 		}
 		return undefined;
@@ -424,10 +424,10 @@
 	$effect(() => {
 		if (!chat?.messages || isLoading) return;
 		for (const site of tools.collectNewSites(chat.messages)) {
-			showBuiltSite(site.skillId, site.name);
+			showBuiltSite(site.skillId, site.name, tab.id);
 		}
 		for (const page of tools.collectNewPages(chat.messages)) {
-			openCreatedPage(page.pageId, page.title);
+			openCreatedPage(page.pageId, page.title, tab.id);
 		}
 		tools.animateNewEdits(chat.messages);
 	});
@@ -1240,6 +1240,9 @@
 	const SHOW_HOME_WIDGETS: boolean = false;
 	/** Home is showing: the day's headline and the composer, on the painting. */
 	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
+	/** The picture is the main view's: a new chat in the side pane is plain
+	 *  paper, so it draws no site and no picture label. */
+	const pictured = $derived(windowShellStore.surfaceOf(tab.id) !== "side");
 	// The shell reads this instead of looking for `.home` with `:has()`.
 	$effect(() => {
 		const id = tab.id;
@@ -1893,13 +1896,12 @@
 
 	/**
 	 * Keep a reply as a page of its own, named after the chat, and open it
-	 * as a page the assistant made opens: beside the chat in split view,
-	 * otherwise in a new tab.
+	 * as a page the assistant made opens: in the chat's side pane.
 	 */
 	async function saveReplyAsPage(markdown: string) {
 		try {
 			const page = await createPage(chatTitle || "From a chat", markdown);
-			windowShellStore.openRouteInSplitOrActive(`/page/${page.id}`);
+			windowShellStore.openBesideChat(`/page/${page.id}`, { chat: tab.id });
 		} catch (error) {
 			console.error("[ChatView] could not save the reply as a page:", error);
 			toast.error("Your server couldn't save the page. Try again in a moment.");
@@ -2054,23 +2056,27 @@
 											onrename={(t) => void renameRef(`/chat/${conversationId}`, t)}
 										/>
 									{/key}
-									<p class="essay-details">
-										{#if chatProject}
-											<span>Project:</span>
-											<ProjectChip
-												project={chatProject}
-												title={`${chatProject.name}: project options`}
-												onclick={showProjectChipMenu}
-												oncontextmenu={showProjectChipMenu}
-											/>
-										{:else if suggestedProject}
-											{@render projectSuggestion(suggestedProject.name)}
-										{:else}
-											<button type="button" class="essay-add-project" onclick={openAddToProject}>
-												<Icon icon="mynaui:plus" width="14" />Add to project
-											</button>
-										{/if}
-									</p>
+									<!-- On the phone the bar's chip names the project, so the
+									     line is left out while there is one. -->
+									{#if !(chatProject && mobileLayout.isMobile)}
+										<p class="essay-details">
+											{#if chatProject}
+												<span>Project:</span>
+												<ProjectChip
+													project={chatProject}
+													title={`${chatProject.name}: project options`}
+													onclick={showProjectChipMenu}
+													oncontextmenu={showProjectChipMenu}
+												/>
+											{:else if suggestedProject}
+												{@render projectSuggestion(suggestedProject.name)}
+											{:else}
+												<button type="button" class="essay-add-project" onclick={openAddToProject}>
+													<Icon icon="mynaui:plus" width="14" />Add to project
+												</button>
+											{/if}
+										</p>
+									{/if}
 								</header>
 							{/if}
 							{#if undrawn > 0}
@@ -2219,9 +2225,8 @@
 														title={output.title}
 														pageId={output.page_id}
 														onOpenPage={(id) => {
-													// Open the created page WITHOUT creating a split: beside the
-													// chat only when already in split view, else a new tab here.
-													windowShellStore.openRouteInSplitOrActive(`/page/${id}`);
+													// The created page opens in the chat's side pane.
+													windowShellStore.openBesideChat(`/page/${id}`, { chat: tab.id });
 												}}
 														/>
 												{/if}
@@ -2244,9 +2249,8 @@
 															replace={output.edit.replace || ''}
 															isFullReplace={isFullReplace(output.edit)}
 															onViewPage={editPageId ? () => {
-																// View the edited page WITHOUT creating a split: beside the
-																// chat only when already in split view, else a new tab here.
-																windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`);
+																// The edited page opens in the chat's side pane.
+																windowShellStore.openBesideChat(`/page/${editPageId}`, { chat: tab.id });
 															} : undefined}
 														/>
 													{/await}
@@ -2276,7 +2280,7 @@
 												<Show
 													part={part as any}
 													working={isStreaming}
-													onOpenRows={(ref) => windowShellStore.openRouteBeside(ref, (part as any).output?.title || "Query")}
+													onOpenRows={(ref) => windowShellStore.openBeside(ref, { label: (part as any).output?.title || "Query" })}
 												/>
 											{:else if part.type === "tool-offer_skill" && (part as any).state === "output-available" && (part as any).output?.message}
 												<!-- A skill chat suggests: one button, which sends the
@@ -2324,7 +2328,7 @@
 														scheduled={out?.scheduled ?? false}
 														to={out?.to ?? sent.input?.to ?? ""}
 														text={out?.text ?? sent.input?.text ?? ""}
-														onOpenPerson={(id) => windowShellStore.openRouteInSplitOrActive(`/person/${id}`)}
+														onOpenPerson={(id) => windowShellStore.openBesideChat(`/person/${id}`, { chat: tab.id })}
 													/>
 												{/await}
 											{:else if part.type === "tool-delete_data" && (part as any).state === "output-available" && (part as any).output?.awaiting_owner && (part as any).output?.deletion_id}
@@ -2535,9 +2539,9 @@
 					{:else if isEmpty && !isGhost && attachments.count === 0}
 						<!-- Home: the day as a headline and the composer, on the painting
 						     (the tiles and notes line are hidden, SHOW_HOME_WIDGETS). On a
-						     computer the painting is the window's and the pane draws no
-						     paper while home shows; the phone has no window behind the
-						     page, so home draws it here. It yields to staged
+						     computer the main card draws the painting under the view while
+						     home shows there (SplitContainer); the phone has no card behind
+						     the page, so home draws it here. It yields to staged
 						     attachments, whose chips grow upward from the composer. -->
 						{#if mobileLayout.isMobile}
 							<div class="home-scene" aria-hidden="true" transition:fade={{ duration: 500 }}>
@@ -2561,7 +2565,7 @@
 						     home and takes clicks wherever home has nothing of its
 						     own. It loads once home shows, and again with the theme,
 						     which the site reads when it opens. -->
-						{#if background.shown.kind === "site"}
+						{#if pictured && background.shown.kind === "site"}
 							{@const site = background.shown}
 							<div class="home-site" transition:fade={{ duration: 500 }}>
 								{#await import("$lib/components/skills/FaceFrame.svelte") then { default: FaceFrame }}
@@ -2590,9 +2594,11 @@
 						{/if}
 						<!-- Loaded once home shows, so the control and its popover
 						     stay out of the chat home's first paint. -->
-						{#await import("$lib/components/backgrounds/BackgroundControl.svelte") then { default: BackgroundControl }}
-							<BackgroundControl />
-						{/await}
+						{#if pictured}
+							{#await import("$lib/components/backgrounds/BackgroundControl.svelte") then { default: BackgroundControl }}
+								<BackgroundControl />
+							{/await}
+						{/if}
 					{/if}
 
 					{#if isEmpty && isGhost}
