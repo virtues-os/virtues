@@ -42,7 +42,8 @@
 		here = windowShellStore.focusedTab?.route ?? null;
 	});
 
-	/** What Return does to the selected row, for the footer. */
+	/** What Return does to the selected row, for the footer. Opened from the
+	 *  side strip's +, what you pick opens as a side tab, and the footer says so. */
 	const enterLabel = $derived(
 		mode === "theme"
 			? "Choose"
@@ -50,7 +51,9 @@
 				? "Ask"
 				: selected?.kind === "command"
 					? "Run"
-					: "Open",
+					: search.into === "side"
+						? "Open beside"
+						: "Open",
 	);
 
 	// The cursor goes after a scope the field opened with (`#pages `).

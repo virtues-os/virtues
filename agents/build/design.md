@@ -977,7 +977,8 @@ The palette (`SearchModal`) opens centered on the window, near the top, on a
 blurred veil. What you pick opens in the main view, from ⌘K and every other
 way in, except from the side strip's +, where it opens as a tab in the side
 pane (`search.into`). Its rows, its commands, its settings rows and Ask
-Virtues all follow that.
+Virtues all follow that, and the footer says where: Return reads "Open
+beside" from the +, and "Open" from everywhere else.
 On the phone and under reduced transparency the veil has no blur.
 
 ### Glyphs
