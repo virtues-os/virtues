@@ -6,9 +6,10 @@
  * src-tauri/src/main.rs), so a link left to the webview goes nowhere. In the
  * app on a computer every link to the web opens through here:
  *
- * - A click opens the page in the Browser tab beside the current view, on
- *   the Mac (`canBrowserPane`). Elsewhere it opens in the computer's default
- *   browser. So does a click while the assistant is using the Browser: there
+ * - A click opens the page as a web page beside the current item, in the
+ *   Mac app (`openSite`). In a Mac shell without web pages it opens in the
+ *   Browser tab (`canBrowserPane`). Elsewhere it opens in the computer's
+ *   default browser. So does a click while the assistant is using the Browser: there
  *   is one Browser, and the click would take the page out from under it.
  * - ⌘ or Ctrl-click, a middle click, and the link menu's "Open in default
  *   browser" open it in the default browser (`openExternal`). The Browser tab
