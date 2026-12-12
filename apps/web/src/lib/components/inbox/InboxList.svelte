@@ -354,6 +354,15 @@
 	/** How far a row is pulled before letting go does what the swipe says. */
 	const ACT_PX = 96;
 	/**
+	 * A flick acts short of `ACT_PX`: released this fast toward a side, past
+	 * `FLICK_MIN_PX`, the swipe still acts. The same speed as the phone's
+	 * sheet (BottomSheet). The floor keeps a quick twitch from finishing a task.
+	 */
+	const FLICK_PX_PER_MS = 0.5;
+	const FLICK_MIN_PX = 32;
+	/** A finger that stopped this long before lifting is not flicking. */
+	const FLICK_STALE_MS = 80;
+	/**
 	 * The row under the finger and how far it has been pulled: to the right
 	 * to finish the task (`done`), to the left for its Later times (`later`).
 	 * `settling` is the moment after the finger lifts, while the row slides
@@ -367,8 +376,8 @@
 	/**
 	 * A touch on a task's row. A move that is more sideways than up or down
 	 * makes the row follow the finger; a move up or down first leaves the
-	 * touch to the list, which scrolls. Letting go past `ACT_PX` finishes
-	 * the task or opens its Later times.
+	 * touch to the list, which scrolls. Letting go past `ACT_PX`, or flicking
+	 * toward a side, finishes the task or opens its Later times.
 	 */
 	function swipeStart(e: PointerEvent, it: InboxItem, canLater: boolean) {
 		if (!phone || e.pointerType !== 'touch' || !e.isPrimary || e.clientX <= EDGE_PX) return;
@@ -383,6 +392,9 @@
 		const y0 = e.clientY;
 		let following = false;
 		let dx = 0;
+		let lastX = x0;
+		let lastT = e.timeStamp;
+		let velocity = 0;
 		const stop = () => {
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', end);
@@ -397,6 +409,10 @@
 				if (Math.abs(my) > Math.abs(mx)) return stop();
 				following = true;
 			}
+			const dt = ev.timeStamp - lastT;
+			if (dt > 0) velocity = (ev.clientX - lastX) / dt;
+			lastX = ev.clientX;
+			lastT = ev.timeStamp;
 			// A task already set for later has no Later times to open.
 			dx = canLater ? mx : Math.max(0, mx);
 			swipe = { key: it.key, dx, side: dx < 0 ? 'later' : 'done', settling: false };
@@ -406,7 +422,12 @@
 			stop();
 			if (!following) return;
 			swipedAt = performance.now();
-			const act = ev.type === 'pointerup' && Math.abs(dx) >= ACT_PX ? (dx > 0 ? 'done' : 'later') : null;
+			const flung =
+				ev.timeStamp - lastT < FLICK_STALE_MS &&
+				Math.abs(dx) >= FLICK_MIN_PX &&
+				Math.abs(velocity) >= FLICK_PX_PER_MS &&
+				Math.sign(velocity) === Math.sign(dx);
+			const act = ev.type === 'pointerup' && (Math.abs(dx) >= ACT_PX || flung) ? (dx > 0 ? 'done' : 'later') : null;
 			if (act === 'done') finish(it);
 			void settle(it.key).then((still) => {
 				if (still && act === 'later') later = { key: it.key, keys: false };
