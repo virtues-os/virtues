@@ -3086,6 +3086,23 @@ export interface SkyDay {
 	now_hour: number | null;
 	moments: SkyMoment[];
 	weather: { temperature_c: number | null; condition: string } | null;
+	/** The day's conversations, in week reads only (`api::sky::SkyConversation`). */
+	conversations?: SkyConversation[];
+}
+
+/** A message thread's day, an email thread or a voice conversation, as the Graph draws it. */
+export interface SkyConversation {
+	id: string;
+	kind: 'message' | 'email' | 'voice';
+	start_hour: number;
+	end_hour: number;
+	label: string;
+	/** `/conversation/<id>`. */
+	url: string;
+	/** The first open project it is filed in. */
+	project: { id: string; name: string } | null;
+	/** The people and places it is about, people first. */
+	links: SkyLink[];
 }
 
 /** A local day (`YYYY-MM-DD`) as the chat sky draws it. */

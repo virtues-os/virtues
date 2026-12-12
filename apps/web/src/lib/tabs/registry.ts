@@ -50,7 +50,7 @@ const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView
  * together: `/inbox?view=table&filter=later`.
  */
 function inboxRoute(view: string | null | undefined, filter: string | null | undefined): string {
-	const v = view && ['table', 'calendar', 'map'].includes(view) ? view : null;
+	const v = view && ['table', 'calendar', 'map', 'graph'].includes(view) ? view : null;
 	const f = filter && ['later', 'done'].includes(filter) ? filter : null;
 	const query = [v && `view=${v}`, f && `filter=${f}`].filter(Boolean).join('&');
 	return query ? `/inbox?${query}` : '/inbox';

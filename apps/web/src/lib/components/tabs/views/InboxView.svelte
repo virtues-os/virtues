@@ -3,7 +3,7 @@
 	 * The split page that two homes share: the Inbox and the Projects page's
 	 * Graph (`home`). Each home shows only its own views:
 	 *
-	 *   Inbox    List, Table, Calendar and Map. Tasks live here
+	 *   Inbox    List, Table, Calendar, Map and Graph. Tasks live here
 	 *   Projects  Graph. The Projects page draws its own List.
 	 *
 	 * The page is always split. The left side is how you find a thing, and
@@ -127,7 +127,7 @@
 		{ id: 'map', label: 'Map' },
 	];
 	const HOME_VIEWS: Record<Home, View[]> = {
-		inbox: ['list', 'table', 'calendar', 'map'],
+		inbox: ['list', 'table', 'calendar', 'map', 'graph'],
 		threads: ['graph'],
 	};
 	const VIEW_ICON: Record<View, string> = {
@@ -422,9 +422,8 @@
 	);
 	/** The rows of the List's tab, one list with no headings. */
 	function filterRows(f: InboxFilter): InboxItem[] {
-		if (f === 'later') return laterItems(items);
-		if (f === 'done') return doneRows;
-		return pill === 'all' ? waitingRows : waitingRows.filter((it) => pillOf(it) === pill);
+		const rows = f === 'later' ? laterItems(items) : f === 'done' ? doneRows : pill === 'all' ? waitingRows : waitingRows.filter((it) => pillOf(it) === pill);
+		return view === 'graph' && graphProject ? rows.filter((it) => projectOf(it)?.id === graphProject) : rows;
 	}
 	/**
 	 * The one section of the List's tab, with where it folds. Now and Later
@@ -924,7 +923,9 @@
 	 * where there is room beside it, so the month takes the right side. A
 	 * narrow page draws the month alone.
 	 */
-	const listLeft = $derived(view === 'list' || ((view === 'calendar' || view === 'map') && wide));
+	const listLeft = $derived(view === 'list' || ((view === 'calendar' || view === 'map' || (view === 'graph' && filtered)) && wide));
+	/** The project the Graph is on. The List beside it shows only that project's things. */
+	let graphProject = $state<string | null>(null);
 	/** The Table's rows in the order it has them sorted, which it reports. */
 	let tableOrder = $state<InboxItem[]>([]);
 	/** Each project's time on that calendar, in minutes, for the List's headings. */
@@ -1243,11 +1244,11 @@
 		filtered && view === 'list' && filter === 'now' && pill === 'all' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
 	);
 	/**
-	 * Whether the right side is drawn. The Graph shows a chosen thing on its
-	 * own card, so it has none.
+	 * Whether the right side is drawn. In the Inbox the Graph sits there,
+	 * beside the List; on the Projects home it fills the page, so there is
+	 * none. The Table runs the page's width until you choose a row.
 	 */
-	/** The Table runs the page's width until you choose a row. */
-	const showReader = $derived(view !== 'graph' && !(view === 'table' && !current && !project));
+	const showReader = $derived((view !== 'graph' || listLeft) && !(view === 'table' && !current && !project));
 	/** The command box is on show: something that takes one is open beside the list. */
 	const commandShown = $derived(!!docked && wide && !atEmpty && showReader);
 	/** What D or T last asked the task page to open. It is for that task only. */
@@ -1613,23 +1614,22 @@
 					Your server couldn't load your tasks. Check that it's running, then
 					<TextAction inline onclick={() => void tasksStore.load()}>try again</TextAction>.
 				</p>
-			{:else if view === 'graph' && !tasksStore.loaded}
+			{:else if view === 'graph' && !listLeft && !tasksStore.loaded}
 				<div class="body" aria-hidden="true"></div>
-			{:else if view === 'graph'}
+			{:else if view === 'graph' && !listLeft}
 				<InboxGraph
 					{items}
 					projects={activeProjects}
 					{projectOf}
 					picked={picked?.key ?? null}
-					lens={arrange}
-					onLens={(l) => setArrange(l)}
 					onPick={pick}
 					onOpen={(key) => {
 						const it = items.find((i) => i.key === key);
 						if (it) openItem(it);
 					}}
 					onProject={pickProject}
-					onRest={() => (choice = { kind: 'rest' })}
+					onFocus={(id) => (graphProject = id)}
+					dockInset={addShown && !listLeft ? 64 : 0}
 					onNew={newTaskHere}
 					newOnField={wide}
 				/>
@@ -1793,6 +1793,26 @@
 							<ProjectPreview {project} onOpen={() => openProject(project)} onStep={stepProject} onTask={pickTask} />
 						</div>
 					{/key}
+				{:else if view === 'graph'}
+					<!-- The list is on the left, so the right side holds the field until you choose something. -->
+					<div class="cal-pane">
+						<InboxGraph
+							{items}
+							projects={activeProjects}
+							{projectOf}
+							picked={null}
+							onPick={pick}
+							onOpen={(key) => {
+								const it = items.find((i) => i.key === key);
+								if (it) openItem(it);
+							}}
+							onProject={(id) => {
+								const p = everyProject.find((x) => x.id === id);
+								if (p) openProject(p);
+							}}
+							onFocus={(id) => (graphProject = id)}
+						/>
+					</div>
 				{:else if view === 'map'}
 					<!-- The list is on the left, so the right side holds the map until you choose something. -->
 					<div class="cal-pane"><InboxMap stateKey={tab.id} {items} {now} picked={null} onPick={pick} {projectOf} /></div>
