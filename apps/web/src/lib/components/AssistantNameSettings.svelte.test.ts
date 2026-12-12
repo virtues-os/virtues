@@ -82,8 +82,8 @@ describe('AssistantNameSettings', () => {
 	it('sends the default by name when the field is cleared', async () => {
 		enter('   ');
 		await vi.waitFor(() => expect(updateAssistantProfile).toHaveBeenCalledOnce());
-		expect(updateAssistantProfile).toHaveBeenCalledWith({ assistant_name: 'Virtues' });
-		expect(field().value).toBe('Virtues');
+		expect(updateAssistantProfile).toHaveBeenCalledWith({ assistant_name: 'Ada' });
+		expect(field().value).toBe('Ada');
 	});
 
 	it('keeps a pasted paragraph to 100 characters', async () => {

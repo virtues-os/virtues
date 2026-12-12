@@ -207,9 +207,10 @@ pub async fn update_assistant_profile(
     Ok(updated_profile)
 }
 
-/// The assistant's name until the owner gives it one: the product's own
-/// name. The column default matches it (migration 0087).
-pub const DEFAULT_ASSISTANT_NAME: &str = "Virtues";
+/// The assistant's name until the owner gives it one. The column default
+/// matches it (migration 0181). Servers that talked to their assistant
+/// before then may still call it "Virtues", the default it replaced.
+pub const DEFAULT_ASSISTANT_NAME: &str = "Ada";
 
 /// The assistant's name for system prompts: the one set, else
 /// [`DEFAULT_ASSISTANT_NAME`].
@@ -329,10 +330,10 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_new_server_calls_its_assistant_virtues(pool: PgPool) {
+    async fn a_new_server_calls_its_assistant_ada(pool: PgPool) {
         assert_eq!(get_assistant_name(&pool).await.unwrap(), DEFAULT_ASSISTANT_NAME);
         let (stored,): (Option<String>,) =
             sqlx::query_as("SELECT assistant_name FROM app_assistant_profile").fetch_one(&pool).await.unwrap();
-        assert_eq!(stored.as_deref(), Some("Virtues"), "the row holds the name, not just the fallback");
+        assert_eq!(stored.as_deref(), Some("Ada"), "the row holds the name, not just the fallback");
     }
 }
