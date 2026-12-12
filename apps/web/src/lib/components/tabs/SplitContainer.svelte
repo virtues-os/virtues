@@ -759,10 +759,19 @@
 		border-bottom-color: transparent;
 	}
 
-	.tab-slot[data-side="left"] :global(.tab-content.column),
 	.in-motion .tab-slot[data-side="left"]:not([data-motion="leave"], .home) {
 		background-color: transparent;
 		background-image: linear-gradient(transparent var(--paper-top), var(--color-page) var(--paper-top));
+	}
+
+	/* A column view's paper is its body's, so it takes the body's rounded
+	   top corners; a gradient on the whole tab would draw them square. */
+	.tab-slot[data-side="left"] :global(.tab-content.column) {
+		background-color: transparent;
+	}
+
+	.tab-slot[data-side="left"] :global(.tab-content.column > .tab-body) {
+		background-color: var(--color-page);
 	}
 
 	.tab-slot[data-side="left"] :global(.tab-body) {
