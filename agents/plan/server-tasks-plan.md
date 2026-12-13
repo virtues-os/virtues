@@ -1,9 +1,9 @@
 # Server tasks become skills
 
-**Status:** Proposed 2026-12-13, nothing built. The owner chose to fold
+**Status:** Decided 2026-12-13, nothing built. The owner chose to fold
 server tasks into skills that day, as decision 5 of
-[skill-views-plan.md](skill-views-plan.md). This plan says how. Four
-questions are open, each with a pick ("Open questions").
+[skill-views-plan.md](skill-views-plan.md). This plan says how, and he
+answered its four questions the same day ("Decided").
 
 A folder with a `SKILL.md` is a skill. Today the app calls one a task when
 it runs a program, lists those on their own page in Settings and opens them
@@ -98,8 +98,8 @@ The right-hand column is this plan's wording. None of it is the owner's.
 
 | Where | Today | After | Code |
 |---|---|---|---|
-| The Settings page, its row in the Settings sidebar and its search entry | "Server tasks" | removed with the page (open question 1) | `ServerTasksPage.svelte`, `sidebar/modes.ts`, `settings/index.ts` |
-| The row in Settings, Your server | "Server tasks" | open question 2 | `SystemInfoView.svelte` |
+| The Settings page, its row in the Settings sidebar and its search entry | "Server tasks" | removed with the page | `ServerTasksPage.svelte`, `sidebar/modes.ts`, `settings/index.ts` |
+| The row in Settings, Your server | "Server tasks", "What runs on its own, and how its last runs went." | "Skills", with the same line | `SystemInfoView.svelte` |
 | The sentence about your server's health | "Server tasks says what happened and what fixes it.", "Server tasks says what happened to each and what fixes it.", "Open Server tasks" | "The Skills page says what happened and what fixes it.", "The Skills page says what happened to each and what fixes it.", "Open Skills" | `settings/serverStatus.ts` |
 | The last row under Virtues | "Server tasks", "Account syncs, backups and search, which your server runs on its own" | removed, since the groups are on the page | `SkillsView.svelte` |
 | A source's page | "All runs" opens a tab labelled "Settings · Server tasks" | "All runs" opens the Skills page | `SourceDetail.svelte` |
@@ -157,8 +157,6 @@ is off, and the pages, search and answers that use it get nothing new."
 
 ### Where they are listed
 
-This is open question 1. The pick:
-
 The Skills page lists every skill, and Settings no longer has a page of
 them. Under Virtues, the skills your assistant uses stay as cards. Below
 the cards are the two groups from today's Settings page, as the same rows
@@ -198,9 +196,10 @@ that open in place, and then the fold "Runs only when asked".
 
 ### Turning one off
 
-Nothing changes in when the app asks. The question's wording is open
-question 3. The pick is to keep the sentence built from the skill's
-description, which already says what stops in the skill's own words.
+Nothing changes in when the app asks or in what it says. The question
+keeps the sentence built from the skill's description, which already says
+what stops in the skill's own words. A skill added later gets its question
+without anything more being written.
 
 ### What the server sends
 
@@ -232,7 +231,10 @@ nothing.
 
 ## Slices
 
-Each is its own commit and names what proves it.
+They ship in the same release as
+[skill-views-plan.md](skill-views-plan.md) and are built after its slices,
+so the app's rules about what a skill is are rewritten once. Each is its
+own commit and names what proves it.
 
 1. **The web reads parts and not the kind.** One helper for "runs a
    program" beside the one for "has a view" from the other plan.
@@ -272,31 +274,22 @@ Each is its own commit and names what proves it.
    [skill-rename.md](../record/skill-rename.md) where it states the rule as
    current.
 
-## Open questions
+## Decided
 
-Each has a pick. None is answered.
+The owner answered all four on 2026-12-13. His answer is quoted as he
+picked it.
 
-1. **Where the server's own skills are listed.**
-   - On the Skills page under Virtues, as rows below the cards. This is
-     the pick, and "Where they are listed" describes it.
-   - As a third choice on the Skills page's switch, beside Yours and
-     Virtues. It needs a label for the third choice.
-   - As cards like every other skill. That is 33 cards under Virtues before
-     any account is connected, and one more for each sync an account
-     brings, each with a switch on it.
-   - Where they are today, in Settings under Your server. Only the words
-     and the address change, and the page needs a new name.
-2. **What the row in Settings, Your server is called.** It says "Server
-   tasks" today, under the heading "What it runs". Pick: "Skills", with
-   the line "What runs on its own, and how its last runs went." and the
-   count of the ones that need you.
-3. **What the question says before one is turned off.** Pick: the sentence
-   built from the skill's description, as today. The other choice is one
-   written line for each of the 18 the server ships, saying what stops,
-   which needs a new line in the skill's file.
-4. **Which release.** Pick: the same release as
-   [skill-views-plan.md](skill-views-plan.md), built after its slices, so
-   the app's rules about a skill's kind are rewritten once.
+1. **Where the server's own skills are listed:** "Under Virtues, as rows".
+   The choices he passed over were a third side on the Skills page's
+   switch, a card for every one, and leaving the list in Settings under a
+   new name.
+2. **The row in Settings, Your server:** "Skills". It keeps its line,
+   "What runs on its own, and how its last runs went.", and the count of
+   the ones that need you.
+3. **The question before one is turned off:** "Keep today's sentence". The
+   choice he passed over was one written line for each of the 18.
+4. **The release:** "Same release" as
+   [skill-views-plan.md](skill-views-plan.md).
 
 ## The case against, and what reduces it
 
@@ -314,8 +307,8 @@ Each has a pick. None is answered.
   for each account, and a fold. What reduces it: cards come first, and
   rows are one line each.
 - **The Settings page answered one question well.** "What does my server
-  run, and is it working" had a page and an opening sentence. Under the
-  pick that answer is below the cards. What reduces it: the row in
+  run, and is it working" had a page and an opening sentence. Now that
+  answer is below the cards. What reduces it: the row in
   Settings, Your server stays and opens the list at the groups, and the
   sentence is drawn at the top when something needs you.
 - **It is the second rename in a month.** These were Jobs until
@@ -327,7 +320,7 @@ Each has a pick. None is answered.
 ## What each persona gets
 
 - **Narrative seeker:** "task" means one thing, a step that is theirs.
-  Under the pick the Skills page still opens on what their assistant can
+  The Skills page still opens on what their assistant can
   do, and the rows below say in plain sentences what keeps their record,
   such as the day's page being written.
 - **Quantified self:** the syncs behind their sources are on the same page
@@ -349,5 +342,4 @@ Each has a pick. None is answered.
 - What the programs do, how they run, the table they are rows of, and how
   a skill's file names its program.
 - The line that says which hosts a run reached.
-- The Skills door, its name and its Yours and Virtues switch, unless open
-  question 1 is answered with a third choice.
+- The Skills door, its name and its Yours and Virtues switch.

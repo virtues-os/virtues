@@ -572,8 +572,9 @@ The reviews were asked to argue against the plan. Their strongest points:
 The owner chose to fold server tasks in as well. That plan is
 [server-tasks-plan.md](server-tasks-plan.md). It removes the word "task"
 for what the server runs, moves the list of those skills out of Settings,
-and stops the app reading `kind`. Where it rewords a string this plan also
-rewords, its wording is the later one.
+and stops the app reading `kind`. It ships in the same release as this
+plan, built after these slices (owner, 2026-12-13: "Same release"). Where
+it rewords a string this plan also rewords, its wording is the later one.
 
 ## What each persona gets
 
