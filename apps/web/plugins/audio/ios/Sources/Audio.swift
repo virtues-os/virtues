@@ -1832,21 +1832,7 @@ public final class AudioRecorder: NSObject {
       // from before the mute.
       flushListening(at: now)
       preroll.removeAll()
-      if outFile != nil { WakePhrase.shared.streamBroke() }
-      if let f = outFile {
-        if sampleCount > 0 {
-          rotate(restart: false)
-        } else {
-          // Chunk opened but zero samples converted (window entry within one
-          // buffer of a rotation): rotate() would no-op on its sampleCount
-          // guard and the writer would stay open across the whole window — the
-          // chunk would then span the gap with lying timestamps. Discard the
-          // empty writer (dealloc finalizes it) and delete the husk.
-          let url = f.url
-          outFile = nil
-          try? FileManager.default.removeItem(at: url)
-        }
-      }
+      endChunk()
       noteMuted(why, at: now)
       return
     }
@@ -1945,16 +1931,7 @@ public final class AudioRecorder: NSObject {
   /// Close the open chunk and rest. The buffer that crossed the hold is not
   /// in the file; it becomes the start of the pre-roll.
   private func enterListening() {
-    if outFile != nil { WakePhrase.shared.streamBroke() }
-    if let f = outFile {
-      if sampleCount > 0 {
-        rotate(restart: false)
-      } else {
-        let url = f.url
-        outFile = nil
-        try? FileManager.default.removeItem(at: url)
-      }
-    }
+    endChunk()
     let floor = withGate { $0.noiseFloorDb() }
     if let floor {
       diag(String(format: "gate: listening, floor %.0f dB", floor))
@@ -2159,7 +2136,27 @@ public final class AudioRecorder: NSObject {
     return Int(seconds.rounded())
   }
 
-  /// Close the current file (→ finalized on dealloc), enqueue it, open a fresh one.
+  /// End the open chunk without opening another, for a mute or a quiet room.
+  /// A chunk with samples ships. A chunk with none is deleted: rotate() would
+  /// return at its sampleCount guard and leave the writer open, and the chunk
+  /// would then span the gap with wrong timestamps.
+  ///
+  /// This never binds `outFile` to a local. A local keeps the writer alive
+  /// past rotate()'s `outFile = nil`, and the file is then read before it is
+  /// finalized.
+  private func endChunk() {
+    guard outFile != nil else { return }
+    WakePhrase.shared.streamBroke()
+    if sampleCount > 0 {
+      rotate(restart: false)
+      return
+    }
+    let url = outFile!.url
+    outFile = nil
+    try? FileManager.default.removeItem(at: url)
+  }
+
+  /// Close the current file, enqueue it, open a fresh one.
   /// Runs on the tap thread at a boundary, or on `q` for stop/teardown.
   ///
   /// `urgent` is a spoken request the wake phrase just closed: the chunk is
@@ -2185,6 +2182,9 @@ public final class AudioRecorder: NSObject {
     // exactly the corruption that made every chunk unplayable + Gemini hallucinate.
     // Reading `outFile!.url` into a value first, then nil-ing, guarantees no
     // surviving reference → synchronous dealloc → finalized file → safe to read.
+    // close() writes the `moov` atom now, whatever else still refers to the
+    // writer, so the read below never depends on when ARC frees it.
+    if #available(iOS 18.0, macOS 15.0, *) { outFile?.close() }
     outFile = nil
     if restart { try? openChunk() }
 
