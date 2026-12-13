@@ -756,7 +756,10 @@ starts with the icon that shows it again. Hiding narrows it on
 Create and Go to icons and your pins' icons stay on the desk in a column, flat, with no panel. They
 are the open sidebar's own icons, moved there on `--motion-sidebar` with
 no entrance of their own: they are measured before the change and slide
-to their new places, and back on opening. While they show, the window
+to their new places, and back on opening. A pin's tip carries its
+shortcut (⌘1 to ⌘7), a pinned project's icon takes a dragged tab and
+shows the same tint and flash as its row, and it carries the accent dot
+when your server filed something new there. While they show, the window
 takes the **top strip** (`.strip` on `SplitContainer`): the header row
 runs across the window on the desk, the main header's rule goes, and the
 icon column and the cards start under the row. The window's buttons never
@@ -824,8 +827,10 @@ The sidebar is one list (`HomePanel`):
    beside it when the pointer rests on the row for 120ms, and the menu
    closes 220ms after the pointer leaves the row and the menu
    (`contextMenu.hoverOwned`). Such a menu leaves the page under it live.
-   It takes the arrow keys, Home, End and Escape, and Enter once a row is
-   reached, and none of them while the focus is in something typed in.
+   It takes the arrow keys, Home, End and Escape, a letter that starts one
+   of its rows, and Enter once a row is reached, and none of them while
+   the focus is in something typed in. A letter no row starts stays the
+   page's.
    Going from one row's open menu to the other's keeps the one panel: it
    glides to the new row and size in 180ms and its rows fade in. The
    hidden sidebar's icons have the same two, opened the same way
@@ -841,7 +846,9 @@ The sidebar is one list (`HomePanel`):
    wiki's sections or your projects. Menus go two deep and no further.
    In any pressed menu, Right on a row with a submenu moves the keys into
    it: the arrows, Tab, Home and End move through its rows, Enter chooses
-   one, and Left or Escape goes back to the menu (`keys.ts`).
+   one, and Left or Escape goes back to the menu (`keys.ts`). A letter
+   reaches the next row it starts, in the menu or in the submenu the keys
+   are in.
 3. **Pinned**: what you keep, of any kind, in your order
    (`lib/stores/pins.svelte.ts`), kept with Pin from a row's or a side
    tab's menu. Each row starts with its kind's glyph, a project's in its
@@ -856,7 +863,10 @@ The sidebar is one list (`HomePanel`):
      is the project's menu. It takes a dropped row, tab or the main
      header's name, which files it there: a row that can also be pinned
      is filed from the middle half of the project's row, and placed among
-     the pins from its top or bottom quarter.
+     the pins from its top or bottom quarter. When something is filed
+     into a pinned project, or your server pins a new one, the pin shows
+     the drop tint once for 900ms and is scrolled into view
+     (`pinsStore.flash`).
 4. **Recents**: what you were working on, sorted for the main item. The
    head names what it sorts for after its label: "Recents · Half
    marathon", the main item's project, or "Recents · Today" when the item
