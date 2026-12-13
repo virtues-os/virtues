@@ -189,7 +189,8 @@
 	const LIGHTS_GAP_PX = 12;
 	/** The bar's own padding at its left end (`.action-toolbar`). */
 	const BAR_PAD_PX = 12;
-	const sidebarHidden = $derived(!inSide && sidebarState.collapsed);
+	/** In tabs on top the strip holds these icons (TabStrip), so the header has none. */
+	const sidebarHidden = $derived(!inSide && sidebarState.collapsed && !sidebarState.tabsShown);
 	/**
 	 * The show-sidebar, Search and New icons come and go with the sidebar:
 	 * the row opens to their width and they fade in, on the sidebar's

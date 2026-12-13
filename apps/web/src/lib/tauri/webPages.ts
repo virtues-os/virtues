@@ -25,6 +25,7 @@ export type WebPageCommand =
 	| { cmd: 'hide'; id?: string }
 	| { cmd: 'freeze'; id: string }
 	| { cmd: 'close'; id: string }
+	| { cmd: 'suspend'; id: string }
 	| { cmd: 'go'; id: string; url: string }
 	| { cmd: 'back' | 'forward' | 'reload' | 'stop' | 'focus' | 'find_clear'; id: string }
 	| { cmd: 'find'; id: string; text: string; backwards?: boolean }

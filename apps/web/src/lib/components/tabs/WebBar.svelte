@@ -15,7 +15,9 @@
 	import Button from '$lib/components/Button.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import { webPages } from '$lib/stores/webPages.svelte';
-	import { addressFor, siteOf } from '$lib/utils/webAddress';
+	import { addressFor, siteAddress, siteOf } from '$lib/utils/webAddress';
+	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { pendingPrompt } from '$lib/stores/pendingPrompt.svelte';
 	import { listWebHistory, webPage, type WebVisit } from '$lib/tauri/webPages';
 	import { webKeep } from '$lib/stores/webKeep.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -150,7 +152,23 @@
 		picked = -1;
 	}
 
+	/**
+	 * The new tab page: a new web page's box takes a question as well as an
+	 * address. Words that are not an address start a chat in this view, in
+	 * place of the empty page.
+	 */
+	function askHere(text: string) {
+		pendingPrompt.set(text.trim());
+		pendingPrompt.setProject(null);
+		windowShellStore.open('/', { label: 'New chat', surface: 'main' });
+		webPages.close(id);
+	}
+
 	function go(text: string) {
+		if (page && !page.url && !siteAddress(text) && !/^about:/i.test(text.trim())) {
+			askHere(text);
+			return;
+		}
 		const url = addressFor(text);
 		if (!url || !page) return;
 		webPages.go(id, url);
@@ -239,7 +257,7 @@
 			class:editing
 			bind:this={addressField}
 			value={editing ? address : page?.url ? siteOf(page.url) : ''}
-			placeholder="Go to a site, or search"
+			placeholder={page?.url ? 'Go to a site, or search' : 'Ask anything, or type a web address'}
 			spellcheck="false"
 			autocapitalize="off"
 			oninput={(e) => {

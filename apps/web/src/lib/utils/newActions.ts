@@ -139,18 +139,23 @@ export function goToMenuItems(open: Opener, opts: { inbox?: boolean } = {}): Con
 type RowBox = { x: number; y: number; width: number; height: number };
 
 /**
- * The menu of the sidebar's Create or Go to row, beside the row. `hover`
- * opens it as the pointer rests on the row: it then closes when the pointer
- * leaves and takes no keys (`contextMenu.hoverOwned`). Pressed, it stays
- * until a choice or a press elsewhere, with its first row reached so Create
- * then Enter is a chat.
+ * The menu of the sidebar's Create or Go to row, beside the row, or under
+ * the icon with `below` (the tab strip's + and Go to). `hover` opens it as
+ * the pointer rests there: it then closes when the pointer leaves and takes
+ * no keys (`contextMenu.hoverOwned`). Pressed, it stays until a choice or a
+ * press elsewhere, with its first row reached so Create then Enter is a chat.
  */
-export function showSidebarMenu(which: 'create' | 'go-to', row: RowBox, opts: { hover?: boolean; inbox?: boolean } = {}): void {
+export function showSidebarMenu(
+	which: 'create' | 'go-to',
+	row: RowBox,
+	opts: { hover?: boolean; inbox?: boolean; below?: boolean } = {},
+): void {
 	const open = openerOn('main');
 	const items = which === 'create' ? createMenuItems(open, 'main', { nouns: true }) : goToMenuItems(open, { inbox: opts.inbox });
-	contextMenu.show({ x: row.x + row.width, y: row.y }, items, {
+	const at = opts.below ? { x: row.x, y: row.y + row.height } : { x: row.x + row.width, y: row.y };
+	contextMenu.show(at, items, {
 		anchor: row,
-		placement: 'right-start',
+		placement: opts.below ? 'bottom-start' : 'right-start',
 		hover: opts.hover,
 		focusFirst: !opts.hover,
 	});

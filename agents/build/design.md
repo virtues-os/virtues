@@ -761,9 +761,34 @@ takes the **top strip** (`.strip` on `SplitContainer`): the header row
 runs across the window on the desk, the main header's rule goes, and the
 icon column and the cards start under the row. The window's buttons never
 move, and no card is cut around them. Right-click Show the sidebar, Hide
-the sidebar or an icon to pick between Show icons when hidden and Hide
-completely, which leaves nothing on the desk (`hiddenMenu.ts`,
-`sidebarState.hiddenStyle`, kept on this device).
+the sidebar or an icon to pick between Show icons when hidden, Show tabs
+when hidden (below) and Hide completely, which leaves nothing on the desk
+(`hiddenMenu.ts`, `sidebarState.hiddenStyle`, kept on this device).
+Settings · Appearance has the same choice under Layout, and Setup's You
+step asks "Sidebar or Tabs on top" on a desktop layout.
+
+**Tabs on top** (`TabStrip`, `TabRow`, the `tabs` of `windowShellStore`).
+The third hidden style is a strip of tabs across the window's top row. It
+stands on the desk on the main header's line, so the window's buttons
+never move, and the main card starts under it. From the left: Show the
+sidebar, Search and Go to, the doors as icon tabs (the Inbox with its dot), your
+pins as 124px tabs, a thin rule, then the tabs, which share the room down
+to 112px and then scroll with the edge they scroll toward faded. After
+them, + opens the sidebar's Create menu, each thing in a new tab, and ⌘T
+opens a new tab at once. Go to and + open their menus on hover, as the
+sidebar's rows do. ⌄ at the right end lists every tab with Find a tab and
+Recently closed (⇧⌘A). A tab is any main item and keeps its own Back and
+Forward. Opening something that is already a tab selects that tab, and a
+door or pin picked again goes back to its front page. Closing a tab
+changes nothing else. Recently closed keeps the last ten, main and side,
+across restarts, and ⇧⌘T reopens the newest where it was. A closed web
+tab's page is suspended at once, so it comes back with its Back list.
+While the strip shows, the main header has no lead block. With the
+sidebar shown the tabs wait as they were and the main view works as
+above. In tabs on top, ⌘W, ⌘1 to ⌘9, Ctrl-Tab and ⇧⌘[ ] are a browser's
+keys (`when` on the shortcut), ⌘-click opens a new tab and ⌥⌘-click opens
+beside (`lib/tabs/opening.ts`). The side pane's strip draws its tabs with
+the same `TabRow`.
 Every row stands 4px in from the column's sides with 8px of padding, so
 the icons and the ∴ stand on one column.
 
@@ -962,7 +987,8 @@ the side pane it is a shorter row under the strip.
 The main header, from left to right:
 
 - **Left**: with the sidebar hidden, the icon that shows it (⌘B), after the
-  Mac app's traffic lights, then Search (⌘K) and New. This New opens the
+  Mac app's traffic lights, then Search (⌘K) and New. In tabs on top the
+  strip holds Show the sidebar, Search and Go to, and this block is gone. This New opens the
   same menu under itself, at its own width, and shows pressed as the
   sidebar's does. Then Back and Forward for the window.
 - **Middle**: the project and the page's name, all the time: "Half
@@ -1336,7 +1362,9 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   sidebar gave two lists of where you are, and the tabs repeated Recents.
   The main view shows what the sidebar picks, the main header names it,
   and tabs are only in the side pane, where they belong to the main item.
-  Its toolbar row under the tabs went with it into the main header.
+  Its toolbar row under the tabs went with it into the main header. Tabs
+  on top came back on 2026-12-12 as a style of the hidden sidebar only
+  (Sidebar, above), never beside the open sidebar.
 - **The floating glass sidebar, and the picture behind the whole window**
   (2026-12-11). The sidebar was a panel of glass over a picture that
   filled the window, and a new chat had no paper, so its words stood on the

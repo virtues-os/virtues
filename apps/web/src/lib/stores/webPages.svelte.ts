@@ -148,10 +148,15 @@ class WebPagesStore {
 		return `/web/${id}`;
 	}
 
-	/** Open a new page in the main view, empty or at `url`. Returns its id. */
+	/**
+	 * Open a new page in the main view, empty or at `url`, as a new tab in
+	 * tabs on top. Returns its id.
+	 */
 	openNew(url = ''): string {
 		const id = this.create(url);
-		windowShellStore.open(this.route(id), { label: url ? siteOf(url) : 'New web page', surface: 'main' });
+		const label = url ? siteOf(url) : 'New web page';
+		if (windowShellStore.tabsOn) windowShellStore.openTab(this.route(id), { label });
+		else windowShellStore.open(this.route(id), { label, surface: 'main' });
 		return id;
 	}
 
@@ -224,6 +229,15 @@ class WebPagesStore {
 	/** Back or forward in the page's own history. */
 	step(id: string, dir: 'back' | 'forward'): void {
 		if (this.pages[id]?.url) void webPage({ cmd: dir, id });
+	}
+
+	/**
+	 * Put a page away as closing its tab in tabs on top does: the core keeps
+	 * its address and Back list and lets its process go, and the page stays
+	 * in the list, so reopening the tab (⇧⌘T) shows it where it was.
+	 */
+	suspend(id: string): void {
+		if (this.pages[id]) void webPage({ cmd: 'suspend', id });
 	}
 
 	close(id: string): void {

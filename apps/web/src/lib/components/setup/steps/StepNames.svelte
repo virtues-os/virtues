@@ -27,7 +27,14 @@
 	download for a style picked before another one doesn't apply when it
 	finishes, and a style picked again while it downloads does.
 
-	THE LAYOUT. Wide, the fields and the look are on the left and a picture
+	SIDEBAR OR TABS ON TOP. On a desktop layout, never on a phone, the last
+	row asks how to move around the app: the sidebar, or tabs on top (the
+	sidebar hidden, with the strip of tabs across the window's top row).
+	The answer is this device's, as Settings · Appearance keeps it, and is
+	written at once, so the app opens that way after Setup. Sidebar puts back
+	the hidden style this device had before Setup changed it.
+
+	THE PAGE'S LAYOUT. Wide, the fields and the look are on the left and a picture
 	of the app on the right (YouPreview.svelte): your assistant greets you by
 	the name typed, in the appearance and on the background picked, and the
 	line under it says when your server's day starts where home is. Narrow,
@@ -49,6 +56,9 @@
 	import { nextStepLine, setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
 	import YouPreview from "./YouPreview.svelte";
+	import { sidebarState } from "$lib/stores/sidebarState.svelte";
+	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
+	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 
 	let { onnext }: { onnext: () => void } = $props();
 
@@ -134,6 +144,25 @@
 	function chooseTheme(next: ThemeChoice) {
 		theme = next;
 		void setTheme(next);
+	}
+
+	type Layout = "sidebar" | "tabs";
+	const LAYOUTS: { value: Layout; label: string }[] = [
+		{ value: "sidebar", label: "Sidebar" },
+		{ value: "tabs", label: "Tabs on top" },
+	];
+	let layout = $state<Layout>(sidebarState.tabsShown ? "tabs" : "sidebar");
+	/** The hidden style before Setup set it to tabs, which Sidebar puts back. */
+	const styleBefore = sidebarState.hiddenStyle === "tabs" ? "icons" : sidebarState.hiddenStyle;
+	function chooseLayout(next: Layout) {
+		layout = next;
+		if (next === "tabs") {
+			sidebarState.hiddenStyle = "tabs";
+			sidebarState.collapsed = true;
+		} else {
+			if (sidebarState.hiddenStyle === "tabs") sidebarState.hiddenStyle = styleBefore;
+			sidebarState.collapsed = false;
+		}
 	}
 
 	/** A style picked here that is still downloading. */
@@ -420,6 +449,19 @@
 					{/each}
 				</p>
 			</div>
+			{#if !mobileLayout.isMobile}
+				<div class="you-look">
+					<span class="you-label" aria-hidden="true">Layout</span>
+					<Segmented
+						id="you-layout"
+						label="Layout"
+						value={layout}
+						options={LAYOUTS}
+						onchange={(v) => chooseLayout(v)}
+					/>
+					<p class="you-help">You can switch later. {shortcuts.format("mod+b")} shows and hides the sidebar.</p>
+				</div>
+			{/if}
 		</div>
 
 		<div class="you-preview">
@@ -428,6 +470,7 @@
 				{yourName}
 				{zone}
 				theme={themeFor(theme)}
+				layout={mobileLayout.isMobile ? null : layout}
 				picture={picture?.src ?? null}
 				pictureName={picture?.name ?? ""}
 			/>

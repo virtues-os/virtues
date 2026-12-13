@@ -288,6 +288,9 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         case "hide": hide(m["id"] as? String)
         case "freeze": freeze(id)
         case "close": close(id)
+        // Closing a tab in tabs on top: the page goes as a quiet one does,
+        // keeping its state, so reopening the tab makes it where it was.
+        case "suspend": hide(id); Suspender.shared.suspend(id)
         case "go": if let wv, let s = m["url"] as? String { load(wv, s) }
         case "back": wv?.goBack()
         case "forward": wv?.goForward()

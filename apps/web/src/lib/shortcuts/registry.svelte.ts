@@ -46,6 +46,12 @@ export interface Shortcut {
 	allowInInput?: boolean;
 	/** Skip preventDefault — rare; only when the browser default is wanted too. */
 	passive?: boolean;
+	/**
+	 * Only while this holds, as tabs on top's keys (⌘W closes the tab while
+	 * the strip shows, and opens the Wiki otherwise). A binding whose `when`
+	 * holds wins over one on the same chord with no `when`.
+	 */
+	when?: () => boolean;
 }
 
 const MODIFIERS = ['mod', 'meta', 'ctrl', 'alt', 'shift'] as const;
@@ -140,6 +146,8 @@ class ShortcutRegistry {
 		if (import.meta.env.DEV) {
 			const seen = new Map<Chord, string>();
 			for (const s of this.#shortcuts) {
+				// A binding with `when` shares its chord on purpose.
+				if (s.when) continue;
 				const chord = normalize(s.keys);
 				const prior = seen.get(chord);
 				if (prior && prior !== s.id) {
@@ -182,17 +190,17 @@ class ShortcutRegistry {
 		const chord = chordOf(event);
 		const inText = isTextEntry(event.target);
 
-		for (const s of this.#shortcuts) {
-			if (normalize(s.keys) !== chord) continue;
-
+		const fits = (s: Shortcut) => {
+			if (normalize(s.keys) !== chord) return false;
 			const hasMod = normalize(s.keys).startsWith('mod');
-			const allowed = s.allowInInput ?? hasMod;
-			if (inText && !allowed) continue;
-
-			if (!s.passive) event.preventDefault();
-			s.run(event);
-			return;
-		}
+			return !inText || (s.allowInInput ?? hasMod);
+		};
+		const match =
+			this.#shortcuts.find((s) => s.when && fits(s) && s.when()) ??
+			this.#shortcuts.find((s) => !s.when && fits(s));
+		if (!match) return;
+		if (!match.passive) event.preventDefault();
+		match.run(event);
 	};
 }
 

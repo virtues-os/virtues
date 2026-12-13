@@ -1,6 +1,7 @@
 /**
- * The choice of what the hidden sidebar leaves: its icons or nothing. On
- * right-click of the buttons that hide and show it, and of the icons.
+ * The choice of what the hidden sidebar leaves: its icons, a strip of tabs,
+ * or nothing. On right-click of the buttons that hide and show it, of the
+ * icons, and of the strip. Settings · Appearance has the same choice.
  */
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { sidebarState } from '$lib/stores/sidebarState.svelte';
@@ -15,6 +16,15 @@ export function showHiddenSidebarMenu(e: MouseEvent): void {
 			checked: sidebarState.hiddenStyle === 'icons',
 			action: () => {
 				sidebarState.hiddenStyle = 'icons';
+			},
+		},
+		{
+			id: 'hidden-tabs',
+			label: 'Show tabs when hidden',
+			role: 'menuitemradio',
+			checked: sidebarState.hiddenStyle === 'tabs',
+			action: () => {
+				sidebarState.hiddenStyle = 'tabs';
 			},
 		},
 		{
