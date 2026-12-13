@@ -6,8 +6,8 @@ Three independent reviews then checked the plan against the code, and this
 version carries their corrections: the page block could have been deleted
 by an app on an older build, the API has to stay additive, the stored names
 are rewritten at server start instead of by migration, and about twenty
-places the first version missed are listed. Four questions the reviews
-raised are open, each with a pick ("Open after the audit").
+places the first version missed are listed. The owner answered the four
+questions the reviews raised the same day, and nothing is open.
 
 The app has three words for one thing. A folder with a `SKILL.md` is a
 skill, and the server calls it a site when it has a view and a server task
@@ -31,8 +31,8 @@ belong to the browser.
 
 ## Decided
 
-The owner answered all eight on 2026-12-13. His answer is quoted as he
-picked it.
+The owner answered all twelve on 2026-12-13, eight before the audit and
+four after it. His answer is quoted as he picked it.
 
 1. **The word for the front end:** "View". A skill's page reads View beside
    Options, and the page editor's insert menu says Skill view.
@@ -47,31 +47,27 @@ picked it.
 8. **The code's name for the front end:** "Yes, as the last step". It
    becomes view everywhere.
 
-## Open after the audit
+After the audit he answered four more:
 
-Each has a pick. None is answered.
-
-1. **The block in a page.** Renaming it raises the page format's version.
-   With the fix in slice 1 no block is lost, and two costs remain: an app
-   that has not reloaded since the update is told "Update the app to open
-   it" on any page with a skill view or any page edited since, and after a
-   rollback those pages cannot be edited until the server is updated again.
-   Pick: rename it in this release. The other choice is to leave this one
-   stored name alone, since nobody sees it.
-2. **Saved looks.** A look you saved can name a skill's view as its
-   background. An app on an older build cannot read the new spelling,
-   drops that look from its list, and erases it the next time it saves a
-   look. Pick: saved looks keep the old spelling for one more release, and
-   every reader accepts both. This is a one-release exception to "Rename
-   them too".
-3. **What "views first" does to a skill that needs you.** Pick: the ones
-   that need you stay first, then skills with a view, then the rest.
-4. **"View" is already a word in the app.** The Inbox's switch between
-   List, Table, Calendar, Graph and Map is named View for a screen reader,
-   the built-in How to use page calls those layouts views, and the page
-   editor has "View as markdown". Pick: keep the word, and never show it
-   bare where it could be read the other way: "Skill view" in the page
-   editor and on Shared links, "View" only on a skill's own page.
+9. **The block in a page:** "Rename it now". The stored name changes in
+   this release, behind the fix in slice 1. An app that has not reloaded
+   since the update is told "Update the app to open it" on a page with a
+   skill view and on any page edited since. After a rollback those pages
+   cannot be edited until the server is updated again.
+10. **Saved looks:** "Rename them now". A look that uses a skill's view as
+    its background is renamed with the other stored names. The stored
+    spelling is one that an app on an older build keeps ("The stored
+    names").
+11. **A skill that needs you:** "Needs you, then views". The ones that need
+    you stay first on the Skills page, then skills with a view, then the
+    rest.
+12. **The word, given that the app already uses it:** "Keep View". The
+    Inbox's switch between List, Table, Calendar, Graph and Map is named
+    View for a screen reader, the built-in How to use page calls those
+    layouts views, and the page editor has "View as markdown". So the word
+    is never shown bare where it could be read the other way: "Skill view"
+    in the page editor and on Shared links, "View" only on a skill's own
+    page.
 
 ## What the code has today
 
@@ -351,18 +347,33 @@ spellings in the same commit, or they would undo the rewrite.
 - **Pins.** `/site/<name>` becomes `/skill/<name>`, skipping a pin whose
   new address is already pinned. The app also matches a pin by the skill's
   id (`readAddress`), so a pin under either address counts as pinned.
-- **The background.** `site:<name>` becomes `view:<name>` in `background`
-  and in `background_today`'s `setting`. The web app writes `view:` and
-  reads both. The statement that compares `background_today` to a string
-  is corrected.
-- **Saved looks.** Open question 2.
+- **The background and saved looks.** `site:<name>` becomes `view/<name>`
+  in `background`, in `background_today`'s `setting` and in each saved
+  look's `background`, where one statement rebuilds the list in its order.
+  The web app writes `view/<name>` and reads both spellings. It keeps
+  reading `site:<name>` for as long as the pass keeps its statement,
+  because a window that has not reloaded can write the old spelling
+  between two server starts. The statement that compares
+  `background_today` to a string is corrected.
+- **Why the spelling has a slash.** A build already released reads
+  `view/<name>` as a picture style it does not have. It keeps a look with
+  that background in the list, saves it back unchanged, and draws the
+  default picture for it (`parseSetting` in `lib/backgrounds/resolve.ts`
+  and `canonicalBackground` in `lib/appearance/looks.ts`, the same in the
+  newest stable release). It reads `view:<name>` as no setting at all,
+  drops that look from the list, and erases it the next time a look is
+  saved there. A skill's name is at most 64 lowercase letters, digits and
+  hyphens (`check_name` in `skill_templates/skill.rs`), which one part of
+  a style's path allows. `view` is reserved, and no picture style may be
+  named it. This was read in the code and not run against a released
+  build; the test before the release covers it.
 - **Saved tabs.** No pass. The page corrects its own address.
-- **The block in a page.** Open question 1. If it is renamed: format
-  version 5, the node `site` becomes `skillView` with `formerly` holding
-  `applet` and `site`, and the tag in page text becomes
-  `<virtues-view ref="…">` with `<virtues-site>` kept as a `parseOnly`
-  rule, so page text written with the old tag still reads. `skillView` is
-  used because `view` already names every page node's component.
+- **The block in a page.** The page format becomes version 5. The node
+  `site` becomes `skillView` with `formerly` holding `applet` and `site`,
+  and the tag in page text becomes `<virtues-view ref="…">` with
+  `<virtues-site>` kept as a `parseOnly` rule, so page text written with
+  the old tag still reads. `skillView` is used because `view` already
+  names every page node's component.
 
 ### What an older build shows, and what a rollback leaves
 
@@ -372,14 +383,14 @@ An app that has not reloaded since the server updated:
 |---|---|---|
 | The block | "Update the app to open it" on a page with a skill view, and on any page edited by an updated app | until it reloads |
 | The background | the default picture where a skill's view was chosen | until it reloads |
-| A saved look | see open question 2 | |
+| A saved look | the look stays in its list, and applying it draws the default picture | until it reloads |
 | Pins | a pinned skill looks unpinned on its own page | until it reloads |
 | The API | nothing, since `has_face` and `kind` are still sent | |
 
 After `virtues rollback` to the release before this one: a page stamped
 with the new version opens and refuses every edit until the server is
-updated again, and a `view:` background draws the default picture. Nothing
-is deleted.
+updated again, and a `view/<name>` background, in the setting or in a
+saved look, draws the default picture. Nothing is deleted.
 
 A newer build against an older server happens only when a server serves no
 build the app can use. Pages with blocks are read-only there and their
@@ -425,15 +436,19 @@ proves it.
    [design.md](../build/design.md). Add skill and view to
    [ontology.md](../build/ontology.md), which has no entry for either.
 4. **The server's side.** `has_view` and `API_VERSION` 27, `/skill/{id}` in
-   `api/attention.rs`, and the `FOLLOWERS` statements for pins and the
-   background. The web reads both background spellings, in the setting and
-   inside a saved look, and matches pins by id. Proof: the tests in `former_ids.rs` and `attention.rs`, and a new
-   one that a `/site/` pin and a `site:` background are rewritten once and
-   left alone on a second pass.
-5. **The block in a page**, if open question 1 is answered yes. The
-   contract's version 5, and every place the node's name is written by
-   hand: `render.rs`, `diff.rs`, `publish_page.rs`, and the web's
-   `markdown.ts`, `stats.ts`, `views.ts`, `commands.ts` and `skill.ts`.
+   `api/attention.rs`, and the `FOLLOWERS` statements for pins, the
+   background and saved looks. The web reads both background spellings, in
+   the setting and inside a saved look, writes `view/<name>`, and matches
+   pins by id. Proof: the tests in `former_ids.rs` and `attention.rs`; a
+   new one that a `/site/` pin, a `site:` background and a `site:` look are
+   rewritten once, with the looks in their order, and left alone on a
+   second pass; a test in `looks.test.ts` that a look whose background
+   names a style the build does not have is kept, which is what an older
+   build relies on; and a test that no picture style is named `view`.
+5. **The block in a page.** The contract's version 5, and every place the
+   node's name is written by hand: `render.rs`, `diff.rs`,
+   `publish_page.rs`, and the web's `markdown.ts`, `stats.ts`, `views.ts`,
+   `commands.ts` and `skill.ts`.
    Missing `render.rs` would turn the block into a comment in a page's
    exported text, and missing `publish_page.rs` would leave the block in a
    published page. Proof: the corpus (`tests/corpus/cases.json`), the
@@ -476,7 +491,8 @@ older web build, which a Mac app whose window is never hidden does.
 1. On the current release make two pages: one with text, a skill view and
    more text, and one with only a skill view. Open both in the Mac app and
    on a phone. Put the phone in airplane mode and type a word in the first
-   page.
+   page. In Settings, Appearance, save a look whose background is one of
+   your skills.
 2. Update the server. Keep the Mac window visible.
 3. In the Mac app, open both pages. Pass: "Update the app to open it."
    Fail: a page opens without its block.
@@ -490,9 +506,12 @@ older web build, which a Mac app whose window is never hidden does.
    typed offline and the block are both there.
 7. In the older app, insert a skill view into another page. It must be
    refused, with nothing else changed.
-8. Restore the first page from its history. The block returns.
-9. Run `virtues rollback`, open the first page and write down what it
-   shows.
+8. In the older app, open Settings, Appearance. Pass: the look saved in
+   step 1 is in the list. Save a second look there. In an updated tab both
+   looks are listed, and applying the first draws the skill's view.
+9. Restore the first page from its history. The block returns.
+10. Run `virtues rollback`, open the first page, apply the first look, and
+    write down what each shows.
 
 ## The case against, and what reduces it
 
@@ -514,9 +533,14 @@ The reviews were asked to argue against the plan. Their strongest points:
   that only shows something has no switch, and its Options could say
   "Nothing runs" (an idea below).
 - **"View" has the problem "site" had.** It already means a layout. What
-  reduces it: rule 3, and the two tab errors reworded to "page".
+  reduces it: rule 3, and the two tab errors reworded to "page". The owner
+  kept the word knowing this.
 - **Views first can sink a broken skill.** A skill with no view that needs
-  you would sit below every view. What reduces it: open question 3.
+  you would sit below every view. Settled: the ones that need you stay
+  first.
+- **`view/<name>` is spelled like a picture style.** The spelling suits
+  builds already released, and it reserves one style name for good. What
+  it buys: no saved look is erased by an app that has not reloaded.
 - **Renaming stored names buys nothing a person sees.** `/site/` has to
   open for good anyway, and the last rename of this block needed a second
   commit to stop it dropping blocks. What reduces it: slice 1, the test
