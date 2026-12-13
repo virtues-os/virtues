@@ -1,14 +1,19 @@
 # A site becomes a skill with a view
 
 **Status:** Proposed 2026-12-13, written against the code the same day.
-Nothing is built. The owner asked for it on 2026-12-13 ("Write the plan").
-Eight decisions are listed at the end, each with a pick, and none is made.
+Nothing is built. The owner asked for it on 2026-12-13 ("Write the plan")
+and made all eight decisions the same day (below). Four of his answers
+differ from what the plan first proposed: skills with a view are listed
+first, the stored names are renamed, the change ships in one release, and
+server tasks are to become skills too, in a plan of their own. One check is
+open before a release: what the released Mac and iPhone apps do with a page
+whose block has the new name.
 
 The app has three words for one thing. A folder with a `SKILL.md` is a
 skill, and the server calls it a site when it has a view and a server task
 when it runs a program. This plan removes the first of those words. What
-people called a site is a skill that has a view. Server tasks keep their
-word.
+people called a site is a skill that has a view. Server tasks follow in a
+second plan.
 
 ## What the owner asked for
 
@@ -124,6 +129,11 @@ Its address, its card and its page stay where they were.
 
 The page already draws every skill as one grid, so little changes:
 
+- Skills with a view are listed first (owner, 2026-12-13: "Views first"),
+  under Yours and under Virtues. Within the skills that have a view, and
+  within the rest, the order is today's: the ones that are on, then the
+  ones that are off. The sentence above the cards still names what needs
+  you.
 - The line under a card is chosen by what the skill does. One that runs on
   its own says when and how the last run went. One you start says its
   `/name`. One that only shows something says when it was made. A skill with
@@ -138,9 +148,10 @@ The page already draws every skill as one grid, so little changes:
 
 ### A skill's own page
 
-- Every skill opens at `/skill/<name>`. `/site/<name>` keeps opening, for
-  pins, saved tabs, links in pages and views that open one. The page
-  already rewrites its own address after it loads.
+- Every skill opens at `/skill/<name>`. `/site/<name>` keeps opening,
+  because a link written in a page's text and a view that opens one cannot
+  be found and rewritten. The page already rewrites its own address after
+  it loads.
 - A skill with a view opens to the view. The switch at the top reads View
   and Options. A skill without one is unchanged.
 
@@ -160,13 +171,15 @@ well as `#sites`, and `#sites` keeps working for anyone who types it.
 ### Pages
 
 The insert menu's entry becomes "Skill view", and the block's own menu and
-handle say "Remove view" and "View height". The stored node stays `site`.
+handle say "Remove view" and "View height". The stored block is renamed
+too (below).
 
 ### Background
 
 The picker's group lists the skills that have a view, as it does today,
-under a heading that does not say sites (decision 6). The stored value stays
-`site:<name>`.
+under the heading "From your skills" (owner, 2026-12-13). The button on a
+new chat says the skill's name, or "Your skill" before the name loads. The
+stored value is renamed too (below).
 
 ### Sharing
 
@@ -179,25 +192,63 @@ share sheet say "view" where they said "site".
   has no view, and `skill` for everything else. A skill with a view and a
   program stays on the Skills page, as a site does today.
 - `has_view` replaces `has_face`.
-- An app on an older web build reads `kind === 'site'` in the five places
-  listed above. Against a server that no longer sends it, that app would
-  show an Off state on a skill that only shows something, and would list
-  nothing under Recents' filter or "Your sites". So the value is removed in
-  two releases (decision 7).
+- The app and the server change in one release (owner, 2026-12-13: "One
+  release").
 
-### Stored names that stay
+### The stored names are renamed
 
-`<virtues-site>` in pages, `site:<name>` in the background setting, and
-`/site/<name>` in pins and saved tabs are read for good and never shown to a
-person. Rewriting them needs a converter for page content that SQL cannot
-reach, and buys nothing a person sees.
+The owner chose to rename what is stored as well (2026-12-13: "Rename them
+too"). Each store has its own way:
+
+- **The block in a page.** The document contract already renames a node:
+  a node lists the names it was stored under in `formerly`, an element
+  stored under one is read as the current node, and the server writes it
+  back under the new name when it opens the page (`put_back_in_contract`
+  in `crates/virtues-document`). Version 4 renamed `applet` to `site` this
+  way. Version 5 renames `site` to `view`, with `formerly` holding both
+  older names. In page text the tag becomes `<virtues-view ref="…">`, and
+  `<virtues-site>` stays as a `parseOnly` rule so text written with it
+  still reads. The names `view` and `virtues-view` are this plan's pick;
+  no node has either today.
+- **The background setting.** A migration rewrites `site:<name>` to
+  `view:<name>` in `background` and `background_today` of
+  `app_assistant_profile.ui_preferences`. The web app writes `view:` and
+  reads both, with a dated note to drop `site:` once no released app
+  writes it.
+- **Pins.** A migration rewrites `app_pins.url` from `/site/<name>` to
+  `/skill/<name>`, skipping a pin whose new address is already pinned, as
+  `former_ids.rs` does for older addresses.
+- **Saved tabs.** Each device rewrites its own when the app loads.
+
+### What an older app shows after the release
+
+The Mac and iPhone apps carry a web build of their own and can keep running
+it after the server updates. Against a server on the new release, an app
+still on an older build:
+
+- shows an Off state on a skill that only shows something, and lists
+  nothing under Recents' filter or "Your sites", because it reads
+  `kind === 'site'`;
+- draws the default background where a skill's view was chosen, because it
+  does not read `view:<name>`;
+- meets a page block stored under a name it does not know. What it does
+  then has not been checked, and a block could be dropped when that app
+  saves the page.
+
+The first two put themselves right when the app updates. The third can
+lose content, so it is tested before the release: open and edit a page
+that has a renamed block in the released Mac and iPhone apps. If either
+drops the block, the block's rename waits for a later release and the rest
+ships.
 
 ## Slices
 
+Slices 1 to 5 ship in one release. Each is its own commit.
+
 1. **The app stops showing the word.** Every string in the table above, the
-   address word in `routes.ts`, and the five `kind === 'site'` reads moved
-   onto `has_face`. `KIND_WORD` loses `site`. No server change, so it is
-   safe with any server.
+   address word in `routes.ts`, the order of the Skills page, and the five
+   `kind === 'site'` reads moved onto whether the skill has a view.
+   `KIND_WORD` loses `site`.
 2. **The model stops being told the word.** `skills/new-skill/SKILL.md`,
    `skills/AGENTS.md`, `skills/AUTHORING.md`, the capability sentences in
    `api/capabilities.rs` and `api/settings_draft.rs`, the notes
@@ -206,52 +257,76 @@ reach, and buys nothing a person sees.
    [ontology.md](../build/ontology.md), which has no entry for skill or
    view today.
 3. **The server sends two kinds.** `kind_of` returns `skill` for one with a
-   view, the API sends `has_view` beside `has_face`, and the web type
-   `SkillKind` loses `site`. One release after slice 1.
-4. **One code name for the front end.** `faces.rs`, `face_for`, `Face`,
+   view, the API sends `has_view`, and the web type `SkillKind` loses
+   `site`.
+4. **The stored names.** Contract version 5 for the page block, the two
+   migrations for the background setting and pins, and the saved tabs. Run
+   the check of the released Mac and iPhone apps before this slice is
+   released.
+5. **One code name for the front end.** `faces.rs`, `face_for`, `Face`,
    `FaceFrame.svelte` and `has_face` become view, and the `face/` folder
-   fallback goes with its dated note of 2026-10-27. `SiteSwitch.svelte` and
-   `lib/skills/sites.svelte.ts` are renamed in the same change.
-5. **The manual.** The glossary drops Site and widens Skill, the backgrounds
+   fallback goes with its dated note of 2026-10-27. `SiteSwitch.svelte`,
+   `lib/skills/sites.svelte.ts` and the `doc-site` styles are renamed in the
+   same change.
+6. **The manual.** The glossary drops Site and widens Skill, the backgrounds
    page is reworded, and the two planned pages in `docs/manifest.json` are
-   renamed. It waits for the release that carries slice 1, because the
-   manual publishes from `main` and may claim only what ships.
-6. **Other plans.** [site-writes-plan.md](site-writes-plan.md) is retitled
-   and reworded: a view that saves your answers.
+   renamed. It waits for the release, because the manual publishes from
+   `main` and may claim only what ships.
+7. **Other plans.** [site-writes-plan.md](site-writes-plan.md) is retitled
+   and reworded: a view that saves your answers. The plan for server tasks
+   is written.
 
-## Decisions
+## Decided
 
-None is made. Each has a pick.
+The owner answered all eight on 2026-12-13. His answer is quoted as he
+picked it.
 
-1. **The word for the front end.** Pick: "view", the owner's word on
-   2026-12-13. It would read "View" beside "Options" on a skill's page,
-   "Skill view" in the page editor's insert menu, and "A skill's view,
-   shared" on Shared links.
-2. **One address.** Pick: `/skill/<name>` for every skill, with
-   `/site/<name>` opening for good.
-3. **Stored names stay.** Pick: leave `<virtues-site>`, `site:<name>` and
-   stored `/site/` addresses as they are.
-4. **Server tasks keep their word.** Pick: yes. A server task is a skill
-   that runs a program, and its page in Settings exists so that turning one
-   off takes a second step. This plan does not touch it.
-5. **No mark for a skill with a view on the Skills page.** Pick: none. The
-   card shows the view itself. The other choice is to list skills with a
-   view first.
-6. **The background picker's heading.** Today "Your sites". Pick: "From
-   your skills", over the same cards.
-7. **Two releases for `kind`.** Pick: yes. The app stops reading `site` in
-   one release, and the server stops sending it in the next.
-8. **Rename face to view in code.** Pick: yes, as the last slice, so the
-   front end has one name.
+1. **The word for the front end:** "View". A skill's page reads View beside
+   Options, and the page editor's insert menu says Skill view.
+2. **The Skills page:** "Views first". Skills with a view are listed before
+   the rest. The plan had proposed no order by view.
+3. **The background picker's heading:** "From your skills".
+4. **The address:** "Yes, /skill/ for all". `/site/<name>` keeps opening.
+5. **Server tasks:** "Fold them in too". They become skills as well, in a
+   plan of their own (below). The plan had proposed leaving them.
+6. **The stored names:** "Rename them too". The plan had proposed leaving
+   them.
+7. **Releases:** "One release". The plan had proposed two.
+8. **The code's name for the front end:** "Yes, as the last step". It
+   becomes view everywhere.
+
+## Server tasks follow in their own plan
+
+The owner chose to fold server tasks in as well. That plan is not written.
+What it starts from:
+
+- A server task is a skill that runs a program. It is listed in Settings on
+  the Server tasks page (`ServerTasksPage.svelte`), opens at
+  `/server-task/<name>`, and is called a Task there (`KIND_WORD`). In the
+  rest of the app a task is one step in your Inbox
+  ([ontology.md](../build/ontology.md)), so the word has two meanings today.
+- Once server tasks are skills, `kind` has one value left and the field
+  goes.
+- The syncs behind your sources are server tasks, one row for each
+  connected account.
+- The owner's rule of 2026-12-10 stands: turning one off asks first, because
+  "a lot of these are the core ELT pipeline". `mayTurnOff` already asks for
+  any skill that came with the server.
+
+What it has to settle: where the server's programs and the rows for each
+account are listed on the Skills page, what happens to the Server tasks page
+and its "Finished" and "For troubleshooting" folds, and what each row says
+about what stops when it is turned off.
 
 ## What each persona gets
 
 - **Narrative seeker:** nothing changes in what they do. A chart or a log
   their assistant made is still on the Skills page and still opens beside
   the chat. One fewer word to learn.
-- **Quantified self:** the main audience, since they ask for most views. A
-  tracker keeps its address and its place when it gains or loses a view, and
-  a tracker they also start with `/` shows its `/name` on its card.
+- **Quantified self:** the main audience, since they ask for most views.
+  Their charts and trackers are listed first on the Skills page. A tracker
+  keeps its address when it gains or loses a view, and one they also start
+  with `/` shows its `/name` on its card.
 - **Tech prosumer:** "skill" is the word they already know from other
   assistants. Sharing a view works as before.
 - **Recovery:** nothing is counted or flagged. The change is words only.
@@ -262,7 +337,7 @@ None is made. Each has a pick.
 ## What this plan leaves alone
 
 - The Skills door, its name and its Yours and Virtues switch.
-- Server tasks and the Server tasks page.
+- Server tasks and the Server tasks page, until their own plan.
 - Sources, which keep their own page.
 - What a view can do. Saving answers from a view is
   [site-writes-plan.md](site-writes-plan.md).
