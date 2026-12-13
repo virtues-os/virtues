@@ -712,8 +712,10 @@ line, so the ∴, the page's name and the side tabs read as one row across
 the window. That line is 37px down: the air, the card's 1px edge and half
 the row. In the Mac app the traffic lights sit on it (`CENTRE_Y` in
 `src-tauri/src/traffic_lights.rs`), so a change to the row's height or to
-the air changes that constant too. The air above the cards moves the window
-in the Mac app.
+the air changes that constant too. They are drawn about 12pt across and
+20pt apart whichever macOS SDK the app links (`PITCH` there): the macOS 26
+SDK's own buttons are 14pt and 23pt apart, and the shell draws them smaller.
+The air above the cards moves the window in the Mac app.
 
 From left to right:
 
