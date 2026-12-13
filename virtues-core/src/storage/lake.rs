@@ -457,6 +457,22 @@ pub async fn put_media(
     Ok(storage_key)
 }
 
+/// Bring a media object's row up to date after its file was rewritten in place
+/// (the transcription skill rebuilds an `.m4a` the phone uploaded unfinished).
+/// The row keeps its key; only the size and digest describe the bytes.
+pub async fn record_media_rewrite(pool: &PgPool, storage_key: &str, bytes: &[u8]) -> Result<()> {
+    sqlx::query(
+        "UPDATE lake_objects SET size_bytes = $2, sha256 = $3
+          WHERE kind = 'media' AND storage_key = $1",
+    )
+    .bind(storage_key)
+    .bind(bytes.len() as i64)
+    .bind(hex_digest(bytes))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 fn hex_digest(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);

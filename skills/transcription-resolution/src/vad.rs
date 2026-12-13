@@ -237,7 +237,7 @@ impl Vad {
 
 /// Decode m4a (AAC) bytes to mono f32 PCM. The box records at 16kHz mono, so no
 /// resampling is needed; a differing rate is treated as an error (→ fail-open).
-fn decode_m4a_16k_mono(bytes: &[u8]) -> Result<Vec<f32>> {
+pub(crate) fn decode_m4a_16k_mono(bytes: &[u8]) -> Result<Vec<f32>> {
     let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
     let mut hint = Hint::new();
     hint.with_extension("m4a");
