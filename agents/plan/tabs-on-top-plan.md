@@ -1,6 +1,6 @@
 # Tabs on top
 
-**Status:** built on `wave` 2026-12-12, not yet committed. All seven code
+**Status:** built and committed on `wave` 2026-12-12. All seven code
 slices are in, and design.md describes the strip. Still open: the owner
 checks the side pane (slice 2) and the boards T-Chat to T-Narrow (slice 3)
 in the Mac app; which keys reach the page in Safari, Chrome and Firefox
