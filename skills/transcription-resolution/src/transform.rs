@@ -506,7 +506,7 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
                     // this run still transcribes the repaired bytes.
                     if let Err(e) = store_repaired(db, audio_url, &bytes).await {
                         tracing::warn!(stream_id = %rec.source_stream_id, error = %e,
-                            "could not store the rebuilt audio file");
+                            "could not finish storing the rebuilt audio file");
                     }
                     audio_bytes = bytes;
                 }
@@ -528,7 +528,9 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
                     continue;
                 }
                 // No reader can open the file as it is, so the model is not
-                // asked. The attempt counts, and the file is left alone.
+                // asked. The attempt counts, and the file is left alone. The
+                // mark keeps `recheck_gave_up` from clearing the attempts once
+                // they reach the cap, which would start them over.
                 crate::repair::Repair::Unreadable(why) => {
                     tracing::warn!(
                         stream_id = %rec.source_stream_id,
@@ -536,6 +538,19 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
                         "unfinished audio file could not be rebuilt"
                     );
                     record_attempt_failure(db, &rec.source_stream_id).await;
+                    let marked = sqlx::query(
+                        r#"UPDATE data_audio_recording
+                              SET metadata = COALESCE(metadata, '{}'::jsonb)
+                                             || '{"moov_checked": true}'::jsonb
+                            WHERE source_stream_id = $1"#,
+                    )
+                    .bind(&rec.source_stream_id)
+                    .execute(db)
+                    .await;
+                    if let Err(e) = marked {
+                        tracing::warn!(stream_id = %rec.source_stream_id, error = %e,
+                            "failed to mark an unreadable recording as checked");
+                    }
                     failed += 1;
                     continue;
                 }
