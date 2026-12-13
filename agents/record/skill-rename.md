@@ -143,4 +143,4 @@ rename, which nothing else can rewrite.
 | `formerly` in the document contract | `crates/virtues-document/src/contract.rs` | a page saved under contract version 3 holds its site block as an `applet` element; it is read as `site` |
 | The pairing record alias | `crates/virtues-reach-client/src/model.rs` | a phone's saved pairing record that says `applet_ids` |
 | The outbox column migration | `crates/virtues-reach-client/src/outbox.rs` | a phone's local outbox whose key column is still `applet_key` or `action_key` |
-| `run: sql` read as a gate | `skill_templates/skill.rs` | skill files saved before `gate:` existed; dated `TODO(2026-11-29)` |
+| A gate written in `run` moved to `gate` | `skill_templates/skill_rename.rs` | skill files saved before `gate:` existed, with `run: sql …` or a `.sql` file in `run` |

@@ -6,11 +6,9 @@
 	 * the side tabs read as one row across the window.
 	 *
 	 * HeaderMark starts the row: named for your assistant, it opens the
-	 * server menu. Three icons stand at the row's end: Search (⌘K), New, and
-	 * the one that hides the sidebar (⌘B). New opens the menu of the four
-	 * things you can make, under the row and as wide as the sidebar's rows,
-	 * and stays pressed while it is open and while the main view is a new
-	 * chat, which no Recents row stands for. In the Mac app, where the
+	 * server menu. Two icons stand at the row's end: Search (⌘K) and the one
+	 * that hides the sidebar (⌘B). Making a new thing is the sidebar's Create
+	 * row (HomePanel). In the Mac app, where the
 	 * traffic lights take the row's start, the ∴ is a square before those
 	 * icons. In full screen macOS hides the lights, and the row goes back to
 	 * the sidebar's first row, as in a browser.
@@ -29,20 +27,17 @@
 	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
 	import { trafficLights } from '$lib/tauri/trafficLights.svelte';
 	import { search } from '$lib/stores/search.svelte';
-	import { contextMenu } from '$lib/stores/contextMenu.svelte';
-	import { showNewMenu } from '$lib/utils/newActions';
-	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
 	import AtlasIcon, { SHELL_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
 
 	/** How far a sidebar row stands in from the column's edge (UnifiedSidebar). */
 	const ROW_INSET_PX = 4;
 	/** Between the ∴ and the icons, and between the icons. */
 	const TOOL_GAP_PX = 2;
-	/** Search, New and the hide icon: the size of a sidebar row's own controls. */
+	/** Search and the hide icon: the size of a sidebar row's own controls. */
 	const TOOL_PX = 28;
-	/** The room the three icons take at the row's end, ending as far in as a
+	/** The room the two icons take at the row's end, ending as far in as a
 	 *  row's controls do. */
-	const TOOLS_ROOM_PX = 3 * (TOOL_PX + TOOL_GAP_PX) + (CHROME_TAB_PX - TOOL_PX) / 2;
+	const TOOLS_ROOM_PX = 2 * (TOOL_PX + TOOL_GAP_PX) + (CHROME_TAB_PX - TOOL_PX) / 2;
 
 	const sidebarOpen = $derived(!sidebarState.collapsed);
 	const besideLights = $derived(trafficLights.shown);
@@ -60,32 +55,6 @@
 	const markWidth = $derived(
 		besideLights ? CHROME_TAB_PX : sidebarState.width - 2 * ROW_INSET_PX - TOOLS_ROOM_PX,
 	);
-
-	/** The main view is a new chat, empty and not temporary: New stands for it. */
-	const onNewChat = $derived.by(() => {
-		const route = windowShellStore.main?.route;
-		return !!route && isNewChat(route) && !isTemporaryRoute(route);
-	});
-
-	let newMenuOpen = $state(false);
-	$effect(() => {
-		if (!contextMenu.visible) newMenuOpen = false;
-	});
-	// The rest of the sidebar steps back while the menu is up, as it does
-	// behind the server menu (HomePanel's `behind-menu`).
-	$effect(() => {
-		if (!newMenuOpen) return;
-		sidebarState.headMenuOpen = true;
-		return () => (sidebarState.headMenuOpen = false);
-	});
-
-	/** The New menu (`showNewMenu`), under the row and as wide as the sidebar's rows. */
-	function openNewMenu(button: HTMLElement) {
-		const r = button.getBoundingClientRect();
-		const left = SIDEBAR_INSET + ROW_INSET_PX;
-		showNewMenu({ x: left, y: r.top, width: sidebarState.width - 2 * ROW_INSET_PX, height: r.height }, true);
-		newMenuOpen = true;
-	}
 </script>
 
 <!-- The empty parts of the header move the window in the Mac app: the
@@ -122,18 +91,6 @@
 				data-tip-key="mod+k"
 			>
 				<AtlasIcon name="search" size={SHELL_GLYPH_PX} bare />
-			</button>
-			<button
-				type="button"
-				class="row-tool"
-				class:pressed={newMenuOpen || onNewChat}
-				onclick={(e) => openNewMenu(e.currentTarget)}
-				aria-label="New"
-				aria-haspopup="menu"
-				aria-expanded={newMenuOpen}
-				data-tip={newMenuOpen ? undefined : 'New'}
-			>
-				<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
 			</button>
 			<button
 				type="button"
@@ -227,14 +184,6 @@
 		color: var(--sidebar-ink-strong);
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
-	}
-
-	/* New while its menu is open, or while the main view is a new chat: the
-	   tint of the selected row, since it stands for the thing on screen. */
-	.row-tool.pressed,
-	.row-tool.pressed:hover {
-		background: var(--active-bg);
-		color: var(--sidebar-ink-strong);
 	}
 
 	/* Pressed, it sinks, as the header's corner buttons do (design.md,

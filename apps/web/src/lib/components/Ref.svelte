@@ -2,6 +2,7 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import RefPreview from "$lib/components/RefPreview.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { openFromClick } from "$lib/tabs/opening";
 	import { prefetchOnHover } from "$lib/tabs/prefetch";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { openMenuItems } from "$lib/utils/openMenuItems";
@@ -48,9 +49,9 @@
 	function handleClick(e: MouseEvent) {
 		e.preventDefault();
 		e.stopPropagation();
-		if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(url, { label: shown });
-		else if (cite && askForCard(e.currentTarget as HTMLElement, e.detail === 0)) return;
-		else open();
+		if (openFromClick(e, url, shown)) return;
+		if (cite && askForCard(e.currentTarget as HTMLElement, e.detail === 0)) return;
+		open();
 	}
 
 	/** Ask the text this link is in to open its card. Text that draws none

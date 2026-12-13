@@ -43,6 +43,7 @@
 	import AtlasIcon, { SHELL_GLYPH_PX } from "$lib/components/sidebar/AtlasIcon.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import { showNewMenu } from "$lib/utils/newActions";
+	import HeaderMark from "./HeaderMark.svelte";
 	import { isNewChat, isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
 	import PanelGlyph from "./PanelGlyph.svelte";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
@@ -182,14 +183,19 @@
 	// ── The left end ──────────────────────────────────────────────────────
 	// With the sidebar hidden the main header starts at the window's air,
 	// under the Mac app's traffic lights, so it leaves them their room
-	// before the icon that shows the sidebar. Search and New, which stand
-	// in the sidebar's top row while it shows, come with that icon.
+	// before the icon that shows the sidebar. Search, which stands in the
+	// sidebar's top row while it shows, comes with that icon. New comes too
+	// when the sidebar is hidden completely: with its icons kept, Create is
+	// among them (SidebarRail).
 
+	/** The ∴ as a square, the size of the icons beside it. */
+	const MARK_PX = 28;
 	/** Between the zoom button and the first icon. */
 	const LIGHTS_GAP_PX = 12;
 	/** The bar's own padding at its left end (`.action-toolbar`). */
 	const BAR_PAD_PX = 12;
-	const sidebarHidden = $derived(!inSide && sidebarState.collapsed);
+	/** In tabs on top the strip holds these icons (TabStrip), so the header has none. */
+	const sidebarHidden = $derived(!inSide && sidebarState.collapsed && !sidebarState.tabsShown);
 	/**
 	 * The show-sidebar, Search and New icons come and go with the sidebar:
 	 * the row opens to their width and they fade in, on the sidebar's
@@ -477,6 +483,8 @@
 			<!-- The icon that shows the sidebar again starts the row,
 			     after the Mac app's lights, with Search and New beside it. -->
 			<div class="lead" data-tauri-drag-region style:padding-left="{lightsRoom}px" transition:lead>
+				<!-- The ∴ and its server menu, which the hidden sidebar's first row had. -->
+				<HeaderMark width={MARK_PX} named={false} />
 				<button
 					class="action"
 					onclick={() => sidebarState.toggle()}
@@ -496,17 +504,19 @@
 				>
 					<AtlasIcon name="search" size={SHELL_GLYPH_PX} bare />
 				</button>
-				<button
-					class="action"
-					class:toggled={newMenuOpen || onNewChat}
-					onclick={(e) => openNewMenu(e.currentTarget)}
-					aria-label="New"
-					aria-haspopup="menu"
-					aria-expanded={newMenuOpen}
-					data-tip={newMenuOpen ? undefined : "New"}
-				>
-					<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
-				</button>
+				{#if !sidebarState.railShown}
+					<button
+						class="action"
+						class:toggled={newMenuOpen || onNewChat}
+						onclick={(e) => openNewMenu(e.currentTarget)}
+						aria-label="New"
+						aria-haspopup="menu"
+						aria-expanded={newMenuOpen}
+						data-tip={newMenuOpen ? undefined : "New"}
+					>
+						<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
+					</button>
+				{/if}
 			</div>
 		{/if}
 

@@ -203,8 +203,14 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
 
     func load(_ wv: WKWebView, _ s: String) {
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased(),
-              ["http", "https", "about"].contains(scheme) else {
+              ["http", "https", "about", "file"].contains(scheme) else {
             emit(["type": "nav_error", "id": id(of: wv) ?? "", "url": s, "error": "This address cannot be opened here."])
+            return
+        }
+        // A file on this Mac, such as an HTML file opened with Virtues as your
+        // browser, may read the files beside it: its pictures and styles.
+        if u.isFileURL {
+            wv.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent())
             return
         }
         wv.load(URLRequest(url: u))
@@ -282,6 +288,9 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         case "hide": hide(m["id"] as? String)
         case "freeze": freeze(id)
         case "close": close(id)
+        // Closing a tab in tabs on top: the page goes as a quiet one does,
+        // keeping its state, so reopening the tab makes it where it was.
+        case "suspend": hide(id); Suspender.shared.suspend(id)
         case "go": if let wv, let s = m["url"] as? String { load(wv, s) }
         case "back": wv?.goBack()
         case "forward": wv?.goForward()

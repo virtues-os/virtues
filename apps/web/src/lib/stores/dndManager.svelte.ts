@@ -7,6 +7,8 @@
  * Supported Operations:
  * - Side tab reorder within the strip = REORDER
  * - Side tab → the main view (split overlay) = MOVE (it becomes the main item)
+ * - Top strip tab reorder (tabs on top) = REORDER
+ * - Side tab → the top strip = MOVE (it becomes a tab of the strip there)
  * - Sidebar reorder = REORDER (handled locally, not here)
  * - Tab → a project row in the sidebar = FILE (the tab's chat or page joins
  *   the project, an unsent chat takes it as its draft; the tab stays put)
@@ -50,9 +52,12 @@ const DRAGGED_EL_ID = 'dnd-action-dragged-el';
 
 export type ZoneType = 'tab-bar' | 'split-overlay';
 
+/** Where a zone is: the main view, the side pane, or the top strip (tabs on top). */
+export type ZoneSurface = Surface | 'strip';
+
 export interface ZoneId {
 	type: ZoneType;
-	surface?: Surface;
+	surface?: ZoneSurface;
 }
 
 // ============================================================================
@@ -95,8 +100,14 @@ function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperati
 		return 'reorder';
 	}
 
-	// A side tab dropped on the main view = MOVE
-	if (sourceZone.type === 'tab-bar' && targetZone.type === 'split-overlay') {
+	// A side tab dropped on the main view = MOVE. A top strip tab is already
+	// a main item, so the main view takes nothing from the strip.
+	if (sourceZone.surface === 'side' && targetZone.type === 'split-overlay') {
+		return 'move';
+	}
+
+	// A side tab dropped on the top strip = MOVE
+	if (sourceZone.surface === 'side' && targetZone.type === 'tab-bar' && targetZone.surface === 'strip') {
 		return 'move';
 	}
 
@@ -373,7 +384,7 @@ class DndManager {
 
 		switch (operation) {
 			case 'move':
-				this.executeMove(currentSession.item, currentSession.sourceZone, zoneId);
+				this.executeMove(currentSession.item, currentSession.sourceZone, zoneId, items as DndTabItem[]);
 				break;
 
 			case 'reorder':
@@ -387,20 +398,32 @@ class DndManager {
 	// Operation Executors
 	// ============================================================================
 
-	private executeMove(item: DndTabItem, source: ZoneId, target: ZoneId): void {
+	private executeMove(item: DndTabItem, source: ZoneId, target: ZoneId, items: DndTabItem[]): void {
 		if (!item.tab?.id) return;
 
 		// A side tab dropped on the main view opens there ("Open here").
 		if (source.type === 'tab-bar' && target.type === 'split-overlay') {
 			windowShellStore.moveToMain(item.tab.id);
+			return;
+		}
+
+		// A side tab dropped on the top strip becomes a tab where it landed.
+		if (target.type === 'tab-bar' && target.surface === 'strip') {
+			const at = items.findIndex((i) => i.id === item.id);
+			windowShellStore.moveToStrip(item.tab.id, at === -1 ? items.length : at);
 		}
 	}
 
 	private executeReorder(items: DndTabItem[], zone: ZoneId): void {
-		if (zone.type === 'tab-bar') {
-			const tabIds = items.filter((i) => i.tab).map((i) => i.tab.id);
-			windowShellStore.setSideOrder(tabIds);
+		if (zone.type !== 'tab-bar') return;
+		// The top strip's items are its tabs, each with its own id; the side
+		// strip's are the side tabs themselves.
+		if (zone.surface === 'strip') {
+			windowShellStore.setStripOrder(items.map((i) => i.id));
+			return;
 		}
+		const tabIds = items.filter((i) => i.tab).map((i) => i.tab.id);
+		windowShellStore.setSideOrder(tabIds);
 	}
 }
 

@@ -966,7 +966,7 @@ pub async fn generate_title(
     // showed. The stripping below is the belt to this braces: the instruction
     // fixes the common case, the parse fixes the rest.
     let prompt = format!(
-        r#"Based on this conversation, generate a very short title (3-6 words maximum) that captures the main topic or theme.
+        r#"Based on this conversation, generate a very short title of one to five words, ideally three, that captures the main topic or theme.
 
 Name the subject, not the question. For "who is David Okafor" write "David Okafor" or "Finding David Okafor", never "Who Is David Okafor". Don't repeat the person's first message.
 

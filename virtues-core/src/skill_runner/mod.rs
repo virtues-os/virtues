@@ -2946,8 +2946,10 @@ mod skill_stderr_tests {
     }
 
     /// The transcription gate, as it ships, starts a run only while a
-    /// recording has no transcript and has not been given up on. It runs on
-    /// the reader login, so this also proves the login may read recordings.
+    /// recording has no transcript and either has not been given up on or
+    /// has not yet had its file looked at for a missing index
+    /// (`recheck_gave_up` in the skill). It runs on the reader login, so this
+    /// also proves the login may read recordings.
     #[sqlx::test]
     async fn the_transcription_gate_passes_only_with_a_recording_to_read(pool: PgPool) {
         crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
@@ -2967,6 +2969,12 @@ mod skill_stderr_tests {
         assert!(passes(pool.clone(), gate.clone()).await, "a recording with no transcript");
 
         sqlx::query("UPDATE data_audio_recording SET metadata = '{\"transcribe_attempts\": 4}'").execute(&pool).await.unwrap();
+        assert!(passes(pool.clone(), gate.clone()).await, "given up on, and its file not yet looked at");
+
+        sqlx::query("UPDATE data_audio_recording SET metadata = '{\"transcribe_attempts\": 4, \"moov_checked\": true}'")
+            .execute(&pool)
+            .await
+            .unwrap();
         assert!(!passes(pool.clone(), gate.clone()).await, "given up on");
 
         sqlx::query("UPDATE data_audio_recording SET metadata = '{}'").execute(&pool).await.unwrap();

@@ -990,8 +990,13 @@ describe('keyboard paths', () => {
 			focusNext: vi.fn(),
 			focusPrevious: vi.fn(),
 			focusAt: vi.fn(),
-			openSubmenu: vi.fn(),
 			activateFocused: vi.fn(),
+			submenuFocusedIndex: -1,
+			enterSubmenu: vi.fn(),
+			focusSubmenuBy: vi.fn(),
+			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
+			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
 		window.dispatchEvent(key({ key: 'Enter', keyCode: 229 }));
@@ -1016,8 +1021,13 @@ describe('keyboard paths', () => {
 			focusNext: vi.fn(),
 			focusPrevious: vi.fn(),
 			focusAt: vi.fn(),
-			openSubmenu: vi.fn(),
 			activateFocused: vi.fn(),
+			submenuFocusedIndex: -1,
+			enterSubmenu: vi.fn(),
+			focusSubmenuBy: vi.fn(),
+			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
+			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
 		editor.commands.setTextSelection(posIn(editor, 'Two'));
@@ -1053,8 +1063,13 @@ describe('keyboard paths', () => {
 			focusNext: vi.fn(),
 			focusPrevious: vi.fn(),
 			focusAt: vi.fn(),
-			openSubmenu: vi.fn(),
 			activateFocused: vi.fn(),
+			submenuFocusedIndex: -1,
+			enterSubmenu: vi.fn(),
+			focusSubmenuBy: vi.fn(),
+			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
+			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
 		press(editor, 'ArrowDown');

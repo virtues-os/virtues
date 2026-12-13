@@ -52,6 +52,7 @@
 	 * it in another project, or takes it out of this one.
 	 */
 	import { tick, type Snippet } from 'svelte';
+	import { clock } from '$lib/bookmarks/api';
 	import type { ItemPreview, ProjectDetail, ProjectItemRole, Suggestion } from '$lib/api/client';
 	import { getProjectPreviews, reextractDriveFile } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
@@ -399,6 +400,19 @@
 		if (r.status === 'pending' || r.status === 'extracting') return 'Reading…';
 		if (r.status === 'no_text') return 'No text layer';
 		return null;
+	}
+
+	/** A kept piece shows its own words, or the page and the minutes kept,
+	 *  over the page's name and your reason for keeping it. */
+	function keptOf(r: Row): { quote: string; under: string | null } | null {
+		const p = previews[r.url];
+		const piece = p?.piece;
+		if (!piece) return null;
+		const why = p.text.trim() || null;
+		if (piece.kind === 'passage') {
+			return { quote: `“${piece.text}”`, under: [p.title, why].filter(Boolean).join(' · ') || null };
+		}
+		return { quote: `${p.title ?? r.title}, ${clock(piece.start_ms)} to ${clock(piece.end_ms)}`, under: why };
 	}
 
 	/** A record's own words on one line: the line the search matched, or its first words. */
@@ -878,6 +892,7 @@
      hold another. -->
 {#snippet line(r: Row, peers: Row[])}
 	{@const where = whereOf(r)}
+	{@const kept = keptOf(r)}
 	<button
 		type="button"
 		class="row"
@@ -897,8 +912,8 @@
 	>
 		<Icon icon={r.icon} width="16" />
 		<span class="t"
-			><span class="name">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{#if !where?.snippet && aside(r)}<span class="sub"
-						>{aside(r)}</span
+			><span class="name" class:quote={kept}>{#each marked(kept?.quote ?? r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{#if !where?.snippet && (kept ? kept.under : aside(r))}<span class="sub"
+						>{kept ? kept.under : aside(r)}</span
 					>{/if}</span
 			>{#if where?.snippet}<span class="snip"
 					>{#each marked(where.snippet) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
@@ -956,7 +971,8 @@
 <!-- A record on the timeline: its date in the margin, a ring on the line,
      then its name over a line of its own words. -->
 {#snippet entry(r: Row, peers: Row[])}
-	{@const words = wordsOf(r)}
+	{@const kept = keptOf(r)}
+	{@const words = kept ? kept.under : wordsOf(r)}
 	<span class="date" title={day(r.at)}>{monthDay(r.at)}</span>
 	<span class="rail" aria-hidden="true"><span class="dot"></span></span>
 	<div class="body">
@@ -976,7 +992,7 @@
 		>
 			<Icon icon={r.icon} width="16" />
 			<span class="t"
-				><span class="name">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+				><span class="name" class:quote={kept}>{#each marked(kept?.quote ?? r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
 				>{#if words}<span class="snip"
 						>{#each marked(words) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
 					>{/if}</span
@@ -1178,6 +1194,17 @@
 		font-family: var(--font-body);
 		font-size: var(--text-body);
 		line-height: 24px;
+	}
+	/* A kept piece: its words in the reading serif. */
+	.name.quote {
+		font-family: var(--font-serif);
+	}
+	.entry .name.quote {
+		white-space: normal;
+		display: -webkit-box;
+		-webkit-line-clamp: 4;
+		line-clamp: 4;
+		-webkit-box-orient: vertical;
 	}
 	/* A record that matched in its body shows the line it matched in. */
 	.snip {

@@ -130,8 +130,9 @@ static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new())
 /// wait here, since the app's page may not be loaded yet, and the page is
 /// told to take them. Other addresses are left to their own handlers.
 pub fn opened(app: &AppHandle, urls: &[url::Url]) {
+    // Web links, and HTML files macOS hands the default browser.
     let web: Vec<String> =
-        urls.iter().filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| u.to_string()).collect();
+        urls.iter().filter(|u| matches!(u.scheme(), "http" | "https" | "file")).map(|u| u.to_string()).collect();
     if web.is_empty() {
         return;
     }

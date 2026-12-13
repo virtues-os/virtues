@@ -141,6 +141,15 @@ pub async fn create_pin(db: &PgPool, req: CreatePinRequest) -> Result<PinView> {
         .ok_or_else(|| Error::InvalidInput("You can't pin something in Recently deleted. Restore it first.".into()))
 }
 
+/// Pin a new project, at the end of the pins. The sidebar lists no projects
+/// of its own, so a project nobody pinned would not be in it at all. The
+/// owner unpins it like any other pin.
+pub async fn pin_new_project(db: &PgPool, project_id: &str) -> Result<()> {
+    let req = CreatePinRequest { url: format!("/project/{project_id}"), label: None, icon: None, color: None };
+    insert_pin(db, req).await?;
+    Ok(())
+}
+
 async fn insert_pin(db: &PgPool, req: CreatePinRequest) -> Result<Pin> {
     if let Some(existing) = sqlx::query_as::<_, Pin>(
         r#"SELECT id, url, label, icon, sort_order, pinned_at, color
@@ -245,6 +254,74 @@ pub async fn reorder_pins(db: &PgPool, urls: &[String]) -> Result<()> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod project_pin_tests {
+    use super::*;
+
+    /// The one-time pinning (migration 0182): the first seven active projects
+    /// in the owner's order go after the pins already there. Archived and
+    /// trashed projects are left out, a project already pinned keeps its
+    /// place, and a second run adds nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_projects_the_sidebar_listed_are_pinned_once(pool: PgPool) {
+        for i in 0..9 {
+            sqlx::query("INSERT INTO app_projects (id, name, sort_order) VALUES ($1, $2, $3)")
+                .bind(format!("nb_{i}"))
+                .bind(format!("Project {i}"))
+                .bind(i)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO app_projects (id, name, sort_order, archived_at, deleted_at) VALUES \
+             ('nb_done', 'Done', -2, now(), NULL), ('nb_gone', 'Gone', -1, NULL, now())",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_pins (id, url, sort_order) VALUES \
+             ('pin_page', '/page/page_x', 0), ('pin_two', '/project/nb_2', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let sql = include_str!("../../migrations/0182_pin_active_projects.sql");
+        let urls = || async {
+            sqlx::query_scalar::<_, String>("SELECT url FROM app_pins ORDER BY sort_order")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        let pinned = urls().await;
+        assert_eq!(
+            pinned,
+            [
+                "/page/page_x",
+                "/project/nb_2",
+                "/project/nb_0",
+                "/project/nb_1",
+                "/project/nb_3",
+                "/project/nb_4",
+                "/project/nb_5",
+                "/project/nb_6",
+            ]
+        );
+
+        let id: String = sqlx::query_scalar("SELECT id FROM app_pins WHERE url = '/project/nb_0'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(id, generate_id(PIN_PREFIX, &["/project/nb_0"]));
+
+        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        assert_eq!(urls().await, pinned);
+    }
 }
 
 #[cfg(test)]

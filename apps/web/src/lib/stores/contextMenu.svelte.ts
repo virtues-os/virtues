@@ -6,6 +6,7 @@
  */
 
 import { fitMenu } from '$lib/components/contextMenu/fit';
+import { rowStarting } from '$lib/components/contextMenu/keys';
 
 export interface ContextMenuItem {
 	id: string;
@@ -13,6 +14,11 @@ export interface ContextMenuItem {
 	/** A second line, for a row that explains a choice rather than naming one. */
 	description?: string;
 	icon?: string;
+	/**
+	 * What choosing the row does. A row with a `submenu` too is a place with
+	 * places in it (Wiki, then People): a click or Enter runs this, and
+	 * resting on the row or Right opens the submenu.
+	 */
 	action?: () => void | Promise<void>;
 	submenu?: ContextMenuItem[];
 	/**
@@ -79,6 +85,14 @@ class ContextMenuStore {
 	placement = $state<ContextMenuPlacement>('bottom-start');
 	/** The menu is at least as wide as its anchor, so it reads as the anchor's own. */
 	fitAnchor = $state(false);
+	/**
+	 * Opened by the pointer resting on its anchor (the sidebar's Create and
+	 * Go to rows). Such a menu leaves the page under it live, closes when
+	 * the pointer leaves the anchor and the menu. It takes the arrow keys,
+	 * Home, End, Escape and Enter on a reached row, and none of them while
+	 * the focus is in something typed in (`keys.ts`).
+	 */
+	hoverOwned = $state(false);
 
 	// Keyboard navigation state
 	focusedIndex = $state(-1);
@@ -96,12 +110,13 @@ class ContextMenuStore {
 	show(
 		pos: ContextMenuPosition,
 		items: ContextMenuItem[],
-		options?: { anchor?: ContextMenuAnchor; placement?: ContextMenuPlacement; fitAnchor?: boolean; focusFirst?: boolean }
+		options?: { anchor?: ContextMenuAnchor; placement?: ContextMenuPlacement; fitAnchor?: boolean; focusFirst?: boolean; hover?: boolean }
 	) {
 		// Store anchor for Floating UI positioning in the provider
 		this.anchor = options?.anchor ?? null;
 		this.placement = options?.placement ?? 'bottom-start';
 		this.fitAnchor = !!options?.fitAnchor && !!options.anchor;
+		this.hoverOwned = !!options?.hover && !!options.anchor;
 
 		// Use fallback position adjustment if no anchor provided
 		const adjustedPos = this.anchor ? pos : this.adjustPosition(pos);
@@ -126,13 +141,14 @@ class ContextMenuStore {
 		this.loadingItemId = null;
 		this.anchor = null;
 		this.fitAnchor = false;
+		this.hoverOwned = false;
 	}
 
 	/**
 	 * Execute an item's action
 	 */
 	async executeAction(item: ContextMenuItem) {
-		if (item.disabled || item.submenu || !item.action) return;
+		if (item.disabled || !item.action) return;
 
 		try {
 			this.loadingItemId = item.id;
@@ -150,7 +166,79 @@ class ContextMenuStore {
 	 */
 	openSubmenu(itemId: string) {
 		this.cancelSubmenuClose();
+		if (itemId !== this.openSubmenuId) this.submenuReach = null;
 		this.openSubmenuId = itemId;
+	}
+
+	/**
+	 * The row the keyboard or the pointer has reached in a submenu, kept
+	 * with the submenu's id so it lapses when another opens or this one
+	 * closes.
+	 */
+	private submenuReach = $state<{ id: string; index: number } | null>(null);
+
+	/**
+	 * The row reached in the open submenu, or -1 while the keys are still on
+	 * the menu's own rows. At 0 or more, the arrows, Home, End and Enter
+	 * work the submenu (`keys.ts`).
+	 */
+	get submenuFocusedIndex(): number {
+		const reach = this.submenuReach;
+		return reach && reach.id === this.openSubmenuId ? reach.index : -1;
+	}
+
+	/**
+	 * The open submenu's rows, for the keys. A searchable submenu has none
+	 * here: its field has the focus and works its own rows.
+	 */
+	private get submenuRows(): ContextMenuItem[] {
+		const item = this.items.find((i) => i.id === this.openSubmenuId);
+		return item && !item.search ? (item.submenu ?? []) : [];
+	}
+
+	/** Reach the submenu row at `index`, when it can be chosen; -1 gives the keys back to the menu's own rows. */
+	focusSubmenuAt(index: number) {
+		const id = this.openSubmenuId;
+		if (!id || index < 0) return void (this.submenuReach = null);
+		const row = this.submenuRows[index];
+		if (row && !row.disabled) this.submenuReach = { id, index };
+	}
+
+	/** Open a submenu from the keyboard and reach its first row that can be chosen. */
+	enterSubmenu(itemId: string) {
+		this.openSubmenu(itemId);
+		this.focusSubmenuAt(this.submenuRows.findIndex((r) => !r.disabled));
+	}
+
+	/** Move through the open submenu's rows, skipping the disabled ones and wrapping at the ends. */
+	focusSubmenuBy(step: 1 | -1) {
+		const rows = this.submenuRows;
+		const n = rows.length;
+		const from = this.submenuFocusedIndex;
+		for (let i = 1; i <= n; i++) {
+			const at = ((((from < 0 && step < 0 ? n : from) + step * i) % n) + n) % n;
+			if (!rows[at].disabled) return this.focusSubmenuAt(at);
+		}
+	}
+
+	/** Reach the open submenu's first row that can be chosen, or its last. */
+	focusSubmenuEdge(last: boolean) {
+		const rows = this.submenuRows;
+		const at = last ? rows.findLastIndex((r) => !r.disabled) : rows.findIndex((r) => !r.disabled);
+		if (at >= 0) this.focusSubmenuAt(at);
+	}
+
+	/** Reach the next submenu row whose label starts with `char`. Returns whether one does. */
+	focusSubmenuStarting(char: string): boolean {
+		const at = rowStarting(this.submenuRows, this.submenuFocusedIndex, char);
+		if (at >= 0) this.focusSubmenuAt(at);
+		return at >= 0;
+	}
+
+	/** Choose the submenu row the keys have reached. */
+	activateSubmenuFocused() {
+		const row = this.submenuRows[this.submenuFocusedIndex];
+		if (row) void this.executeAction(row);
 	}
 
 	/**
@@ -263,8 +351,8 @@ class ContextMenuStore {
 	activateFocused() {
 		if (this.focusedIndex >= 0 && this.focusedIndex < this.items.length) {
 			const item = this.items[this.focusedIndex];
-			if (item.submenu) {
-				this.openSubmenu(item.id);
+			if (item.submenu && !item.action) {
+				this.enterSubmenu(item.id);
 			} else {
 				this.executeAction(item);
 			}

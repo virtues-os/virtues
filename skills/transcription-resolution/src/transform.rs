@@ -40,6 +40,10 @@ const MAX_TRANSCRIBE_ATTEMPTS: i64 = 4;
 /// backoff window also lets the queue flow past it to fresh records meanwhile.
 const RETRY_BACKOFF_BASE_SECS: i64 = 120;
 
+/// How many gave-up recordings `recheck_gave_up` looks at in one run. Each is
+/// one file read, so a server with hundreds clears them in a few runs.
+const RECHECK_BATCH: i64 = 200;
+
 /// Post-transcription hallucination guard. Gemini's failure mode on near-silent
 /// audio is fluent narration of nothing — a "morning routine" invented over a
 /// quiet room. We catch it by proportion: a transcript can only be as long as
@@ -167,11 +171,109 @@ struct PendingRecording {
 /// That invariant used to rest on this comment. It now rests on
 /// `storage::lake::lake_root`, which both sides call.
 fn read_audio(audio_url: &str) -> std::io::Result<Vec<u8>> {
+    std::fs::read(audio_path(audio_url))
+}
+
+/// Where `audio_url` is on disk: in the lake if the file is there, otherwise
+/// the path as stored.
+fn audio_path(audio_url: &str) -> std::path::PathBuf {
     let in_lake = virtues::storage::lake::lake_root().join(audio_url);
     if in_lake.exists() {
-        return std::fs::read(in_lake);
+        in_lake
+    } else {
+        std::path::PathBuf::from(audio_url)
     }
-    std::fs::read(audio_url)
+}
+
+/// Put the repaired bytes where the unfinished file was. The new file is
+/// written beside the old one and renamed over it, so a reader sees one or the
+/// other whole. The lake's row for the object then gets the new size and
+/// digest.
+async fn store_repaired(db: &PgPool, audio_url: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let path = audio_path(audio_url);
+    let mut tmp_name = path.file_name().context("audio path has no file name")?.to_owned();
+    tmp_name.push(".repair-tmp");
+    let tmp = path.with_file_name(tmp_name);
+    let written = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("write {}", path.display()));
+    }
+    virtues::storage::lake::record_media_rewrite(db, audio_url, bytes)
+        .await
+        .context("update the lake row")?;
+    Ok(())
+}
+
+/// Give recordings that gave up before this code existed one more pass, if
+/// their file is the kind `repair` can rebuild.
+///
+/// A recording uploaded unfinished failed at the model every time and stopped
+/// at the attempt cap. The drain's SELECT cannot tell those from recordings
+/// that gave up for another reason, because the difference is in the file. So
+/// this looks once at the file of each gave-up recording: one with no `moov`
+/// gets its attempts cleared and goes through the drain again, where it is
+/// repaired. Every recording looked at is marked `moov_checked`, so it is
+/// never looked at twice, and a recording that gave up for another reason
+/// stays given up. The skill's gate lets a run start while unmarked gave-up
+/// recordings remain.
+async fn recheck_gave_up(db: &PgPool) -> Result<()> {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        r#"SELECT r.source_stream_id, r.audio_url
+             FROM data_audio_recording r
+             LEFT JOIN data_communication_transcription t
+                 ON t.source_stream_id = r.source_stream_id
+            WHERE t.id IS NULL
+              AND COALESCE((r.metadata->>'transcribe_attempts')::int, 0) >= $1
+              AND r.metadata->>'moov_checked' IS NULL
+            ORDER BY r.created_at ASC
+            LIMIT $2"#,
+    )
+    .bind(MAX_TRANSCRIBE_ATTEMPTS)
+    .bind(RECHECK_BATCH)
+    .fetch_all(db)
+    .await
+    .context("failed to query gave-up recordings")?;
+
+    let mut reopened = 0usize;
+    for (stream_id, audio_url) in &rows {
+        // A missing or unreadable file is not one the repair can help.
+        let unfinished = audio_url
+            .as_deref()
+            .and_then(|u| read_audio(u).ok())
+            .is_some_and(|b| crate::repair::lacks_moov(&b));
+        let sql = if unfinished {
+            r#"UPDATE data_audio_recording
+                  SET metadata = (COALESCE(metadata, '{}'::jsonb)
+                                  - 'transcribe_attempts' - 'transcribe_last_attempt')
+                                 || '{"moov_checked": true}'::jsonb
+                WHERE source_stream_id = $1"#
+        } else {
+            r#"UPDATE data_audio_recording
+                  SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"moov_checked": true}'::jsonb
+                WHERE source_stream_id = $1"#
+        };
+        sqlx::query(sql)
+            .bind(stream_id)
+            .execute(db)
+            .await
+            .context("failed to mark a gave-up recording as checked")?;
+        reopened += unfinished as usize;
+    }
+    if !rows.is_empty() {
+        tracing::info!(
+            checked = rows.len(),
+            reopened,
+            "looked at gave-up recordings for files uploaded unfinished"
+        );
+    }
+    Ok(())
 }
 
 /// Decode one queried row into a `PendingRecording`, surfacing a column-decode
@@ -221,6 +323,12 @@ async fn wake_waiting(db: &PgPool) -> bool {
 ///
 /// Returns `(transcribed_via_gemini, skipped_silent, failed)`.
 pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)> {
+    // A failure here costs old recordings their second pass this run. It must
+    // not stop new ones being transcribed.
+    if let Err(e) = recheck_gave_up(db).await {
+        tracing::warn!(error = %e, "could not recheck gave-up recordings");
+    }
+
     let rows = sqlx::query(
         r#"
         SELECT r.source_stream_id, r.started_at, r.ended_at, r.duration_seconds,
@@ -369,7 +477,7 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
         };
 
         // Read the audio file from disk.
-        let audio_bytes = match read_audio(audio_url) {
+        let mut audio_bytes = match read_audio(audio_url) {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!(
@@ -383,6 +491,72 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
                 continue;
             }
         };
+        // A file the phone uploaded before closing it has no index, so neither
+        // the speech check nor the model can read it. Rebuild it first.
+        if crate::repair::lacks_moov(&audio_bytes) {
+            match crate::repair::repair(&audio_bytes) {
+                crate::repair::Repair::Repaired { bytes, frames, dropped_tail_bytes } => {
+                    tracing::info!(
+                        stream_id = %rec.source_stream_id,
+                        frames,
+                        dropped_tail_bytes,
+                        "rebuilt an audio file that was uploaded unfinished"
+                    );
+                    // If the write fails the stored file stays unfinished and
+                    // this run still transcribes the repaired bytes.
+                    if let Err(e) = store_repaired(db, audio_url, &bytes).await {
+                        tracing::warn!(stream_id = %rec.source_stream_id, error = %e,
+                            "could not finish storing the rebuilt audio file");
+                    }
+                    audio_bytes = bytes;
+                }
+                crate::repair::Repair::NoAudio => {
+                    tracing::info!(
+                        stream_id = %rec.source_stream_id,
+                        bytes = audio_bytes.len(),
+                        "unfinished audio file holds no frames; recording as silent"
+                    );
+                    match insert_silent_transcript(db, rec).await {
+                        Ok(_) => skipped += 1,
+                        Err(e) => {
+                            tracing::warn!(stream_id = %rec.source_stream_id, error = %e,
+                                "failed to insert silent transcript for an empty unfinished file");
+                            record_attempt_failure(db, &rec.source_stream_id).await;
+                            failed += 1;
+                        }
+                    }
+                    continue;
+                }
+                // No reader can open the file as it is, so the model is not
+                // asked. The attempt counts, and the file is left alone. The
+                // mark keeps `recheck_gave_up` from clearing the attempts once
+                // they reach the cap, which would start them over.
+                crate::repair::Repair::Unreadable(why) => {
+                    tracing::warn!(
+                        stream_id = %rec.source_stream_id,
+                        reason = %why,
+                        "unfinished audio file could not be rebuilt"
+                    );
+                    record_attempt_failure(db, &rec.source_stream_id).await;
+                    let marked = sqlx::query(
+                        r#"UPDATE data_audio_recording
+                              SET metadata = COALESCE(metadata, '{}'::jsonb)
+                                             || '{"moov_checked": true}'::jsonb
+                            WHERE source_stream_id = $1"#,
+                    )
+                    .bind(&rec.source_stream_id)
+                    .execute(db)
+                    .await;
+                    if let Err(e) = marked {
+                        tracing::warn!(stream_id = %rec.source_stream_id, error = %e,
+                            "failed to mark an unreadable recording as checked");
+                    }
+                    failed += 1;
+                    continue;
+                }
+            }
+        }
+
         // Empty/glitch recordings (a few-byte AAC container with no samples)
         // make Gemini return an empty body → "EOF while parsing ... raw:" →
         // counted `failed` and retried every cron tick FOREVER, burning a paid
@@ -1040,6 +1214,9 @@ mod degeneracy_tests {
     fn the_gate_gives_up_where_the_drain_does() {
         let skill = include_str!("../SKILL.md");
         assert!(skill.contains(&format!("'transcribe_attempts')::int, 0) < {MAX_TRANSCRIBE_ATTEMPTS}")), "{skill}");
+        // A run also starts for the gave-up recordings `recheck_gave_up` has
+        // not looked at, and for no others.
+        assert!(skill.contains("OR r.metadata->>'moov_checked' IS NULL"), "{skill}");
     }
 
     #[test]

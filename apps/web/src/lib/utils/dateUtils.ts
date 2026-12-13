@@ -116,6 +116,25 @@ export function formatTimeAgo(timestamp: string | null): string {
 }
 
 /**
+ * A short age for the end of a row: "now", "12m", "3h", "4d".
+ * `words` says the same fact in a sentence, for a label.
+ */
+export function compactAge(at: number, now = Date.now()): { short: string; words: string } | null {
+	if (!at || Number.isNaN(at)) return null;
+	const mins = Math.floor((now - at) / 60_000);
+	if (mins < 1) return { short: 'now', words: 'Just now' };
+	if (mins < 60) {
+		return { short: `${mins}m`, words: mins === 1 ? '1 minute ago' : `${mins} minutes ago` };
+	}
+	const hours = Math.floor(mins / 60);
+	if (hours < 24) {
+		return { short: `${hours}h`, words: hours === 1 ? '1 hour ago' : `${hours} hours ago` };
+	}
+	const days = Math.floor(hours / 24);
+	return { short: `${days}d`, words: days === 1 ? '1 day ago' : `${days} days ago` };
+}
+
+/**
  * When something happened, or will, worded to sit inside a sentence: "just
  * now", "4 minutes ago", "in 20 minutes", "today at 7:00 AM", "yesterday at
  * 11:00 PM", "tomorrow at 9:00 AM", "on Monday at 9:00 AM", "on November 12".

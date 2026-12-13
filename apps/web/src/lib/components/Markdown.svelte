@@ -7,6 +7,7 @@
 	import RecordCard, { type CardSource } from './RecordCard.svelte';
 	import { RECORD_CITE, recordCards, type RecordCiteDetail } from '$lib/utils/recordCards.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { openFromClick } from '$lib/tabs/opening';
 	import LinkChip from './LinkChip.svelte';
 	import MarkdownCodeBlock from './MarkdownCodeBlock.svelte';
 	import Icon from './Icon.svelte';
@@ -255,8 +256,7 @@
 						data-cite-route={url}
 						aria-haspopup="dialog"
 						onclick={(e) => {
-							if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(url, { label: token.text });
-							else cards.show(url, e.currentTarget, e.detail === 0);
+							if (!openFromClick(e, url, token.text)) cards.show(url, e.currentTarget, e.detail === 0);
 						}}
 					>{@render children()}</button>
 				{:else if target.kind === 'query'}

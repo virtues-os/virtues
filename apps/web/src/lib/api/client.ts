@@ -5,6 +5,7 @@
  * via Vite proxy (see vite.config.ts).
  */
 
+import type { BookmarkPiece } from '$lib/bookmarks/api';
 import { sanitizeUrl } from '$lib/utils/urlUtils';
 
 import { noteRequestId } from '$lib/log';
@@ -2638,6 +2639,8 @@ export interface ItemPreview {
 	title?: string;
 	question?: string;
 	text: string;
+	/** A kept piece of a page. Its `title` is the page's and its `text` your reason for keeping it. */
+	piece?: BookmarkPiece;
 }
 
 /** GET /api/projects/:id/previews — previews keyed by the item's url. A thing with no text has no entry. */

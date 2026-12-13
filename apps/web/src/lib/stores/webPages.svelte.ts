@@ -18,6 +18,8 @@ import { webKeep } from '$lib/stores/webKeep.svelte';
 const STORAGE_KEY = 'virtues-web-pages';
 /** Whether extensions are on in this app: 'on', or absent for off. */
 const EXTENSIONS_KEY = 'virtues-web-extensions';
+/** Set once this window has started, so a reload does not open another page. */
+const LAUNCHED_KEY = 'virtues-web-launched';
 /** The most pages kept in the list. Older ones close. */
 const MAX_PAGES = 60;
 
@@ -92,13 +94,22 @@ class WebPagesStore {
 	typed = $state<Record<string, string>>({});
 
 	#started = false;
+	/** Waiting for the core to say whether this app is the default browser, at launch. */
+	#launching = false;
 
 	start(): void {
 		if (this.#started) return;
 		this.#started = true;
 		this.#load();
-		void onWebPageEvent((e) => this.#event(e)).then(() => {
-			void this.#takeOpened();
+		void onWebPageEvent((e) => this.#event(e)).then(async () => {
+			const links = await this.#takeOpened();
+			// Launched as your default browser with no link to open, the app
+			// starts on a new web page, its address field ready to type in.
+			if (!links && !sessionStorage.getItem(LAUNCHED_KEY)) {
+				this.#launching = true;
+				void webPage({ cmd: 'default_browser' });
+			}
+			sessionStorage.setItem(LAUNCHED_KEY, '1');
 			if (localStorage.getItem(EXTENSIONS_KEY) === 'on') void webPage({ cmd: 'extensions_on', on: true });
 		});
 	}
@@ -114,22 +125,38 @@ class WebPagesStore {
 
 	addExtension(address: string): void {
 		this.extensionError = null;
+		if (!this.extensions.on) this.setExtensions(true);
 		void webPage({ cmd: 'extension_add', address });
 	}
 
 	/** Open the web links macOS sent while Virtues is your default browser. */
-	async #takeOpened(): Promise<void> {
-		for (const url of await takeOpenedLinks()) this.openNew(url);
+	async #takeOpened(): Promise<number> {
+		const links = await takeOpenedLinks();
+		for (const url of links) this.openNew(url);
+		return links.length;
+	}
+
+	/** On launch as your default browser: show an empty web page, reusing one already in front. */
+	#openOnLaunch(): void {
+		const route = windowShellStore.focusedTab?.route ?? '';
+		const id = route.startsWith('/web/') ? route.slice('/web/'.length) : '';
+		if (id && this.pages[id] && !this.pages[id].url) this.focusAddress(id);
+		else this.openNew();
 	}
 
 	route(id: string): string {
 		return `/web/${id}`;
 	}
 
-	/** Open a new page in the main view, empty or at `url`. Returns its id. */
+	/**
+	 * Open a new page in the main view, empty or at `url`, as a new tab in
+	 * tabs on top. Returns its id.
+	 */
 	openNew(url = ''): string {
 		const id = this.create(url);
-		windowShellStore.open(this.route(id), { label: url ? siteOf(url) : 'New web page', surface: 'main' });
+		const label = url ? siteOf(url) : 'New web page';
+		if (windowShellStore.tabsOn) windowShellStore.openTab(this.route(id), { label });
+		else windowShellStore.open(this.route(id), { label, surface: 'main' });
 		return id;
 	}
 
@@ -202,6 +229,15 @@ class WebPagesStore {
 	/** Back or forward in the page's own history. */
 	step(id: string, dir: 'back' | 'forward'): void {
 		if (this.pages[id]?.url) void webPage({ cmd: dir, id });
+	}
+
+	/**
+	 * Put a page away as closing its tab in tabs on top does: the core keeps
+	 * its address and Back list and lets its process go, and the page stays
+	 * in the list, so reopening the tab (⇧⌘T) shows it where it was.
+	 */
+	suspend(id: string): void {
+		if (this.pages[id]) void webPage({ cmd: 'suspend', id });
 	}
 
 	close(id: string): void {
@@ -320,6 +356,10 @@ class WebPagesStore {
 				return;
 			case 'default_browser':
 				this.isDefaultBrowser = e.is;
+				if (this.#launching) {
+					this.#launching = false;
+					if (e.is) this.#openOnLaunch();
+				}
 				return;
 			case 'captured':
 				void webKeep.captured(e);

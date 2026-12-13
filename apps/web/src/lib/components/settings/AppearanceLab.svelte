@@ -43,6 +43,9 @@
 	import { glass } from '$lib/stores/glass.svelte';
 	import { motion } from '$lib/stores/motion.svelte';
 	import { sounds } from '$lib/stores/sounds.svelte';
+	import { sidebarState, type HiddenStyle } from '$lib/stores/sidebarState.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
+	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 	import { background } from '$lib/stores/background.svelte';
 	import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
 	import { parseSetting } from '$lib/backgrounds/resolve';
@@ -87,6 +90,13 @@
 		{ value: 'm', label: 'Medium' },
 		{ value: 'l', label: 'Large' },
 	] as const satisfies readonly { value: TextSize; label: string }[];
+
+	/** What the hidden sidebar leaves: the same choice as its right-click menu (hiddenMenu). */
+	const HIDDEN_STYLES = [
+		{ value: 'icons', label: 'Show icons' },
+		{ value: 'tabs', label: 'Show tabs' },
+		{ value: 'none', label: 'Hide completely' },
+	] as const satisfies readonly { value: HiddenStyle; label: string }[];
 
 	const YOURS_KEY = 'virtues-look-yours';
 
@@ -406,6 +416,25 @@
 					</div>
 				</div>
 			</section>
+
+			<!-- On this device, as the sidebar's width is. The phone has no sidebar. -->
+			{#if !mobileLayout.isMobile}
+				<section>
+					<h2 class="label">Layout</h2>
+					<div class="row" id="setting-hidden-sidebar" data-setting="hidden-sidebar">
+						<span>{title('hidden-sidebar')}</span>
+						<div class="ctl">
+							<Segmented
+								label={title('hidden-sidebar')}
+								value={sidebarState.hiddenStyle}
+								options={HIDDEN_STYLES}
+								onchange={(v) => (sidebarState.hiddenStyle = v)}
+							/>
+						</div>
+					</div>
+					<p class="help">{shortcuts.format('mod+b')} shows and hides the sidebar.</p>
+				</section>
+			{/if}
 
 			<section>
 				<h2 class="label">Sound</h2>

@@ -18,7 +18,7 @@ export function useFloating(
 	options: FloatingOptions = {}
 ) {
 	const {
-		placement = 'bottom-start',
+		placement: placementOption = 'bottom-start',
 		strategy = 'fixed',
 		offset: offsetValue = 8,
 		flip: enableFlip = true,
@@ -26,10 +26,14 @@ export function useFloating(
 		padding = 8
 	} = options;
 
+	// A getter is read each time the anchor changes, for a surface whose
+	// side depends on what opened it (the context menu).
+	const placementNow = () => (typeof placementOption === 'function' ? placementOption() : placementOption);
+
 	let state = $state<FloatingState>({
 		x: 0,
 		y: 0,
-		placement
+		placement: placementNow()
 	});
 
 	$effect(() => {
@@ -38,6 +42,7 @@ export function useFloating(
 		const arrowEl = getArrow();
 
 		if (!anchor || !floatingEl) return;
+		const placement = placementNow();
 
 		// Capture for closure
 		const floating = floatingEl;

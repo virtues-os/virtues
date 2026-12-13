@@ -10,6 +10,7 @@
  */
 
 import { sameData } from '$lib/utils/sameData';
+import { pinsStore } from '$lib/stores/pins.svelte';
 import {
 	listProjects,
 	getProject,
@@ -208,7 +209,9 @@ export class ProjectStore {
 			main_subject_url: opts?.main_subject_url,
 			goal: opts?.goal,
 		});
-		await this.load();
+		// Your server pinned it, so the sidebar's pins are read again.
+		await Promise.all([this.load(), pinsStore.load()]);
+		pinsStore.flash(`/project/${project.id}`);
 		return project;
 	}
 

@@ -9,6 +9,11 @@
 // is refused. Its button's popup is a native popover, so it shows above the
 // pages. Added extensions are unpacked under the app's Application Support
 // folder and loaded again at launch while extensions are on.
+//
+// Each extension's button in the page's bar shows its icon and badge, sent to
+// the app whenever they change. Updates are checked once a day: one that asks
+// for nothing new is put in place quietly, and one that asks for more waits
+// in Settings until you agree to it in the same dialog.
 
 import AppKit
 import WebKit
@@ -42,6 +47,15 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
     var current: String?
     /// Where the app drew the button an extension's popup points at.
     var anchor: NSRect = .zero
+    /// The list last sent to the app, so an unchanged one is not sent again.
+    var lastList = ""
+    /// Looks for changed icons and badges while extensions are on.
+    var watch: Timer?
+    /// Checks for updates once a day while extensions are on.
+    var updateTimer: Timer?
+    /// Updates that ask for more than the extension has, by extension, with
+    /// the version waiting.
+    var waiting: [String: String] = [:]
 
     lazy var folder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -56,11 +70,24 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
             let c = WKWebExtensionController(configuration: .default())
             c.delegate = self
             controller = c
-            Task { await loadInstalled() }
+            Task {
+                await loadInstalled()
+                await checkUpdates()
+            }
+            watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+                MainActor.assumeIsolated { Extensions.shared.emitList(onlyIfChanged: true) }
+            }
+            updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in
+                MainActor.assumeIsolated { Task { await Extensions.shared.checkUpdates() } }
+            }
         } else if !on, let c = controller {
             for ctx in c.extensionContexts { try? c.unload(ctx) }
             controller = nil
             tabs = [:]
+            watch?.invalidate()
+            updateTimer?.invalidate()
+            watch = nil
+            updateTimer = nil
             emitList()
         }
     }
@@ -100,6 +127,8 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
     /// Load an extension you agreed to, with what it asked for at install.
     func load(_ ext: WKWebExtension, id: String) {
         guard let controller else { return }
+        // A new version takes the place of the one loaded now.
+        if let old = controller.extensionContexts.first(where: { $0.uniqueIdentifier == id }) { try? controller.unload(old) }
         let ctx = WKWebExtensionContext(for: ext)
         ctx.uniqueIdentifier = id
         for p in ext.requestedPermissions { ctx.setPermissionStatus(.grantedExplicitly, for: p) }
@@ -130,10 +159,21 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
     func install(_ id: String) async {
         let fail = { (m: String) in emit(["type": "extension_error", "message": m]) }
         let url = URL(string: "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0&acceptformat=crx3&x=id%3D\(id)%26uc")!
+        guard let (tmp, ext) = await fetch(id, from: url, fail: fail) else { return }
+        guard confirm(ext) else {
+            try? FileManager.default.removeItem(at: tmp)
+            return
+        }
+        waiting[id] = nil
+        await put(id, from: tmp, fail: fail)
+    }
+
+    /// Download an extension from the store and unpack it to a folder of its own.
+    func fetch(_ id: String, from url: URL, fail: (String) -> Void) async -> (URL, WKWebExtension)? {
         guard let (data, response) = try? await URLSession.shared.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200, let zip = Extensions.zipOf(crx: data) else {
             fail("The Chrome Web Store did not send that extension. Check the address and try again.")
-            return
+            return nil
         }
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("virtues-ext-\(id)", isDirectory: true)
         try? FileManager.default.removeItem(at: tmp)
@@ -143,16 +183,18 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
             try Extensions.unzip(zipFile, into: tmp)
         } catch {
             fail("That extension could not be unpacked.")
-            return
+            return nil
         }
         guard let ext = try? await WKWebExtension(resourceBaseURL: tmp) else {
-            fail("That extension does not work in Virtues.")
-            return
-        }
-        guard confirm(ext) else {
             try? FileManager.default.removeItem(at: tmp)
-            return
+            fail("That extension does not work in Virtues.")
+            return nil
         }
+        return (tmp, ext)
+    }
+
+    /// Move an unpacked extension into place and load it.
+    func put(_ id: String, from tmp: URL, fail: (String) -> Void) async {
         let dest = folder.appendingPathComponent(id, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: dest)
@@ -162,6 +204,61 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
         }
         if let installed = try? await WKWebExtension(resourceBaseURL: dest) { load(installed, id: id) }
         emitList()
+    }
+
+    // MARK: updates
+
+    /// Ask the store for each extension's newest version. One that asks for
+    /// nothing new is put in place; one that asks for more waits for you.
+    func checkUpdates() async {
+        guard let controller else { return }
+        for ctx in controller.extensionContexts {
+            let id = ctx.uniqueIdentifier
+            let have = ctx.webExtension.version ?? "0"
+            let ask = URL(string: "https://clients2.google.com/service/update2/crx?response=updatecheck&prodversion=131.0&acceptformat=crx3&x=id%3D\(id)%26v%3D\(have)%26uc")!
+            guard let (data, _) = try? await URLSession.shared.data(from: ask),
+                  let answer = Extensions.updateIn(String(decoding: data, as: UTF8.self)),
+                  Extensions.newer(answer.version, than: have) else { continue }
+            // Quiet: a failed check is tried again tomorrow.
+            guard let (tmp, ext) = await fetch(id, from: answer.url, fail: { _ in }) else { continue }
+            if Extensions.asksForMore(ext, than: ctx.webExtension) {
+                try? FileManager.default.removeItem(at: tmp)
+                waiting[id] = answer.version
+            } else {
+                waiting[id] = nil
+                await put(id, from: tmp, fail: { _ in })
+            }
+        }
+        emitList()
+    }
+
+    /// The version and address in the store's update answer, when it has one.
+    static func updateIn(_ xml: String) -> (version: String, url: URL)? {
+        guard let tag = xml.range(of: "<updatecheck[^>]*>", options: .regularExpression).map({ String(xml[$0]) }),
+              tag.contains("status=\"ok\"") else { return nil }
+        func attr(_ name: String) -> String? {
+            guard let r = tag.range(of: "\(name)=\"[^\"]*\"", options: .regularExpression) else { return nil }
+            return String(tag[r].dropFirst(name.count + 2).dropLast()).replacingOccurrences(of: "&amp;", with: "&")
+        }
+        guard let v = attr("version"), let c = attr("codebase"), let u = URL(string: c), u.scheme == "https" else { return nil }
+        return (v, u)
+    }
+
+    /// Whether version `a` is later than `b`, compared part by part.
+    static func newer(_ a: String, than b: String) -> Bool {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(x.count, y.count) {
+            let p = i < x.count ? x[i] : 0, q = i < y.count ? y[i] : 0
+            if p != q { return p > q }
+        }
+        return false
+    }
+
+    /// Whether a new version asks for a permission or sites the old one did not.
+    static func asksForMore(_ new: WKWebExtension, than old: WKWebExtension) -> Bool {
+        let powers = Set(new.requestedPermissions.map(\.rawValue)).subtracting(old.requestedPermissions.map(\.rawValue))
+        let sites = Set(new.allRequestedMatchPatterns.map(\.string)).subtracting(old.allRequestedMatchPatterns.map(\.string))
+        return !powers.isEmpty || !sites.isEmpty
     }
 
     /// Show what an extension asks to do, before it is added.
@@ -215,16 +312,45 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
 
     // MARK: buttons
 
-    func emitList() {
+    /// Send the added extensions, with each one's icon and badge for the page
+    /// on screen. The watch sends it only when something changed.
+    func emitList(onlyIfChanged: Bool = false) {
         let tab = current.flatMap { tabs[$0] }
         let list: [[String: Any]] = (controller?.extensionContexts ?? [])
             .sorted { ($0.webExtension.displayName ?? "") < ($1.webExtension.displayName ?? "") }
             .map { ctx in
                 let action = ctx.action(for: tab)
-                return ["id": ctx.uniqueIdentifier, "name": ctx.webExtension.displayName ?? ctx.uniqueIdentifier,
-                        "badge": action?.badgeText ?? ""]
+                let id = ctx.uniqueIdentifier
+                var item: [String: Any] = [
+                    "id": id, "name": ctx.webExtension.displayName ?? id,
+                    "label": action?.label ?? "", "badge": action?.badgeText ?? "",
+                    "version": ctx.webExtension.version ?? "",
+                ]
+                let icon = action?.icon(for: CGSize(width: 16, height: 16)) ?? ctx.webExtension.icon(for: CGSize(width: 16, height: 16))
+                if let png = Extensions.png(icon) { item["icon"] = png }
+                if let v = waiting[id] { item["update"] = v }
+                return item
             }
-        emit(["type": "extensions", "on": controller != nil, "list": list])
+        let key = (try? JSONSerialization.data(withJSONObject: list, options: [.sortedKeys]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let on = controller != nil
+        if onlyIfChanged && key == lastList { return }
+        lastList = key
+        emit(["type": "extensions", "on": on, "list": list])
+    }
+
+    /// An icon as a 32-pixel PNG, for a 16-point button on a Retina screen.
+    static func png(_ image: NSImage?) -> String? {
+        guard let image, let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = rep.representation(using: .png, properties: [:]) else { return nil }
+        return "data:image/png;base64," + data.base64EncodedString()
     }
 
     /// Press an extension's button, drawn by the app at `rect` (CSS pixels).

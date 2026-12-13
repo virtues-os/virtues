@@ -260,9 +260,8 @@ struct Template {
     /// A `SKILL.md`'s `icon`, an `ri:` id, for the `/` menu.
     #[serde(skip)]
     icon: Option<String>,
-    /// A `SKILL.md`'s `gate`, its older spelling `run: sql …`, or the text
-    /// of a `.sql` file `run` names: read-only SQL run before the program or
-    /// the prompt (`skill_runner::run_sql`).
+    /// A `SKILL.md`'s `gate`: read-only SQL run before the program or the
+    /// prompt (`skill_runner::run_sql`).
     #[serde(skip)]
     run_sql: Option<String>,
     /// A `SKILL.md`'s data trigger (`crate::scheduler::watch`).
@@ -1010,8 +1009,7 @@ pub(crate) fn read_skill_md(
 /// A `SKILL.md` folder as the `setup` arguments that would write it, for
 /// `virtues skill put`: the same keys by the same names. A key setup does
 /// not write (`source`, `secrets`, `icon`, …) or a `run` that is code is
-/// refused with what to change, since `put` would drop it. A `run: sql`
-/// saved before `gate` is sent as `gate`.
+/// refused with what to change, since `put` would drop it.
 pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::Result<serde_json::Value, String> {
     let name = folder
         .file_name()
@@ -1028,7 +1026,7 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
         return Err(format!("`put` cannot carry {}; remove them or set the skill up by hand", unsupported.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")));
     }
     let value = |k: &str| skill::key_value(&text, k);
-    if value("run").is_some_and(|r| !r.starts_with("sql ")) {
+    if value("run").is_some() {
         return Err("`run` names code, which `put` cannot carry".into());
     }
     let mut args = serde_json::json!({ "name": name });
@@ -1036,10 +1034,6 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
         if let Some(v) = value(key) {
             args[key] = serde_json::json!(v);
         }
-    }
-    // TODO(2026-11-29): remove with the reader's `run: sql` (skill.rs).
-    if let Some(sql) = value("run").and_then(|r| r.strip_prefix("sql ").map(str::to_string)) {
-        args["gate"] = serde_json::json!(sql.trim());
     }
     if let Some(v) = value("invoke") {
         args["invoke"] = serde_json::json!(v.split(',').map(str::trim).filter(|i| *i != "none").collect::<Vec<_>>());

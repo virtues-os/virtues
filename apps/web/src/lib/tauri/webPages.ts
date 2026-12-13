@@ -25,6 +25,7 @@ export type WebPageCommand =
 	| { cmd: 'hide'; id?: string }
 	| { cmd: 'freeze'; id: string }
 	| { cmd: 'close'; id: string }
+	| { cmd: 'suspend'; id: string }
 	| { cmd: 'go'; id: string; url: string }
 	| { cmd: 'back' | 'forward' | 'reload' | 'stop' | 'focus' | 'find_clear'; id: string }
 	| { cmd: 'find'; id: string; text: string; backwards?: boolean }
@@ -62,14 +63,21 @@ export type WebPageEvent =
 	| { type: 'shortcut'; key: string; shift: boolean; alt: boolean; ctrl: boolean }
 	| { type: 'error'; message: string };
 
-/** One page in the history: its address at its latest visit (unix ms). */
-/** An added browser extension, as its button shows it. */
+/** An added browser extension, as its button shows it on the page on screen. */
 export interface WebExtension {
 	id: string;
 	name: string;
+	/** The button's own label, when the extension sets one. */
+	label?: string;
 	badge: string;
+	version?: string;
+	/** Its icon, a PNG data address. */
+	icon?: string;
+	/** A newer version that asks for more, waiting for you to agree to it. */
+	update?: string;
 }
 
+/** One page in the history: its address at its latest visit (unix ms). */
 export interface WebVisit {
 	url: string;
 	title: string | null;

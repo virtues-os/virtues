@@ -21,6 +21,7 @@ import { toast } from 'svelte-sonner';
 import { pendingPrompt } from '$lib/stores/pendingPrompt.svelte';
 import { notifyEnded, notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 import { pinMenuItem } from '$lib/pins/pinAction';
+import { pinsStore } from '$lib/stores/pins.svelte';
 
 /**
  * Ask for a name, make the project, and open it (in the tab you are on,
@@ -149,6 +150,8 @@ export async function fileIntoProject(
 	}
 	try {
 		await projectStore.addItem(project.id, t.url);
+		// A pinned project's row shows where it went.
+		pinsStore.flash(`/project/${project.id}`);
 		toast(home ? `Moved to ${project.name}` : `Added to ${project.name}`);
 	} catch (e) {
 		console.error('[projectActions] Failed to add to project:', e);

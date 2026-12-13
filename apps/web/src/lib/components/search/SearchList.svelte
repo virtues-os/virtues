@@ -137,10 +137,12 @@
 	/**
 	 * Open what you picked where search was opened to open it (`search.into`):
 	 * in the main view from ⌘K, as a tab in the side pane from its +. A thing
-	 * already on screen comes to the front.
+	 * already on screen comes to the front. In tabs on top it opens in a new
+	 * tab after this one, or selects the tab that already has it.
 	 */
 	function show(route: string, label?: string) {
 		if (search.into === "side") windowShellStore.openBeside(route, { label });
+		else if (windowShellStore.tabsOn) windowShellStore.openTab(route, { label });
 		else windowShellStore.open(route, { label, focusExisting: true, surface: "main" });
 	}
 

@@ -23,6 +23,14 @@
  *
  * The phone has one window: no side pane, and the main item navigates in
  * place with its own history, as it always has.
+ *
+ * While the hidden sidebar shows tabs (`setTabsMode`, design.md "Tabs on
+ * top"), the main view has a strip of tabs across the window's top row.
+ * Each tab (`MainTab`) holds its own stack and index. The selected tab's
+ * are the window's `stack` and `index`, so everything above works on it
+ * unchanged, and switching tabs swaps them. The doors and the pins stand at
+ * the strip's start as tabs of their own (`homes`). With the sidebar shown
+ * the tabs wait, and the window's one stack goes on as before.
  */
 
 import { type Tab, type TabType, type SavedPane, routeToEntityId } from '$lib/tabs/types';
@@ -53,9 +61,35 @@ export interface SideSet {
 export type Surface = 'main' | 'side';
 type TabFields = Pick<Tab, 'type' | 'label' | 'icon' | 'storagePath' | 'virtuesPage'>;
 
+/**
+ * A tab of the strip across the window's top row (tabs on top): a main item
+ * with its own Back and Forward. While it is selected the window's `stack`
+ * and `index` are its own, and these two wait until it is switched away.
+ */
+export interface MainTab {
+	id: string;
+	stack: Tab[];
+	index: number;
+	/** The route of the door or pin this tab stands for. */
+	home?: string;
+}
+
+/** One tab as the strip draws it. `front` is null for a door or pin not opened yet. */
+export interface StripTab {
+	id: string;
+	home: string | null;
+	front: Tab | null;
+}
+
+/** A tab closed from the strip or the side pane, for ⇧⌘T and Recently closed. */
+export type ClosedTab =
+	| { kind: 'main'; tab: MainTab; at: number; closedAt: number }
+	| { kind: 'side'; tab: Tab; key: string; at: number; closedAt: number };
+
 /** Where a tab lives in the shell. */
 type Place =
 	| { kind: 'main'; index: number }
+	| { kind: 'tab'; tab: MainTab; index: number }
 	| { kind: 'side'; key: string; set: SideSet }
 	| { kind: 'browser' };
 
@@ -71,7 +105,9 @@ type TabInput = Omit<Tab, 'id' | 'createdAt' | 'history' | 'historyIndex'>;
  * `migratePerSpaceTabKeys` deletes every key with that prefix.
  */
 const SHELL_STORAGE_KEY = 'virtues-window-shell';
-const SHELL_STORAGE_VERSION = 11;
+const SHELL_STORAGE_VERSION = 12;
+/** A shell saved before the tabs on top, which loads with no tabs. */
+const SHELL_STORAGE_VERSION_BEFORE_TABS = 11;
 /** The desktop's tabs before the side pane: read once, to migrate them. */
 const LEGACY_TAB_STORAGE_KEY = 'virtues-window-tabs';
 // The phone shell keeps its own state, under a key that deliberately does NOT
@@ -89,8 +125,10 @@ const TAB_SAVE_DELAY_MS = 250;
 const HISTORY_CAP = 50;
 /** Side sets are kept for this many items, the ones shown most recently. */
 const SIDE_SETS_CAP = 50;
-/** How many closed side tabs ⌘⇧T can bring back. */
-const CLOSED_TABS_CAP = 20;
+/** How many closed tabs, main and side, Recently closed keeps. */
+const CLOSED_TABS_CAP = 10;
+/** The id the strip gives a door or pin that has no tab yet. */
+const HOME_ID_PREFIX = 'home:';
 
 /** The side pane's width until you drag it. */
 export const SIDE_PANE_PX = 480;
@@ -117,6 +155,20 @@ function setKeyOf(tab: Tab): string {
 
 function makeTab(input: TabInput): Tab {
 	return { ...input, id: crypto.randomUUID(), history: [input.route], historyIndex: 0, createdAt: Date.now() };
+}
+
+/**
+ * The item a route would open, not stored anywhere: what the top strip draws
+ * for a door or pin that has no tab yet.
+ */
+export function previewTab(route: string, label?: string): Tab {
+	const parsed = parseRoute(route);
+	return makeTab({
+		type: parsed.type,
+		label: label || parsed.label,
+		icon: parsed.icon,
+		route: parsed.normalizedRoute || route,
+	});
 }
 
 /** An empty new chat, at `/` or `/chat` with nothing after it. */
@@ -151,6 +203,17 @@ class WindowShellStore {
 	 *  then follows the pointer instead of easing after it. */
 	sideResizing = $state(false);
 
+	/** The strip's tabs (tabs on top), the doors' and pins' among them. */
+	tabs = $state<MainTab[]>([]);
+	/** The tab the main view shows, while the strip shows. */
+	selectedTabId = $state<string | null>(null);
+	/** Whether the strip shows: the hidden sidebar's tabs style, on a desktop. */
+	tabsOn = $state(false);
+	/** The doors' and pins' routes, in the strip's order (TabStrip sets them). */
+	homes = $state<string[]>([]);
+	/** Tabs closed from the strip and the side pane, newest last. */
+	closed = $state<ClosedTab[]>([]);
+
 	viewCacheVersion = $state<number>(0); // Incremented when cache is invalidated
 
 	private initialized = false;
@@ -165,12 +228,6 @@ class WindowShellStore {
 	 */
 	private visitsArmed = false;
 	private programmaticOpen = false;
-	/**
-	 * Side tabs you closed, newest last, for ⌘⇧T, with the item they were
-	 * under. Each keeps its history, so a reopened tab's Back still works.
-	 * Not kept across reloads.
-	 */
-	private closedTabs: { tab: Tab; key: string; index: number }[] = [];
 
 	// ============================================================================
 	// Getters
@@ -248,6 +305,46 @@ class WindowShellStore {
 	/** Whether a tab is in front of its surface. */
 	isShown(tabId: string): boolean {
 		return this.shownTabs.some((t) => t.id === tabId);
+	}
+
+	/** The strip's selected tab. */
+	get selectedTab(): MainTab | undefined {
+		return this.tabs.find((t) => t.id === this.selectedTabId);
+	}
+
+	/**
+	 * The strip, in its order: the doors and pins (`homes`), then the other
+	 * tabs as you arranged them.
+	 */
+	get stripTabs(): StripTab[] {
+		const homes = new Set(this.homes);
+		const out: StripTab[] = this.homes.map((route) => {
+			const tab = this.tabs.find((t) => t.home === route);
+			return tab
+				? { id: tab.id, home: route, front: this.frontOf(tab) ?? null }
+				: { id: HOME_ID_PREFIX + route, home: route, front: null };
+		});
+		for (const tab of this.tabs) {
+			if (tab.home && homes.has(tab.home)) continue;
+			out.push({ id: tab.id, home: null, front: this.frontOf(tab) ?? null });
+		}
+		return out;
+	}
+
+	/** The item a tab shows: the main item while it is selected. */
+	private frontOf(tab: MainTab): Tab | undefined {
+		return this.isLive(tab) ? this.main : tab.stack[tab.index];
+	}
+
+	/** Whether a tab's stack is the window's own just now. */
+	private isLive(tab: MainTab): boolean {
+		return this.tabsOn && tab.id === this.selectedTabId;
+	}
+
+	/** The tabs that are neither a door nor a pin, in the strip's order. */
+	private get plainTabs(): MainTab[] {
+		const homes = new Set(this.homes);
+		return this.tabs.filter((t) => !(t.home && homes.has(t.home)));
 	}
 
 	// ============================================================================
@@ -511,7 +608,14 @@ class WindowShellStore {
 				sides: $state.snapshot(this.sides),
 				focus: this.focus,
 				browser: $state.snapshot(this.browser),
-				sideWidth: this.sideWidth
+				sideWidth: this.sideWidth,
+				// The selected tab's stack is the window's while the strip
+				// shows, so it is saved once, as `stack`.
+				tabs: this.tabs.map((t) =>
+					this.isLive(t) ? { id: t.id, home: t.home, live: true } : $state.snapshot(t)
+				),
+				selectedTabId: this.selectedTabId,
+				closed: $state.snapshot(this.closed)
 			};
 		}
 
@@ -549,6 +653,10 @@ class WindowShellStore {
 		this.sides = {};
 		this.focus = 'main';
 		this.browser = null;
+		this.tabs = [];
+		this.selectedTabId = null;
+		this.tabsOn = false;
+		this.closed = [];
 	}
 
 	/**
@@ -576,12 +684,14 @@ class WindowShellStore {
 		const stored = localStorage.getItem(SHELL_STORAGE_KEY);
 		if (!stored) return false;
 		const data = JSON.parse(stored);
-		if (data?.version !== SHELL_STORAGE_VERSION) return false;
+		if (data?.version !== SHELL_STORAGE_VERSION && data?.version !== SHELL_STORAGE_VERSION_BEFORE_TABS) return false;
 
 		const seen = new Set<string>();
 		const stack = this.cleanTabs(data.stack, seen);
 		if (stack.length === 0) return false;
 		const [browser] = this.cleanTabs(data.browser ? [data.browser] : [], seen);
+		const { tabs, selectedTabId, live } = this.cleanMainTabs(data.tabs, data.selectedTabId, seen);
+		const closed = this.cleanClosed(data.closed);
 
 		const sides: Record<string, SideSet> = {};
 		for (const [key, raw] of Object.entries((data.sides ?? {}) as Record<string, Partial<SideSet>>)) {
@@ -602,7 +712,59 @@ class WindowShellStore {
 		this.focus = data.focus === 'side' ? 'side' : 'main';
 		const width = Number(data.sideWidth);
 		this.sideWidth = Number.isFinite(width) && width >= SIDE_PANE_MIN_PX ? width : SIDE_PANE_PX;
+		this.tabs = tabs;
+		this.selectedTabId = selectedTabId;
+		this.tabsOn = live;
+		this.closed = closed;
 		return true;
+	}
+
+	/**
+	 * The strip's saved tabs. The one saved `live` was selected with the strip
+	 * showing: its stack is the window's, saved once as `stack`.
+	 */
+	private cleanMainTabs(
+		raw: unknown,
+		selected: unknown,
+		seen: Set<string>
+	): { tabs: MainTab[]; selectedTabId: string | null; live: boolean } {
+		const tabs: MainTab[] = [];
+		let live = false;
+		for (const t of Array.isArray(raw) ? (raw as Partial<MainTab & { live: boolean }>[]) : []) {
+			if (!t || typeof t.id !== 'string' || tabs.some((x) => x.id === t.id)) continue;
+			const home = typeof t.home === 'string' ? t.home : undefined;
+			if (t.live) {
+				if (t.id !== selected || live) continue;
+				live = true;
+				tabs.push({ id: t.id, stack: [], index: 0, home });
+				continue;
+			}
+			const stack = this.cleanTabs(t.stack, seen);
+			if (stack.length === 0) continue;
+			const index = Math.max(0, Math.min(Number(t.index) || 0, stack.length - 1));
+			tabs.push({ id: t.id, stack, index, home });
+		}
+		const selectedTabId = tabs.some((t) => t.id === selected) ? (selected as string) : null;
+		return { tabs, selectedTabId, live: live && selectedTabId !== null };
+	}
+
+	/** Recently closed as saved. A closed tab's ids are its own, so each gets its own `seen`. */
+	private cleanClosed(raw: unknown): ClosedTab[] {
+		const closed: ClosedTab[] = [];
+		for (const e of Array.isArray(raw) ? (raw as Partial<ClosedTab>[]) : []) {
+			const closedAt = Number(e?.closedAt) || 0;
+			const at = Number(e?.at) || 0;
+			if (e?.kind === 'main' && e.tab) {
+				const stack = this.cleanTabs(e.tab.stack, new Set());
+				if (stack.length === 0) continue;
+				const index = Math.max(0, Math.min(Number(e.tab.index) || 0, stack.length - 1));
+				closed.push({ kind: 'main', tab: { id: String(e.tab.id), stack, index }, at, closedAt });
+			} else if (e?.kind === 'side' && e.tab && typeof e.key === 'string') {
+				const [tab] = this.cleanTabs([e.tab], new Set());
+				if (tab) closed.push({ kind: 'side', tab, key: e.key, at, closedAt });
+			}
+		}
+		return closed.slice(-CLOSED_TABS_CAP);
 	}
 
 	/**
@@ -753,13 +915,21 @@ class WindowShellStore {
 	// Internal helpers
 	// ============================================================================
 
-	/** Where a tab lives: on the window's Back, in a side set, or the browser. */
+	/**
+	 * Where a tab lives: on the window's Back, on the Back of a strip tab
+	 * that is not selected, in a side set, or the browser.
+	 */
 	private locate(tabId: string): Place | null {
 		const index = this.stack.findIndex((t) => t.id === tabId);
 		if (index !== -1) return { kind: 'main', index };
 		if (this.browser?.id === tabId) return { kind: 'browser' };
 		for (const [key, set] of Object.entries(this.sides)) {
 			if (set.tabs.some((t) => t.id === tabId)) return { kind: 'side', key, set };
+		}
+		for (const tab of this.tabs) {
+			if (this.isLive(tab)) continue;
+			const at = tab.stack.findIndex((t) => t.id === tabId);
+			if (at !== -1) return { kind: 'tab', tab, index: at };
 		}
 		return null;
 	}
@@ -769,6 +939,7 @@ class WindowShellStore {
 		const at = this.locate(tabId);
 		if (!at) return undefined;
 		if (at.kind === 'main') return this.stack[at.index];
+		if (at.kind === 'tab') return at.tab.stack[at.index];
 		if (at.kind === 'browser') return this.browser ?? undefined;
 		return at.set.tabs.find((t) => t.id === tabId);
 	}
@@ -780,6 +951,10 @@ class WindowShellStore {
 		if (at.kind === 'main') {
 			this.stack[at.index] = fn(this.stack[at.index]);
 			return this.stack[at.index];
+		}
+		if (at.kind === 'tab') {
+			at.tab.stack[at.index] = fn(at.tab.stack[at.index]);
+			return at.tab.stack[at.index];
 		}
 		if (at.kind === 'browser') {
 			this.browser = fn(this.browser!);
@@ -812,7 +987,7 @@ class WindowShellStore {
 		const keys = Object.keys(this.sides);
 		let excess = keys.length - SIDE_SETS_CAP;
 		if (excess <= 0) return;
-		const onStack = new Set(this.stack.map(setKeyOf));
+		const onStack = new Set([...this.stack, ...this.tabs.flatMap((t) => t.stack)].map(setKeyOf));
 		for (const k of keys) {
 			if (excess <= 0) break;
 			if (onStack.has(k)) continue;
@@ -995,6 +1170,7 @@ class WindowShellStore {
 	private keyFrom(from: string): string | null {
 		const at = this.locate(from);
 		if (at?.kind === 'main') return setKeyOf(this.stack[at.index]);
+		if (at?.kind === 'tab') return setKeyOf(at.tab.stack[at.index]);
 		if (at?.kind === 'side') return at.key;
 		if (from.startsWith('/')) {
 			const entry = this.stack.find((t) => t.route === from);
@@ -1069,6 +1245,15 @@ class WindowShellStore {
 		if (empty) {
 			this.showTab(empty.id);
 			return empty.id;
+		}
+		// With the strip, a new chat is a new tab, or a tab that is one already.
+		if (this.tabsOn && !this.wantsSide(surface)) {
+			const blank = this.tabs.find((t) => isNewChatRoute(this.frontOf(t)?.route ?? ''));
+			if (blank) {
+				this.selectTab(blank.id);
+				return this.main?.id ?? '';
+			}
+			return this.openTab('/', { label: 'New chat' });
 		}
 		const { effectiveRoute, fields } = this.identityFromRoute('/', 'New chat');
 		if (this.singleWindow) return this.openMain('/', 'New chat');
@@ -1174,42 +1359,80 @@ class WindowShellStore {
 	// Closing
 	// ============================================================================
 
+	/** Remember a closed tab for Recently closed, keeping the newest CLOSED_TABS_CAP. */
+	private remember(entry: ClosedTab): void {
+		this.closed = [...this.closed, entry].slice(-CLOSED_TABS_CAP);
+		this.persistTabState();
+	}
+
 	/** Remember a side tab being closed. An empty new chat has nothing to come back to. */
 	private rememberClosed(tab: Tab, key: string, index: number): void {
 		if (isNewChatRoute(tab.route)) return;
-		this.closedTabs.push({ tab: $state.snapshot(tab), key, index });
-		if (this.closedTabs.length > CLOSED_TABS_CAP) this.closedTabs.shift();
+		this.remember({ kind: 'side', tab: $state.snapshot(tab), key, at: index, closedAt: Date.now() });
 	}
 
 	/**
-	 * Bring back the side tab closed last under the main item (⌘⇧T), where it
-	 * was and with its history. One already open again is switched to rather
-	 * than doubled.
+	 * ⌘⇧T: bring back the tab closed last, where it was and with its history.
+	 * With the strip that is the newest strip tab, or a side tab of the main
+	 * item; without it, the newest side tab of the main item.
 	 */
 	reopenClosedTab(): string | null {
 		const key = this.mainKey;
 		if (!key || this.singleWindow) return null;
-		let at = -1;
-		for (let i = this.closedTabs.length - 1; i >= 0; i--) {
-			if (this.closedTabs[i].key === key) {
-				at = i;
-				break;
+		for (let i = this.closed.length - 1; i >= 0; i--) {
+			const entry = this.closed[i];
+			if (entry.kind === 'main' ? this.tabsOn : entry.key === key) return this.reopenClosed(i);
+		}
+		return null;
+	}
+
+	/**
+	 * Bring back one tab of Recently closed (`closed[i]`). A strip tab goes
+	 * back where it was, or opens in the main view when the strip is not
+	 * showing. A side tab goes back under its item when that is the main
+	 * item, and opens beside it otherwise. One already open again is switched
+	 * to rather than doubled.
+	 */
+	reopenClosed(i: number): string | null {
+		const entry = this.closed[i];
+		if (!entry || this.singleWindow) return null;
+		this.closed = this.closed.filter((_, j) => j !== i);
+		this.persistTabState();
+
+		if (entry.kind === 'side') {
+			const key = this.mainKey;
+			const open = this.sideTabs.find((t) => t.route === entry.tab.route);
+			if (open) {
+				this.showSide(open.id, true);
+				return open.id;
 			}
+			if (entry.key !== key || !key) return this.openBeside(entry.tab.route, { label: entry.tab.label });
+			const set = this.setFor(key);
+			const tab: Tab = { ...entry.tab, id: crypto.randomUUID() };
+			const tabs = [...set.tabs];
+			tabs.splice(Math.min(entry.at, tabs.length), 0, tab);
+			set.tabs = tabs;
+			this.showSide(tab.id, true);
+			return tab.id;
 		}
-		if (at === -1) return null;
-		const [entry] = this.closedTabs.splice(at, 1);
-		const open = this.sideTabs.find((t) => t.route === entry.tab.route);
-		if (open) {
-			this.showSide(open.id, true);
-			return open.id;
+
+		const front = entry.tab.stack[entry.tab.index];
+		if (!this.tabsOn) return this.open(front.route, { label: front.label });
+		const already = this.tabs.find((t) => this.frontOf(t)?.route === front.route);
+		if (already) {
+			this.selectTab(already.id);
+			return this.main?.id ?? null;
 		}
-		const set = this.setFor(key);
-		const tab: Tab = { ...entry.tab, id: crypto.randomUUID() };
-		const tabs = [...set.tabs];
-		tabs.splice(Math.min(entry.index, tabs.length), 0, tab);
-		set.tabs = tabs;
-		this.showSide(tab.id, true);
-		return tab.id;
+		// Its items keep their ids, so a view not yet unmounted comes back as
+		// it was, unless something has taken an id since.
+		const stack = entry.tab.stack.map((t) => (this.locate(t.id) ? { ...t, id: crypto.randomUUID() } : t));
+		const plain = this.plainTabs;
+		const before = plain[entry.at];
+		const at = before ? this.tabs.indexOf(before) : this.tabs.length;
+		this.stowSelected();
+		const tab = this.addMainTab({ id: crypto.randomUUID(), stack, index: entry.tab.index }, at);
+		this.showMainTab(tab);
+		return this.main?.id ?? null;
 	}
 
 	/**
@@ -1230,6 +1453,11 @@ class WindowShellStore {
 
 		if (at.kind === 'main') {
 			this.dropMainItem(at.index);
+			return;
+		}
+
+		if (at.kind === 'tab') {
+			this.dropFromTab(at.tab, at.index);
 			return;
 		}
 
@@ -1274,10 +1502,33 @@ class WindowShellStore {
 		}
 		this.stack = stack;
 		this.index = Math.min(front, stack.length - 1);
-		if (!stack.some((t) => setKeyOf(t) === key)) delete this.sides[key];
+		if (!this.anyItemKeyed(key)) delete this.sides[key];
 		if (wasFront) this.arrive(false);
 		this.persistTabState();
 		this.syncActiveToUrl(false);
+	}
+
+	/**
+	 * Take an item off the Back of a strip tab that is not selected. A tab
+	 * left with nothing goes from the strip.
+	 */
+	private dropFromTab(tab: MainTab, index: number): void {
+		const key = setKeyOf(tab.stack[index]);
+		const stack = tab.stack.filter((_, i) => i !== index);
+		if (stack.length === 0) {
+			this.tabs = this.tabs.filter((t) => t.id !== tab.id);
+		} else {
+			tab.stack = stack;
+			if (index <= tab.index) tab.index = Math.max(0, tab.index - 1);
+		}
+		if (!this.anyItemKeyed(key)) delete this.sides[key];
+		this.persistTabState();
+	}
+
+	/** Whether any main item, in front or on any tab's Back, keeps the side set `key`. */
+	private anyItemKeyed(key: string): boolean {
+		if (this.stack.some((t) => setKeyOf(t) === key)) return true;
+		return this.tabs.some((t) => !this.isLive(t) && t.stack.some((x) => setKeyOf(x) === key));
 	}
 
 	/**
@@ -1285,9 +1536,12 @@ class WindowShellStore {
 	 * set of an item on it. Used when deleting an entity.
 	 */
 	closeTabsByRoute(route: string): void {
-		for (const tab of this.getAllTabs().filter((t) => t.route === route)) {
-			this.closeTab(tab.id, { forget: true });
-		}
+		const everywhere = [
+			...this.getAllTabs(),
+			...this.tabs.filter((t) => !this.isLive(t)).flatMap((t) => t.stack)
+		];
+		const ids = new Set(everywhere.filter((t) => t.route === route).map((t) => t.id));
+		for (const id of ids) this.closeTab(id, { forget: true });
 		delete this.sides[route];
 	}
 
@@ -1313,6 +1567,15 @@ class WindowShellStore {
 			return;
 		}
 
+		// On the Back of another strip tab: select that tab, and bring the
+		// item to its front.
+		if (at.kind === 'tab') {
+			this.selectTab(at.tab.id);
+			const index = this.stack.findIndex((t) => t.id === tabId);
+			if (index !== -1 && index !== this.index) this.bringForward(index);
+			return;
+		}
+
 		if (at.kind === 'side' && at.key !== this.mainKey) {
 			const owner = this.stack.findIndex((t) => setKeyOf(t) === at.key);
 			if (owner !== -1) this.bringForward(owner);
@@ -1334,7 +1597,8 @@ class WindowShellStore {
 		if (Object.entries(updates).every(([k, v]) => current[k as keyof Tab] === v)) return;
 
 		const routeChanged = updates.route !== undefined;
-		const isMainItem = this.stack.some((t) => t.id === tabId);
+		const place = this.locate(tabId)?.kind;
+		const isMainItem = place === 'main' || place === 'tab';
 		const oldKey = isMainItem ? setKeyOf(current) : null;
 
 		const next = this.patchTab(tabId, (t) => {
@@ -1416,12 +1680,29 @@ class WindowShellStore {
 	surfaceOf(tabId: string): Surface | null {
 		const at = this.locate(tabId);
 		if (!at) return null;
-		return at.kind === 'main' ? 'main' : 'side';
+		return at.kind === 'main' || at.kind === 'tab' ? 'main' : 'side';
 	}
 
-	/** Every tab the shell holds: the main items, every side set and the browser. */
+	/**
+	 * Every tab the shell holds: the main items, every side set and the
+	 * browser. Of a strip tab that is not selected, only the item it shows
+	 * and the temporary chats on its Back, which are the only copy of
+	 * themselves (keepAlive); its other items load from their routes when
+	 * it is selected.
+	 */
 	getAllTabs(): Tab[] {
 		const all = [...this.stack];
+		if (this.tabsOn) {
+			const seen = new Set(all.map((t) => t.id));
+			for (const tab of this.tabs) {
+				if (this.isLive(tab)) continue;
+				tab.stack.forEach((t, i) => {
+					if (seen.has(t.id) || (i !== tab.index && !mustStayMounted(t))) return;
+					seen.add(t.id);
+					all.push(t);
+				});
+			}
+		}
 		for (const set of Object.values(this.sides)) all.push(...set.tabs);
 		if (this.browser) all.push(this.browser);
 		return all;
@@ -1561,6 +1842,287 @@ class WindowShellStore {
 		set.tabs = tabs;
 		this.tidySet(key);
 		this.pushMain({ ...tab, history: [tab.route], historyIndex: 0 });
+	}
+
+	// ============================================================================
+	// The strip (tabs on top)
+	// ============================================================================
+
+	/**
+	 * Show or put away the strip, as the sidebar hides and shows with the
+	 * tabs style. Showing it brings back the tabs as they were: the main
+	 * item selects its tab, or joins at the end as a new one carrying the
+	 * window's Back. Putting it away keeps the tabs for next time, and the
+	 * window's one stack goes on from the selected tab's.
+	 */
+	setTabsMode(on: boolean): void {
+		const next = on && !this.singleWindow;
+		if (next === this.tabsOn) return;
+		if (next) this.enterTabs();
+		else this.leaveTabs();
+		this.persistTabState();
+	}
+
+	private enterTabs(): void {
+		const main = this.main;
+		let tab = main ? this.tabs.find((t) => t.stack[t.index]?.route === main.route) : undefined;
+		if (!tab && main && this.homes.includes(main.route)) {
+			tab = this.tabs.find((t) => t.home === main.route);
+		}
+		// The tab takes the window's stack as it is: its own was put away when
+		// the strip last went, and the window's has the newer Back.
+		tab ??= this.addMainTab({
+			id: crypto.randomUUID(),
+			stack: [],
+			index: 0,
+			home: main && this.homes.includes(main.route) ? main.route : undefined
+		});
+		this.selectedTabId = tab.id;
+		this.tabsOn = true;
+	}
+
+	private leaveTabs(): void {
+		// The window's items go on as its one stack, so the tab keeps copies
+		// with ids of their own: one id never names two views.
+		const tab = this.selectedTab;
+		if (tab) {
+			tab.stack = this.stack.map((t) => ({ ...$state.snapshot(t), id: crypto.randomUUID() }));
+			tab.index = this.index;
+		}
+		this.tabsOn = false;
+	}
+
+	/**
+	 * The doors' and pins' routes, in the order the strip shows them. A tab
+	 * whose door or pin went becomes a plain tab, first among them; a plain
+	 * tab showing a route just pinned stands with the pins.
+	 */
+	setHomes(routes: string[]): void {
+		if (routes.length === this.homes.length && routes.every((r, i) => r === this.homes[i])) return;
+		const homes = new Set(routes);
+		const kept: MainTab[] = [];
+		const freed: MainTab[] = [];
+		const rest: MainTab[] = [];
+		for (const tab of this.tabs) {
+			if (tab.home && homes.has(tab.home)) kept.push(tab);
+			else if (tab.home) freed.push({ ...tab, home: undefined });
+			else rest.push(tab);
+		}
+		for (const route of routes) {
+			if (kept.some((t) => t.home === route)) continue;
+			const i = rest.findIndex((t) => this.frontOf(t)?.route === route);
+			if (i === -1) continue;
+			const [tab] = rest.splice(i, 1);
+			kept.push({ ...tab, home: route });
+		}
+		this.homes = routes;
+		this.tabs = [...kept, ...freed, ...rest];
+		this.persistTabState();
+	}
+
+	/** Put the selected tab's stack away from the window's, before another tab shows. */
+	private stowSelected(): void {
+		const tab = this.selectedTab;
+		if (!tab || !this.tabsOn) return;
+		tab.stack = [...this.stack];
+		tab.index = this.index;
+	}
+
+	/** Show a strip tab: its stack becomes the window's. */
+	private showMainTab(tab: MainTab): void {
+		const carry = this.sideOpen && !!this.browser;
+		this.selectedTabId = tab.id;
+		this.stack = [...tab.stack];
+		this.index = Math.max(0, Math.min(tab.index, this.stack.length - 1));
+		this.arrive(carry);
+		this.persistTabState();
+		// Switching tabs is not a step on Back, so the browser's own Back
+		// never switches tabs.
+		this.syncActiveToUrl(false);
+	}
+
+	/** Add a tab to the strip at `at` in `tabs` (the end by default); returns it as the store holds it. */
+	private addMainTab(tab: MainTab, at = this.tabs.length): MainTab {
+		const tabs = [...this.tabs];
+		tabs.splice(Math.max(0, Math.min(at, tabs.length)), 0, tab);
+		this.tabs = tabs;
+		return this.tabs.find((t) => t.id === tab.id)!;
+	}
+
+	/** Where a new tab goes in `tabs`: right after the selected one, or first among the plain tabs. */
+	private get afterSelected(): number {
+		const selected = this.selectedTab;
+		const plain = this.plainTabs;
+		if (selected && plain.includes(selected)) return this.tabs.indexOf(selected) + 1;
+		return plain.length ? this.tabs.indexOf(plain[0]) : this.tabs.length;
+	}
+
+	/**
+	 * Select a strip tab. A door or pin with no tab yet (`home:` id) gets one.
+	 */
+	selectTab(id: string): void {
+		if (!this.tabsOn) return;
+		if (id.startsWith(HOME_ID_PREFIX)) {
+			this.selectHome(id.slice(HOME_ID_PREFIX.length));
+			return;
+		}
+		const next = this.tabs.find((t) => t.id === id);
+		if (!next) return;
+		if (next.home && this.homes.includes(next.home)) {
+			this.selectHome(next.home);
+			return;
+		}
+		if (id === this.selectedTabId) {
+			this.focus = 'main';
+			return;
+		}
+		this.stowSelected();
+		this.showMainTab(next);
+	}
+
+	/**
+	 * Select the tab of a door or pin, making it on first use. Picked again
+	 * while it is selected, it goes back to its front page, a step Back can
+	 * undo.
+	 */
+	selectHome(route: string): void {
+		if (!this.tabsOn) return;
+		const tab = this.tabs.find((t) => t.home === route);
+		if (tab && tab.id === this.selectedTabId) {
+			this.openMain(route);
+			return;
+		}
+		if (tab) {
+			this.stowSelected();
+			this.showMainTab(tab);
+			return;
+		}
+		const { effectiveRoute, fields } = this.identityFromRoute(route);
+		this.stowSelected();
+		const made = this.addMainTab(
+			{ id: crypto.randomUUID(), stack: [makeTab({ ...fields, route: effectiveRoute })], index: 0, home: route },
+			0
+		);
+		this.showMainTab(made);
+	}
+
+	/**
+	 * Open a route in a tab of its own, after the selected one: ⌘-click, a
+	 * search result, a new thing. A tab that shows it already, or the door
+	 * or pin it names, is selected instead. Without the strip it opens in
+	 * the main view. Returns the item's id.
+	 */
+	openTab(route: string, options: { label?: string } = {}): string {
+		if (!this.tabsOn) return this.open(route, { label: options.label });
+		const { effectiveRoute, fields } = this.identityFromRoute(route, options.label);
+		if (fields.type === 'browser') return this.openBrowser({ ...fields, route: effectiveRoute });
+		const there = this.tabs.find((t) => this.frontOf(t)?.route === effectiveRoute);
+		if (there) {
+			this.selectTab(there.id);
+			return this.main?.id ?? '';
+		}
+		if (this.homes.includes(effectiveRoute)) {
+			this.selectHome(effectiveRoute);
+			return this.main?.id ?? '';
+		}
+		const item = makeTab({ ...fields, route: effectiveRoute });
+		const at = this.afterSelected;
+		this.stowSelected();
+		this.showMainTab(this.addMainTab({ id: crypto.randomUUID(), stack: [item], index: 0 }, at));
+		return item.id;
+	}
+
+	/** Close a strip tab. A door or pin is not closed. */
+	closeMainTab(id: string): void {
+		const tab = this.tabs.find((t) => t.id === id);
+		const plain = this.plainTabs;
+		const at = tab ? plain.indexOf(tab) : -1;
+		if (!tab || at === -1) return;
+		const live = this.isLive(tab);
+		const stack = live ? [...this.stack] : tab.stack;
+		const index = live ? this.index : tab.index;
+		const front = stack[index];
+		if (front && !isNewChatRoute(front.route)) {
+			this.remember({ kind: 'main', tab: $state.snapshot({ id: tab.id, stack, index }), at, closedAt: Date.now() });
+		}
+		this.tabs = this.tabs.filter((t) => t.id !== id);
+		if (live) {
+			// The selected tab gives way to the one on its right, else its
+			// left, else a new tab: the main view always shows something.
+			const rest = plain.filter((t) => t.id !== id);
+			const next = rest[at] ?? rest[at - 1];
+			this.showMainTab(next ?? this.addMainTab({ id: crypto.randomUUID(), stack: [this.newChatTab()], index: 0 }));
+		}
+		// The side sets of its items go with them, unless another item has one.
+		for (const item of stack) {
+			const key = setKeyOf(item);
+			if (!this.anyItemKeyed(key)) delete this.sides[key];
+		}
+		this.persistTabState();
+	}
+
+	/** ⌘W with the strip: close the selected tab, unless it is a door or pin. */
+	closeSelectedTab(): void {
+		if (this.selectedTabId) this.closeMainTab(this.selectedTabId);
+	}
+
+	/** Close every plain tab but one, which is selected. */
+	closeOtherTabs(id: string): void {
+		this.selectTab(id);
+		for (const tab of this.plainTabs) if (tab.id !== id) this.closeMainTab(tab.id);
+	}
+
+	/** Ctrl-Tab and ⇧⌘[ ]: the next or previous strip tab, wrapping at the ends. */
+	cycleMainTab(direction: 1 | -1): void {
+		const strip = this.stripTabs;
+		if (strip.length < 2) return;
+		const current = strip.findIndex((t) => t.id === this.selectedTabId);
+		const next = (current + direction + strip.length) % strip.length;
+		this.selectTab(strip[next].id);
+	}
+
+	/** ⌘1 to ⌘8 pick that tab, doors and pins counted; ⌘9 the last. */
+	selectTabAt(n: number): void {
+		const strip = this.stripTabs;
+		const tab = n >= 9 ? strip[strip.length - 1] : strip[n - 1];
+		// The key for the tab you are on changes nothing, a door's included.
+		if (tab && tab.id !== this.selectedTabId) this.selectTab(tab.id);
+	}
+
+	/** Set the order of the plain tabs from an array of tab ids, as dndzone gives it. */
+	setStripOrder(ids: string[]): void {
+		const plain = this.plainTabs;
+		const byId = new Map(plain.map((t) => [t.id, t]));
+		const ordered = ids.map((id) => byId.get(id)).filter((t): t is MainTab => !!t);
+		const rest = plain.filter((t) => !ids.includes(t.id));
+		const homes = this.tabs.filter((t) => !plain.includes(t));
+		this.tabs = [...homes, ...ordered, ...rest];
+		this.persistTabState();
+	}
+
+	/**
+	 * A side tab dropped on the strip: it becomes a strip tab there (`at`
+	 * among the plain tabs) and is selected. It keeps its id, so its view
+	 * moves across instead of loading again.
+	 */
+	moveToStrip(tabId: string, at: number): void {
+		const place = this.locate(tabId);
+		if (place?.kind !== 'side' || !this.tabsOn) return;
+		const { key, set } = place;
+		const index = set.tabs.findIndex((t) => t.id === tabId);
+		const item = set.tabs[index];
+		const tabs = set.tabs.filter((t) => t.id !== tabId);
+		if (set.activeTabId === tabId) set.activeTabId = (tabs[index] ?? tabs[index - 1])?.id ?? null;
+		set.tabs = tabs;
+		this.tidySet(key);
+		const plain = this.plainTabs;
+		const before = plain[at];
+		this.stowSelected();
+		const tab = this.addMainTab(
+			{ id: crypto.randomUUID(), stack: [{ ...item, history: [item.route], historyIndex: 0 }], index: 0 },
+			before ? this.tabs.indexOf(before) : this.tabs.length
+		);
+		this.showMainTab(tab);
 	}
 
 	/** Size the side pane, in px. SplitContainer keeps it inside the window. */
