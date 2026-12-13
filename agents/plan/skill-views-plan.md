@@ -12,8 +12,8 @@ questions the reviews raised the same day, and nothing is open.
 The app has three words for one thing. A folder with a `SKILL.md` is a
 skill, and the server calls it a site when it has a view and a server task
 when it runs a program. This plan removes the first of those words. What
-people called a site is a skill that has a view. Server tasks follow in a
-second plan.
+people called a site is a skill that has a view. Server tasks follow in
+[server-tasks-plan.md](server-tasks-plan.md).
 
 ## What the owner asked for
 
@@ -480,8 +480,7 @@ proves it.
    [publishing-plan.md](publishing-plan.md),
    [context-panel-plan.md](context-panel-plan.md),
    [document-contract-plan.md](document-contract-plan.md) and
-   [wiki-maintainer-plan.md](wiki-maintainer-plan.md). The plan for server
-   tasks is written.
+   [wiki-maintainer-plan.md](wiki-maintainer-plan.md).
 
 ## The test before the release
 
@@ -570,26 +569,11 @@ The reviews were asked to argue against the plan. Their strongest points:
 
 ## Server tasks follow in their own plan
 
-The owner chose to fold server tasks in as well. That plan is not written.
-What it starts from:
-
-- A server task is a skill that runs a program. It is listed in Settings on
-  the Server tasks page (`ServerTasksPage.svelte`), opens at
-  `/server-task/<name>`, and is called a Task there. In the rest of the app
-  a task is one step in your Inbox
-  ([ontology.md](../build/ontology.md)), so the word has two meanings today.
-- Once server tasks are skills, `kind` has nothing left to say. The API
-  rule keeps the field, so that plan decides what it sends.
-- The syncs behind your sources are server tasks, one row for each
-  connected account.
-- The owner's rule of 2026-12-10 stands: turning one off asks first, because
-  "a lot of these are the core ELT pipeline". `mayTurnOff` already asks for
-  any skill that came with the server.
-
-What it has to settle: where the server's programs and the rows for each
-account are listed on the Skills page, what happens to the Server tasks page
-and its "Finished" and "For troubleshooting" folds, and what each row says
-about what stops when it is turned off.
+The owner chose to fold server tasks in as well. That plan is
+[server-tasks-plan.md](server-tasks-plan.md). It removes the word "task"
+for what the server runs, moves the list of those skills out of Settings,
+and stops the app reading `kind`. Where it rewords a string this plan also
+rewords, its wording is the later one.
 
 ## What each persona gets
 
