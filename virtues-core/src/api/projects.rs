@@ -566,6 +566,8 @@ pub async fn create_project(pool: &PgPool, req: CreateProjectRequest) -> Result<
     .await
     .map_err(|e| Error::Database(format!("Failed to create project: {}", e)))?;
 
+    crate::api::pins::pin_new_project(pool, &project.id).await?;
+
     // The one subject linked is the main link by the rule, so nothing is
     // stored as the person's choice.
     let Some(url) = link else { return Ok(project) };
@@ -1551,6 +1553,19 @@ mod tests {
         .execute(pool)
         .await
         .expect("file");
+    }
+
+    /// The sidebar lists pins and no projects of its own, so a new project
+    /// is pinned, after the pins already there.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_new_project_is_pinned(pool: PgPool) {
+        let first = create_project(&pool, named("Garden plan")).await.expect("create");
+        let second = create_project(&pool, named("Half marathon")).await.expect("create");
+        let urls: Vec<String> = sqlx::query_scalar("SELECT url FROM app_pins ORDER BY sort_order")
+            .fetch_all(&pool)
+            .await
+            .expect("pins");
+        assert_eq!(urls, [format!("/project/{}", first.id), format!("/project/{}", second.id)]);
     }
 
     #[sqlx::test(migrations = "./migrations")]

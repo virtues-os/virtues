@@ -1,5 +1,7 @@
 /**
- * Sidebar pins: the things you chose to keep under Pinned, above Projects.
+ * Sidebar pins: the things you chose to keep under Pinned, above Recents.
+ * Your server pins a new project when it is made, so the list is loaded
+ * again after one is created (`projectStore.create`).
  *
  * A thin wrapper around `/api/pins`, holding the list in memory so the
  * sidebar draws it without a fetch per render. A pin is a URL; your server

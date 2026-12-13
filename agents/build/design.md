@@ -751,7 +751,7 @@ starts with the icon that shows it again. Hiding narrows it on
 `--motion-sidebar`, and the words fade out before its edge reaches them.
 
 **The hidden sidebar's icons** (`SidebarRail`, `railMove.ts`). The door,
-Create, Go to and project icons stay on the desk in a column, flat, with no panel. They
+Create and Go to icons and your pins' icons stay on the desk in a column, flat, with no panel. They
 are the open sidebar's own icons, moved there on `--motion-sidebar` with
 no entrance of their own: they are measured before the change and slide
 to their new places, and back on opening. While they show, the window
@@ -846,7 +846,15 @@ The sidebar is one list (`HomePanel`):
    color, and has a pin over the end of its title. Alt and an arrow move
    a pin. A Recents row dropped on the head or among the rows is pinned,
    and a pin dropped in Recents is unpinned. With no pins the group is
-   not drawn. Projects come next (see below), then Recents.
+   not drawn. ⌘1 to ⌘7 open the first seven pins, and holding ⌘ shows
+   each one's number in place of its name (`KEYED_PINS`).
+   - **Projects are pins.** The sidebar has no Projects group. Your server
+     pins a new project as it is made (`pin_new_project`), you unpin it
+     like any pin, and Go to lists every project. A pinned project's menu
+     is the project's menu. It takes a dropped row, tab or the main
+     header's name, which files it there: a row that can also be pinned
+     is filed from the middle half of the project's row, and placed among
+     the pins from its top or bottom quarter.
 4. **Recents**: what you were working on, sorted for the main item. The
    head names what it sorts for after its label: "Recents · Half
    marathon", the main item's project, or "Recents · Today" when the item
@@ -882,17 +890,11 @@ The sidebar is one list (`HomePanel`):
      Earlier opens in place, grouped by the day each row was last opened or
      changed (Today, Yesterday, a weekday, then a date), each row with its
      time, up to ten rows. It ends in Show all, which opens what the label
-     opens. Projects fold while it is open, without changing their
-     remembered fold, and Projects' chevron closes it and shows them.
+     opens.
      Whether Earlier is open is not remembered. Nothing in Recents or
      Earlier shows a count.
    - The row of the main item is the selected one, whichever surface has
      focus.
-5. **Projects**, drawn between Pinned and Recents: every active project, in the owner's order. A project is a
-   tile tinted 16% in its own color, holding its glyph. One opens at a time
-   to show what is in it, newest first. A project row takes a dropped row,
-   tab or the main header's name, which files it there. Projects move by drag or by Alt and an arrow.
-   The row opens the Projects page.
 
 Every group folds from its label and the fold is remembered. A group with
 nothing in it is not drawn.
@@ -910,7 +912,7 @@ row the line glyph becomes its solid version (`SOLID_GLYPHS` and `fillable`
 in `AtlasIcon`) and the ink comes up. The row under the pointer also takes
 `--hover-bg`, an item and a section head alike (owner, 2026-12-02).
 
-**A section head is a row.** Pinned, Projects and Recents are the height, corner and
+**A section head is a row.** Pinned and Recents are the height, corner and
 type size of the rows under them, in quieter ink. A head whose group has a
 page opens it from the row and folds from its chevron.
 

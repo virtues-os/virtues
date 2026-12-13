@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { SIDEBAR_PROJECTS } from "$lib/sidebar/projects";
+	import { KEYED_PINS, openPin } from "$lib/pins/pinView";
 	import "../../app.css";
 	import { Toaster, toast } from "svelte-sonner";
 	import "$lib/icons"; // Pre-load all icons
@@ -65,7 +65,6 @@
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
 	import { reloadApp } from "$lib/reload";
-	import { openProject } from "$lib/utils/projectActions";
 
 	// @ts-ignore — Vite compile-time constant (see vite.config.ts + app.d.ts)
 	const BUILD_COMMIT: string = __BUILD_COMMIT__;
@@ -321,8 +320,8 @@
 		// because they're about panes and tabs, and the sidebar isn't mounted on
 		// the phone shell.
 		//
-		// ⌘1-⌘7 open the projects in the sidebar, top to bottom: the first
-		// active project is 1. Holding ⌘ shows each project's number there.
+		// ⌘1-⌘7 open your pins in the sidebar, top to bottom. Holding ⌘
+		// shows each pin's number there.
 		// Tab cycling takes ⌘⇧[ / ⌘⇧], the browser convention: the side tabs,
 		// or in tabs on top the strip's tabs unless you are in the side pane.
 		const stepTabs = (direction: 1 | -1) => {
@@ -361,14 +360,14 @@
 			]),
 		);
 		shortcuts.register(
-			...Array.from({ length: SIDEBAR_PROJECTS }, (_, i) => ({
-				id: `project.open-${i + 1}`,
+			...Array.from({ length: KEYED_PINS }, (_, i) => ({
+				id: `pin.open-${i + 1}`,
 				keys: `mod+${i + 1}`,
-				label: `Open project ${i + 1}`,
+				label: `Open pin ${i + 1}`,
 				group: "Window",
 				run: () => {
-					const project = projectStore.projects.filter((p) => !p.archived_at)[i];
-					if (project) openProject(project);
+					const pin = pinsStore.pins[i];
+					if (pin) openPin(pin);
 				},
 			})),
 			{

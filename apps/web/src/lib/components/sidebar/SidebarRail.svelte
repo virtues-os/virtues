@@ -1,10 +1,9 @@
 <script lang="ts">
 	/**
-	 * The hidden sidebar's icons: the doors, Create, Go to and your
-	 * projects, standing on the window's background with no panel of their
-	 * own. The first icon stands where the open sidebar's first door does,
-	 * so the rail lines up with the page's header beside it. Search stays in
-	 * that header.
+	 * The hidden sidebar's icons: the doors, Create, Go to and your pins,
+	 * standing on the window's background with no panel of their own. The
+	 * first icon stands where the open sidebar's first door does, so the rail
+	 * lines up with the page's header beside it. Search stays in that header.
 	 * Each icon is the same one the open sidebar shows (`data-rail-key`), and
 	 * moves between the two places as the sidebar opens and closes
 	 * (lib/sidebar/railMove).
@@ -12,11 +11,13 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { sidebarDoors, type DoorId } from '$lib/stores/sidebarDoors.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { SIDEBAR_PROJECTS } from '$lib/sidebar/projects';
+	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { openProject } from '$lib/utils/projectActions';
+	import { openPin, pinIcon, pinTitle } from '$lib/pins/pinView';
+	import { parseRef } from '$lib/utils/refRoutes';
 	import { SKILLS_ROUTE } from '$lib/skills/routes';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from './AtlasIcon.svelte';
 	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
 	import { VERBS, verbMenus } from '$lib/sidebar/verbMenus.svelte';
@@ -34,7 +35,7 @@
 		const r = windowShellStore.main?.route;
 		return !!r && isNewChat(r) && !isTemporaryRoute(r);
 	});
-	const projects = $derived(projectStore.projects.filter((p) => !p.archived_at).slice(0, SIDEBAR_PROJECTS));
+	const pins = $derived(pinsStore.pins);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -73,20 +74,26 @@
 		</button>
 	{/each}
 
-	{#if projects.length}
+	{#if pins.length}
 		<hr class="rail-rule" />
-		{#each projects as p (p.id)}
+		{#each pins as pin (pin.id)}
+			{@const title = pinTitle(pin)}
+			{@const ref = parseRef(pin.url)}
+			{@const project = ref?.kind === 'project' ? projectStore.byId(ref.id) : undefined}
 			<button
 				type="button"
 				class="rail-icon"
-				class:active={route === `/project/${p.id}`}
-				aria-label={p.name}
-				data-tip={p.name}
+				class:active={route === pin.url}
+				aria-label={title}
+				data-tip={title}
 				data-tip-side="right"
-				style={`--project-color: ${projectColor(p)}`}
-				onclick={() => openProject(p)}
+				onclick={() => openPin(pin)}
 			>
-				<span class="rail-glyph rail-project" data-rail-key={`project:${p.id}`}><ProjectGlyph project={p} size={14} inherit /></span>
+				{#if project}
+					<span class="rail-glyph" data-rail-key={`pin:${pin.id}`} style={`color: ${projectColor(project)}`}><ProjectGlyph {project} size={14} inherit /></span>
+				{:else}
+					<span class="rail-glyph" data-rail-key={`pin:${pin.id}`}><Icon icon={pinIcon(pin)} width="16" style="color: inherit" /></span>
+				{/if}
 			</button>
 		{/each}
 	{/if}
@@ -139,10 +146,6 @@
 
 	.rail-glyph {
 		display: grid;
-	}
-
-	.rail-project {
-		color: var(--project-color);
 	}
 
 	.rail-rule {
