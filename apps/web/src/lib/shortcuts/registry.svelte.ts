@@ -115,7 +115,8 @@ function chordOf(event: KeyboardEvent): Chord {
 	return parts.join('+');
 }
 
-function isTextEntry(target: EventTarget | null): boolean {
+/** Whether a key's target is somewhere you type: a field, or editable text. */
+export function isTextEntry(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
 	if (target.isContentEditable) return true;
 	const tag = target.tagName;
