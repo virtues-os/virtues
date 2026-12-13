@@ -731,7 +731,9 @@ From left to right:
   where the window's buttons take the start of the row, the ∴ is a square
   alone before those icons. In full screen macOS hides the buttons, and the
   row is laid out as in a browser. The row goes with the sidebar: hidden,
-  Show the sidebar and Search move to the main header's left end. Hidden
+  the ∴ (a square with no name, its menu opening under it), Show the
+  sidebar and Search move to the main header's left end, or to the start
+  of the strip in tabs on top. Hidden
   completely, New stands beside them and opens what the sidebar's Create
   row does (`showNewMenu`). With the icons kept, Create is among them and
   the header has no New.

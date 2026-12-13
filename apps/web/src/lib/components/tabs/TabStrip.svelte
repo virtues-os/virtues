@@ -5,7 +5,8 @@
 	 * the desk, in the top strip's row, so the Mac app's traffic lights never
 	 * move, and the main card starts under it.
 	 *
-	 * From the left: room for the lights, Show the sidebar, Search and Go to,
+	 * From the left: room for the lights, the ∴ with its server menu, Show
+	 * the sidebar, Search and Go to,
 	 * the doors as icon tabs, your pins as tabs of a set width, a thin rule,
 	 * then the tabs, which shrink together to 112px and then scroll. + is the
 	 * sidebar's Create, as a menu under it, and ⌄ lists every tab with
@@ -27,6 +28,7 @@
 	import type { ZoneId } from '$lib/stores/dndManager.svelte';
 	import { trafficLights } from '$lib/tauri/trafficLights.svelte';
 	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
+	import HeaderMark from './HeaderMark.svelte';
 	import { DOOR_ROUTES } from '$lib/sidebar/doorRoutes';
 	import { showSidebarMenu } from '$lib/utils/newActions';
 	import { pinMenuItem, togglePin, canPin } from '$lib/pins/pinAction';
@@ -284,6 +286,8 @@
 	transition:reveal
 >
 	<div class="tools" data-tauri-drag-region data-strip-empty>
+		<!-- The ∴ and its server menu, which the hidden sidebar's first row had. -->
+		<HeaderMark width={28} named={false} />
 		<button
 			type="button"
 			class="tool"

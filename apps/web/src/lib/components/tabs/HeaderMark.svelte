@@ -3,9 +3,11 @@
 	 * The start of the sidebar's first row: the ∴ on the column the rows'
 	 * icons stand on, and your assistant's name where their labels start. It
 	 * opens the server menu (serverMenu.ts). The icons at the row's end
-	 * search, open the New menu and hide the sidebar (WindowHeader). It goes
-	 * with the sidebar: a hidden sidebar leaves no rail, and the main header
-	 * shows it again.
+	 * search and hide the sidebar (WindowHeader).
+	 *
+	 * With the sidebar hidden the ∴ is still the way to that menu, so the
+	 * main header (ActionToolbar) and the tabs on top (TabStrip) start with
+	 * it, as a square with no name.
 	 *
 	 * In the Mac app, where the window's buttons take the start of the row,
 	 * the ∴ stands alone as a square before the row's icons, opening the
@@ -50,8 +52,11 @@
 	});
 	// The sidebar's list steps back while the menu is up, as it does behind
 	// the New menu (WindowHeader).
+	// Only the mark whose menu is open says so: the hidden sidebar's header
+	// has a mark of its own.
 	$effect(() => {
-		sidebarState.headMenuOpen = menuOpen;
+		if (!menuOpen) return;
+		sidebarState.headMenuOpen = true;
 		return () => (sidebarState.headMenuOpen = false);
 	});
 
@@ -64,6 +69,16 @@
 		const { serverMenuItems } = await import('./serverMenu');
 		const items = await serverMenuItems();
 		const r = el.getBoundingClientRect();
+		// With the sidebar hidden there are no rows to line up with, so the
+		// menu opens under the ∴ itself.
+		if (!open) {
+			contextMenu.show({ x: r.left, y: r.bottom }, items, {
+				anchor: { x: r.left, y: r.top, width: r.width, height: r.height },
+				placement: 'bottom-start',
+			});
+			menuOpen = true;
+			return;
+		}
 		// As wide as the sidebar's rows and standing where they stand, like
 		// the New menu, wherever in the row the ∴ is.
 		const left = SIDEBAR_INSET + COLUMN_INSET;

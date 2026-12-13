@@ -43,6 +43,7 @@
 	import AtlasIcon, { SHELL_GLYPH_PX } from "$lib/components/sidebar/AtlasIcon.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import { showNewMenu } from "$lib/utils/newActions";
+	import HeaderMark from "./HeaderMark.svelte";
 	import { isNewChat, isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
 	import PanelGlyph from "./PanelGlyph.svelte";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
@@ -187,6 +188,8 @@
 	// when the sidebar is hidden completely: with its icons kept, Create is
 	// among them (SidebarRail).
 
+	/** The ∴ as a square, the size of the icons beside it. */
+	const MARK_PX = 28;
 	/** Between the zoom button and the first icon. */
 	const LIGHTS_GAP_PX = 12;
 	/** The bar's own padding at its left end (`.action-toolbar`). */
@@ -480,6 +483,8 @@
 			<!-- The icon that shows the sidebar again starts the row,
 			     after the Mac app's lights, with Search and New beside it. -->
 			<div class="lead" data-tauri-drag-region style:padding-left="{lightsRoom}px" transition:lead>
+				<!-- The ∴ and its server menu, which the hidden sidebar's first row had. -->
+				<HeaderMark width={MARK_PX} named={false} />
 				<button
 					class="action"
 					onclick={() => sidebarState.toggle()}
