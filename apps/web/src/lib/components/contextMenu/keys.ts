@@ -19,7 +19,7 @@ import { inComposition } from '$lib/utils/ime';
 
 export interface MenuKeyTarget {
 	readonly visible: boolean;
-	/** Opened by hover: the focus is elsewhere, so no key is the menu's. Escape stays with what is being typed in. */
+	/** Opened by hover: the focus is elsewhere, so the menu takes only the keys that move through it (`hoverMenuTakes`). */
 	readonly hoverOwned?: boolean;
 	readonly openSubmenuId: string | null;
 	readonly focusedIndex: number;
@@ -53,6 +53,26 @@ function rowStarting(menu: MenuKeyTarget, char: string): number {
 	return [...after, ...rows].find((i) => (menu.items[i].label ?? '').trim().toLocaleLowerCase().startsWith(lower)) ?? -1;
 }
 
+/** The keys that move through a menu or close it, and type nothing. */
+const MOVES = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape']);
+
+/** Whether the focus is somewhere that is typed in. */
+function typing(): boolean {
+	const el = document.activeElement;
+	return el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea, select'));
+}
+
+/**
+ * Whether a menu opened by hover takes this key. The focus is elsewhere, so
+ * it takes only the keys that move, and Enter once a row is reached. While
+ * you are typing it takes none: the arrows and Escape belong to the text.
+ */
+function hoverMenuTakes(e: KeyboardEvent, menu: MenuKeyTarget): boolean {
+	if (typing()) return false;
+	if (MOVES.has(e.key)) return true;
+	return e.key === 'Enter' && (menu.focusedIndex >= 0 || menu.submenuFocusedIndex >= 0);
+}
+
 /** Answer `menu`'s keys while it is open. Returns the way to stop. */
 export function listenForMenuKeys(menu: MenuKeyTarget, target: Window = window): () => void {
 	const onKeydown = (e: KeyboardEvent) => {
@@ -60,7 +80,7 @@ export function listenForMenuKeys(menu: MenuKeyTarget, target: Window = window):
 		// A submenu's search field answers its own keys: what is typed there
 		// is a query, and its arrows move through the results.
 		if (e.target instanceof Element && e.target.closest('[data-menu-search]')) return;
-		if (menu.hoverOwned) return;
+		if (menu.hoverOwned && !hoverMenuTakes(e, menu)) return;
 		// Right on a row with a submenu moves the keys into it, and they stay
 		// there until Left or Escape closes it.
 		const inSubmenu = !!menu.openSubmenuId && menu.submenuFocusedIndex >= 0;

@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
-	 * The hidden sidebar's icons: the doors, Go to and your projects,
-	 * standing on the window's background with no panel of their own. The
-	 * first icon stands where the open sidebar's first door does, so the
-	 * rail lines up with the page's header beside it. Search and New stay
-	 * in that header, so the rail has no Create.
+	 * The hidden sidebar's icons: the doors, Create, Go to and your
+	 * projects, standing on the window's background with no panel of their
+	 * own. The first icon stands where the open sidebar's first door does,
+	 * so the rail lines up with the page's header beside it. Search stays in
+	 * that header.
 	 * Each icon is the same one the open sidebar shows (`data-rail-key`), and
 	 * moves between the two places as the sidebar opens and closes
 	 * (lib/sidebar/railMove).
@@ -19,7 +19,8 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from './AtlasIcon.svelte';
 	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
-	import { showSidebarMenu } from '$lib/utils/newActions';
+	import { VERBS, verbMenus } from '$lib/sidebar/verbMenus.svelte';
+	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
 
 	const DOORS: Record<DoorId, { route: string; label: string }> = {
 		threads: { route: '/inbox', label: 'Inbox' },
@@ -28,6 +29,11 @@
 	};
 
 	const route = $derived(windowShellStore.main?.route?.split('?')[0] ?? null);
+	/** The main view is a new chat, empty and not temporary. Create stands for it. */
+	const onNewChat = $derived.by(() => {
+		const r = windowShellStore.main?.route;
+		return !!r && isNewChat(r) && !isTemporaryRoute(r);
+	});
 	const projects = $derived(projectStore.projects.filter((p) => !p.archived_at).slice(0, SIDEBAR_PROJECTS));
 </script>
 
@@ -48,20 +54,24 @@
 		</button>
 	{/each}
 
-	<button
-		type="button"
-		class="rail-icon"
-		aria-label="Go to"
-		aria-haspopup="menu"
-		data-tip="Go to"
-		data-tip-side="right"
-		onclick={(e) => {
-			const r = e.currentTarget.getBoundingClientRect();
-			showSidebarMenu('go-to', { x: r.left, y: r.top, width: r.width, height: r.height }, { inbox: sidebarDoors.hidden.has('threads') });
-		}}
-	>
-		<span class="rail-glyph" data-rail-key="verb:go-to"><AtlasIcon name="go-to" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare /></span>
-	</button>
+	<!-- Create and Go to open their menu beside the icon, on hover and on a
+	     press, as their rows do in the open sidebar. The menu names the icon,
+	     so it has no tip. -->
+	{#each VERBS as verb (verb.id)}
+		<button
+			type="button"
+			class="rail-icon"
+			class:active={verbMenus.shown === verb.id || (verb.id === 'create' && onNewChat)}
+			aria-label={verb.label}
+			aria-haspopup="menu"
+			aria-expanded={verbMenus.shown === verb.id}
+			onpointerenter={(e) => verbMenus.rest(e, verb.id)}
+			onpointerleave={() => verbMenus.leave()}
+			onclick={(e) => verbMenus.show(e.currentTarget, verb.id, false)}
+		>
+			<span class="rail-glyph" data-rail-key={`verb:${verb.id}`}><AtlasIcon name={verb.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare /></span>
+		</button>
+	{/each}
 
 	{#if projects.length}
 		<hr class="rail-rule" />

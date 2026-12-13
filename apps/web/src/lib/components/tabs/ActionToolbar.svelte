@@ -182,8 +182,10 @@
 	// ── The left end ──────────────────────────────────────────────────────
 	// With the sidebar hidden the main header starts at the window's air,
 	// under the Mac app's traffic lights, so it leaves them their room
-	// before the icon that shows the sidebar. Search and New, which stand
-	// in the sidebar's top row while it shows, come with that icon.
+	// before the icon that shows the sidebar. Search, which stands in the
+	// sidebar's top row while it shows, comes with that icon. New comes too
+	// when the sidebar is hidden completely: with its icons kept, Create is
+	// among them (SidebarRail).
 
 	/** Between the zoom button and the first icon. */
 	const LIGHTS_GAP_PX = 12;
@@ -497,17 +499,19 @@
 				>
 					<AtlasIcon name="search" size={SHELL_GLYPH_PX} bare />
 				</button>
-				<button
-					class="action"
-					class:toggled={newMenuOpen || onNewChat}
-					onclick={(e) => openNewMenu(e.currentTarget)}
-					aria-label="New"
-					aria-haspopup="menu"
-					aria-expanded={newMenuOpen}
-					data-tip={newMenuOpen ? undefined : "New"}
-				>
-					<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
-				</button>
+				{#if !sidebarState.railShown}
+					<button
+						class="action"
+						class:toggled={newMenuOpen || onNewChat}
+						onclick={(e) => openNewMenu(e.currentTarget)}
+						aria-label="New"
+						aria-haspopup="menu"
+						aria-expanded={newMenuOpen}
+						data-tip={newMenuOpen ? undefined : "New"}
+					>
+						<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
+					</button>
+				{/if}
 			</div>
 		{/if}
 

@@ -13,6 +13,7 @@
 	import { focusOwner, pointFocusAt, type PointedAt } from './activeDescendant';
 	import type { Placement } from '@floating-ui/dom';
 	import { aimingAt, type Point } from './aim';
+	import { reducedMotion } from '$lib/stores/motion.svelte';
 
 	let menuRef = $state<HTMLElement | null>(null);
 	let backdropRef = $state<HTMLElement | null>(null);
@@ -163,6 +164,56 @@
 			return floating.state;
 		}
 		return contextMenu.position;
+	});
+
+	// A hover menu shown again while it is open (the pointer went from
+	// Create to Go to) is the same panel: it glides to its new place and
+	// size, and only its rows change. The new rows and the new place arrive
+	// in separate updates, so each run starts from where the panel is drawn
+	// at that moment.
+	const SWAP_MS = 180;
+	const SWAP_EASE = 'cubic-bezier(0.2, 0, 0, 1)';
+	type Box = { left: number; top: number; width: number; height: number };
+	let drawn: Box | null = null;
+	let drawnItems: unknown = null;
+	let gliding: Animation | null = null;
+	/** How long after the rows change the new place may still arrive. */
+	const SWAP_SETTLE_MS = 100;
+	let swapUntil = 0;
+	/** The panel's layout box, which the entrance's scale does not change. */
+	const boxOf = (el: HTMLElement): Box => ({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
+	$effect(() => {
+		void menuPosition.x;
+		void menuPosition.y;
+		const items = contextMenu.items;
+		if (!contextMenu.visible || !contextMenu.hoverOwned || !menuRef) {
+			gliding?.cancel();
+			gliding = null;
+			drawn = null;
+			drawnItems = null;
+			swapUntil = 0;
+			return;
+		}
+		const el = menuRef;
+		// Mid-glide the start is the box in flight; at rest it is the box
+		// last drawn, since the panel is already laid out for the new rows.
+		const from = gliding?.playState === 'running' ? boxOf(el) : drawn;
+		gliding?.cancel();
+		gliding = null;
+		const to = boxOf(el);
+		const swapped = drawnItems !== null && drawnItems !== items;
+		drawn = to;
+		drawnItems = items;
+		if (swapped) swapUntil = performance.now() + SWAP_SETTLE_MS;
+		// A menu's first placement is not a swap: it opens where it belongs.
+		if (!from || reducedMotion() || performance.now() > swapUntil) return;
+		if (swapped) {
+			for (const row of el.children) row.animate({ opacity: [0, 1] }, { duration: SWAP_MS, easing: 'ease-out' });
+		}
+		if (from.left === to.left && from.top === to.top && from.width === to.width && from.height === to.height) return;
+		// Clipped while it changes size, so no scrollbar shows for a moment.
+		const px = (b: Box) => ({ left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px`, overflow: 'hidden' });
+		gliding = el.animate([px(from), px(to)], { duration: SWAP_MS, easing: SWAP_EASE });
 	});
 
 	// Find the rect for a submenu's parent item

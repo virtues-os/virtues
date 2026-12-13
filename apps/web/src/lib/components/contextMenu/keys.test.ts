@@ -110,11 +110,41 @@ describe('the menu keys', () => {
 		expect(shut.hide).toHaveBeenCalledOnce();
 	});
 
-	it('takes no key for a menu opened by hover', () => {
+	it('moves through a menu opened by hover, and leaves it every other key', () => {
+		const m = menu({ hoverOwned: true, focusedIndex: -1 });
+		stop = listenForMenuKeys(m);
+		press('ArrowDown');
+		expect(m.focusNext).toHaveBeenCalledOnce();
+		// No row is reached yet, so Enter is the page's.
+		expect(press('Enter').defaultPrevented).toBe(false);
+		expect(press('p').defaultPrevented).toBe(false);
+		expect(press(' ').defaultPrevented).toBe(false);
+		expect(press('Tab').defaultPrevented).toBe(false);
+		expect(m.activateFocused).not.toHaveBeenCalled();
+		expect(m.focusAt).not.toHaveBeenCalled();
+		press('Escape');
+		expect(m.hide).toHaveBeenCalledOnce();
+	});
+
+	it('chooses the reached row of a hover menu on Enter', () => {
+		const m = menu({ hoverOwned: true, focusedIndex: 0 });
+		stop = listenForMenuKeys(m);
+		press('Enter');
+		expect(m.activateFocused).toHaveBeenCalledOnce();
+	});
+
+	it('takes no key for a hover menu while the focus is in a field', () => {
+		const field = document.createElement('input');
+		document.body.append(field);
+		field.focus();
 		const m = menu({ hoverOwned: true });
 		stop = listenForMenuKeys(m);
-		const e = press('Escape');
-		expect(m.hide).not.toHaveBeenCalled();
+		const e = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+		field.dispatchEvent(e);
+		expect(m.focusNext).not.toHaveBeenCalled();
 		expect(e.defaultPrevented).toBe(false);
+		press('Escape');
+		expect(m.hide).not.toHaveBeenCalled();
+		field.remove();
 	});
 });

@@ -726,19 +726,15 @@ From left to right:
   row opens the server menu (`serverMenu.ts`): your server's name ("Nick's
   server") with its version under it, which opens Updates, then Settings,
   Sources, Devices and Help. The menu is as wide as the sidebar's rows, and
-  the list steps back behind it (42% and a 1px blur), as it does behind the
-  New menu. At the row's end stand three icons: Search (⌘K), New, and
-  Hide the sidebar (⌘B). New opens the New menu under the row, as wide as
-  the sidebar's rows: Chat, Page, Task and Project, and Web page (⌘T) in
-  the Mac app, each with its shortcut,
-  each opening in the main view, with Chat focused so Enter makes one
-  (`showNewMenu`). The rest of the sidebar steps back while it is open.
-  New shows pressed while its menu is open and while the main view is a new
-  chat, which no Recents row stands for. In the Mac app, where the window's
-  buttons take the start of the row, the ∴ is a square alone before those
-  icons. In full screen macOS hides the buttons, and the row is laid out as
-  in a browser. The row goes with the sidebar: hidden, Show the sidebar,
-  Search and New move to the main header's left end.
+  the list steps back behind it (42% and a 1px blur). At the row's end
+  stand two icons: Search (⌘K) and Hide the sidebar (⌘B). In the Mac app,
+  where the window's buttons take the start of the row, the ∴ is a square
+  alone before those icons. In full screen macOS hides the buttons, and the
+  row is laid out as in a browser. The row goes with the sidebar: hidden,
+  Show the sidebar and Search move to the main header's left end. Hidden
+  completely, New stands beside them and opens what the sidebar's Create
+  row does (`showNewMenu`). With the icons kept, Create is among them and
+  the header has no New.
 - **The main header** across the main card (see
   [Action toolbar](#action-toolbar)).
 - **The side pane's strip** across the side card, while the side pane is
@@ -752,8 +748,8 @@ click on its edge), it leaves its icons by default, and the main header
 starts with the icon that shows it again. Hiding narrows it on
 `--motion-sidebar`, and the words fade out before its edge reaches them.
 
-**The hidden sidebar's icons** (`SidebarRail`, `railMove.ts`). The door
-and project icons stay on the desk in a column, flat, with no panel. They
+**The hidden sidebar's icons** (`SidebarRail`, `railMove.ts`). The door,
+Create, Go to and project icons stay on the desk in a column, flat, with no panel. They
 are the open sidebar's own icons, moved there on `--motion-sidebar` with
 no entrance of their own: they are measured before the change and slide
 to their new places, and back on opening. While they show, the window
@@ -807,29 +803,57 @@ The sidebar is one list (`HomePanel`):
 
 1. **Doors**: Inbox, Wiki and Skills (`DOORS` in
    `lib/stores/sidebarDoors.svelte.ts`). Each opens its front page; none
-   lists its contents. Search and New are icons in the first row, not
-   doors. Tasks, Pages and Bookmarks have no door: the Inbox has the Table,
-   Calendar and Map, the Recents row opens every chat and page, and the
-   Wiki lists Bookmarks. A door can be reordered and hidden on the desktop
-   (drag, Alt and an arrow, or Move up and Move down in its menu), saved on
-   the profile as `sidebar_doors`. Customize sidebar lists every door with
-   a check beside the shown ones, and Reset to default. The last shown door
-   cannot be hidden. The phone's bar is Chat, Pages and then these doors,
-   in the same order and without the hidden ones (`DoorBar`). Each door is
-   its icon alone, and the bar is a pill the composer's height. The
-   composer above it is a pill too while it is one row (`ChatInput`).
-2. **Recents**: what you were working on, sorted for the main item. The
+   lists its contents. Only the Inbox is shown until you arrange them:
+   Wiki and Skills are in Go to, and Customize sidebar gives either a row.
+   A profile with an arrangement saved keeps it. Tasks, Pages and
+   Bookmarks have no door: the Inbox has the Table, Calendar and Map, and
+   Go to lists Pages and Bookmarks. A door can be reordered and hidden on
+   the desktop (drag, Alt and an arrow, or Move up and Move down in its
+   menu), saved on the profile as `sidebar_doors`. Customize sidebar lists
+   every door with a check beside the shown ones, and Reset to default.
+   The last shown door cannot be hidden. The phone's bar is Chat, Pages
+   and then every door in the same order, the hidden ones too, since the
+   phone has no Go to (`DoorBar`). Each door is its icon alone, and the
+   bar is a pill the composer's height. The composer above it is a pill
+   too while it is one row (`ChatInput`).
+2. **Create and Go to**: two rows under the doors. Each opens its menu
+   beside it when the pointer rests on the row for 120ms, and the menu
+   closes 220ms after the pointer leaves the row and the menu
+   (`contextMenu.hoverOwned`). Such a menu leaves the page under it live.
+   It takes the arrow keys, Home, End and Escape, and Enter once a row is
+   reached, and none of them while the focus is in something typed in.
+   Going from one row's open menu to the other's keeps the one panel: it
+   glides to the new row and size in 180ms and its rows fade in. The
+   hidden sidebar's icons have the same two, opened the same way
+   (`lib/sidebar/verbMenus.svelte.ts`). Pressed, by pointer, touch or Enter, the menu
+   stays until a choice or a press elsewhere, with its first row reached.
+   Create lists Chat, Page, Task and Project, and Web page (⌘T) in the
+   Mac app, each with its shortcut, each opening in the main view. Create
+   is the selected row while the main view is a new chat, which no Recents
+   row stands for. Go to lists the places with no row: Wiki, Skills and
+   Projects, then Pages and Bookmarks, then Today and Yesterday, and the
+   Inbox first when its door is hidden (`goToMenuItems`). Wiki and
+   Projects open their page on a click, and resting on them opens the
+   wiki's sections or your projects. Menus go two deep and no further.
+   In any pressed menu, Right on a row with a submenu moves the keys into
+   it: the arrows, Tab, Home and End move through its rows, Enter chooses
+   one, and Left or Escape goes back to the menu (`keys.ts`).
+3. **Pinned**: what you keep, of any kind, in your order
+   (`lib/stores/pins.svelte.ts`), kept with Pin from a row's or a side
+   tab's menu. Each row starts with its kind's glyph, a project's in its
+   color, and has a pin over the end of its title. Alt and an arrow move
+   a pin. A Recents row dropped on the head or among the rows is pinned,
+   and a pin dropped in Recents is unpinned. With no pins the group is
+   not drawn. Projects come next (see below), then Recents.
+4. **Recents**: what you were working on, sorted for the main item. The
    head names what it sorts for after its label: "Recents · Half
    marathon", the main item's project, or "Recents · Today" when the item
    has none. A filter in the head narrows the list to one kind, names the
    kind in the label ("Recent chats") and is remembered. The label opens
    every row (`/recents`, or the chats or pages list while the filter is
    on).
-   - **Your pins come first**, kept with Pin from a row's or a side tab's
-     menu, in your order, each with a pin at its end
-     (`lib/stores/pins.svelte.ts`). Alt and an arrow move a pin. A pinned
-     thing is listed once, as a pin.
-   - **Then chats and pages**: chats in no project or in the main item's
+   - A pinned thing is listed once, under Pinned.
+   - **Chats and pages**: chats in no project or in the main item's
      project, and pages (`lib/sidebar/recents.svelte.ts`). Rows related to
      the main item come first, then the rest, newest first by the later of
      their last change and your last visit. Related means filed in the main
@@ -848,7 +872,7 @@ The sidebar is one list (`HomePanel`):
      between Recents and Earlier, and a row that joins without a partner
      fades in. Under reduced motion the rows change places without moving.
    - **Recents shows as many rows as fit**, up to ten. When rows have gone
-     quiet, it keeps the newest of them until it shows five, pins included.
+     quiet, it keeps the newest of them until it shows five.
    - **Earlier** is the last row of Recents. A row nobody opened or changed
      for a day folds into it, unless it is pinned, related to the main item
      or on screen: the main item and a page open beside it count as opened
@@ -862,7 +886,7 @@ The sidebar is one list (`HomePanel`):
      Earlier shows a count.
    - The row of the main item is the selected one, whichever surface has
      focus.
-3. **Projects**: every active project, in the owner's order. A project is a
+5. **Projects**, drawn between Pinned and Recents: every active project, in the owner's order. A project is a
    tile tinted 16% in its own color, holding its glyph. One opens at a time
    to show what is in it, newest first. A project row takes a dropped row,
    tab or the main header's name, which files it there. Projects move by drag or by Alt and an arrow.
@@ -884,7 +908,7 @@ row the line glyph becomes its solid version (`SOLID_GLYPHS` and `fillable`
 in `AtlasIcon`) and the ink comes up. The row under the pointer also takes
 `--hover-bg`, an item and a section head alike (owner, 2026-12-02).
 
-**A section head is a row.** Projects and Recents are the height, corner and
+**A section head is a row.** Pinned, Projects and Recents are the height, corner and
 type size of the rows under them, in quieter ink. A head whose group has a
 page opens it from the row and folds from its chevron.
 

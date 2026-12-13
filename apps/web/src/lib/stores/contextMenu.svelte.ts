@@ -87,8 +87,9 @@ class ContextMenuStore {
 	/**
 	 * Opened by the pointer resting on its anchor (the sidebar's Create and
 	 * Go to rows). Such a menu leaves the page under it live, closes when
-	 * the pointer leaves the anchor and the menu, and takes no keys, since
-	 * the focus and what is being typed are somewhere else.
+	 * the pointer leaves the anchor and the menu. It takes the arrow keys,
+	 * Home, End, Escape and Enter on a reached row, and none of them while
+	 * the focus is in something typed in (`keys.ts`).
 	 */
 	hoverOwned = $state(false);
 

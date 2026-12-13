@@ -109,7 +109,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from '$lib/components/sidebar/AtlasIcon.svelte';
 	import { openMenuItems } from '$lib/utils/openMenuItems';
-	import { showSidebarMenu } from '$lib/utils/newActions';
+	import { VERBS, verbMenus } from '$lib/sidebar/verbMenus.svelte';
 	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
 	import { arrange, earlierDays, placeAll, placeNew, type PlaceContext, type Placement } from '$lib/sidebar/earlier';
 	import { hasRelated, relatedRoutes } from '$lib/sidebar/related';
@@ -880,44 +880,9 @@
 	const activePath = $derived(activeRoute?.split('?')[0] ?? null);
 
 	// ── Create and Go to ───────────────────────────────────────────────────
-	// The two rows under the doors. Each opens its menu beside it when the
-	// pointer rests there, and the menu goes when the pointer leaves both
-	// (`contextMenu.hoverOwned`). Pressed, by pointer, touch or Enter, the
-	// menu stays until a choice or a press elsewhere.
-	type Verb = 'create' | 'go-to';
-	const VERBS: { id: Verb; label: string; glyph: string }[] = [
-		{ id: 'create', label: 'Create', glyph: 'plus' },
-		{ id: 'go-to', label: 'Go to', glyph: 'go-to' },
-	];
-	/** How long the pointer rests on a row before its menu opens, so crossing the row opens nothing. */
-	const VERB_REST_MS = 120;
-	let verbTimer: ReturnType<typeof setTimeout> | undefined;
-	let verbOpen = $state<Verb | null>(null);
-	/** The items this panel last showed, to tell its menu from any other that opened since. */
-	let verbItems: ContextMenuItem[] | null = null;
-	const verbShown = $derived(contextMenu.visible && contextMenu.items === verbItems ? verbOpen : null);
-
-	function showVerb(row: HTMLElement, verb: Verb, hover: boolean) {
-		clearTimeout(verbTimer);
-		// The sidebar can be hidden while the pointer was resting on the row.
-		if (!row.isConnected) return;
-		const r = row.getBoundingClientRect();
-		showSidebarMenu(verb, { x: r.left, y: r.top, width: r.width, height: r.height }, { hover, inbox: sidebarDoors.hidden.has('threads') });
-		verbItems = contextMenu.items;
-		verbOpen = verb;
-	}
-
-	function restOnVerb(e: PointerEvent, verb: Verb) {
-		// A pointer with a button down is selecting or dragging across the row.
-		if (e.pointerType !== 'mouse' || e.buttons !== 0 || staleHover) return;
-		// A menu that was pressed open is not replaced by a passing pointer.
-		if (contextMenu.visible && !contextMenu.hoverOwned) return;
-		if (verbShown === verb) return;
-		const row = e.currentTarget as HTMLElement;
-		clearTimeout(verbTimer);
-		// From one row's open menu to the other's there is nothing to wait for.
-		verbTimer = setTimeout(() => showVerb(row, verb, true), verbShown ? 0 : VERB_REST_MS);
-	}
+	// The two rows under the doors, whose menus open beside them
+	// (lib/sidebar/verbMenus).
+	const verbShown = $derived(verbMenus.shown);
 
 	/** The main view is a new chat, empty and not temporary. No Recents row stands for it, so Create does. */
 	const onNewChat = $derived(!!activeRoute && isNewChat(activeRoute) && !isTemporaryRoute(activeRoute));
@@ -1329,11 +1294,11 @@
 				class:stale-hover={staleHover}
 				aria-haspopup="menu"
 				aria-expanded={verbShown === verb.id}
-				onpointerenter={(e) => restOnVerb(e, verb.id)}
-				onpointerleave={() => clearTimeout(verbTimer)}
-				onclick={(e) => showVerb(e.currentTarget, verb.id, false)}
+				onpointerenter={(e) => verbMenus.rest(e, verb.id, staleHover)}
+				onpointerleave={() => verbMenus.leave()}
+				onclick={(e) => verbMenus.show(e.currentTarget, verb.id, false)}
 			>
-				<span class="door-glyph" data-rail-key={verb.id === 'go-to' ? 'verb:go-to' : undefined}><AtlasIcon name={verb.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare /></span>
+				<span class="door-glyph" data-rail-key={`verb:${verb.id}`}><AtlasIcon name={verb.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare /></span>
 				<span class="panel-row-text">{verb.label}</span>
 				<svg class="verb-chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
 					<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
