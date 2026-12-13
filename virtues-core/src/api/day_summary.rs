@@ -1308,7 +1308,8 @@ pub enum RewriteOutcome {
     /// them.
     NeedsConsent,
     NotEnough,
-    /// The new draft lacks an Abstract or a section.
+    /// The new draft lacks an Abstract, or what the page it would replace
+    /// has under one (`is_whole_page`).
     ThinDraft,
     /// The page changed while the server was writing.
     EditedWhileWriting,
@@ -1447,16 +1448,33 @@ fn rewrite_description(before: &str, after: &str) -> String {
     )
 }
 
-/// Whether a draft is a whole day page: an Abstract (the first paragraph, as
-/// [`crate::api::day_memory::abstract_of`] and the app both read it) and at
-/// least one section. The writer's check drops every sentence it did not
-/// keep, and `render` every heading left with nothing under it, so a draft
+/// Whether a draft can replace the page `before`: an Abstract (the first
+/// paragraph, as [`crate::api::day_memory::abstract_of`] and the app both read
+/// it) and something under it. The writer's check drops every sentence it did
+/// not keep, and `render` every heading left with nothing under it, so a draft
 /// can come back as an Abstract alone, or nearly empty.
-fn is_whole_page(draft: &str) -> bool {
+///
+/// What counts as "something under it" depends on the page being replaced. A
+/// page with sections needs a draft with a section. A short page is an
+/// Abstract and one paragraph with no heading, so a draft of that shape
+/// replaces it: without this a short page could never be rewritten.
+fn is_whole_page(draft: &str, before: &str) -> bool {
     let lede = crate::api::day_memory::abstract_of(draft);
     let has_abstract =
         !lede.is_empty() && !lede.starts_with('#') && !lede.starts_with('|') && !lede.starts_with("[^");
-    has_abstract && draft.lines().any(|l| l.starts_with("## "))
+    has_abstract && (has_section(draft) || (!has_section(before) && has_paragraph_under_abstract(draft)))
+}
+
+fn has_section(page: &str) -> bool {
+    page.lines().any(|l| l.starts_with("## "))
+}
+
+/// Whether prose follows the Abstract: a paragraph that is not a heading, a
+/// table or a footnote's definition.
+fn has_paragraph_under_abstract(page: &str) -> bool {
+    page.split("\n\n").skip(1).map(str::trim).any(|p| {
+        !p.is_empty() && !p.starts_with('#') && !p.starts_with('|') && !p.starts_with("[^")
+    })
 }
 
 /// Everything a rewrite does once it has a draft: no model call, so a test
@@ -1496,7 +1514,7 @@ pub async fn apply_day_rewrite(
 ) -> RewriteOutcome {
     use crate::server::yjs::TextWriteError;
 
-    if !is_whole_page(draft) {
+    if !is_whole_page(draft, before) {
         tracing::warn!(date = %page.date, chars = draft.len(), "the rewrite's draft is too thin to replace the page");
         return RewriteOutcome::ThinDraft;
     }
@@ -4162,6 +4180,8 @@ mod dossier_tests {
 
     const OLD_PAGE: &str = "You met Nick at the market.\n\n## The market\n\nThe stall ran out of figs by noon.\n";
     const NEW_PAGE: &str = "You walked to the harbour with David Okafor.\n\n## The harbour\n\nThe ferry left late, and you waited on the wall.\n";
+    const SHORT_OLD_PAGE: &str = "You stayed in and wrote to Nick.\n\nYou told him the figs were gone by noon.[^ev-1]\n\n[^ev-1]: Message · 9:00 AM\n";
+    const SHORT_NEW_PAGE: &str = "You stayed in, wrote to Nick, and talked with David Okafor.\n\nDavid said the ferry had left late.[^ev-1]\n\n[^ev-1]: Transcript · tr_a\n";
 
     /// A past day whose page the server wrote and nobody opened: the state
     /// the nightly narration leaves a day in.
@@ -4212,13 +4232,27 @@ mod dossier_tests {
 
     #[test]
     fn a_whole_page_has_an_abstract_and_a_section() {
-        assert!(is_whole_page(OLD_PAGE));
+        assert!(is_whole_page(OLD_PAGE, OLD_PAGE));
         assert!(is_whole_page(
-            "A day by the sea.[^ev-1]\n\n## The beach[^cx-1]\n\nYou swam.\n\n[^ev-1]: Transcript · tr_a\n[^cx-1]: 9:00 AM"
+            "A day by the sea.[^ev-1]\n\n## The beach[^cx-1]\n\nYou swam.\n\n[^ev-1]: Transcript · tr_a\n[^cx-1]: 9:00 AM",
+            OLD_PAGE
         ));
-        assert!(!is_whole_page("A day by the sea, and nothing under it.\n"), "an Abstract alone");
-        assert!(!is_whole_page("## The beach\n\nYou swam.\n"), "a section with no Abstract");
-        assert!(!is_whole_page("\n"), "what a draft whose every sentence went comes back as");
+        assert!(!is_whole_page("A day by the sea, and nothing under it.\n", OLD_PAGE), "an Abstract alone");
+        assert!(!is_whole_page("## The beach\n\nYou swam.\n", OLD_PAGE), "a section with no Abstract");
+        assert!(!is_whole_page("\n", OLD_PAGE), "what a draft whose every sentence went comes back as");
+        assert!(!is_whole_page(SHORT_NEW_PAGE, OLD_PAGE), "a short draft over a page with sections");
+    }
+
+    #[test]
+    fn a_short_draft_replaces_a_short_page() {
+        assert!(is_whole_page(SHORT_NEW_PAGE, SHORT_OLD_PAGE));
+        assert!(is_whole_page(NEW_PAGE, SHORT_OLD_PAGE), "a draft with sections replaces a short page too");
+        assert!(!is_whole_page("A day by the sea, and nothing under it.\n", SHORT_OLD_PAGE), "an Abstract alone");
+        assert!(
+            !is_whole_page("A day by the sea.[^ev-1]\n\n[^ev-1]: Transcript · tr_a\n", SHORT_OLD_PAGE),
+            "an Abstract and its footnote"
+        );
+        assert!(!is_whole_page("\n", SHORT_OLD_PAGE));
     }
 
     /// The time limit ends a writer that never answers, as a rewrite that
