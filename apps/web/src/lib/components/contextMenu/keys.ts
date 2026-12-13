@@ -37,20 +37,30 @@ export interface MenuKeyTarget {
 	enterSubmenu(id: string): void;
 	focusSubmenuBy(step: 1 | -1): void;
 	focusSubmenuEdge(last: boolean): void;
+	/** Reach the next submenu row whose label starts with `char`. Returns whether one does. */
+	focusSubmenuStarting(char: string): boolean;
 	activateSubmenuFocused(): void;
 }
 
-/** The rows that can be reached, by index. */
+/** The menu's rows that can be reached, by index. */
 function reachable(menu: MenuKeyTarget): number[] {
 	return menu.items.flatMap((item, i) => (item.disabled ? [] : [i]));
 }
 
-/** The next row after the one reached whose label starts with `char`, wrapping; -1 for none. */
-function rowStarting(menu: MenuKeyTarget, char: string): number {
-	const rows = reachable(menu);
-	const after = rows.filter((i) => i > menu.focusedIndex);
+/**
+ * The next row after `from` whose label starts with `char`, wrapping; -1
+ * for none. The menu's rows and a submenu's both use it.
+ */
+export function rowStarting(rows: readonly { label?: string; disabled?: boolean }[], from: number, char: string): number {
+	const open = rows.flatMap((row, i) => (row.disabled ? [] : [i]));
+	const after = open.filter((i) => i > from);
 	const lower = char.toLocaleLowerCase();
-	return [...after, ...rows].find((i) => (menu.items[i].label ?? '').trim().toLocaleLowerCase().startsWith(lower)) ?? -1;
+	return [...after, ...open].find((i) => (rows[i].label ?? '').trim().toLocaleLowerCase().startsWith(lower)) ?? -1;
+}
+
+/** A key that types one character, and is no shortcut of the app's. */
+function isLetter(e: KeyboardEvent): boolean {
+	return e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey;
 }
 
 /** The keys that move through a menu or close it, and type nothing. */
@@ -64,12 +74,18 @@ function typing(): boolean {
 
 /**
  * Whether a menu opened by hover takes this key. The focus is elsewhere, so
- * it takes only the keys that move, and Enter once a row is reached. While
- * you are typing it takes none: the arrows and Escape belong to the text.
+ * it takes only the keys that move, a letter that starts one of its rows,
+ * and Enter once a row is reached. A letter no row starts stays the page's.
+ * While you are typing it takes none: the keys belong to the text.
  */
 function hoverMenuTakes(e: KeyboardEvent, menu: MenuKeyTarget): boolean {
 	if (typing()) return false;
 	if (MOVES.has(e.key)) return true;
+	if (isLetter(e)) {
+		// In a submenu the store answers, and a letter no row starts there moves nothing.
+		if (menu.openSubmenuId && menu.submenuFocusedIndex >= 0) return true;
+		return rowStarting(menu.items, menu.focusedIndex, e.key) >= 0;
+	}
 	return e.key === 'Enter' && (menu.focusedIndex >= 0 || menu.submenuFocusedIndex >= 0);
 }
 
@@ -140,12 +156,15 @@ export function listenForMenuKeys(menu: MenuKeyTarget, target: Window = window):
 			case 'Delete':
 				break;
 			default: {
-				// A letter reaches the next row it starts, and types nothing
-				// behind the menu; with ⌘ or Ctrl it is the app's shortcut.
+				// A letter reaches the next row it starts, in the submenu while
+				// the keys are there, and types nothing behind the menu; with
+				// ⌘ or Ctrl it is the app's shortcut.
 				if (e.key.length !== 1 || e.metaKey || e.ctrlKey) return;
-				// A submenu's rows are few; a letter there does nothing.
-				if (inSubmenu) break;
-				const row = rowStarting(menu, e.key);
+				if (inSubmenu) {
+					menu.focusSubmenuStarting(e.key);
+					break;
+				}
+				const row = rowStarting(menu.items, menu.focusedIndex, e.key);
 				if (row >= 0) menu.focusAt(row);
 			}
 		}

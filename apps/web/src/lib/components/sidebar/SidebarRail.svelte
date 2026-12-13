@@ -13,7 +13,8 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { openPin, pinIcon, pinTitle } from '$lib/pins/pinView';
+	import { KEYED_PINS, openPin, pinIcon, pinTitle } from '$lib/pins/pinView';
+	import { dndManager, PROJECT_DROP_ATTR } from '$lib/stores/dndManager.svelte';
 	import { parseRef } from '$lib/utils/refRoutes';
 	import { SKILLS_ROUTE } from '$lib/skills/routes';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
@@ -76,16 +77,22 @@
 
 	{#if pins.length}
 		<hr class="rail-rule" />
-		{#each pins as pin (pin.id)}
+		{#each pins as pin, index (pin.id)}
 			{@const title = pinTitle(pin)}
 			{@const ref = parseRef(pin.url)}
 			{@const project = ref?.kind === 'project' ? projectStore.byId(ref.id) : undefined}
+			<!-- A pinned project takes a dragged tab here too, and its tip
+			     carries the pin's shortcut, since the rail has no labels. -->
 			<button
 				type="button"
 				class="rail-icon"
 				class:active={route === pin.url}
+				class:drop-target={!!project && dndManager.projectTarget === project.id}
+				class:flashed={pinsStore.flashed === pin.url}
+				{...project ? { [PROJECT_DROP_ATTR]: project.id } : {}}
 				aria-label={title}
 				data-tip={title}
+				data-tip-key={index < KEYED_PINS ? `mod+${index + 1}` : undefined}
 				data-tip-side="right"
 				onclick={() => openPin(pin)}
 			>
@@ -93,6 +100,9 @@
 					<span class="rail-glyph" data-rail-key={`pin:${pin.id}`} style={`color: ${projectColor(project)}`}><ProjectGlyph {project} size={14} inherit /></span>
 				{:else}
 					<span class="rail-glyph" data-rail-key={`pin:${pin.id}`}><Icon icon={pinIcon(pin)} width="16" style="color: inherit" /></span>
+				{/if}
+				{#if project?.has_unseen}
+					<span class="rail-dot" role="img" aria-label="Something new"></span>
 				{/if}
 			</button>
 		{/each}
@@ -112,6 +122,7 @@
 	}
 
 	.rail-icon {
+		position: relative;
 		display: grid;
 		place-items: center;
 		width: 32px;
@@ -146,6 +157,45 @@
 
 	.rail-glyph {
 		display: grid;
+	}
+
+	/* A pinned project with a tab held over it, as its row shows in the open sidebar. */
+	.rail-icon.drop-target,
+	.rail-icon.drop-target:hover {
+		background: var(--drop-tint);
+	}
+
+	/* A pin something just happened to (`pinsStore.flashed`): the drop tint
+	   once, as on its row. As long as the store's FLASH_MS. */
+	.rail-icon.flashed {
+		animation: pin-flash 900ms var(--ease-premium);
+	}
+
+	@keyframes pin-flash {
+		0%,
+		35% {
+			background: var(--drop-tint);
+		}
+	}
+
+	/* Your server filed something new into this pinned project. The accent,
+	   as on its row's dot, at the icon's corner. */
+	.rail-dot {
+		position: absolute;
+		top: 4px;
+		right: 4px;
+		width: 6px;
+		height: 6px;
+		border-radius: var(--radius-full);
+		background: var(--color-primary);
+		pointer-events: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		/* The tint still shows, and goes without a fade. */
+		.rail-icon.flashed {
+			animation-timing-function: step-end;
+		}
 	}
 
 	.rail-rule {

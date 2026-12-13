@@ -24,6 +24,7 @@ function menu(over: Partial<MenuKeyTarget> = {}) {
 		enterSubmenu: vi.fn(),
 		focusSubmenuBy: vi.fn(),
 		focusSubmenuEdge: vi.fn(),
+		focusSubmenuStarting: vi.fn(() => true),
 		activateSubmenuFocused: vi.fn(),
 		...over,
 	};
@@ -87,12 +88,22 @@ describe('the menu keys', () => {
 		expect(m.activateFocused).not.toHaveBeenCalled();
 	});
 
-	it('keeps a letter from moving the menu rows while in a submenu', () => {
+	it('gives a letter to the submenu while the keys are in it', () => {
 		const m = menu({ openSubmenuId: 'wiki', submenuFocusedIndex: 0 });
 		stop = listenForMenuKeys(m);
 		const e = press('p');
+		expect(m.focusSubmenuStarting).toHaveBeenCalledWith('p');
 		expect(m.focusAt).not.toHaveBeenCalled();
 		expect(e.defaultPrevented).toBe(true);
+	});
+
+	it('reaches the next row a letter starts, wrapping past the last', () => {
+		const m = menu({ focusedIndex: 2 });
+		stop = listenForMenuKeys(m);
+		press('P');
+		expect(m.focusAt).toHaveBeenCalledWith(2);
+		press('i');
+		expect(m.focusAt).toHaveBeenCalledWith(0);
 	});
 
 	it('closes the submenu on Left and on Escape, and the menu on Escape with none open', () => {
@@ -117,13 +128,24 @@ describe('the menu keys', () => {
 		expect(m.focusNext).toHaveBeenCalledOnce();
 		// No row is reached yet, so Enter is the page's.
 		expect(press('Enter').defaultPrevented).toBe(false);
-		expect(press('p').defaultPrevented).toBe(false);
+		// No row starts with x, so the letter is the page's.
+		expect(press('x').defaultPrevented).toBe(false);
 		expect(press(' ').defaultPrevented).toBe(false);
 		expect(press('Tab').defaultPrevented).toBe(false);
 		expect(m.activateFocused).not.toHaveBeenCalled();
 		expect(m.focusAt).not.toHaveBeenCalled();
 		press('Escape');
 		expect(m.hide).toHaveBeenCalledOnce();
+	});
+
+	it('reaches the row a letter starts in a menu opened by hover', () => {
+		const m = menu({ hoverOwned: true, focusedIndex: -1 });
+		stop = listenForMenuKeys(m);
+		const e = press('p');
+		expect(m.focusAt).toHaveBeenCalledWith(2);
+		expect(e.defaultPrevented).toBe(true);
+		// With ⌘ it is the app's shortcut.
+		expect(press('p', { metaKey: true }).defaultPrevented).toBe(false);
 	});
 
 	it('chooses the reached row of a hover menu on Enter', () => {

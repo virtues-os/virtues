@@ -995,6 +995,7 @@ describe('keyboard paths', () => {
 			enterSubmenu: vi.fn(),
 			focusSubmenuBy: vi.fn(),
 			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
 			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
@@ -1025,6 +1026,7 @@ describe('keyboard paths', () => {
 			enterSubmenu: vi.fn(),
 			focusSubmenuBy: vi.fn(),
 			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
 			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
@@ -1066,6 +1068,7 @@ describe('keyboard paths', () => {
 			enterSubmenu: vi.fn(),
 			focusSubmenuBy: vi.fn(),
 			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
 			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));

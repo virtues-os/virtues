@@ -211,6 +211,7 @@ export class ProjectStore {
 		});
 		// Your server pinned it, so the sidebar's pins are read again.
 		await Promise.all([this.load(), pinsStore.load()]);
+		pinsStore.flash(`/project/${project.id}`);
 		return project;
 	}
 

@@ -6,6 +6,7 @@
  */
 
 import { fitMenu } from '$lib/components/contextMenu/fit';
+import { rowStarting } from '$lib/components/contextMenu/keys';
 
 export interface ContextMenuItem {
 	id: string;
@@ -225,6 +226,13 @@ class ContextMenuStore {
 		const rows = this.submenuRows;
 		const at = last ? rows.findLastIndex((r) => !r.disabled) : rows.findIndex((r) => !r.disabled);
 		if (at >= 0) this.focusSubmenuAt(at);
+	}
+
+	/** Reach the next submenu row whose label starts with `char`. Returns whether one does. */
+	focusSubmenuStarting(char: string): boolean {
+		const at = rowStarting(this.submenuRows, this.submenuFocusedIndex, char);
+		if (at >= 0) this.focusSubmenuAt(at);
+		return at >= 0;
 	}
 
 	/** Choose the submenu row the keys have reached. */

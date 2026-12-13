@@ -142,6 +142,18 @@
 		await fileIntoProject(t, url);
 	}
 
+	// A pin something just happened to (`pinsStore.flashed`: a drop filed
+	// into its project, or your server just made it) is brought into view,
+	// since a long Pinned group can put its last row under the fold.
+	let pinsEl: HTMLDivElement | undefined = $state();
+	$effect(() => {
+		const url = pinsStore.flashed;
+		if (!url) return;
+		void tick().then(() => {
+			pinsEl?.querySelector(`[data-pin-url="${CSS.escape(url)}"]`)?.scrollIntoView({ block: 'nearest' });
+		});
+	});
+
 	// A Recent row in the air, dimmed in its place like a door.
 	let draggingRecent = $state<string | null>(null);
 
@@ -1376,7 +1388,7 @@
 	<div class="sidebar-expandable fold" class:expanded={!folded('pins')} inert={folded('pins')} style={foldStyle(pinsShown.length)}>
 		<div class="sidebar-expandable-inner">
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="pins" ondragleave={leavePins}>
+			<div class="pins" bind:this={pinsEl} ondragleave={leavePins}>
 				{#each pinsShown as pin, index (pin.id)}
 					{@const title = pinTitle(pin)}
 					{@const at = touchedAt(pin.url, pin.pinned_at)}
@@ -1392,7 +1404,9 @@
 							class:dragging={draggingPin === pin.id}
 							class:drop-target={!!project && (projectDropTarget === project.id || dndManager.projectTarget === project.id)}
 							class:renaming={renaming?.url === pin.url}
+							class:flashed={pinsStore.flashed === pin.url}
 							class:stale-hover={staleHover}
+							data-pin-url={pin.url}
 							{...project ? { [PROJECT_DROP_ATTR]: project.id } : {}}
 							draggable={renaming?.url !== pin.url}
 							ondragstart={(e) => {
@@ -2082,6 +2096,19 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
+	/* A pin something just happened to (`pinsStore.flashed`): the drop tint
+	   once, held a moment and let go. As long as the store's FLASH_MS. */
+	.panel-row.flashed {
+		animation: pin-flash 900ms var(--ease-premium);
+	}
+
+	@keyframes pin-flash {
+		0%,
+		35% {
+			background: var(--drop-tint);
+		}
+	}
+
 	/* Where a dragged door or project will land: a line in the gap above or
 	   below the row it is over. It is drawn inside the row, along its top or
 	   bottom edge, because a fold clips anything outside its rows. Both lines
@@ -2350,6 +2377,10 @@
 	@media (prefers-reduced-motion: reduce) {
 		.row-unread {
 			animation: none;
+		}
+		/* The tint still shows, and goes without a fade. */
+		.panel-row.flashed {
+			animation-timing-function: step-end;
 		}
 	}
 

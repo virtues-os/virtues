@@ -11,9 +11,25 @@
 import { sameData } from '$lib/utils/sameData';
 import { listPins, createPin, deletePin, reorderPins, type Pin } from '$lib/api/client';
 
+/** How long a pin shows that something just happened to it. The sidebar's `pin-flash` animations run as long. */
+const FLASH_MS = 900;
+
 class PinsStore {
 	pins = $state<Pin[]>([]);
 	loaded = $state(false);
+	/**
+	 * The url of the pin something just happened to: a row or tab was filed
+	 * into its project, or your server just made it. Its row and its icon in
+	 * the hidden sidebar show the drop tint once, then let it go.
+	 */
+	flashed = $state<string | null>(null);
+	#flashTimer: ReturnType<typeof setTimeout> | undefined;
+
+	flash(url: string) {
+		clearTimeout(this.#flashTimer);
+		this.flashed = url;
+		this.#flashTimer = setTimeout(() => (this.flashed = null), FLASH_MS);
+	}
 
 	async load() {
 		try {
