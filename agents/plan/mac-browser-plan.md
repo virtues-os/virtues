@@ -164,8 +164,10 @@ history beyond a local file.
    names, camera and microphone prompts allowed and refused, `target=_blank`
    links as new pages in front, sized `window.open` popups as small windows,
    alerts, a page that closes itself returning to its opener, and pages
-   coming back after a restart. A web page uses the pane row every item has:
-   its own row in the main view, the side toolbar beside it. App menus draw
+   coming back after a restart. In the main view the header is the
+   browser's one row, address and all, and the page fills the card under
+   it (design.md, "Action toolbar"); beside it, the side toolbar holds the
+   address. App menus draw
    over a page by snapshot and hide (`freeze`). The camera and microphone
    need the usage strings and entitlements added with the slice, which only
    a signed build exercises.

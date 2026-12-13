@@ -602,8 +602,9 @@ opening still feels instant. A page opened from search comes up further, on a
 soft spring. Home and a new chat keep still, because a fading ancestor cuts
 glass off from what it frosts.
 
-**Only work loops.** A loading browser page and a page the AI is writing
-pulse until they finish. Nothing loops for decoration.
+**Only work loops.** A page the AI is writing pulses until it finishes. A
+loading web page turns a short arc in its tab and runs a line along the
+header's rule. Nothing loops for decoration.
 
 **Look for layout jumps.** A placeholder takes the real layout's shape. Pin
 the height of anything whose contents swap. Don't start in a state you are
@@ -1059,6 +1060,31 @@ The main header, from left to right:
 
 On a new chat the main header keeps only Back and Forward and draws no rule,
 so the new chat's card is one surface under its picture.
+
+On a web page in the Mac app the header is the browser's one row, and the
+page fills the card under it from edge to edge, its bottom corners the
+card's own (`WebPageView`):
+
+- **Middle**: Reload, which turns into Stop while the page loads (the two
+  cross-fade), then the address (`WebBar`), at most 760px wide and centered
+  so the header keeps room to move the window by. The page's name leaves
+  the header, since its tab names it. At rest the address is the site,
+  centered; pointing at it brings up a fill with ⌘L at its end. A click or
+  ⌘L slides the site to the left end on the controls' spring while the
+  rest of the address fades in, the site in full ink and the path muted,
+  all selected. Typing fills in the rest of a site from your history,
+  selected. The list under the field starts with what Return does, lit,
+  marked ↩, with the letters you typed in full ink, and ends with a search
+  for your words. ⇧⌘C copies the link and the address says "Link copied"
+  for a moment.
+- **Right**: the Downloads button once there is a download, with a ring
+  around its arrow that fills as the bytes come in, then the side pane's
+  toggle.
+- Holding or right-clicking Back or Forward lists the page's own history.
+  A load that takes longer than 150ms runs a 2px accent line along the
+  header's rule, and a load that fails says so on the page, with Try
+  again. The address of the link under the pointer shows in a pill at the
+  page's lower left corner, drawn by the Mac app's core.
 
 The side pane's toolbar is 36px tall and shows no name, because the tab
 above it names the page. It holds Back and Forward for that tab, the status

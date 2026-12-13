@@ -21,13 +21,26 @@ export async function canWebPages(): Promise<boolean> {
 }
 
 export type WebPageCommand =
-	| { cmd: 'show'; id: string; url: string; x: number; y: number; w: number; h: number; r?: number; focus?: boolean }
+	| {
+			cmd: 'show';
+			id: string;
+			url: string;
+			x: number;
+			y: number;
+			w: number;
+			h: number;
+			r?: number;
+			/** The corners `r` rounds; all four when left out. */
+			corners?: WebCorner[];
+			focus?: boolean;
+	  }
 	| { cmd: 'hide'; id?: string }
 	| { cmd: 'freeze'; id: string }
 	| { cmd: 'close'; id: string }
 	| { cmd: 'suspend'; id: string }
 	| { cmd: 'go'; id: string; url: string }
-	| { cmd: 'back' | 'forward' | 'reload' | 'stop' | 'focus' | 'find_clear'; id: string }
+	| { cmd: 'back' | 'forward' | 'reload' | 'stop' | 'focus' | 'find_clear' | 'history'; id: string }
+	| { cmd: 'go_index'; id: string; index: number }
 	| { cmd: 'find'; id: string; text: string; backwards?: boolean }
 	| { cmd: 'permission_answer'; rid: string; allow: boolean }
 	| { cmd: 'login_save' | 'login_dismiss'; rid: string }
@@ -42,6 +55,8 @@ export type WebPageCommand =
 export type WebPageEvent =
 	| { type: 'ready' }
 	| { type: 'page'; id: string; url: string; title: string; loading: boolean; back: boolean; forward: boolean }
+	| { type: 'progress'; id: string; p: number }
+	| { type: 'history'; id: string; back: WebHistoryItem[]; forward: WebHistoryItem[] }
 	| { type: 'visit'; id: string; url: string; title: string; at: number }
 	| { type: 'opened'; id: string; opener: string; url: string; background: boolean }
 	| { type: 'closed'; id: string }
@@ -57,11 +72,29 @@ export type WebPageEvent =
 	| { type: 'default_browser'; is: boolean }
 	| { type: 'extensions'; on: boolean; list: WebExtension[]; unavailable?: boolean }
 	| { type: 'extension_error'; message: string }
-	| { type: 'download'; state: 'started' | 'done' | 'failed'; name: string; path?: string; error?: string }
+	| {
+			type: 'download';
+			state: 'started' | 'progress' | 'done' | 'failed';
+			name: string;
+			path?: string;
+			error?: string;
+			/** Bytes so far, and in all (0 when the site does not say). */
+			received?: number;
+			total?: number;
+	  }
 	| { type: 'popup_window'; id: string; opener: string; url: string }
 	| { type: 'popup_closed'; id: string }
 	| { type: 'shortcut'; key: string; shift: boolean; alt: boolean; ctrl: boolean }
 	| { type: 'error'; message: string };
+
+/** A corner of a page on screen: top left, top right, bottom right, bottom left. */
+export type WebCorner = 'tl' | 'tr' | 'br' | 'bl';
+
+/** A page in a web page's own Back or Forward list. */
+export interface WebHistoryItem {
+	url: string;
+	title: string;
+}
 
 /** An added browser extension, as its button shows it on the page on screen. */
 export interface WebExtension {

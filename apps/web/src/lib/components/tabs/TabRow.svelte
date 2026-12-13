@@ -47,6 +47,7 @@
 	import { isEmoji } from "$lib/utils/iconHelpers";
 	import { tabGlyph } from "$lib/tabs/tabGlyph";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
+	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
 	import { routeToEntityId } from "$lib/utils/urlUtils";
 	import ThinkingMark from "$lib/components/ThinkingMark.svelte";
 	import TabHoverCard, { type TabCardAction } from "./TabHoverCard.svelte";
@@ -390,6 +391,11 @@
 		});
 	});
 
+	/** Whether the web page a tab shows is loading, for the ring in its icon's place. */
+	function webLoading(tab: Tab): boolean {
+		return tab.type === "web" && !!webPages.get(webPageId(tab.route))?.loading;
+	}
+
 	/** The chat a tab shows, for its spinner and unread dot. */
 	function chatOf(tab: Tab): string | null {
 		return tab.type === "chat" ? routeToEntityId(tab.route) : null;
@@ -570,6 +576,11 @@
 					<span class="tab-running" role="img" aria-label="Replying">
 						<ThinkingMark depth={3} size={14} />
 					</span>
+				{:else if webLoading(tab)}
+					<svg class="tab-loading" viewBox="0 0 16 16" role="img" aria-label="Loading">
+						<circle class="track" cx="8" cy="8" r="6" />
+						<circle class="arc" cx="8" cy="8" r="6" stroke-dasharray="11.3 37.7" />
+					</svg>
 				{:else if glyph && isEmoji(glyph)}
 					<span class="tab-emoji">{glyph}</span>
 				{:else}
@@ -874,6 +885,41 @@
 	.tab-running {
 		display: flex;
 		color: var(--color-foreground-muted);
+	}
+
+	/* A loading web page: a short arc turns in the icon's place until the
+	   page has loaded. */
+	.tab-loading {
+		width: 14px;
+		height: 14px;
+		color: var(--color-foreground-muted);
+		animation: tab-loading-turn 0.9s linear infinite;
+	}
+
+	.tab-loading circle {
+		fill: none;
+		stroke-width: 1.6;
+	}
+
+	.tab-loading .track {
+		stroke: var(--color-border);
+	}
+
+	.tab-loading .arc {
+		stroke: currentColor;
+		stroke-linecap: round;
+	}
+
+	@keyframes tab-loading-turn {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.tab-loading {
+			animation: none;
+		}
 	}
 
 	/* The sidebar row's unread dot (HomePanel), on the icon's corner as a
