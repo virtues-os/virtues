@@ -19,6 +19,8 @@ import { inComposition } from '$lib/utils/ime';
 
 export interface MenuKeyTarget {
 	readonly visible: boolean;
+	/** Opened by hover: the focus is elsewhere, so no key is the menu's. Escape stays with what is being typed in. */
+	readonly hoverOwned?: boolean;
 	readonly openSubmenuId: string | null;
 	readonly focusedIndex: number;
 	readonly items: readonly { id: string; label?: string; disabled?: boolean; submenu?: unknown }[];
@@ -28,8 +30,14 @@ export interface MenuKeyTarget {
 	focusPrevious(): void;
 	/** Reach the row at `index`. */
 	focusAt(index: number): void;
-	openSubmenu(id: string): void;
 	activateFocused(): void;
+	/** The row reached in the open submenu; -1 while the keys are on the menu's own rows. */
+	readonly submenuFocusedIndex: number;
+	/** Open a submenu and reach its first row. */
+	enterSubmenu(id: string): void;
+	focusSubmenuBy(step: 1 | -1): void;
+	focusSubmenuEdge(last: boolean): void;
+	activateSubmenuFocused(): void;
 }
 
 /** The rows that can be reached, by index. */
@@ -52,36 +60,52 @@ export function listenForMenuKeys(menu: MenuKeyTarget, target: Window = window):
 		// A submenu's search field answers its own keys: what is typed there
 		// is a query, and its arrows move through the results.
 		if (e.target instanceof Element && e.target.closest('[data-menu-search]')) return;
+		if (menu.hoverOwned) return;
+		// Right on a row with a submenu moves the keys into it, and they stay
+		// there until Left or Escape closes it.
+		const inSubmenu = !!menu.openSubmenuId && menu.submenuFocusedIndex >= 0;
 		switch (e.key) {
 			case 'Escape':
 				if (menu.openSubmenuId) menu.closeSubmenu();
 				else menu.hide();
 				break;
 			case 'ArrowDown':
-				menu.focusNext();
+				if (inSubmenu) menu.focusSubmenuBy(1);
+				else menu.focusNext();
 				break;
 			case 'ArrowUp':
-				menu.focusPrevious();
+				if (inSubmenu) menu.focusSubmenuBy(-1);
+				else menu.focusPrevious();
 				break;
 			case 'Tab':
-				if (e.shiftKey) menu.focusPrevious();
+				if (inSubmenu) menu.focusSubmenuBy(e.shiftKey ? -1 : 1);
+				else if (e.shiftKey) menu.focusPrevious();
 				else menu.focusNext();
 				break;
 			case 'Home':
 			case 'PageUp': {
+				if (inSubmenu) {
+					menu.focusSubmenuEdge(false);
+					break;
+				}
 				const first = reachable(menu)[0];
 				if (first !== undefined) menu.focusAt(first);
 				break;
 			}
 			case 'End':
 			case 'PageDown': {
+				if (inSubmenu) {
+					menu.focusSubmenuEdge(true);
+					break;
+				}
 				const last = reachable(menu).at(-1);
 				if (last !== undefined) menu.focusAt(last);
 				break;
 			}
 			case 'ArrowRight': {
+				if (inSubmenu) break;
 				const item = menu.focusedIndex >= 0 ? menu.items[menu.focusedIndex] : undefined;
-				if (item?.submenu) menu.openSubmenu(item.id);
+				if (item?.submenu && !item.disabled) menu.enterSubmenu(item.id);
 				break;
 			}
 			case 'ArrowLeft':
@@ -89,7 +113,8 @@ export function listenForMenuKeys(menu: MenuKeyTarget, target: Window = window):
 				break;
 			case 'Enter':
 			case ' ':
-				menu.activateFocused();
+				if (inSubmenu) menu.activateSubmenuFocused();
+				else menu.activateFocused();
 				break;
 			case 'Backspace':
 			case 'Delete':
@@ -98,6 +123,8 @@ export function listenForMenuKeys(menu: MenuKeyTarget, target: Window = window):
 				// A letter reaches the next row it starts, and types nothing
 				// behind the menu; with ⌘ or Ctrl it is the app's shortcut.
 				if (e.key.length !== 1 || e.metaKey || e.ctrlKey) return;
+				// A submenu's rows are few; a letter there does nothing.
+				if (inSubmenu) break;
 				const row = rowStarting(menu, e.key);
 				if (row >= 0) menu.focusAt(row);
 			}

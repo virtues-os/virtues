@@ -26,7 +26,9 @@
 
 	function handleClick(e: MouseEvent) {
 		e.stopPropagation();
-		if (item.submenu) {
+		// A row that is a place with places in it opens the place; its
+		// submenu opens on hover or Right.
+		if (item.submenu && !item.action) {
 			contextMenu.openSubmenu(item.id);
 		} else {
 			contextMenu.executeAction(item);

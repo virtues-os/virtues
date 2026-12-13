@@ -2,8 +2,8 @@
  * Making a new thing, and the menu that offers all of them: the side
  * strip's + on a right-click, and the commands in search.
  *
- * Each maker takes where its result opens. The sidebar's New menu and
- * search opened with ⌘K open it in the main view, the phone's drawer opens
+ * Each maker takes where its result opens. The sidebar's Create row, the
+ * main header's New and search opened with ⌘K open it in the main view, the phone's drawer opens
  * it and closes itself, and the side strip opens it as a tab in the side
  * pane.
  */
@@ -14,6 +14,9 @@ import { newProject } from '$lib/utils/projectActions';
 import { newTaskDialog } from '$lib/stores/newTask.svelte';
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
 import { webPages } from '$lib/stores/webPages.svelte';
+import { projectStore } from '$lib/stores/project.svelte';
+import { WIKI_MODE } from '$lib/sidebar/modes';
+import { SKILLS_ROUTE } from '$lib/skills/routes';
 
 /** Where a new thing opens: its route, and the label its tab starts with. */
 export type Opener = (route: string, label: string) => void;
@@ -39,17 +42,35 @@ export function openerOn(surface: Surface): Opener {
 		const shown = windowShellStore.findOnScreen((t) => t.route === route);
 		if (shown) windowShellStore.showTab(shown.id);
 		else if (surface === 'side') windowShellStore.openBeside(route, { label });
+		// In tabs on top a new thing, or a place, opens as a tab of its own.
+		else if (windowShellStore.tabsOn) windowShellStore.openTab(route, { label });
 		else windowShellStore.open(route, { label, surface: 'main' });
 	};
 }
 
-/** The places the menu's Go to lists. Pages and Bookmarks have no door in the sidebar. */
-const GO_TO: { id: string; label: string; glyph: string; route: string }[] = [
-	{ id: 'inbox', label: 'Inbox', glyph: 'inbox', route: '/inbox' },
-	{ id: 'pages', label: 'Pages', glyph: 'pages', route: '/page' },
-	{ id: 'wiki', label: 'Wiki', glyph: 'wiki', route: '/wiki' },
-	{ id: 'bookmarks', label: 'Bookmarks', glyph: 'bookmarks', route: '/bookmarks' },
-];
+type Place = { id: string; label: string; glyph: string; route: string };
+
+const PLACES = {
+	inbox: { id: 'inbox', label: 'Inbox', glyph: 'inbox', route: '/inbox' },
+	pages: { id: 'pages', label: 'Pages', glyph: 'pages', route: '/page' },
+	wiki: { id: 'wiki', label: 'Wiki', glyph: 'wiki', route: '/wiki' },
+	bookmarks: { id: 'bookmarks', label: 'Bookmarks', glyph: 'bookmarks', route: '/bookmarks' },
+	skills: { id: 'skills', label: 'Skills', glyph: 'skills', route: SKILLS_ROUTE },
+	projects: { id: 'projects', label: 'Projects', glyph: 'projects', route: '/projects' },
+} satisfies Record<string, Place>;
+
+/** The places the tab strip's Go to lists. Pages and Bookmarks have no door in the sidebar. */
+const GO_TO: Place[] = [PLACES.inbox, PLACES.pages, PLACES.wiki, PLACES.bookmarks];
+
+const placeItem = (p: Place, open: Opener): ContextMenuItem => ({
+	id: `go-${p.id}`,
+	label: p.label,
+	icon: `atlas:${p.glyph}`,
+	action: () => open(p.route, p.label),
+});
+
+/** The most projects Go to lists. The Projects row itself opens the page with all of them. */
+const GO_TO_PROJECTS = 12;
 
 /**
  * A day's page, `daysAgo` before today. Dated, as an open day's route is,
@@ -61,9 +82,84 @@ export function dayPageRoute(daysAgo: number): string {
 	return `/day/day_${getLocalDateSlug(d)}`;
 }
 
+/** Today's and yesterday's pages. */
+function dayItems(open: Opener): ContextMenuItem[] {
+	return [
+		{ id: 'today', label: 'Today', icon: 'atlas:day', action: () => open(dayPageRoute(0), 'Today') },
+		{ id: 'yesterday', label: 'Yesterday', icon: 'atlas:calendar', action: () => open(dayPageRoute(1), 'Yesterday') },
+	];
+}
+
+/**
+ * The sidebar's Go to: every place that has no row of its own. Wiki and
+ * Projects are places with places in them: the row opens the place, and its
+ * submenu lists the wiki's sections (`WIKI_MODE`, less Today, which is
+ * below) or your projects in your order. Menus go two deep and no further.
+ * The Inbox is listed only when its door is hidden (`inbox`), so it can
+ * always be reached from the sidebar.
+ */
+export function goToMenuItems(open: Opener, opts: { inbox?: boolean } = {}): ContextMenuItem[] {
+	const sections = WIKI_MODE.rows.filter((r) => r.id !== 'today');
+	const wiki: ContextMenuItem = {
+		...placeItem(PLACES.wiki, open),
+		submenu: sections.map((r, i) => ({
+			id: `go-wiki-${r.id}`,
+			label: r.label,
+			icon: r.glyph ? `atlas:${r.glyph}` : undefined,
+			dividerBefore: i > 0 && r.group !== sections[i - 1].group,
+			action: () => open(r.href, r.label),
+		})),
+	};
+	const active = projectStore.projects.filter((p) => !p.archived_at).slice(0, GO_TO_PROJECTS);
+	const projects: ContextMenuItem = {
+		...placeItem(PLACES.projects, open),
+		submenu: active.length
+			? active.map((p) => ({
+					id: `go-project-${p.id}`,
+					label: p.name,
+					icon: 'atlas:projects',
+					action: () => open(`/project/${p.id}`, p.name),
+				}))
+			: undefined,
+	};
+	const days = dayItems(open);
+	days[0].dividerBefore = true;
+	return [
+		...(opts.inbox ? [placeItem(PLACES.inbox, open)] : []),
+		wiki,
+		placeItem(PLACES.skills, open),
+		projects,
+		{ ...placeItem(PLACES.pages, open), dividerBefore: true },
+		placeItem(PLACES.bookmarks, open),
+		...days,
+	];
+}
+
+/** The box of the row or icon a menu opens from. */
+type RowBox = { x: number; y: number; width: number; height: number };
+
+/**
+ * The menu of the sidebar's Create or Go to row, beside the row. `hover`
+ * opens it as the pointer rests on the row: it then closes when the pointer
+ * leaves and takes no keys (`contextMenu.hoverOwned`). Pressed, it stays
+ * until a choice or a press elsewhere, with its first row reached so Create
+ * then Enter is a chat.
+ */
+export function showSidebarMenu(which: 'create' | 'go-to', row: RowBox, opts: { hover?: boolean; inbox?: boolean } = {}): void {
+	const open = openerOn('main');
+	const items = which === 'create' ? createMenuItems(open, 'main', { nouns: true }) : goToMenuItems(open, { inbox: opts.inbox });
+	contextMenu.show({ x: row.x + row.width, y: row.y }, items, {
+		anchor: row,
+		placement: 'right-start',
+		hover: opts.hover,
+		focusFirst: !opts.hover,
+	});
+}
+
 /**
  * Everything you can make, each with its shortcut, and in the Mac app a web
- * page. The New menu shows the kinds by their nouns alone, since New is the icon that opened it.
+ * page. The New menu and the Create row show the kinds by their nouns
+ * alone, since New or Create is what opened them.
  * The side strip's menu and search say "New chat" and so on. `surface` is
  * where a new chat opens; `open` is where everything else does.
  */
@@ -115,15 +211,14 @@ export function createMenuItems(open: Opener, surface: Surface, opts: { nouns?: 
  * The New menu: Chat, Page, Task and Project, and Web page in the Mac app,
  * each opening in the main view
  * as its shortcut does, with Chat focused so Enter makes one. It opens
- * under `anchor`, the New icon or the row it stands in. `fit` makes it as
- * wide as the anchor: the sidebar's rows, when New is in the sidebar's top
- * row. New is in the main header instead while the sidebar is hidden.
+ * under `anchor`, the New icon in the main header, which is there while
+ * the sidebar is hidden. With the sidebar shown, its Create row opens the
+ * same items (`showSidebarMenu`).
  */
-export function showNewMenu(anchor: { x: number; y: number; width: number; height: number }, fit = false): void {
+export function showNewMenu(anchor: RowBox): void {
 	contextMenu.show({ x: anchor.x, y: anchor.y + anchor.height }, createMenuItems(openerOn('main'), 'main', { nouns: true }), {
 		anchor,
 		placement: 'bottom-start',
-		fitAnchor: fit,
 		focusFirst: true,
 	});
 }
@@ -151,22 +246,9 @@ export function newTabMenuItems(surface: Surface, opts: { browser: boolean; temp
 		});
 	}
 	made[made.length - 1].dividerAfter = true;
-	const items: ContextMenuItem[] = [
-		...made,
-		{
-			id: 'today',
-			label: 'Today',
-			icon: 'atlas:day',
-			action: () => open(dayPageRoute(0), 'Today'),
-		},
-		{
-			id: 'yesterday',
-			label: 'Yesterday',
-			icon: 'atlas:calendar',
-			action: () => open(dayPageRoute(1), 'Yesterday'),
-			dividerAfter: true,
-		},
-	];
+	const days = dayItems(open);
+	days[days.length - 1].dividerAfter = true;
+	const items: ContextMenuItem[] = [...made, ...days];
 
 	if (opts.browser) {
 		items.push({
@@ -187,7 +269,7 @@ export function newTabMenuItems(surface: Surface, opts: { browser: boolean; temp
 			id: 'go-to',
 			label: 'Go to',
 			icon: 'mynaui:compass',
-			submenu: GO_TO.map((p) => ({ id: `go-${p.id}`, label: p.label, icon: `atlas:${p.glyph}`, action: () => open(p.route, p.label) })),
+			submenu: GO_TO.map((p) => placeItem(p, open)),
 		},
 	);
 

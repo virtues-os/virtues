@@ -1,9 +1,10 @@
 <script lang="ts">
 	/**
-	 * The hidden sidebar's icons: the doors and your projects, standing on
-	 * the window's background with no panel of their own. The first icon
-	 * stands where the open sidebar's first door does, so the rail lines up
-	 * with the page's header beside it. Search and New stay in that header.
+	 * The hidden sidebar's icons: the doors, Go to and your projects,
+	 * standing on the window's background with no panel of their own. The
+	 * first icon stands where the open sidebar's first door does, so the
+	 * rail lines up with the page's header beside it. Search and New stay
+	 * in that header, so the rail has no Create.
 	 * Each icon is the same one the open sidebar shows (`data-rail-key`), and
 	 * moves between the two places as the sidebar opens and closes
 	 * (lib/sidebar/railMove).
@@ -18,6 +19,7 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from './AtlasIcon.svelte';
 	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
+	import { showSidebarMenu } from '$lib/utils/newActions';
 
 	const DOORS: Record<DoorId, { route: string; label: string }> = {
 		threads: { route: '/inbox', label: 'Inbox' },
@@ -45,6 +47,21 @@
 			<span class="rail-glyph" data-rail-key={`door:${door.id}`}><AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable /></span>
 		</button>
 	{/each}
+
+	<button
+		type="button"
+		class="rail-icon"
+		aria-label="Go to"
+		aria-haspopup="menu"
+		data-tip="Go to"
+		data-tip-side="right"
+		onclick={(e) => {
+			const r = e.currentTarget.getBoundingClientRect();
+			showSidebarMenu('go-to', { x: r.left, y: r.top, width: r.width, height: r.height }, { inbox: sidebarDoors.hidden.has('threads') });
+		}}
+	>
+		<span class="rail-glyph" data-rail-key="verb:go-to"><AtlasIcon name="go-to" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare /></span>
+	</button>
 
 	{#if projects.length}
 		<hr class="rail-rule" />

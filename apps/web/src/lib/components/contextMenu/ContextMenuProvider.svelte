@@ -15,6 +15,7 @@
 	import { aimingAt, type Point } from './aim';
 
 	let menuRef = $state<HTMLElement | null>(null);
+	let backdropRef = $state<HTMLElement | null>(null);
 	let menuRect = $state<DOMRect | null>(null);
 	/** Where the menu grows from: the pointer, or the side facing its anchor. */
 	let origin = $state('top left');
@@ -39,7 +40,12 @@
 		() => menuRef,
 		() => null,
 		{
-			placement: contextMenu.placement as Placement,
+			// A menu beside its anchor (the sidebar's Create and Go to) opens on
+			// the side it asked for. Every other menu opens at bottom-start.
+			// TODO(2026-12-12): migrate the callers that ask for bottom-end or
+			// a top placement; each needs a look, since they were drawn at
+			// bottom-start until now.
+			placement: () => (/^(right|left)/.test(contextMenu.placement) ? (contextMenu.placement as Placement) : 'bottom-start'),
 			flip: true,
 			shift: true,
 			padding: 8,
@@ -52,6 +58,11 @@
 	// inside the window and above the software keyboard.
 	$effect(() => {
 		if (contextMenu.visible && menuRef) {
+			// Shown again while it was still leaving, the menu is the same
+			// element, and its exit had stopped it taking the pointer
+			// (`floatOut`, `release`). A hover menu is often caught this way.
+			menuRef.style.pointerEvents = '';
+			if (backdropRef) backdropRef.style.pointerEvents = '';
 			origin = 'top left';
 			// Use requestAnimationFrame to wait for render
 			requestAnimationFrame(() => {
@@ -83,7 +94,8 @@
 	$effect(() => {
 		const visible = contextMenu.visible;
 		const index = contextMenu.focusedIndex;
-		if (!visible) {
+		// A menu opened by hover is not where the focus is headed.
+		if (!visible || contextMenu.hoverOwned) {
 			pointed?.release();
 			pointed = null;
 			return;
@@ -93,6 +105,56 @@
 			if (owner) pointed = pointFocusAt(owner, MENU_ID);
 		}
 		pointed?.highlight(index >= 0 ? rowId(index) : null);
+	});
+
+	// A menu opened by hover (`hoverOwned`) closes once the pointer has been
+	// off its anchor, the menu and an open submenu for a moment. One check
+	// against their boxes, since the backdrop lets the pointer through and
+	// the row under it would otherwise have to hear every enter and leave.
+	const HOVER_LEAVE_MS = 220;
+	/** Slack around each box, which covers the gap between the anchor and the menu. */
+	const HOVER_PAD_PX = 6;
+	$effect(() => {
+		if (!contextMenu.visible || !contextMenu.hoverOwned) return;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const boxes = (): Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>[] => {
+			const a = contextMenu.anchor;
+			const out = [...document.querySelectorAll('[data-context-submenu]')].map((el) => el.getBoundingClientRect());
+			if (menuRef) out.push(menuRef.getBoundingClientRect());
+			if (a) out.push(new DOMRect(a.x, a.y, a.width, a.height));
+			return out;
+		};
+		const within = (x: number, y: number) =>
+			boxes().some((b) => x >= b.left - HOVER_PAD_PX && x <= b.right + HOVER_PAD_PX && y >= b.top - HOVER_PAD_PX && y <= b.bottom + HOVER_PAD_PX);
+		const stay = () => {
+			if (timer) clearTimeout(timer);
+			timer = null;
+		};
+		// Where the pointer last was. The anchor can change under a still
+		// pointer (Create's menu becomes Go to's), so the timer asks again.
+		let at = { x: -1, y: -1 };
+		const moved = (e: PointerEvent) => {
+			at = { x: e.clientX, y: e.clientY };
+			if (within(at.x, at.y)) return stay();
+			timer ??= setTimeout(() => {
+				timer = null;
+				if (!within(at.x, at.y)) contextMenu.hide();
+			}, HOVER_LEAVE_MS);
+		};
+		// A press anywhere else closes it at once and still reaches what was pressed.
+		const pressed = (e: PointerEvent) => {
+			if (!within(e.clientX, e.clientY)) contextMenu.hide();
+		};
+		const left = () => contextMenu.hide();
+		window.addEventListener('pointermove', moved, { passive: true });
+		window.addEventListener('pointerdown', pressed, true);
+		document.documentElement.addEventListener('pointerleave', left);
+		return () => {
+			stay();
+			window.removeEventListener('pointermove', moved);
+			window.removeEventListener('pointerdown', pressed, true);
+			document.documentElement.removeEventListener('pointerleave', left);
+		};
 	});
 
 	// Compute actual position to use - use floating position when anchor provided, fallback to store position
@@ -105,7 +167,10 @@
 
 	// Find the rect for a submenu's parent item
 	function getItemRect(itemId: string): DOMRect | null {
-		return itemRects.get(itemId) ?? null;
+		// Measured as the submenu opens: a row opened from the keyboard was
+		// last measured when the menu mounted, before it was placed.
+		const row = menuRef?.querySelector(`[data-item-id="${CSS.escape(itemId)}"]`);
+		return row?.getBoundingClientRect() ?? itemRects.get(itemId) ?? null;
 	}
 
 	function handleBackdropClick(e: MouseEvent) {
@@ -222,7 +287,9 @@
 {:else if contextMenu.visible}
 	<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 	<div
+		bind:this={backdropRef}
 		class="context-menu-backdrop"
+		class:hover-owned={contextMenu.hoverOwned}
 		onclick={handleBackdropClick}
 		oncontextmenu={handleBackdropContextMenu}
 		out:release
@@ -301,6 +368,16 @@
 		inset: 0;
 		z-index: var(--z-context-menu);
 		background: transparent;
+	}
+
+	/* Opened by hover: what is under the backdrop stays live, so the pointer
+	   can go on to the next row. The menu and its submenu still take it. */
+	.context-menu-backdrop.hover-owned {
+		pointer-events: none;
+	}
+
+	.context-menu-backdrop.hover-owned > :global(*) {
+		pointer-events: auto;
 	}
 
 	.context-menu {

@@ -1,14 +1,18 @@
 /**
  * The sidebar's doors, as the owner arranged them.
  *
- * The doors are Inbox, Wiki and Skills. Search and New are icons in the sidebar's
- * top row (WindowHeader), before the one that hides it. Tasks, Pages and Bookmarks have
- * no door: Tasks' views are in the Inbox, the Recents row opens every chat
- * and page, and the Wiki lists Bookmarks. Projects have no door either: the
- * sidebar lists them under their own row, which opens the Projects page.
+ * The doors are Inbox, Wiki and Skills. Only the Inbox is shown until the
+ * owner arranges them: Wiki and Skills are in the sidebar's Go to menu, and
+ * Customize sidebar gives either a row of its own. Search is an icon in the
+ * sidebar's top row (WindowHeader), and making a new thing is the Create row
+ * under the doors. Tasks, Pages and Bookmarks have no door: Tasks' views are
+ * in the Inbox, and Go to lists Pages and Bookmarks. Projects have no door
+ * either: the sidebar lists them under their own row, which opens the
+ * Projects page.
  * Their arrangement is the owner's: an order and a set of
  * hidden doors, saved on the profile (`sidebar_doors`, migration 0058) so
- * every device shows the same sidebar. Setup is not a door here: it shows
+ * every device shows the same sidebar. A profile with an arrangement saved
+ * keeps it, so a box that showed Wiki and Skills as rows still does. Setup is not a door here: it shows
  * while setup is unfinished and leaves when it is done.
  *
  * The catalog below is the shipped arrangement. A saved id this build does
@@ -29,14 +33,17 @@ export interface Door {
 	glyph: string;
 }
 
-// A saved arrangement can still name 'new-chat', the New door before New
-// moved to the top row. `arrange` skips it like any id it does not know.
+// A saved arrangement can still name 'new-chat', a door this build does not
+// have. `arrange` skips it like any id it does not know.
 export const DOORS: readonly Door[] = [
 	// Its id predates the Inbox: saved arrangements name it 'threads'.
 	{ id: 'threads', label: 'Inbox', glyph: 'inbox' },
 	{ id: 'wiki', label: 'Wiki', glyph: 'wiki' },
 	{ id: 'skills', label: 'Skills', glyph: 'skills' },
 ];
+
+/** The doors hidden until the owner shows them. Go to lists both. */
+const HIDDEN_AS_SHIPPED: ReadonlySet<DoorId> = new Set(['wiki', 'skills']);
 
 const byId = new Map(DOORS.map((d) => [d.id, d]));
 
@@ -77,7 +84,7 @@ const SEED_FRESH_MS = 10_000;
 class SidebarDoorsStore {
 	/** Every door, in the owner's order, hidden ones included. */
 	all = $state<Door[]>([...DOORS]);
-	hidden = $state<ReadonlySet<DoorId>>(new Set());
+	hidden = $state<ReadonlySet<DoorId>>(HIDDEN_AS_SHIPPED);
 	/** Saves in flight. A reload while one is out would put back the old arrangement. */
 	private saving = 0;
 
@@ -88,7 +95,8 @@ class SidebarDoorsStore {
 
 	/** Whether the owner has changed anything from the shipped arrangement. */
 	get customized(): boolean {
-		return this.hidden.size > 0 || this.all.some((d, i) => d.id !== DOORS[i].id);
+		const hiddenAsShipped = this.hidden.size === HIDDEN_AS_SHIPPED.size && [...this.hidden].every((id) => HIDDEN_AS_SHIPPED.has(id));
+		return !hiddenAsShipped || this.all.some((d, i) => d.id !== DOORS[i].id);
 	}
 
 	/** When `seed` last ran, so `load` can skip a fetch the layout just made. */
@@ -118,7 +126,7 @@ class SidebarDoorsStore {
 	private apply(doors: Profile['sidebar_doors']) {
 		if (!doors) {
 			this.all = [...DOORS];
-			this.hidden = new Set();
+			this.hidden = HIDDEN_AS_SHIPPED;
 			return;
 		}
 		this.all = arrange(doors.order ?? []);
@@ -149,7 +157,7 @@ class SidebarDoorsStore {
 	}
 
 	reset(): Promise<void> {
-		return this.save([...DOORS], new Set());
+		return this.save([...DOORS], HIDDEN_AS_SHIPPED);
 	}
 
 	private async save(all: Door[], hidden: ReadonlySet<DoorId>) {
