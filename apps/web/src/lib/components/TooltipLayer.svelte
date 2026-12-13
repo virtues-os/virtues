@@ -2,7 +2,8 @@
 	/**
 	 * The app's one tooltip. Mounted once; any element opts in with
 	 * `data-tip="New chat"`, and `data-tip-key="mod+n"` adds its shortcut,
-	 * formatted for this platform (⌘N on a Mac).
+	 * formatted for this platform (⌘N on a Mac). In a desktop browser a key
+	 * the browser keeps for itself is left off (`shortcuts.hint`).
 	 *
 	 * It waits 800ms the first time, so passing over a row on the way to
 	 * somewhere else shows nothing. Once one has shown, the next appears at
@@ -58,7 +59,7 @@
 		anchor = target;
 		tip = {
 			text,
-			key: key ? shortcuts.format(key) : null,
+			key: key ? (shortcuts.hint(key) ?? null) : null,
 			side: target.dataset.tipSide === 'right' ? 'right' : 'bottom',
 		};
 		await tick();

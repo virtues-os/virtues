@@ -175,28 +175,28 @@ export function createMenuItems(open: Opener, surface: Surface, opts: { nouns?: 
 			id: 'new-chat',
 			label: label('Chat'),
 			icon: opts.nouns ? 'atlas:chats' : 'atlas:new-chat',
-			shortcut: shortcuts.format('mod+n'),
+			shortcut: shortcuts.hint('mod+n'),
 			action: () => void windowShellStore.newChat(surface),
 		},
 		{
 			id: 'new-page',
 			label: label('Page'),
 			icon: 'atlas:pages',
-			shortcut: shortcuts.format('mod+shift+n'),
+			shortcut: shortcuts.hint('mod+shift+n'),
 			action: () => newPage(open),
 		},
 		{
 			id: 'new-task',
 			label: label('Task'),
 			icon: 'atlas:tasks',
-			shortcut: shortcuts.format('mod+shift+e'),
+			shortcut: shortcuts.hint('mod+shift+e'),
 			action: () => newTask(),
 		},
 		{
 			id: 'new-project',
 			label: label('Project'),
 			icon: 'atlas:projects',
-			shortcut: shortcuts.format('mod+shift+h'),
+			shortcut: shortcuts.hint('mod+shift+h'),
 			action: () => newProject(open),
 		},
 	];
@@ -205,7 +205,7 @@ export function createMenuItems(open: Opener, surface: Surface, opts: { nouns?: 
 			id: 'new-web-page',
 			label: label('Web page'),
 			icon: 'mynaui:globe',
-			shortcut: shortcuts.format('mod+t'),
+			shortcut: shortcuts.hint('mod+t'),
 			action: () => void webPages.openNew(),
 		});
 	}
@@ -246,7 +246,7 @@ export function newTabMenuItems(surface: Surface, opts: { browser: boolean; temp
 			id: 'new-temporary-chat',
 			label: 'New temporary chat',
 			icon: 'mynaui:incognito',
-			shortcut: shortcuts.format('mod+shift+i'),
+			shortcut: shortcuts.hint('mod+shift+i'),
 			action: () => open('/?temporary=1', 'Temporary chat'),
 		});
 	}

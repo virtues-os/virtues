@@ -3,9 +3,7 @@
 **Status:** built and committed on `wave` 2026-12-12. All seven code
 slices are in, and design.md describes the strip. Still open: the owner
 checks the side pane (slice 2) and the boards T-Chat to T-Narrow (slice 3)
-in the Mac app; which keys reach the page in Safari, Chrome and Firefox
-(slice 4), so the strip's tooltips show a key only where it works; and the
-manual page, which waits for a release. The design is drawn on the
+in the Mac app, and the manual page, which waits for a release. The design is drawn on the
 Claude Design canvas "Tabs on top"
 (https://claude.ai/artifact/3TC9cxEniiRfvTQDNwzzWr, 17 boards). The owner's
 decisions are under "Decided", and none is open. Delete this plan when tabs
@@ -335,12 +333,15 @@ person who picks tabs picks the browser's habits, and the sidebar-mode
 meanings point at things the strip does not show (the projects' order, the
 Wiki door). The owner chose this (decision 6).
 
-**In a desktop browser** the strip sits inside the browser's own tab. The
-browser keeps ⌘T, ⌘W, ⌘N, ⇧⌘T and Ctrl-Tab for its own tabs, and a page
-cannot take them; other keys differ from browser to browser. There the
-strip works mostly by clicking. Slice 4 checks which keys in the table reach
-the page in Safari, Chrome and Firefox, and the strip's tooltips show a key
-only where it works.
+**In a desktop browser** the strip sits inside the browser's own tab, and
+the browser keeps some keys for its own tabs and windows. Measured in Chrome
+and Safari on a Mac on 2026-12-13: both keep ⌘T, ⇧⌘T, ⌘W, ⌘N, ⇧⌘N, ⇧⌘[,
+⇧⌘], Ctrl-Tab and Ctrl-⇧-Tab, and Safari also keeps ⌘, (its Settings), ⇧⌘H
+(its Home page) and ⌘9. ⌘B, ⌘K, ⇧⌘A, ⇧⌘E and ⌘1 reach the page in both.
+Firefox was not measured and is treated like Chrome. A tooltip or menu row
+leaves off a key the browser keeps (`shortcuts.hint`, with the list in
+`lib/shortcuts/registry.svelte.ts`), so there a tab is opened, closed and
+switched by clicking.
 
 ### What is stored
 

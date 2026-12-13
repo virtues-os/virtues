@@ -84,4 +84,25 @@ describe("ReplyFoot", () => {
 		expect(onSavePage).toHaveBeenCalledTimes(1);
 		expect(onTryAgain).toHaveBeenCalledTimes(1);
 	});
+
+	it("shows the key on the main pill only while it takes the step", () => {
+		show({ steps: ["Ask Nick", "Research more"], keyed: true });
+		expect(pills().map((p) => p.querySelector(".key") !== null)).toEqual([true, false]);
+		unmount(mounted!);
+		show({ steps: ["Ask Nick", "Research more"] });
+		expect(target.querySelector(".key")).toBeNull();
+	});
+
+	it("takes the main step once from the key, and says when there is none", () => {
+		const onStep = vi.fn(async () => true);
+		show({ steps: ["Ask Nick", "Research more"], onStep });
+		const foot = mounted as unknown as { takeFirst: () => boolean };
+		expect(foot.takeFirst()).toBe(true);
+		expect(foot.takeFirst()).toBe(false);
+		expect(onStep).toHaveBeenCalledTimes(1);
+		expect(onStep).toHaveBeenCalledWith("Ask Nick");
+		unmount(mounted!);
+		show({ onStep });
+		expect((mounted as unknown as { takeFirst: () => boolean }).takeFirst()).toBe(false);
+	});
 });
