@@ -123,7 +123,7 @@
 			<IconButton
 				icon={btn.icon}
 				label={btn.label}
-				shortcut={btn.shortcut ? shortcuts.format(btn.shortcut) : undefined}
+				shortcut={btn.shortcut ? shortcuts.hint(btn.shortcut) : undefined}
 				size={touch ? "touch" : "control"}
 				pressed={!!activeMarks[btn.mark]}
 				onclick={(e) => handleButtonClick(e, btn.mark)}

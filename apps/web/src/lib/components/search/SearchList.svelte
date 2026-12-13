@@ -152,7 +152,7 @@
 	const commands = $derived<Command[]>([
 		...commandsFromMenu(newTabMenuItems(search.into, { browser: browserAvailable, temporary: true })),
 		{ id: "go-sources", label: "Go to Sources", icon: "atlas:sources", run: () => show("/sources") },
-		{ id: "go-settings", label: "Go to Settings", icon: "atlas:settings", shortcut: shortcuts.format("mod+,"), run: () => show("/virtues", "Settings") },
+		{ id: "go-settings", label: "Go to Settings", icon: "atlas:settings", shortcut: shortcuts.hint("mod+,"), run: () => show("/virtues", "Settings") },
 		// The terminal left Settings' list; this is its door.
 		{ id: "open-terminal", label: "Open a terminal on your server", icon: "atlas:terminal", run: () => show("/virtues/developer/terminal", "Terminal") },
 		{ id: "change-theme", label: "Change theme", icon: "mynaui:swatches", run: enterThemeMode, keepOpen: true },
