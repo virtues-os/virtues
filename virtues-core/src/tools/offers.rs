@@ -130,7 +130,7 @@ mod tests {
 
     /// An offered task has no project and rests on its conversation, and
     /// accepting it adds the task with that conversation as its source.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_offered_task_is_added_with_one_tap(pool: PgPool) {
         let source = conversation(&pool).await;
         let due = NaiveDate::from_ymd_opt(2099, 1, 4);
@@ -160,7 +160,7 @@ mod tests {
 
     /// A task whose due day has passed is refused and leaves nothing behind,
     /// so the same task offered later with the right day still goes through.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_whose_day_has_passed_is_not_offered(pool: PgPool) {
         let source = conversation(&pool).await;
         let now = chrono::Utc::now();
@@ -175,7 +175,7 @@ mod tests {
 
     /// With no project there is no daily limit: every task offered in a day
     /// is kept, because one refused would never be offered again.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_task_offered_in_a_day_is_kept(pool: PgPool) {
         let source = conversation(&pool).await;
         for n in 0..8 {
