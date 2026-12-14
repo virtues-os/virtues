@@ -1021,6 +1021,17 @@ them, or on a new chat when the set is empty (`toggleSidePane`).
   makes the tab the main item, as dragging it onto the main view does.
   Pointing at a tab opens its hover card (`TabHoverCard`) with the full
   title and its actions: Rename, Open here, Compact and Close.
+- **A drag opens a thing where you let it go** (`SplitContainer`). A side
+  tab dropped on the main view becomes the main item, and on the top strip
+  it becomes a tab there (`moveToStrip`). A strip tab dropped on the side
+  pane, or on the right of the main view while the pane is closed, opens
+  beside and leaves the strip (`moveBeside`). The tab you are on gives way
+  to its neighbor first, and the last tab you are on stays. A row dragged
+  from the sidebar opens on the main view or beside by the same two zones.
+  The zone under the pointer shows `--drop-tint` in its card's shape,
+  square at the seam, and with the pane closed the side zone is as wide as
+  the pane will be. A chat composer under the pointer mentions the thing
+  instead, and a project page files a row into its project.
 - **Keys**: ⌘⇧[ and ⌘⇧] step through the side tabs, and ⌘⇧T reopens a
   closed one.
 - **The phone has no side pane.** It shows one view, and what would open

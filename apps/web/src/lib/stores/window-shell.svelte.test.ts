@@ -642,7 +642,7 @@ describe('tabs on top', () => {
 		expect(new Set(ids).size).toBe(ids.length);
 	});
 
-	it('puts the doors and pins first, each opening its tab on first use', () => {
+	it('puts the doors first, each opening its tab on first use', () => {
 		shell.setTabsMode(true);
 		shell.setHomes(['/inbox', '/page/page_9']);
 		expect(strip()).toEqual([null, null, '/chat/chat_a']);
@@ -663,7 +663,7 @@ describe('tabs on top', () => {
 		expect(main()).toBe('/page/page_1');
 	});
 
-	it('never closes a door or pin', () => {
+	it('never closes a door', () => {
 		shell.setTabsMode(true);
 		shell.setHomes(['/inbox']);
 		shell.selectTab(shell.stripTabs[0].id);
@@ -671,7 +671,7 @@ describe('tabs on top', () => {
 		expect(strip()).toEqual(['/inbox', '/chat/chat_a']);
 	});
 
-	it('moves a tab to the pins when its route is pinned, and back as the first plain tab when unpinned', () => {
+	it('makes a tab showing a new door\'s route that door\'s tab, and the first plain tab again when the door goes', () => {
 		shell.setTabsMode(true);
 		shell.openTab('/page/page_1');
 		shell.openTab('/page/page_2');
@@ -692,7 +692,7 @@ describe('tabs on top', () => {
 		expect(shell.stripTabs).toHaveLength(2);
 	});
 
-	it('steps through the tabs with the keys, doors and pins counted', () => {
+	it('steps through the tabs with the keys, doors counted', () => {
 		shell.setTabsMode(true);
 		shell.setHomes(['/inbox']);
 		shell.openTab('/page/page_1');
@@ -732,7 +732,39 @@ describe('tabs on top', () => {
 		expect(side()).toEqual([]);
 	});
 
-	it('orders the plain tabs as dragged, the doors and pins staying first', () => {
+	it('opens a strip tab dropped beside in the side pane, keeping its id', () => {
+		shell.setTabsMode(true);
+		const id = shell.openTab('/page/page_1');
+		const dropped = shell.stripTabs[1].id;
+		shell.selectTab(shell.stripTabs[0].id);
+		shell.moveBeside(dropped);
+		expect(strip()).toEqual(['/chat/chat_a']);
+		expect(main()).toBe('/chat/chat_a');
+		expect(beside()).toBe('/page/page_1');
+		expect(shell.sideTab?.id).toBe(id);
+	});
+
+	it('opens the tab you are on beside the tab on its right', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.openTab('/page/page_2');
+		shell.selectTab(shell.stripTabs[1].id);
+		shell.moveBeside(shell.stripTabs[1].id);
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_2']);
+		expect(main()).toBe('/page/page_2');
+		expect(beside()).toBe('/page/page_1');
+	});
+
+	it('keeps the last tab when it is the one you are on', () => {
+		shell.setTabsMode(true);
+		const only = shell.stripTabs[0].id;
+		expect(shell.canMoveBeside(only)).toBe(false);
+		shell.moveBeside(only);
+		expect(strip()).toEqual(['/chat/chat_a']);
+		expect(beside()).toBeNull();
+	});
+
+	it('orders the plain tabs as dragged, the doors staying first', () => {
 		shell.setTabsMode(true);
 		shell.setHomes(['/inbox']);
 		shell.openTab('/page/page_1');

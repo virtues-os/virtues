@@ -75,7 +75,7 @@ export interface DndTabItem {
 // Operation Types
 // ============================================================================
 
-export type DropOperation = 'move' | 'reorder' | 'none';
+export type DropOperation = 'move' | 'reorder' | 'beside' | 'none';
 
 export interface DragSession {
 	item: DndTabItem;
@@ -107,6 +107,12 @@ function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperati
 	// A side tab dropped on the top strip = MOVE
 	if (sourceZone.surface === 'side' && targetZone.type === 'tab-bar' && targetZone.surface === 'strip') {
 		return 'move';
+	}
+
+	// A top strip tab dropped on the side pane, or on the right of the main
+	// view while the pane is closed = BESIDE
+	if (sourceZone.surface === 'strip' && targetZone.type === 'split-overlay' && targetZone.surface === 'side') {
+		return 'beside';
 	}
 
 	return 'none';
@@ -350,6 +356,10 @@ class DndManager {
 			case 'reorder':
 				setItems(items as T[]);
 				this.executeReorder(items as DndTabItem[], zoneId);
+				break;
+
+			case 'beside':
+				windowShellStore.moveBeside(currentSession.item.id);
 				break;
 		}
 	}
