@@ -43,6 +43,7 @@ const SettingsView: ViewLoader = () => import('$lib/components/tabs/views/Settin
 const StorageView: ViewLoader = () => import('$lib/components/tabs/views/StorageView.svelte');
 const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignView.svelte');
 const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView.svelte');
+const WelcomeView: ViewLoader = () => import('$lib/components/tabs/views/WelcomeView.svelte');
 
 /**
  * The Inbox's address for a view and a tab, each left out at its default:
@@ -1081,6 +1082,18 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		component: DesignView,
 	},
 
+	// Where Setup opens the app, for every answer to "What brings you here?"
+	// but days (setup/meet/answerPage.ts).
+	welcome: {
+		match: (path) => path === '/welcome',
+		parse: () => ({ type: 'welcome', label: 'Welcome home', icon: 'mynaui:home' }),
+		serialize: () => 'welcome',
+		deserialize: () => '/welcome',
+		icon: 'mynaui:home',
+		defaultLabel: 'Welcome home',
+		component: WelcomeView,
+	},
+
 	// ========================================================================
 	// SETTINGS NAMESPACE: /virtues[/{section}[/{sub}]]
 	// One room (SettingsView) — You, Assistant, Connections, Billing, Box,
@@ -1158,6 +1171,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'drive', // Has /drive/* pattern
 		'trash', // Drive trash
 		'design', // The design system: /design
+		'welcome', // Where Setup opens the app: /welcome
 		'inbox', // /inbox
 		'tasks', // the Timeline page's old /timeline
 		'recents', // /recents

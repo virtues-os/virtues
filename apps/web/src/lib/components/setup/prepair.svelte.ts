@@ -9,8 +9,9 @@
  * to them, reached through this device's loopback. A browser is always past
  * this half: nothing reaches one without a server.
  * In dev, `?radio=fake` walks it in a browser, and the real dev server takes
- * over after "pairing". `&nearby=diy` puts one server on the fake network;
- * `&nearby=none` finds nothing.
+ * over after "pairing". `&nearby=diy` puts one server on the fake network,
+ * `&nearby=two` puts two (one set up already), and `&nearby=none` finds
+ * nothing.
  *
  * No account is asked for here. Pairing and collecting need none; Your AI
  * signs in to one, once the server is paired.
@@ -43,7 +44,7 @@ function isFake(): boolean {
 		if (q.get('radio') === 'fake') sessionStorage.setItem(FAKE_KEY, 'fake');
 		if (q.get('radio') === 'off') sessionStorage.removeItem(FAKE_KEY);
 		const nearby = q.get('nearby');
-		if (nearby === 'diy' || nearby === 'none') sessionStorage.setItem(FAKE_NEARBY_KEY, nearby);
+		if (nearby === 'diy' || nearby === 'two' || nearby === 'none') sessionStorage.setItem(FAKE_NEARBY_KEY, nearby);
 		return sessionStorage.getItem(FAKE_KEY) === 'fake';
 	} catch {
 		return false;
@@ -134,7 +135,8 @@ class PrePair {
 		window.location.href = '/connect.html#existing';
 	}
 
-	/** Servers on this device's network. The dev fake has one with `&nearby=diy`. */
+	/** Servers on this device's network. The dev fake has one with
+	 *  `&nearby=diy`, and two with `&nearby=two`. */
 	async serversOnNetwork(): Promise<NetworkServer[]> {
 		if (!isFake()) return serversOnNetwork();
 		await new Promise((r) => setTimeout(r, 1200));
@@ -144,7 +146,9 @@ class PrePair {
 		} catch {
 			/* nothing nearby */
 		}
-		return nearby === 'diy' ? [{ name: 'virtues', origin: 'http://192.168.1.20:8000', claimed: false }] : [];
+		const diy = { name: 'virtues', origin: 'http://192.168.1.20:8000', claimed: false };
+		if (nearby === 'two') return [{ name: 'virtues-den', origin: 'http://192.168.1.31:8000', claimed: true }, diy];
+		return nearby === 'diy' ? [diy] : [];
 	}
 
 	/**
@@ -155,13 +159,15 @@ class PrePair {
 	 * `serverId` is the id a scanned QR carried: the plugin refuses a server
 	 * that answers with any other. Returns the paired server's fingerprint,
 	 * for the person to compare with what `virtues pair` printed, or null
-	 * where there is none (an older server, an older app, the dev fake).
+	 * where there is none (an older server, an older app). The dev fake
+	 * returns an invented one, so a walk in a browser reaches the check.
 	 */
 	async pairByAddress(address: string, code: string, serverId?: string): Promise<{ fingerprint: string | null }> {
 		let fingerprint: string | null = null;
 		if (isFake()) {
 			await new Promise((r) => setTimeout(r, 900));
 			sessionStorage.setItem(FAKE_PAIRED_KEY, '1');
+			fingerprint = '7KQM 2XFD 9HTR';
 		} else {
 			const { invoke } = await import('@tauri-apps/api/core');
 			const status = await invoke<{ paired?: boolean; serverFingerprint?: string | null }>('plugin:reach|pair', {

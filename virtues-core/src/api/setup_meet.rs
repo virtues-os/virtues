@@ -119,6 +119,8 @@ pub struct Wall {
     /// The people who wrote to you in the week, by name, each with their
     /// latest message.
     pub talked: Vec<crate::api::setup_wall::Person>,
+    /// The week the reading draws: when each record happened, by day.
+    pub reading: Vec<crate::api::setup_reading::Day>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -281,6 +283,7 @@ pub async fn wall(pool: &PgPool, since: DateTime<Utc>, tz: Tz) -> Result<Wall> {
         week: crate::api::setup_wall::week(pool, since, WEEK_DAYS, tz).await?,
         hours: crate::api::setup_wall::hours(pool, since, tz).await?,
         talked: crate::api::setup_wall::talked(pool, since, tz).await?,
+        reading: crate::api::setup_reading::week(pool, since, WEEK_DAYS, tz).await?,
     })
 }
 

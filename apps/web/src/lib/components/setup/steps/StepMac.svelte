@@ -42,7 +42,7 @@
 	import { macReady } from "$lib/devices/shared";
 	import { whenInWords } from "$lib/utils/dateUtils";
 	import { isIOS, isMacOS, isTauri } from "$lib/utils/platform";
-	import { SENDS, nextStepLine, setup } from "../setup.svelte";
+	import { SENDS, setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
 	import PairDevice from "../PairDevice.svelte";
 
@@ -152,11 +152,10 @@
 {/snippet}
 
 <StepFrame
-	title={here === "mac" ? "Connect this Mac" : "Connect your Mac"}
+	title={here === "mac" ? "Add this Mac" : "Add your Mac"}
 	subtitle={here === "computer"
 		? "Collecting works on a Mac for now. Pair one here, or skip this step."
 		: "Your Mac sends all your messages, your browser history and bookmarks, the apps you use and when you step away."}
-	next={nextStepLine("mac")}
 >
 	<div class="mac">
 		<div class="mac-grid">

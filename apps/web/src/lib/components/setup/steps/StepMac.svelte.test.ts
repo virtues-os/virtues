@@ -159,7 +159,7 @@ describe('Connect this Mac', () => {
 		expect(text()).toContain('Messages, their attachments up to 10 MB each, and Safari history need it.');
 	});
 
-	it('makes collecting the main way on until it is on, and says what comes next', async () => {
+	it('makes collecting the main way on until it is on', async () => {
 		bridge.getCollectorStatus.mockResolvedValue(status({ running: false }));
 		await open();
 
@@ -167,7 +167,6 @@ describe('Connect this Mac', () => {
 		expect(ways).toEqual(['Skip for now']);
 		const row = [...target.querySelectorAll('.mac-row')].find((r) => r.textContent?.includes('Collecting'));
 		expect(row?.querySelector('button')?.textContent?.trim()).toBe('Collect from this Mac');
-		expect(target.querySelector('.setup-next')?.textContent).toMatch(/^Next: /);
 	});
 
 	it('skips without recording a Continue', async () => {

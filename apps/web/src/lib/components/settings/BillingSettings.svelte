@@ -23,6 +23,7 @@
 	import Switch from './Switch.svelte';
 	import LoadError from './LoadError.svelte';
 	import SettingRow from '$lib/components/settings/SettingRow.svelte';
+	import { PLAN_PRICE } from '$lib/settings/plan';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { subscriptionStore } from '$lib/stores/subscription.svelte';
 	import { openExternal } from '$lib/tauri/bridge';
@@ -445,7 +446,7 @@
 	{#if isSubscribed}
 		<SettingRow id="subscription" label="Plan" help={planHelp}>
 			<div class="plan">
-				<span class="plan-name">Virtues, $30 a month</span>
+				<span class="plan-name">Virtues, {PLAN_PRICE}</span>
 				<Button variant="secondary" onclick={openBillingPortal} loading={portalLoading}>Manage in Stripe</Button>
 			</div>
 		</SettingRow>
@@ -464,7 +465,7 @@
 		<SettingRow
 			id="subscription"
 			label="Plan"
-			help="None yet. $30 a month. Includes AI and web search each month, plus bank data, places and maps. Need more? Top up anytime, with no markup on AI."
+			help="None yet. {PLAN_PRICE}. Includes AI and web search each month, plus bank data, places and maps. Need more? Top up anytime, with no markup on AI."
 		>
 			{#if subscribeWaiting}
 				<span class="waiting">Waiting for checkout…</span>

@@ -47,7 +47,7 @@
 	import { chatMark } from "$lib/sources/brands";
 	import ChatsRow from "../ChatsRow.svelte";
 	import { importErrorLine, type ImportKind } from "../importError";
-	import { nextStepLine, setup } from "../setup.svelte";
+	import { setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
 
 	let { onnext }: { onnext: () => void } = $props();
@@ -310,7 +310,6 @@
 <StepFrame
 	title="Import your AI chats"
 	subtitle="Bring your history from other assistants, so yours starts with what you've already said."
-	next={nextStepLine("chats")}
 >
 	<div class="chats-room">
 		<div class="chats">

@@ -1,9 +1,8 @@
 /**
  * Meet yourself, against invented setup-pass answers: it starts the pass
  * once and reads it every five seconds while it runs. It waits while the
- * pass composes the wall, then shows the wall (never a count), and Get
- * started opens the projects step, where checked projects start with the
- * first tasks kept.
+ * pass composes, then opens the app on Welcome's answer's page, covered
+ * once with Welcome home.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,13 +21,13 @@ const api = vi.hoisted(() => ({
 	startSetupPass: vi.fn(),
 	getSetupMeet: vi.fn(),
 	getSetupReadiness: vi.fn(),
-	acceptProjectSuggestion: vi.fn(),
 }));
 vi.mock('$lib/api/client', () => api);
 
 const fakeSetup = vi.hoisted(() => ({
 	profile: { preferred_name: 'Nick' },
-	/** Welcome's answer, which orders the wall. */
+	assistantName: 'Sol',
+	/** Welcome's answer, which picks Welcome home's page. */
 	startWith: null as string | null,
 	iphone: null as { id: string } | null,
 }));
@@ -131,6 +130,8 @@ let mounted: ReturnType<typeof mount> | null = null;
 const text = () => (target.textContent ?? '').replace(/\s+/g, ' ');
 const button = (label: string) => [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
 const h1 = () => target.querySelector('h1')?.textContent?.trim();
+/** The Welcome home cover Setup left for the app shell. */
+const cover = () => JSON.parse(sessionStorage.getItem('virtues:welcome-home') ?? 'null');
 
 async function settle() {
 	await vi.advanceTimersByTimeAsync(0);
@@ -143,10 +144,10 @@ beforeEach(() => {
 	api.startSetupPass.mockResolvedValue({ started_at: '2026-11-23T09:00:00Z' });
 	api.getSetupMeet.mockResolvedValue(base());
 	api.getSetupReadiness.mockResolvedValue({ enough_days: true, sources: ['messages', 'health'] });
-	api.acceptProjectSuggestion.mockResolvedValue({ project_id: 't1', route: '/project/t1' });
 	fakeSetup.startWith = null;
 	fakeSetup.iphone = null;
 	localStorage.clear();
+	sessionStorage.clear();
 	target = document.createElement('div');
 	document.body.appendChild(target);
 });
@@ -164,6 +165,13 @@ function open(onenter = vi.fn()) {
 }
 
 describe('StepMeet, while the pass runs', () => {
+	it('offers only the app while it reads: the chats and accounts came before it', async () => {
+		open();
+		await settle();
+		expect(button('Open Virtues now')).toBeDefined();
+		expect(text()).not.toContain('import chats and accounts');
+	});
+
 	it('starts the pass once and reads it every five seconds until it is done', async () => {
 		open();
 		await settle();
@@ -271,230 +279,65 @@ describe('StepMeet, with little to read', () => {
 		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
 	});
 
-	it('waits while the wall is composed, saying what your server is doing', async () => {
+	it('waits while the wall is composed, saying which day is written', async () => {
 		const onenter = open();
 		await settle();
 		expect(h1()).toBe('Reading your last week');
-		expect(text()).toContain('Writing your last week, one day at a time');
-		expect(text()).toContain('Friday, November 20 is written. Saturday is next.');
-		expect(text()).toContain('Putting together Meet yourself');
+		expect(text()).toContain('Friday is written. Saturday is next.');
 		// How long is left, in minutes, from the days still to write.
 		expect(text()).toMatch(/About \d+ minutes left\./);
-		// The rings name each source, with no numbers.
-		expect(target.querySelector('[aria-label="Messages: reading"]')).not.toBeNull();
 		expect(text()).not.toMatch(/\d+%/);
 		button('Open Virtues now')!.click();
 		expect(onenter).toHaveBeenCalledWith('/chat');
 	});
 
-	it('shows the wall on an older server once a day is written', async () => {
+	it('goes into the app on an older server once a day is written', async () => {
 		const older = base();
 		delete older.compose;
 		delete older.wall;
 		api.getSetupMeet.mockResolvedValue(older);
-		open();
+		const onenter = open();
 		await settle();
-		expect(h1()).toBe('Meet yourself');
-		expect(text()).toContain('Your server read your last week.');
+		expect(onenter).toHaveBeenCalledWith('/day/day_2026-11-20');
+		expect(cover()).toEqual({ who: 'Nick', line: 'Sol read your last week and wrote it down. Here is Friday.' });
 	});
 });
 
-describe('StepMeet, the wall', () => {
-	it('shows what the pass made, and never a count', async () => {
-		api.getSetupMeet.mockResolvedValue(wallReady());
-		open();
-		await settle();
-		expect(h1()).toBe('Meet yourself');
-		expect(text()).not.toContain('A long lunch with David Okafor');
-		expect(text()).toContain('You sleep longer on nights after a day without meetings.');
-		expect(text()).toContain('Moving to Austin');
-		expect(text()).toContain('Two weeks of early walks and a move taking shape');
-		expect(text()).toContain('The light on the river path was the best part of the day.');
-		expect(text()).toContain('Dinner with Maya');
-		expect(text()).toContain('Café Rosa and River path');
-		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times)\b/);
-	});
-
-	it('shows you now and over the years, with no tally', async () => {
-		const ready = wallReady();
-		ready.compose = composed({
-			now_line: "Right now you're packing up the study and planning a move to Austin.",
-			always_line: 'For years: long walks by the river and dinners with David.',
-			years: {
-				people: [
-					{ name: 'David Okafor', route: '/person/person_d', since: 2016 },
-					{ name: 'Nick', route: '/person/person_n', since: 2012 },
-				],
-				places: [{ name: 'Café Rosa', when: 'since 2020' }],
-			},
-		});
-		ready.wall = {
-			...ready.wall!,
-			photos: [
-				{ caption: 'Friends around a long table', place: null, when: 'Nov 20', src: '/api/drive/files/a1/download', route: '/photo/p1' },
-				{ caption: null, place: 'Blue Lake', when: '2023', src: '/api/drive/files/a2/download', route: '/photo/p2' },
-				{ caption: null, place: null, when: '2018', src: '/api/drive/files/a3/download', route: '/photo/p3' },
-			],
-			sleep: {
-				nights: Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(9 + i).padStart(2, '0')}`, hours: 6.5 + (i % 3) * 0.4 })),
-				usual: { low: 6.8, high: 7.6 },
-			},
-		};
-		api.getSetupMeet.mockResolvedValue(ready);
-		open();
-		await settle();
-		expect(text()).toContain("Right now you're packing up the study and planning a move to Austin.");
-		expect(text()).toContain('For years: long walks by the river and dinners with David.');
-		expect(text()).not.toContain('This is what it found');
-		expect(text()).toContain('Friends around a long table · Nov 20');
-		expect(text()).toContain('Blue Lake · 2023');
-		expect(text()).toContain('Café Rosa');
-		expect(text()).toContain('since 2020');
-		expect(text()).toContain('since 2016');
-		expect(target.querySelector('[aria-label="Hours asleep each night this week, beside your usual range"]')).not.toBeNull();
-		expect(target.querySelectorAll('svg.sleep rect.night')).toHaveLength(14);
-		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times|visits|nights)\b/);
-	});
-
-	it('opens a card through onenter', async () => {
+describe('StepMeet, into the app', () => {
+	it('opens the day written in full with no answer, covered once with Welcome home', async () => {
 		api.getSetupMeet.mockResolvedValue(wallReady());
 		const onenter = open();
 		await settle();
-		target.querySelector<HTMLAnchorElement>('a[href="/page/page_first"]')!.click();
+		expect(onenter).toHaveBeenCalledTimes(1);
+		expect(onenter).toHaveBeenCalledWith('/page/page_first');
+		expect(cover()).toEqual({ who: 'Nick', line: 'Sol read your last week and wrote it down.' });
+		// This device has seen its pass's page: the shell's notice stays quiet.
+		expect(localStorage.getItem('virtues:meet-seen')).toBe('2026-11-23T09:00:00Z');
+	});
+
+	it("opens the answer's own page for every answer but days", async () => {
+		fakeSetup.startWith = 'numbers';
+		api.getSetupMeet.mockResolvedValue(wallReady());
+		const onenter = open();
+		await settle();
+		expect(onenter).toHaveBeenCalledWith('/welcome');
+		expect(cover()?.line).toBe('Sol compared your last week with your own history.');
+	});
+
+	it('goes to the next page that has something when the answer has nothing to show', async () => {
+		fakeSetup.startWith = 'threads';
+		api.getSetupMeet.mockResolvedValue(wallReady({ suggestions: { ordinary: [] }, findings: [] }));
+		const onenter = open();
+		await settle();
 		expect(onenter).toHaveBeenCalledWith('/page/page_first');
 	});
 
-	it('goes straight into the app when there are no projects to start', async () => {
-		api.getSetupMeet.mockResolvedValue(wallReady({ suggestions: { ordinary: [] } }));
+	it('goes in once, though the page reads again', async () => {
+		api.getSetupMeet.mockResolvedValue(wallReady({ pass: { state: 'running', started_at: '2026-11-23T09:00:00Z' } }));
 		const onenter = open();
 		await settle();
-		button('Open Virtues')!.click();
-		expect(onenter).toHaveBeenCalledWith('/chat');
-	});
-
-	it('says why some days come later', async () => {
-		api.getSetupMeet.mockResolvedValue(
-			wallReady({ pass: { state: 'done', started_at: '2026-11-23T09:00:00Z', stopped_at_limit: true } }),
-		);
-		open();
-		await settle();
-		expect(text()).toContain('Your server writes more of your last week later, one day at a time.');
-	});
-});
-
-describe('StepMeet, starting projects', () => {
-	async function toProjects() {
-		api.getSetupMeet.mockResolvedValue(wallReady());
-		const onenter = open();
-		await settle();
-		button('Get started')!.click();
-		flushSync();
-		return onenter;
-	}
-
-	it('says what the iPhone adds when nothing from it has arrived', async () => {
-		const ready = wallReady();
-		ready.wall!.sources = [{ id: 'messages', label: 'Messages', state: 'read', progress: 1 }];
-		api.getSetupMeet.mockResolvedValue(ready);
-		open();
-		await settle();
-		expect(text()).toContain("Your server can't see these yet");
-		expect(text()).toContain('They come from your iPhone.');
-		expect(target.querySelector('a[href="/onboarding/phone"]')).not.toBeNull();
-	});
-
-	it('shows each record beside what rests on it, and the week as pictures', async () => {
-		const ready = wallReady();
-		ready.compose = composed({
-			now_line: "Right now you're getting ready for Lisbon and a Thursday dinner at Maya's.",
-			now_receipts: [
-				{ label: 'Mail', text: 'Your fare to Lisbon is confirmed', route: '/record/communication_email/e1' },
-				{ label: 'Day page · Thursday', text: '', route: '/day/day_2026-11-19' },
-			],
-		});
-		ready.wall = {
-			...ready.wall!,
-			week: [
-				{ date: '2026-11-16', blocks: [{ start_min: 570, end_min: 600, title: 'Standup', route: '/record/calendar_event/c1' }] },
-				{ date: '2026-11-17', blocks: [] },
-			],
-			hours: Array.from({ length: 24 }, (_, h) => (h >= 18 && h <= 21 ? 1 : 0.1)),
-			talked: [
-				{ name: 'David Okafor', receipt: { label: 'Message · Mon 12:10 pm', text: 'Lunch Monday?', route: '/record/communication_message/m3' } },
-				{ name: 'Maya', receipt: { label: 'Message · Tue 6:42 pm', text: 'Can you bring the pie dish on Thursday?', route: '/record/communication_message/m1' } },
-			],
-		};
-		ready.suggestions.ordinary[0].evidence = [{ text: 'The lease draft from the landlord', route: '/record/communication_email/e2' }];
-		api.getSetupMeet.mockResolvedValue(ready);
-		open();
-		await settle();
-		const chips = [...target.querySelectorAll('.chips a')].map((a) => [a.textContent?.trim(), a.getAttribute('href')]);
-		expect(chips).toEqual([
-			['Mail: Your fare to Lisbon is confirmed', '/record/communication_email/e1'],
-			['Day page · Thursday', '/day/day_2026-11-19'],
-		]);
-		expect(target.querySelectorAll('svg.weekgrid rect.block')).toHaveLength(1);
-		expect(target.querySelector('svg.weekgrid a')?.getAttribute('href')).toBe('/record/calendar_event/c1');
-		expect(text()).toContain('Your messages come mostly in the evening.');
-		expect(target.querySelectorAll('svg.hours rect')).toHaveLength(24);
-		expect(text()).toContain('Can you bring the pie dish on Thursday?');
-		expect(target.querySelector('a.rc[href="/record/communication_email/e2"]')?.textContent?.trim()).toBe('The lease draft from the landlord');
-		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times)\b/);
-	});
-
-	it('shares one side across both when the other has nothing', async () => {
-		const ready = wallReady({ findings: [] });
-		ready.wall!.photos = [];
-		api.getSetupMeet.mockResolvedValue(ready);
-		open();
-		await settle();
-		const plane = target.querySelector('.plane');
-		expect(plane).not.toBeNull();
-		const [left, , right] = [...plane!.querySelectorAll('.row > div')];
-		expect(left.querySelectorAll('.cell').length).toBeGreaterThan(0);
-		expect(right.querySelectorAll('.cell').length).toBeGreaterThan(0);
-	});
-
-	it('leaves the iPhone card out once a phone source arrives', async () => {
-		api.getSetupMeet.mockResolvedValue(wallReady());
-		open();
-		await settle();
-		expect(text()).not.toContain("Your server can't see these yet");
-	});
-
-	it('starts only the projects you check, with the first tasks you keep', async () => {
-		const onenter = await toProjects();
-		expect(h1()).toBe('Start with these projects');
-		// Tasks show once their project is checked.
-		expect(text()).not.toContain('Sign the lease');
-		target.querySelector<HTMLInputElement>('#meet-t-s1')!.click();
-		flushSync();
-		expect(text()).toContain('Sign the lease');
-		target.querySelector<HTMLInputElement>('#meet-k-k2')!.click();
-		flushSync();
-		button('Start and open Virtues')!.click();
-		await settle();
-		expect(api.acceptProjectSuggestion).toHaveBeenCalledTimes(1);
-		expect(api.acceptProjectSuggestion).toHaveBeenCalledWith('s1', ['k1']);
-		expect(onenter).toHaveBeenCalledWith('/projects');
-	});
-
-	it('says when a project could not start, and stays', async () => {
-		api.acceptProjectSuggestion.mockRejectedValue(new Error('offline'));
-		const onenter = await toProjects();
-		target.querySelector<HTMLInputElement>('#meet-t-s2')!.click();
-		flushSync();
-		button('Start and open Virtues')!.click();
-		await settle();
-		expect(text()).toContain("Your server couldn't start this project. Try again.");
-		expect(onenter).not.toHaveBeenCalled();
-	});
-
-	it('goes in without starting any with Not now', async () => {
-		const onenter = await toProjects();
-		button('Not now')!.click();
-		expect(api.acceptProjectSuggestion).not.toHaveBeenCalled();
-		expect(onenter).toHaveBeenCalledWith('/chat');
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(onenter).toHaveBeenCalledTimes(1);
 	});
 });
 

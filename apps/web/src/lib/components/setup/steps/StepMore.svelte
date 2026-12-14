@@ -1,12 +1,11 @@
 <!--
-	Connections: every other account the server can connect to, from the
-	source catalog, less the two devices (their own steps), past chats
-	(the Chats step) and Outlook, whose sign-in fails today. They stand in
-	one framed list per kind (accounts, meetings, bookmarks, data
-	downloads), with the app's Segmented control
-	to pick the kind when there is more than one. Beside them, once anything
-	is connected, a second column lists what each connected source gives
-	the server, from the catalog's `provides`. Before that it is empty.
+	Your accounts, the step after the devices and before Your AI chats:
+	every other account the server can connect to, from the source catalog, less the two
+	devices (their own steps), past chats (the Chats step) and Outlook,
+	whose sign-in fails today. Pill tabs split them by kind: Accounts,
+	Meetings, Bookmarks and Data downloads (the sources brought in from a
+	file). A tab with no source behind it is not shown. Each tab lists its
+	sources in catalog order, in two columns where there is room.
 
 	Each row leads with the source's mark, the one Sources shows
 	(`sourceMark`, lib/sources/brands.ts). A connected row names its
@@ -28,18 +27,16 @@
 	A failed connect is said in the step's own words, and the error itself
 	goes to the console.
 
-	Moving on, with Continue or Skip, acknowledges the server's
-	`connect_world` step, which it counts done once something is also sending,
-	and records on this device how the step was left (`setup.pass`), so the
-	Setup bar can say "Connected" or "Not now".
-	It does not start the server's setup pass: Meet yourself does, after it
-	has asked whether there is enough to read (MeetGate).
+	Continue moves on. It acknowledges the server's `connect_world` step,
+	which the server counts done once something is also sending, and records
+	on this device whether anything was connected (`setup.pass`). Meet
+	yourself comes after, so what is connected here is in the week it
+	reads.
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Button from "$lib/components/Button.svelte";
-	import Card from "$lib/components/Card.svelte";
-	import Segmented from "$lib/components/Segmented.svelte";
+	import PillTabs from "$lib/components/PillTabs.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import ApiKeyConnectModal from "$lib/components/sources/ApiKeyConnectModal.svelte";
 	import ImportCard from "$lib/components/sources/ImportCard.svelte";
@@ -67,7 +64,27 @@
 	 *  TODO(2026-11-29): offer it again once its sign-in works. */
 	const NOT_IN_SETUP = new Set(["outlook"]);
 
+	type Kind = "accounts" | "meetings" | "bookmarks" | "downloads";
+	const KINDS: { value: Kind; label: string }[] = [
+		{ value: "accounts", label: "Accounts" },
+		{ value: "meetings", label: "Meetings" },
+		{ value: "bookmarks", label: "Bookmarks" },
+		{ value: "downloads", label: "Data downloads" },
+	];
+	/** The catalog names no kind, so the tabs group by source. A source
+	 *  not named here is an account, or a data download when it comes from
+	 *  a file. */
+	const MEETINGS = new Set(["fathom", "fireflies", "granola"]);
+	const BOOKMARKS = new Set(["github", "x", "youtube", "instagram"]);
+	function kindOf(s: SourceCatalogItem): Kind {
+		if (isImportSource(s.id)) return "downloads";
+		if (MEETINGS.has(s.id)) return "meetings";
+		if (BOOKMARKS.has(s.id)) return "bookmarks";
+		return "accounts";
+	}
+
 	let catalog = $state<SourceCatalogItem[]>([]);
+	let picked = $state<Kind>("accounts");
 	let credentials = $state<Credential[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
@@ -107,37 +124,11 @@
 		return s.auth_kind === "via_proxy" || s.auth_kind === "api_key";
 	}
 
-	// ── kinds ─────────────────────────────────────────────────────────────
-	type Kind = "accounts" | "meetings" | "bookmarks" | "downloads";
-	const KINDS: readonly { value: Kind; label: string }[] = [
-		{ value: "accounts", label: "Accounts" },
-		{ value: "meetings", label: "Meetings" },
-		{ value: "bookmarks", label: "Bookmarks" },
-		{ value: "downloads", label: "Data downloads" },
-	];
-	/** The catalog has no kind of its own, so the step names the sources it
-	 *  knows. A source added later lands in Accounts, or in Data downloads
-	 *  when it is brought in with a file. */
-	const MEETINGS = new Set(["fathom", "fireflies", "granola"]);
-	const BOOKMARKS = new Set(["github", "x", "instagram", "youtube"]);
-	function kindOf(s: SourceCatalogItem): Kind {
-		if (isImportSource(s.id)) return "downloads";
-		if (MEETINGS.has(s.id)) return "meetings";
-		if (BOOKMARKS.has(s.id)) return "bookmarks";
-		return "accounts";
-	}
-
-	let picked = $state<Kind>("accounts");
-	const kinds = $derived(KINDS.filter((k) => catalog.some((s) => kindOf(s) === k.value)));
-	const kind = $derived(kinds.some((k) => k.value === picked) ? picked : (kinds[0]?.value ?? "accounts"));
+	/** The tabs that have a source behind them, and the one showing: the
+	 *  one picked, else the first. */
+	const tabs = $derived(KINDS.filter((k) => catalog.some((s) => kindOf(s) === k.value)));
+	const kind = $derived(tabs.some((t) => t.value === picked) ? picked : (tabs[0]?.value ?? "accounts"));
 	const shown = $derived(catalog.filter((s) => kindOf(s) === kind));
-
-	/** What each connected source gives the server, in catalog order. */
-	const connected = $derived(
-		catalog
-			.filter((s) => s.credential_count > 0)
-			.map((s) => ({ id: s.id, name: s.name, what: s.provides?.length ? s.provides.join(", ") : s.description })),
-	);
 
 	/** A connect that could not start, in the step's words. The server's or
 	 *  browser's own text goes to the console. */
@@ -180,114 +171,89 @@
 	}
 
 	const anyConnected = $derived(catalog.some((s) => s.credential_count > 0));
+	/** Rows rise in turn, but the whole list is in within about a third of
+	 *  a second however long it is. */
+	const stagger = $derived(Math.min(0.04, 0.32 / Math.max(1, shown.length)));
 </script>
 
 <StepFrame
-	title="Add other connections"
-	subtitle="Connect any other account you use, now or later in Sources."
-	next="Next, your server reads your last week."
+	title="Add your accounts"
+	subtitle="Each one fills in more of your week before {setup.assistantName} reads it."
 >
 	{#if loading}
 		<p>Reading what your server can connect to…</p>
 	{:else}
 		<div class="more-room">
-			<div class="more">
-				<div class="more-lists">
-					{#if kinds.length > 1}
-						<div class="more-kinds">
-							<Segmented value={kind} options={kinds} label="Kind of connection" onchange={(k) => (picked = k)} />
-						</div>
-					{/if}
-					{#if shown.length}
-						{@const label = KINDS.find((k) => k.value === kind)?.label}
-						{#key kind}
-							<Card list>
-								<ul aria-label={label}>
-									{#each shown as s, i (s.id)}
-										{@const on = s.credential_count > 0}
-										{@const names = on ? accountNames(s) : []}
-										{@const mark = sourceMark(s.id, s.icon)}
-										<li class="more-row" style="--more-d: {0.04 + i * 0.04}s">
-											<div class="more-head">
-												<MarkTile {mark} class="more-tile" />
-												<span class="more-words">
-													<span class="more-name">{s.name}</span>
-													{#if names.length}
-														{#each names as n (n)}
-															<span class="more-desc more-account" title={n}>{n}</span>
-														{/each}
-													{:else if s.description}
-														<span class="more-desc">{s.description}</span>
-													{/if}
-													{#if on && takesAnother(s)}
-														<span class="more-another">
-															<TextAction
-																disabled={!!busy && busy !== s.id}
-																loading={busy === s.id}
-																onclick={() => connect(s)}
-															>
-																<span>Add another <span class="sr-only">{s.name}</span> account</span>
-															</TextAction>
-														</span>
-													{/if}
-												</span>
-												<span class="more-end" class:more-end-on={on}>
-													{#if on}
-														<span class="more-on">Connected</span>
-													{:else if connectsLaterInSetup(s)}
-														<span class="more-later">Set this one up later in Virtues</span>
-													{:else if importing !== s.id}
-														<Button
-															variant="secondary"
-															disabled={!!busy && busy !== s.id}
-															loading={busy === s.id}
-															onclick={() => connect(s)}
-															label="Connect {s.name}"
-														>
-															Connect
-														</Button>
-													{/if}
-												</span>
-											</div>
-											{#if !on && importing === s.id}
-												<div class="more-import">
-													<ImportCard sourceId={s.id} />
-													<p><TextAction quiet onclick={() => (importing = null)}>Close</TextAction></p>
-												</div>
-											{/if}
-										</li>
-									{/each}
-								</ul>
-							</Card>
-						{/key}
-					{/if}
+			{#if tabs.length > 1}
+				<div class="more-tabs">
+					<PillTabs label="Kind of account" value={kind} options={tabs} onchange={(k) => (picked = k)} scroll />
 				</div>
-
-				{#if connected.length}
-					<section class="more-reads" aria-label="What your server reads">
-						<p class="more-reads-label">What your server reads</p>
-						<ul class="more-reads-list">
-							{#each connected as c (c.id)}
-								<li>
-									<span class="more-reads-name">{c.name}</span>
-									{#if c.what}<span class="more-reads-what">{c.what}</span>{/if}
-								</li>
-							{/each}
-						</ul>
-					</section>
-				{/if}
-			</div>
+			{/if}
+			{#if shown.length}
+					<ul class="more-list" aria-label={tabs.find((t) => t.value === kind)?.label ?? "Accounts"}>
+						{#each shown as s, i (s.id)}
+							{@const on = s.credential_count > 0}
+							{@const names = on ? accountNames(s) : []}
+							{@const mark = sourceMark(s.id, s.icon)}
+							<li class="more-row" class:more-row-wide={!on && importing === s.id} style="--more-d: {0.04 + i * stagger}s">
+								<div class="more-head">
+									<MarkTile {mark} class="more-tile" />
+									<span class="more-words">
+										<span class="more-name">{s.name}</span>
+										{#if names.length}
+											{#each names as n (n)}
+												<span class="more-desc more-account" title={n}>{n}</span>
+											{/each}
+										{:else if s.description}
+											<span class="more-desc">{s.description}</span>
+										{/if}
+										{#if on && takesAnother(s)}
+											<span class="more-another">
+												<TextAction
+													disabled={!!busy && busy !== s.id}
+													loading={busy === s.id}
+													onclick={() => connect(s)}
+												>
+													<span>Add another <span class="sr-only">{s.name}</span> account</span>
+												</TextAction>
+											</span>
+										{/if}
+									</span>
+									<span class="more-end" class:more-end-on={on}>
+										{#if on}
+											<span class="more-on">Connected</span>
+										{:else if connectsLaterInSetup(s)}
+											<span class="more-later">Set this one up later in Virtues</span>
+										{:else if importing !== s.id}
+											<Button
+												variant="secondary"
+												disabled={!!busy && busy !== s.id}
+												loading={busy === s.id}
+												onclick={() => connect(s)}
+												label="Connect {s.name}"
+											>
+												Connect
+											</Button>
+										{/if}
+									</span>
+								</div>
+								{#if !on && importing === s.id}
+									<div class="more-import">
+										<ImportCard sourceId={s.id} />
+										<p><TextAction quiet onclick={() => (importing = null)}>Close</TextAction></p>
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+			{/if}
 		</div>
 	{/if}
 
 	{#if error}<p role="alert">{error}</p>{/if}
 
 	{#snippet actions()}
-		{#if anyConnected}
-			<Button disabled={moving} onclick={() => moveOn("continued")}>Continue</Button>
-		{:else}
-			<TextAction quiet disabled={moving} onclick={() => moveOn("skipped")}>Skip for now</TextAction>
-		{/if}
+		<Button disabled={moving} loading={moving} onclick={() => moveOn(anyConnected ? "continued" : "skipped")}>Continue</Button>
 	{/snippet}
 </StepFrame>
 
@@ -302,43 +268,48 @@
 />
 
 <style>
-	/* Two columns: the list of one kind, and what is connected. They stack
-	   when the step is narrow. */
+	/* The list is as wide as the design's, and narrower on a phone. A
+	   width, because setup.css caps a step's children at 760px and that
+	   rule outranks a max-width here. */
 	.more-room {
 		container-type: inline-size;
+		width: min(100%, 640px);
 	}
-	.more {
-		display: grid;
-		grid-template-columns: var(--setup-split);
-		column-gap: var(--setup-split-gap);
-		row-gap: 40px;
-		align-items: start;
-	}
-	@container (max-width: 760px) {
-		.more {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-	/* The segments scroll sideways on a phone rather than push the page. */
-	.more-kinds {
-		max-width: 100%;
-		margin-bottom: 16px;
-		overflow-x: auto;
-		animation: more-rise 0.5s var(--ease-premium) 0.06s backwards;
+	.more-tabs {
+		margin-bottom: 20px;
 	}
 
-	/* One kind's rows, in the app's Card list. The rows rise in turn; the
-	   list itself does not fade. */
+	/* The rows, two columns between hairlines, one column where two would
+	   crowd. They rise in turn; the list itself does not fade. */
+	.more-list {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 32px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		border-top: 1px solid var(--color-border-subtle);
+	}
 	.more-row {
+		border-bottom: 1px solid var(--color-border-subtle);
 		animation: more-rise 0.4s var(--ease-premium) var(--more-d) backwards;
+	}
+	/* A row with its import form open takes the whole width. */
+	.more-row-wide {
+		grid-column: 1 / -1;
+	}
+	@container (max-width: 560px) {
+		.more-list {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 	.more-head {
 		display: flex;
 		align-items: center;
-		gap: 16px;
+		gap: 12px;
 		box-sizing: border-box;
 		min-height: 64px;
-		padding: 12px 16px;
+		padding: 16px 4px;
 	}
 	/* The source's mark, in the tile Sources draws it in, at the top of a
 	   row whose accounts run to several lines. */
@@ -378,7 +349,7 @@
 		display: grid;
 		justify-items: end;
 		min-width: 92px;
-		max-width: 240px;
+		max-width: 140px;
 	}
 	/* "Connected" needs no room held for a button. */
 	.more-end-on {
@@ -405,54 +376,13 @@
 		text-align: end;
 		text-wrap: balance;
 	}
-	/* On a phone it takes two lines, leaving the description its room. */
-	@container (max-width: 480px) {
-		.more-later {
-			max-width: 120px;
-		}
+	/* It takes two lines, leaving the description its room in a column. */
+	.more-later {
+		max-width: 120px;
 	}
 	.more-import {
-		padding: 0 16px 16px;
+		padding: 0 4px 16px;
 	}
-
-	/* What is connected: a name and what it gives, per source. Each one
-	   rises as it is connected; the column around them does not. */
-	.more-reads {
-		padding-top: 4px;
-	}
-	.more-reads-label {
-		margin: 0 0 8px;
-		font-size: var(--text-caption);
-		line-height: 16px;
-		color: var(--color-foreground-subtle);
-	}
-	.more-reads-list {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-	.more-reads-list li {
-		display: flex;
-		flex-direction: column;
-		animation: more-rise 0.4s var(--ease-premium) backwards;
-	}
-	.more-reads-name {
-		font-family: var(--font-serif);
-		font-size: var(--text-lead);
-		line-height: 24px;
-	}
-	.more-reads-what {
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-		text-wrap: pretty;
-	}
-
-	/* Beside the ways on, at their left. When the row has no room it wraps
-	   onto a line of its own above them. */
 
 	@keyframes more-rise {
 		from {
@@ -473,10 +403,8 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.more-kinds,
 		.more-row,
-		.more-on,
-		.more-reads-list li {
+		.more-on {
 			animation: none;
 		}
 	}

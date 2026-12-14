@@ -1,9 +1,9 @@
 /**
- * The You step: the names and home are saved with Continue, the appearance
- * and the background are set the way Settings sets them, a style the server
- * does not have yet downloads when picked (never while arrowing past it),
- * and the preview beside them greets you by the name typed and says when
- * your server's day starts.
+ * Meet the assistant: its name, what you are called and where home is are
+ * saved with Read my week, and the line under home says when your server's
+ * day starts. What you are called and home start from your server's
+ * guesses, each saying where it came from. Meet yourself, which reads your
+ * week, is the next step.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,55 +12,9 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 const api = vi.hoisted(() => ({
 	updateAssistantProfile: vi.fn(async () => {}),
 	updateProfile: vi.fn(async () => {}),
+	getSetupGuesses: vi.fn(async (): Promise<unknown> => ({ name: null, home: null })),
 }));
 vi.mock('$lib/api/client', async (orig) => ({ ...(await orig()), ...api }));
-
-const theme = vi.hoisted(() => ({
-	DEFAULT_THEMES: { light: 'oxford', dark: 'asgard' },
-	getThemeChoice: vi.fn(() => 'oxford'),
-	setTheme: vi.fn(async () => {}),
-	themeFor: vi.fn((c: string) => (c === 'asgard' ? 'asgard' : 'oxford')),
-}));
-vi.mock('$lib/utils/theme', () => theme);
-
-const background = vi.hoisted(() => {
-	const b = {
-		setting: '',
-		styles: [{ style: 'watercolors', title: 'Watercolors', collections: [] }],
-		// The app's own drawn style first, then the server's, as the store builds it.
-		allStyles: [
-			{ style: 'dots', title: 'Dots', collections: [] },
-			{ style: 'wash', title: 'Plain', collections: [] },
-			{ style: 'watercolors', title: 'Watercolors', collections: [] },
-		],
-		// The styles a picker names: every style but the washes, which are the tints under Plain.
-		listed: [
-			{ style: 'dots', title: 'Dots', collections: [] },
-			{ style: 'watercolors', title: 'Watercolors', collections: [] },
-		],
-		available: [
-			{ style: 'photographs', title: 'Photographs', bytes: 29_000_000, preview: {} },
-			{ style: 'paintings', title: 'Oil paintings', bytes: 41_000_000, preview: {} },
-		],
-		appearance: 'light',
-		installing: {} as Record<string, unknown>,
-		failed: {},
-		start: vi.fn(),
-		set: vi.fn(async (s: string) => {
-			b.setting = s;
-		}),
-	};
-	return b;
-});
-vi.mock('$lib/stores/background.svelte', () => ({ background }));
-
-const controls = vi.hoisted(() => ({
-	readStyles: vi.fn(async () => {}),
-	startDownload: vi.fn(async (_style: string) => {}),
-	downloadNote: vi.fn(() => '29 MB to download'),
-	thumbnail: vi.fn(() => ''),
-}));
-vi.mock('$lib/backgrounds/controls', () => controls);
 
 const fakeSetup = vi.hoisted(() => ({
 	loaded: true,
@@ -75,19 +29,12 @@ const { default: StepNames } = await import('./StepNames.svelte');
 let target: HTMLElement;
 let mounted: ReturnType<typeof mount> | null = null;
 const text = () => (target.textContent ?? '').replace(/\s+/g, ' ');
-const radios = (group: 'appearance' | 'background') =>
-	[
-		...target.querySelectorAll<HTMLButtonElement>(
-			group === 'appearance' ? '[aria-label="Appearance"] [role="radio"]' : '[role="group"][aria-labelledby="you-background"] button',
-		),
-	];
-const pressed = (b: HTMLButtonElement) => b.getAttribute('aria-pressed') === 'true';
 const inputs = () => [...target.querySelectorAll<HTMLInputElement>('form#names input')];
+/** The fields, in the order the step shows them. */
+const assistant = () => inputs()[0];
+const you = () => inputs()[1];
+const city = () => inputs()[2];
 const go = () => target.querySelector<HTMLButtonElement>('button[form="names"]')!;
-function pick(segment: HTMLButtonElement) {
-	segment.click();
-	flushSync();
-}
 function type(input: HTMLInputElement, value: string) {
 	input.value = value;
 	input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -111,9 +58,6 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	fakeSetup.assistantName = 'Sol';
 	fakeSetup.profile = { preferred_name: 'Nick', home_city: 'Lisbon', home_timezone: 'Europe/Lisbon' };
-	background.setting = '';
-	background.installing = {};
-	background.styles = [{ style: 'watercolors', title: 'Watercolors', collections: [] }];
 	target = document.createElement('div');
 	document.body.appendChild(target);
 });
@@ -140,7 +84,7 @@ describe('Saving', () => {
 
 	it('sends a new assistant name before the profile', async () => {
 		await open();
-		type(inputs()[0], '  Ada ');
+		type(assistant(), '  Ada ');
 
 		await submit();
 		expect(api.updateAssistantProfile).toHaveBeenCalledWith({ assistant_name: 'Ada' });
@@ -165,7 +109,7 @@ describe('Saving', () => {
 describe('Home', () => {
 	it('takes the time zone of a city from the list', async () => {
 		await open();
-		type(inputs()[2], 'Chicago');
+		type(city(), 'Chicago');
 
 		expect(target.querySelector('#you-zone')?.textContent).toContain('America/Chicago');
 		expect(text()).toContain('Your server starts each new day at midnight in Chicago.');
@@ -177,7 +121,7 @@ describe('Home', () => {
 
 	it('clears the saved city when the field is emptied', async () => {
 		await open();
-		type(inputs()[2], '  ');
+		type(city(), '  ');
 
 		await submit();
 		expect(api.updateProfile).toHaveBeenCalledWith(expect.objectContaining({ home_city: '' }));
@@ -185,7 +129,7 @@ describe('Home', () => {
 
 	it('keeps a city the list lacks on the zone already chosen', async () => {
 		await open();
-		type(inputs()[2], 'Sintra');
+		type(city(), 'Sintra');
 
 		expect(target.querySelector('#you-zone')?.textContent).toContain('Europe/Lisbon');
 		expect(text()).toContain('Your server starts each new day at midnight in Sintra.');
@@ -195,190 +139,90 @@ describe('Home', () => {
 		fakeSetup.profile = { preferred_name: 'Nick', home_city: null, home_timezone: 'America/Chicago' };
 		await open();
 
-		expect(inputs()[2].value).toBe('Chicago');
+		expect(city().value).toBe('Chicago');
 		expect(text()).toContain('Guessed from the time zone your server has saved.');
-		type(inputs()[2], 'Austin');
+		type(city(), 'Austin');
 		expect(text()).not.toContain('Guessed from');
 		expect(text()).toContain('A city from the list brings its own time zone.');
 	});
 });
 
-describe('How Virtues looks', () => {
-	it('offers Light, Dark and Match this device, and saves the one picked', async () => {
+describe('The assistant', () => {
+	it('names the assistant in the labels as it is typed', async () => {
 		await open();
 
-		const themes = radios('appearance');
-		expect(themes.map((r) => r.textContent?.trim())).toEqual(['Light', 'Dark', 'Match this device']);
-		expect(themes[0].getAttribute('aria-checked')).toBe('true');
-		expect(themes.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
-
-		pick(themes[1]);
-		expect(theme.setTheme).toHaveBeenCalledWith('asgard');
+		expect(target.querySelector('h1')?.textContent).toBe('Meet Sol');
+		type(assistant(), 'Ada');
+		expect(target.querySelector('h1')?.textContent).toBe('Meet Ada');
+		expect(text()).toContain('What Ada calls you');
+		expect(text()).toContain('What Ada says first');
+		expect(text()).toContain('Ada it is. You can change it later in Settings.');
 	});
+});
 
-	it('offers None, the drawn styles and each style the server has or can download, and downloads a new one when picked', async () => {
-		await open();
-
-		expect(background.start).toHaveBeenCalled();
-		expect(controls.readStyles).toHaveBeenCalled();
-		const choices = radios('background');
-		expect(choices.map((r) => r.value)).toEqual(['plain', 'dots', 'watercolors', 'photographs', 'paintings']);
-		expect(text()).toContain('29 MB to download');
-		expect(text()).toContain('Your server downloads a style once, when you pick it.');
-
-		pick(choices[1]);
-		expect(background.set).toHaveBeenCalledWith('dots');
-
-		pick(choices[2]);
-		expect(background.set).toHaveBeenCalledWith('watercolors');
-
-		pick(choices[3]);
-		expect(controls.startDownload).toHaveBeenCalledWith('photographs');
-
-		pick(choices[0]);
-		expect(background.set).toHaveBeenCalledWith('plain');
-	});
-
-	it('gives the background group a tab stop before anything is picked', async () => {
-		await open();
-
-		const choices = radios('background');
-		expect(choices.some(pressed)).toBe(false);
-		expect(choices.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1, -1]);
-	});
-
-	it('moves focus with the arrows and picks nothing, so arrowing past a style downloads nothing', async () => {
-		await open();
-
-		const group = target.querySelector<HTMLElement>('[aria-labelledby="you-background"]')!;
-		const choices = radios('background');
-		choices[0].focus();
-		for (let i = 0; i < 4; i++) {
-			group.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-			flushSync();
-		}
-		expect(document.activeElement).toBe(choices[4]);
-		group.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-		expect(document.activeElement).toBe(choices[0]);
-		expect(controls.startDownload).not.toHaveBeenCalled();
-		expect(background.set).not.toHaveBeenCalled();
-		expect(choices.some(pressed)).toBe(false);
-	});
-
-	it('lets the latest pick win when an earlier download finishes first', async () => {
-		// As backgrounds/controls `download` does: once installed, the style
-		// becomes the setting if the setting hasn't changed since it started.
-		const finish = new Map<string, () => Promise<void>>();
-		controls.startDownload.mockImplementation(
-			(style: string) =>
-				new Promise<void>((resolve) => {
-					const atStart = background.setting;
-					finish.set(style, async () => {
-						if (background.setting === atStart) await background.set(style);
-						resolve();
-					});
-				}),
-		);
-		await open();
-
-		pick(radios('background')[3]); // Photographs
-		pick(radios('background')[4]); // Oil paintings, while Photographs downloads
-		expect(pressed(radios('background')[4])).toBe(true);
-
-		await finish.get('photographs')!();
-		await settle();
-		// Photographs landed first, but it is no longer wanted: the setting goes back.
-		expect(background.set.mock.calls.map((c) => c[0])).toEqual(['photographs', '']);
-		expect(radios('background')[4].getAttribute('aria-pressed')).toBe('true');
-		expect(text()).toContain('Your server is downloading Oil paintings.');
-
-		await finish.get('paintings')!();
-		await settle();
-		expect(background.setting).toBe('paintings');
-	});
-
-	it('applies a style picked, then None, then the style again while its first download runs', async () => {
-		// As backgrounds/controls: a second start while a style downloads
-		// returns at once, and the download applies the style only if the
-		// setting hasn't changed since it started.
-		let finish: () => Promise<void> = async () => {};
-		controls.startDownload.mockImplementation(async (style: string) => {
-			if (background.installing[style]) return;
-			background.installing = { ...background.installing, [style]: { received_bytes: 0, total_bytes: 1 } };
-			const atStart = background.setting;
-			await new Promise<void>((resolve) => {
-				finish = async () => {
-					background.installing = {};
-					background.styles = [...background.styles, { style, title: 'Photographs', collections: [] }];
-					if (background.setting === atStart) await background.set(style);
-					resolve();
-				};
-			});
+describe('What your server guessed', () => {
+	beforeEach(() => {
+		fakeSetup.profile = { preferred_name: null, home_city: null, home_timezone: null };
+		api.getSetupGuesses.mockResolvedValue({
+			name: { value: 'Nick', from: 'mail' },
+			home: { city: 'Lisbon', zone: 'Europe/Lisbon', from: 'places' },
 		});
-		await open();
-
-		pick(radios('background')[3]); // Photographs
-		pick(radios('background')[0]); // None
-		pick(radios('background')[3]); // Photographs again
-		expect(controls.startDownload).toHaveBeenCalledTimes(2);
-
-		await finish();
-		await settle();
-		expect(background.setting).toBe('photographs');
-		expect(pressed(radios('background')[3])).toBe(true);
-		expect(text()).not.toContain('Your server is downloading');
 	});
 
-	it('is a group of toggle buttons whose tab stop follows focus', async () => {
-		background.setting = 'watercolors';
+	it('fills what you are called and home, and says where each came from', async () => {
 		await open();
 
-		const group = target.querySelector<HTMLElement>('[aria-labelledby="you-background"]')!;
-		expect(group.getAttribute('role')).toBe('group');
-		const choices = radios('background');
-		expect(choices.map((r) => r.tabIndex)).toEqual([-1, -1, 0, -1, -1]);
-		choices[2].focus();
-		group.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-		flushSync();
-		expect(document.activeElement).toBe(choices[3]);
-		expect(choices.map((r) => r.tabIndex)).toEqual([-1, -1, -1, 0, -1]);
-		expect(pressed(choices[2])).toBe(true);
-		expect(controls.startDownload).not.toHaveBeenCalled();
-	});
-});
-
-describe('The preview', () => {
-	it('greets you by the name typed, signed by the assistant, and says when the day starts at home', async () => {
-		await open();
-
-		const window = target.querySelector<HTMLElement>('[role="img"][data-theme]')!;
-		expect(window.getAttribute('data-theme')).toBe('oxford');
-		expect(window.getAttribute('aria-label')).toMatch(/Sol says: (Good (morning|afternoon|evening), Nick\.|Hello, Nick\.)$/);
+		expect(you().value).toBe('Nick');
+		expect(city().value).toBe('Lisbon');
+		expect(target.querySelector('#you-zone')?.textContent).toContain('Europe/Lisbon');
+		expect(text()).toContain('From the mail you send');
+		expect(text()).toContain("From your phone's places");
 		expect(text()).toContain('Your server starts each new day at midnight in Lisbon.');
-
-		const [assistant, you] = inputs();
-		type(you, 'David');
-		type(assistant, 'Ada');
-		expect(window.getAttribute('aria-label')).toMatch(/Ada says: .*David\.$/);
-		expect(window.textContent).toContain('Ask Ada');
-		// It shows no invented events: only the greeting.
-		expect(window.textContent).not.toMatch(/dinner|tonight/i);
 	});
 
-	it('paints the appearance picked', async () => {
+	it('stops saying where a value came from once you change it', async () => {
 		await open();
 
-		pick(radios('appearance')[1]);
-		expect(target.querySelector('[role="img"][data-theme]')?.getAttribute('data-theme')).toBe('asgard');
+		type(you(), 'Nico');
+		type(city(), 'Porto');
+		expect(text()).not.toContain('From the mail you send');
+		expect(text()).not.toContain("From your phone's places");
+	});
+
+	it('keeps what is already saved over a guess', async () => {
+		fakeSetup.profile = { preferred_name: 'Nicholas', home_city: 'Madrid', home_timezone: 'Europe/Madrid' };
+		await open();
+
+		expect(you().value).toBe('Nicholas');
+		expect(city().value).toBe('Madrid');
+		expect(text()).not.toContain('From ');
+	});
+
+	it('fills nothing it was not given on an older server', async () => {
+		api.getSetupGuesses.mockRejectedValue(new Error('Not found'));
+		await open();
+
+		expect(you().value).toBe('');
+		expect(text()).toContain('Guessed from');
+	});
+
+	it('shows what the assistant says first, to the name typed', async () => {
+		await open();
+
+		expect(target.querySelector('.you-say-line')?.textContent).toBe(
+			"Hi Nick. I'll read your last week now and write each day down.",
+		);
+		type(you(), '');
+		expect(target.querySelector('.you-say-line')?.textContent).toBe("Hi. I'll read your last week now and write each day down.");
 	});
 });
 
-describe('Continue', () => {
+describe('Read my week', () => {
 	it('is off until both names are in, and says what it waits for', async () => {
 		await open();
 
 		expect(go().disabled).toBe(false);
-		type(inputs()[1], '');
+		type(you(), '');
 		expect(go().disabled).toBe(true);
 		expect(text()).toContain('Say what your assistant should call you.');
 	});

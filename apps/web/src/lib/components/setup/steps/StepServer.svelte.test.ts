@@ -59,6 +59,8 @@ const button = (name: string) =>
 const radio = (value: string) =>
 	target.querySelector<HTMLInputElement>(`input[type="radio"][name="server"][value="${value}"]`);
 const picked = (value: string) => radio(value)?.checked === true;
+/** A server on "Which server is yours?", by its address. */
+const found = (origin: string) => target.querySelector<HTMLInputElement>(`input[type="radio"][name="found"][value="${origin}"]`);
 const h1 = () => target.querySelector('h1')?.textContent;
 /** From where Virtues runs: Continue to the install line, then Find my server. */
 function findMyServerFromWhere() {
@@ -111,14 +113,15 @@ describe('Where Virtues runs', () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
 
-		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
-		expect(target.querySelector('.setup-lead')).toBeNull();
+		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
+		expect(target.querySelector('.setup-lead')?.textContent).toBe('Pick the computer your server lives on. You can move it later.');
 		expect(text()).toContain('A separate server');
 		expect(text()).toContain('Recommended');
 		expect(radio('have')).toBeNull();
 		expect(text()).toContain('Need one? See recommended servers');
 		expect(text()).toContain('This Mac, for now');
-		expect(text()).toContain('Not for lasting use');
+		expect(text()).toContain('The quickest start. Move it to a mini computer anytime.');
+		expect(text()).not.toContain('Not for lasting use');
 		expect(radio('here')).not.toBeNull();
 		expect(text()).not.toMatch(/Mac mini/i);
 		expect(picked('mini')).toBe(true);
@@ -131,16 +134,35 @@ describe('Where Virtues runs', () => {
 		button('Continue')!.click();
 		flushSync();
 		expect(target.querySelector('h1')?.textContent).toBe('Install Virtues on your server');
-		expect(target.querySelector('.setup-lead')?.textContent).toBe('Run this line on your mini computer.');
+		expect(target.querySelector('.setup-lead')?.textContent).toBe(
+			'This puts Virtues on your mini computer, which stays on and keeps writing your days.',
+		);
 		expect(text()).toContain('curl -sSL https://virtues.com/sh | sudo sh');
-		expect(text()).toContain('When it finishes, it prints a code. Choose Find my server and enter it.');
-		expect(text()).toContain('If your server already runs Virtues, choose Find my server.');
+		expect([...target.querySelectorAll('.server-steps li')].map((li) => li.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+			"1 On your mini computer, open a terminal window. On a Mac, that's the Terminal app.",
+			'2 Copy the line here, paste it there and press Return. When it asks, type the password you log in with.',
+			'3 Leave it running. When it finishes, it shows a code. Choose Find my server and enter it.',
+		]);
+		expect(text()).not.toMatch(/Mac mini/i);
+		expect(text()).toContain('No mini computer yet?');
 		expect(target.querySelector('.setup-next')).toBeNull();
 		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
 
 		button('Back')!.click();
 		flushSync();
-		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
+		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
+
+		// No mini computer yet: back to Where with this Mac picked, and
+		// nothing installs until its own button.
+		button('Continue')!.click();
+		flushSync();
+		button('Start on this Mac instead')!.click();
+		flushSync();
+		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
+		expect(picked('here')).toBe(true);
+		expect(button('Install on this Mac')).toBeDefined();
+		radio('mini')!.click();
+		flushSync();
 
 		findMyServerFromWhere();
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
@@ -149,7 +171,7 @@ describe('Where Virtues runs', () => {
 
 		button('Back')!.click();
 		flushSync();
-		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
+		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
 	});
 
 	it('shows what This Mac will do until the mini computer is chosen again', () => {
@@ -220,7 +242,7 @@ describe('Where Virtues runs', () => {
 		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
 		button("I don't have a server yet")!.click();
 		flushSync();
-		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
+		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
 		expect(text()).toContain('A separate server');
 		expect(text()).not.toContain('for now');
 		expect(radio('here')).toBeNull();
@@ -250,7 +272,7 @@ describe('Where Virtues runs, on a paired device', () => {
 		mounted = mount(StepServer, { target, props: { paired: true, oncontinue, onpaired: vi.fn() } });
 		flushSync();
 
-		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
+		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
 		expect(text()).toContain('This Mac is paired with your server.');
 		expect(button('Find my server')).toBeUndefined();
 
@@ -288,7 +310,7 @@ describe('Where Virtues runs, on a paired device', () => {
 		await Promise.resolve();
 		flushSync();
 
-		expect(h1()).toBe('Where Virtues runs');
+		expect(h1()).toBe('Where should Virtues run?');
 		expect(bridge.serverInstallStatus).not.toHaveBeenCalled();
 		expect(onpairing).not.toHaveBeenCalled();
 	});
@@ -433,7 +455,7 @@ describe('Install on this Mac', () => {
 		);
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h1()).toBe('Where Virtues runs');
+		expect(h1()).toBe('Where should Virtues run?');
 		expect(prePair.pairByAddress).not.toHaveBeenCalled();
 	});
 
@@ -450,7 +472,7 @@ describe('Install on this Mac', () => {
 
 		button('Back')!.click();
 		flushSync();
-		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
+		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
 		expect(button('Try again')).toBeUndefined();
 	});
 
@@ -547,7 +569,7 @@ describe('Finding the server', () => {
 	it('goes straight to the address, filled in, when it finds one server', async () => {
 		prePair.serversOnNetwork.mockResolvedValue([studio]);
 		await findMyServer();
-		await vi.waitFor(() => expect(h1()).toBe('Connect to your server'));
+		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
 		expect(fields()[0].value).toBe('http://studio.local:8000');
 		expect(document.activeElement).toBe(fields()[1]);
 	});
@@ -556,13 +578,43 @@ describe('Finding the server', () => {
 		prePair.serversOnNetwork.mockResolvedValue([studio, attic]);
 		await findMyServer();
 		await vi.waitFor(() => expect(h1()).toBe('Which server is yours?'));
-		expect(text()).toContain('Pick your server, then enter the code that virtues pair printed.');
-		expect(text()).toContain('studio.local:8000');
-		expect(text()).toContain('Already set up, 192.168.1.30:8000');
+		expect(text()).toContain('These are on your network. Pick yours, then enter the code it gives you.');
+		const rows = [...target.querySelectorAll('fieldset label')].map((l) => l.textContent?.replace(/\s+/g, ' ').trim());
+		expect(rows).toEqual(['New studio studio.local:8000', 'Set up attic 192.168.1.30:8000']);
+		// The first is picked until you pick another.
+		expect(found('http://studio.local:8000')!.checked).toBe(true);
+		expect(text()).toContain('Still looking on your network');
 
-		button('attic')!.click();
-		await vi.waitFor(() => expect(h1()).toBe('Connect to your server'));
+		found('http://192.168.1.30:8000')!.click();
+		flushSync();
+		button('Continue')!.click();
+		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
 		expect(fields()[0].value).toBe('http://192.168.1.30:8000');
+	});
+
+	it('keeps looking while the list shows, and adds a server that turns up', async () => {
+		vi.useFakeTimers();
+		try {
+			prePair.serversOnNetwork.mockResolvedValue([studio, attic]);
+			await findMyServer();
+			await vi.waitFor(() => expect(h1()).toBe('Which server is yours?'));
+			const den = { name: 'virtues-den', origin: 'http://192.168.1.44:8000', claimed: null };
+			prePair.serversOnNetwork.mockResolvedValue([attic, den]);
+			await vi.advanceTimersByTimeAsync(4000);
+			flushSync();
+			// Studio stays though this round missed it, and den joins at the end.
+			expect([...target.querySelectorAll('fieldset input')].map((i) => (i as HTMLInputElement).value)).toEqual([
+				'http://studio.local:8000',
+				'http://192.168.1.30:8000',
+				'http://192.168.1.44:8000',
+			]);
+			expect(found('http://studio.local:8000')!.checked).toBe(true);
+			button('Enter an address instead')!.click();
+			await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
+			expect(fields()[0].value).toBe('');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('puts the address and code first when nothing is found', async () => {
@@ -571,13 +623,13 @@ describe('Finding the server', () => {
 		expect(h1()).toBe('Find your server');
 		expect(text()).toContain('No server has turned up on this network yet');
 		button('Enter address and code')!.click();
-		await vi.waitFor(() => expect(h1()).toBe('Connect to your server'));
+		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
 	});
 
 	it('fills both fields from a pasted virtues pair line, in either field', async () => {
 		prePair.serversOnNetwork.mockResolvedValue([studio]);
 		await findMyServer();
-		await vi.waitFor(() => expect(h1()).toBe('Connect to your server'));
+		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
 
 		type(fields()[0], 'http://192.168.1.20:8000   123 456');
 		expect(fields()[0].value).toBe('http://192.168.1.20:8000');
@@ -596,7 +648,7 @@ describe('Finding the server', () => {
 		await findMyServer();
 		await vi.waitFor(() => expect(button('Enter address and code')).toBeDefined());
 		button('Enter address and code')!.click();
-		await vi.waitFor(() => expect(h1()).toBe('Connect to your server'));
+		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
 		type(fields()[1], '123');
 		expect(text()).not.toContain('Add the address');
 
@@ -632,7 +684,7 @@ describe('Finding the server', () => {
 		findMyServerFromWhere();
 		flushSync();
 		button('Type the address and code')!.click();
-		await vi.waitFor(() => expect(h1()).toBe('Connect to your server'));
+		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
 		expect(document.activeElement).toBe(fields()[0]);
 	});
 });
@@ -682,22 +734,31 @@ describe('Pairing by address', () => {
 	it("shows a typed code's server fingerprint, and waits for Continue", async () => {
 		prePair.pairByAddress.mockResolvedValue({ fingerprint: '7KQM 2XFD 9HTR' });
 		const onpaired = await typeAndPair('http://192.168.1.20:8000   123 456');
-		expect(text()).toContain('Check that this is your server before you go on.');
-		expect(text()).toContain('Its fingerprint is 7KQM 2XFD 9HTR.');
-		expect(text()).toContain("If the two don't match, this isn't your server.");
+		// On the code's own page, under the code.
+		expect(h1()).toBe('Enter your code');
+		expect(text()).toContain("Check that these match the letters beside your code. If they don't, this isn't your server.");
+		expect(target.querySelector('.pair-check-words')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('7KQM 2XFD 9HTR');
 		await vi.advanceTimersByTimeAsync(1500);
 		expect(onpaired).not.toHaveBeenCalled();
-		button('Continue')!.click();
+		button('They match')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		// The digits gather into the ∴ first, and the buttons go.
+		expect(target.querySelector('.pair-gathered')).not.toBeNull();
+		expect(button('They match')).toBeFalsy();
+		expect(onpaired).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(700);
 		expect(onpaired).toHaveBeenCalledOnce();
+		// It hands on where the ∴ is, for the route to fly it to the sidebar.
+		expect(onpaired.mock.calls[0][0]).toEqual({ x: expect.any(Number), y: expect.any(Number) });
 	});
 
 	it("forgets the server when its fingerprint doesn't match", async () => {
 		prePair.pairByAddress.mockResolvedValue({ fingerprint: '7KQM 2XFD 9HTR' });
 		const onpaired = await typeAndPair('http://192.168.1.20:8000   123 456');
-		button("It doesn't match")!.click();
+		button("They don't match")!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(prePair.forget).toHaveBeenCalledOnce();
-		expect(h1()).toBe('Connect to your server');
+		expect(h1()).toBe('Enter your code');
 		expect(text()).toContain('Virtues forgot that server.');
 		expect(fields()[1].value).toBe('');
 		expect(onpaired).not.toHaveBeenCalled();
@@ -715,6 +776,9 @@ describe('Pairing by address', () => {
 
 	it('drops a pasted line\'s server id once the address is changed to another server', async () => {
 		const id = 'ab'.repeat(32);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		// The pasted line pairs at once, and this network can't reach that address.
+		prePair.pairByAddress.mockRejectedValueOnce(new Error('timed out'));
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		await vi.advanceTimersByTimeAsync(0);
 		findMyServerFromWhere();
@@ -723,10 +787,30 @@ describe('Pairing by address', () => {
 		await vi.advanceTimersByTimeAsync(0);
 
 		type(fields()[0], `http://${id}@192.168.1.20:8000   123 456`);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(prePair.pairByAddress).toHaveBeenCalledWith('http://192.168.1.20:8000', '123456', id);
+
 		type(fields()[0], 'http://192.168.1.30:8000');
 		submit();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(prePair.pairByAddress).toHaveBeenCalledWith('http://192.168.1.30:8000', '123456', undefined);
+		expect(prePair.pairByAddress).toHaveBeenLastCalledWith('http://192.168.1.30:8000', '123456', undefined);
+	});
+
+	it('pairs once the code is whole, with no button to press', async () => {
+		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(0);
+		findMyServerFromWhere();
+		await vi.advanceTimersByTimeAsync(0);
+		button('Enter address and code')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+
+		type(fields()[0], 'http://192.168.1.20:8000');
+		type(fields()[1], '12345');
+		expect(prePair.pairByAddress).not.toHaveBeenCalled();
+		expect([...target.querySelectorAll('.code-box')].map((b) => b.textContent?.trim())).toEqual(['1', '2', '3', '4', '5', '']);
+		type(fields()[1], '123456');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(prePair.pairByAddress).toHaveBeenCalledWith('http://192.168.1.20:8000', '123456', undefined);
 	});
 
 	it('shows a port clash after the server took the code as paired, with what to do, and waits', async () => {
@@ -829,6 +913,33 @@ describe('Install on this Mac, when it goes wrong or is already running', () => 
 	it('stays on where Virtues runs when no install is running', async () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h1()).toBe('Where Virtues runs');
+		expect(h1()).toBe('Where should Virtues run?');
+	});
+});
+
+describe('The connect path', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	it('opens on finding the server, and its Back goes to the ways to start', async () => {
+		const onstart = vi.fn();
+		mounted = mount(StepServer, { target, props: { onpaired: vi.fn(), pairFirst: true, onstart } });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(prePair.serversOnNetwork).toHaveBeenCalled();
+		expect(h1()).not.toBe('Where should Virtues run?');
+		button('Back')!.click();
+		expect(onstart).toHaveBeenCalledOnce();
+	});
+
+	it('goes back to where Virtues runs when it was reached from the install line', async () => {
+		const onstart = vi.fn();
+		mounted = mount(StepServer, { target, props: { onpaired: vi.fn(), onstart } });
+		await vi.advanceTimersByTimeAsync(0);
+		findMyServerFromWhere();
+		await vi.advanceTimersByTimeAsync(0);
+		button('Back')!.click();
+		flushSync();
+		expect(onstart).not.toHaveBeenCalled();
+		expect(h1()).toBe('Where should Virtues run?');
 	});
 });

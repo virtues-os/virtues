@@ -1,12 +1,19 @@
 <!--
 	Welcome, Setup's first step: "What brings you here?"
 
+	On a computer with no server yet (`prePair.active`, and the route gave
+	`onconnect`), the step first asks "How do you want to start?" with two
+	rows. "Connect to my server" is for a server that already runs, and goes
+	to pairing (`onconnect`). "Install Virtues" goes on to the question, whose
+	Back returns to the two rows. A computer that has a server, and a phone,
+	which opens on pairing, go straight to the question.
+
 	Until Welcome is passed on this device it opens with "Welcome to
-	Virtues" in the middle of the window. That lifts away, the question rises
-	in its place and moves up to its spot at the top left, and the rest
-	arrives under it: the note, the five answers, the sheet and Begin. Read
-	again later (Welcome already passed), or with reduced motion, the page is
-	simply there.
+	Virtues" in the middle of the window. That lifts away, the first question
+	on screen rises in its place and moves up to its spot at the top left,
+	and the rest arrives under it. Read again later (Welcome already passed),
+	or with reduced motion, the page is simply there. The question after the
+	two rows arrives at once, without the opening.
 
 	The five answers are Setup's one picker (SetupChoices), as on every step
 	that asks for a choice. Each is a native radio, so the arrow keys move
@@ -17,12 +24,8 @@
 	(`setup.setStartWith`). It orders Meet yourself. It is optional: Begin
 	works with nothing picked.
 
-	Welcome is light only: it comes before the person picks an appearance on
-	You, so the page sets `data-theme="oxford"` on itself and reads the light
-	theme's tokens whatever the app's theme. The bridged `--color-` tokens
-	and the hover ramp resolve on <html>, under the app's theme, so `.welcome`
-	resolves the ones this page and Button use again under its own (as
-	YouPreview.svelte does). The steps after it follow the app's theme.
+	Welcome follows the app's light or dark theme, like every step after it.
+	Its sheet draws only with theme tokens, and its shadows are black in both.
 
 	Wide windows follow the 1280 x 800 design: the question, the note, then
 	the answers with Begin right under them on the left, and the sheet on the
@@ -34,25 +37,53 @@
 	between the note and the answers.
 -->
 <script lang="ts">
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
+	import { PLAN_PRICE } from "$lib/settings/plan";
 	import Button from "$lib/components/Button.svelte";
 	import SetupChoices from "../SetupChoices.svelte";
 	import WelcomeSheet from "../welcome/WelcomeSheet.svelte";
 	import { SHEET_H } from "../welcome/life";
 	import { START_WITH, type StartWith } from "$lib/settings/startWith";
+	import Icon from "$lib/components/Icon.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
+	import { openExternal } from "$lib/tauri/bridge";
 	import { setup } from "../setup.svelte";
+	import { prePair } from "../prepair.svelte";
+	import { isMacOS } from "$lib/utils/platform";
 
 	interface Props {
 		onbegin: () => void;
+		/** Pair with a server that already runs. Given, on a computer with
+		 *  no server yet, the step opens on the two ways to start. */
+		onconnect?: () => void;
 	}
 
-	let { onbegin }: Props = $props();
+	let { onbegin, onconnect }: Props = $props();
 
 	const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	/** The opening plays until Welcome is passed on this device. */
 	const intro = !setup.passed("welcome") && !reduced;
-	/** When the note under the question arrives, in seconds. */
-	const T = intro ? 3.55 : 0;
+	/** The two ways to start come first, on a computer with no server. */
+	const fork = $derived(!!onconnect && prePair.active);
+	/** The question "What brings you here?" is on screen. */
+	let asking = $state(untrack(() => !fork));
+	/** When the line under the first heading arrives, in seconds. Nothing
+	 *  waits once the opening has played. */
+	let T = $state(intro ? 3.55 : 0);
+	const here = isMacOS ? "this Mac" : "this computer";
+
+	/** On from the two ways to start, to the question. */
+	function install() {
+		T = 0;
+		asking = true;
+	}
+
+	/** How to choose and set up a computer for the server, in the browser. */
+	const INSTALL_GUIDE = "https://virtues.com/docs/setup/prerequisites";
+	function openInstallGuide(e: MouseEvent) {
+		e.preventDefault();
+		void openExternal(INSTALL_GUIDE);
+	}
 
 	let pick = $state<StartWith | null>(setup.startWith);
 	let prev = $state<StartWith | null>(null);
@@ -83,8 +114,10 @@
 		stacked ? SHEET_H * 1.2 : Math.min(roomH, Math.max(headH + noteH + 40 + answersH, READABLE)),
 	);
 
-	let frame: HTMLElement;
-	let heading: HTMLElement;
+	/** The frame and the heading on screen: the two ways to start, or the
+	 *  question. The opening plays on the first. */
+	let frame = $state<HTMLElement>();
+	let heading = $state<HTMLElement>();
 	/** The heading waits hidden until its opening is set up. */
 	let held = $state(intro);
 	/** The sheet, the answers and Begin take no clicks or keys while the
@@ -96,6 +129,11 @@
 
 	onMount(() => {
 		if (!intro) return;
+		if (!frame || !heading) {
+			held = false;
+			shown = true;
+			return;
+		}
 		const reveal = setTimeout(() => (shown = true), T * 1000);
 		// The question rises in the middle of the window, where the splash
 		// was, holds, then moves to where the layout puts it. The offsets come
@@ -142,21 +180,53 @@
 		numbers: "your numbers",
 	};
 	const goLine = $derived(
-		pick && STARTS[pick] ? `About ten minutes. You start with ${STARTS[pick]}.` : "About ten minutes",
+		pick && STARTS[pick] ? `About 10 minutes. You start with ${STARTS[pick]}.` : "About 10 minutes",
 	);
 </script>
 
 <svelte:window bind:innerWidth />
 
-<div class="welcome" data-theme="oxford">
+<div class="welcome">
 	{#if intro}
 		<div class="splash" aria-hidden="true"><span>Welcome to Virtues</span></div>
 	{/if}
 
-	<div class="frame" bind:this={frame} bind:clientHeight={frameH}>
+	{#if !asking}
+	<div class="frame frame-start" bind:this={frame}>
+		<section class="start" aria-labelledby="welcome-start">
+			<span class="start-mark rise5" style:--d={s(T)} aria-hidden="true">∴</span>
+			<h1 id="welcome-start" bind:this={heading} style:opacity={held ? 0 : null}>How do you want to start?</h1>
+			<p class="start-lead rise5" style:--d={s(T)}>Virtues runs on a server you own, and {here} connects to it.</p>
+			<nav class="start-ways rise5" style:--d={s(T + 0.1)} aria-label="Ways to start" inert={!shown}>
+				<button type="button" class="start-row" onclick={() => onconnect?.()}>
+					<span class="start-icon"><Icon icon="mynaui:link" width="20" height="20" /></span>
+					<span class="start-text">
+						<span class="start-title">Connect to my server<span class="start-tag">Recommended</span></span>
+						<span class="start-line">Virtues already runs on a computer of yours. Pair {here} with it.</span>
+					</span>
+					<span class="start-time">About 2 minutes</span>
+					<Icon icon="mynaui:chevron-right" width="16" height="16" class="start-chev" />
+				</button>
+				<button type="button" class="start-row" onclick={install}>
+					<span class="start-icon"><Icon icon="mynaui:servers" width="20" height="20" /></span>
+					<span class="start-text">
+						<span class="start-title">Install Virtues</span>
+						<span class="start-line">You don't have a server yet. Set one up on a mini computer, or on {here} for now.</span>
+					</span>
+					<span class="start-time">About 10 minutes</span>
+					<Icon icon="mynaui:chevron-right" width="16" height="16" class="start-chev" />
+				</button>
+			</nav>
+			<p class="start-foot rise5" style:--d={s(T + 0.2)}>
+				No server yet? <a href={INSTALL_GUIDE} onclick={openInstallGuide}>Read how to set one up</a>
+			</p>
+		</section>
+	</div>
+	{:else}
+	<div class="frame" class:frame-after={fork} bind:this={frame} bind:clientHeight={frameH}>
 		<h1 id="welcome-question" bind:this={heading} bind:clientHeight={headH} style:opacity={held ? 0 : null}>What brings you here?</h1>
 
-		<p class="note rise5" style:--d={s(T)} bind:clientHeight={noteH}>You get all of Virtues either way.</p>
+		<p class="note rise5" style:--d={s(T)} bind:clientHeight={noteH}>You get all of Virtues either way. Use the AI you already pay for, or ours for {PLAN_PRICE}.</p>
 
 		<div class="sheet-area" inert={!shown}>
 			<WelcomeSheet {pick} {prev} at={T + 0.15} pictureAt={chosen ? 0 : T + 0.65} maxHeight={sheetMax} />
@@ -168,30 +238,17 @@
 			</div>
 
 			<div class="go rise5" style:--d={s(T + 0.4)} inert={!shown}>
+				{#if fork}<TextAction quiet onclick={() => (asking = false)}>Back</TextAction>{/if}
 				<Button onclick={onbegin}>Begin Setup</Button>
 				<span class="go-time">{goLine}</span>
 			</div>
 		</div>
 	</div>
+	{/if}
 </div>
 
 <style>
 	.welcome {
-		/* Resolved again under the page's own light theme (see the note above). */
-		--color-background: var(--background);
-		--color-surface: var(--surface);
-		--color-surface-elevated: var(--surface-elevated);
-		--color-border: var(--border);
-		--color-border-subtle: var(--border-subtle);
-		--color-border-strong: var(--border-strong);
-		--color-foreground: var(--foreground);
-		--color-foreground-muted: var(--foreground-muted);
-		--color-foreground-subtle: var(--foreground-subtle);
-		--color-primary: var(--primary);
-		--color-primary-hover: var(--primary-hover);
-		--color-primary-active: var(--primary-active);
-		--color-highlight: var(--highlight);
-
 		position: relative;
 		min-height: 100vh;
 		display: flex;
@@ -237,7 +294,7 @@
 		margin: 0;
 		font-family: var(--font-serif);
 		font-weight: 400;
-		/* The size of every Setup step's title (setup.css). */
+		/* A full title, larger than other steps' (setup.css). */
 		font-size: 48px;
 		line-height: 56px;
 	}
@@ -276,6 +333,128 @@
 	.go-time {
 		font-size: var(--text-small);
 		color: var(--color-foreground-subtle);
+	}
+
+	/* The two ways to start: one column, as wide as a step's, level with
+	   where the steps' titles start (setup.css, --setup-column-left). */
+	.frame-start {
+		display: block;
+		padding-top: 120px;
+		padding-left: calc(240px + 72px - 12px);
+	}
+	.start {
+		display: flex;
+		flex-direction: column;
+		max-width: 640px;
+	}
+	.start-mark {
+		height: 28px;
+		margin-bottom: 28px;
+		font-family: var(--font-serif);
+		font-size: 28px;
+		line-height: 28px;
+	}
+	.frame-start h1 {
+		justify-self: auto;
+		align-self: flex-start;
+	}
+	.start-lead {
+		margin: 8px 0 0;
+		font-size: var(--text-body);
+		line-height: 24px;
+		color: var(--color-foreground-muted);
+	}
+	.start-ways {
+		display: flex;
+		flex-direction: column;
+		margin-top: 40px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-xl);
+		overflow: hidden;
+	}
+	.start-row {
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		padding: 20px;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		transition: background-color 150ms var(--ease-premium);
+	}
+	.start-row + .start-row {
+		border-top: 1px solid var(--color-border-subtle);
+	}
+	.start-row:hover {
+		background: color-mix(in srgb, var(--color-foreground) 4%, transparent);
+	}
+	.start-row:active {
+		background: color-mix(in srgb, var(--color-foreground) 7%, transparent);
+	}
+	.start-icon {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 40px;
+		height: 40px;
+		border-radius: var(--radius-lg);
+		border: 1px solid var(--color-border);
+		color: var(--color-foreground-muted);
+	}
+	.start-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+	.start-title {
+		font-family: var(--font-serif);
+		font-size: 22px;
+		line-height: 26px;
+	}
+	.start-tag {
+		margin-left: 8px;
+		padding: 0 8px;
+		border-radius: var(--radius-full);
+		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+		color: var(--color-primary);
+		font-family: var(--font-sans);
+		font-size: var(--text-caption);
+		line-height: 20px;
+		vertical-align: 3px;
+	}
+	.start-line {
+		font-size: var(--text-small);
+		line-height: 19px;
+		color: var(--color-foreground-muted);
+		text-wrap: pretty;
+	}
+	.start-time {
+		flex: none;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-subtle);
+	}
+	.start-row :global(.start-chev) {
+		flex: none;
+		color: var(--color-foreground-subtle);
+		transition: transform 150ms var(--ease-premium);
+	}
+	.start-row:hover :global(.start-chev) {
+		transform: translateX(2px);
+	}
+	.start-foot {
+		margin: 16px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.start-foot a {
+		color: var(--color-foreground);
 	}
 
 	/* The opening line, in the middle of the window, at the question's size.
@@ -326,6 +505,9 @@
 	/* A smaller window keeps two columns with a narrower left one and
 	   narrower margins, so the sheet keeps its room. */
 	@media (max-width: 1179px) {
+		.frame.frame-start {
+			padding-left: 48px;
+		}
 		.frame {
 			padding-left: 48px;
 			padding-right: 48px;
@@ -363,6 +545,12 @@
 		.splash span {
 			font-size: var(--text-title);
 			line-height: 44px;
+		}
+		.frame.frame-start {
+			padding-left: max(24px, calc(env(safe-area-inset-left) + 16px));
+		}
+		.start-time {
+			display: none;
 		}
 		.sheet-area,
 		.answers {

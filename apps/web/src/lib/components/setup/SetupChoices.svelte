@@ -2,8 +2,9 @@
 	The one way Setup offers a choice: a framed list, a row per option, each
 	a radio with its title in the serif and one line under it, as the app's
 	Card list (setup.css, `.setup fieldset`). The picked row is tinted. An
-	option can carry a tag ("Recommended") and a warning ("Not for lasting
-	use"). Every step that asks for a choice uses this, so each looks and
+	option can carry a tag ("Recommended"), a warning ("Not for lasting
+	use"), a word at its right ("Set up"), and a line in mono when the line
+	is an address. Every step that asks for a choice uses this, so each looks and
 	sizes the same; what follows from the choice goes beside it (SetupSplit).
 -->
 <script lang="ts" module>
@@ -13,6 +14,10 @@
 		line?: string;
 		tag?: string;
 		warn?: string;
+		/** A word at the row's right, level with the title. */
+		meta?: string;
+		/** The line is an address, set in mono. */
+		mono?: boolean;
 	}
 </script>
 
@@ -45,8 +50,9 @@
 				aria-describedby={c.line ? `${name}-${c.id}-line` : undefined}
 				onchange={() => onchange(c.id)}
 			/>
+			{#if c.meta}<span class="choice-meta">{c.meta}</span>{/if}
 			<span class="choice-title">{c.title}{#if c.tag}<span class="choice-tag">{c.tag}</span>{/if}</span>
-			{#if c.line}<span class="choice-line" id="{name}-{c.id}-line">{c.line}</span>{/if}
+			{#if c.line}<span class="choice-line" class:mono={c.mono} id="{name}-{c.id}-line">{c.line}</span>{/if}
 			{#if c.warn}<span class="choice-warn"><Icon icon="mynaui:danger-triangle" width="14" height="14" />{c.warn}</span>{/if}
 		</label>
 	{/each}
@@ -88,6 +94,17 @@
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
+	}
+	.choice-line.mono {
+		font-family: var(--font-mono); /* design-ok: an address, typed character for character */
+		font-size: 13px;
+	}
+	.choice-meta {
+		float: right;
+		margin-left: 16px;
+		font-size: var(--text-small);
+		line-height: 24px;
+		color: var(--color-foreground-subtle);
 	}
 	.choice-warn {
 		display: flex;

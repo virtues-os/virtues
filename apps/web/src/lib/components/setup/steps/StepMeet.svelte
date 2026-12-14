@@ -1,41 +1,39 @@
 <!--
-	Meet yourself, the close of Setup. It opens once Your AI is connected.
-	Leaving Connections has usually started the server's one-time setup pass
-	already; this page asks for it again (POST /api/setup/pass, which is
-	idempotent), for a server whose Connections step was settled elsewhere,
-	and reads what the pass has made (GET /api/setup/meet), every five
-	seconds while it runs.
+	Meet yourself, the last step, after Meet the assistant. It opens once
+	every step before it is settled. This page starts the server's
+	one-time setup pass (POST /api/setup/pass, which is idempotent), and
+	reads what the pass has made (GET /api/setup/meet), every five seconds
+	while it runs.
 
-	Three phases, each filling the window over the same ground (the
-	designers' plaster: the theme's background with soft light):
-	  - wait (MeetWait): while the pass runs, what your server is making and
-	    why, step by step, with the reading rings. A server with the compose
-	    step is waited on until it composes; an older one until its first day
-	    is written. "Open Virtues now" leaves, and the pass keeps going.
-	  - wall (MeetWall): the glass wall of what the pass made. Get started
-	    goes on to the projects, or into the app when there are none.
-	  - projects (MeetProjects): start the suggested projects you want, with
-	    their first tasks.
+	Your accounts and Your AI chats come before this page, so the week it
+	reads has them in. The gate's Connect for accounts goes back to Your
+	accounts, as its Connect for the phone goes back to the phone.
 
-	The page shows no counts, percentages or tallies, because someone in
-	recovery sees it too. A chart's values are measurements, written as text.
+	The phases:
+	  - gate (MeetGate) and wait (MeetWait) fill the window over the same
+	    ground (the designers' plaster: the theme's background with soft
+	    light). The wait is Reading your last week: a dot for each record,
+	    gathering into each day as it is written. A server with the compose
+	    step is waited on until it composes; an older one until its first
+	    day is written. "Open Virtues now" leaves, and the pass keeps going.
+	  - into the app: once the week is composed, Setup ends by opening the
+	    app on Welcome's answer's page (answerPage.ts), which the app covers
+	    once with Welcome home (WelcomeHome.svelte).
 
-	Going on into the app, by Open Virtues or by any card, is the page's
-	`onenter`: the Setup page releases the app's gate first, so a link into
-	a day page does not bounce back here. The founder's letter is not linked
-	here: it waits in Pages, as one of the server's default pages
-	(api/default_pages.rs).
+	Going on into the app is the page's `onenter`: the Setup page releases
+	the app's gate first, so a day page does not bounce back here. The
+	founder's letter is not linked here: it waits in Pages, as one of the
+	server's default pages (api/default_pages.rs).
 -->
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
 	import { goto } from "$app/navigation";
-	import { ApiError, getSetupMeet, getSetupReadiness, startSetupPass, type SetupMeet, type ProjectSuggestion } from "$lib/api/client";
+	import { ApiError, getSetupMeet, getSetupReadiness, startSetupPass, type SetupMeet } from "$lib/api/client";
 	import { setup } from "../setup.svelte";
 	import MeetWait from "../meet/MeetWait.svelte";
-	import MeetWall from "../meet/MeetWall.svelte";
 	import { markMeetSeen, markMeetSkipped } from "../meet/MeetReadyNotice.svelte";
 	import MeetGate, { type GateSource } from "../meet/MeetGate.svelte";
-	import MeetProjects from "../meet/MeetProjects.svelte";
+	import { markWelcomeHome, pageFor, routeFor, welcomeLine } from "../meet/answerPage";
 	import Button from "$lib/components/Button.svelte";
 
 	interface Props {
@@ -59,8 +57,6 @@
 	/** Nothing could be read: a server older than the setup pass, or one
 	 *  that stopped answering. */
 	let unavailable = $state(false);
-	/** Get started was pressed: the projects step is showing. */
-	let onProjects = $state(false);
 	let failures = 0;
 	let live = true;
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -83,30 +79,7 @@
 	const GATE_POLL_MS = 15_000;
 	let gateBusy = $state(false);
 	const phase = $derived(
-		gate ? "gate" : unavailable && !meet ? "unavailable" : waiting ? "wait" : onProjects ? "threads" : "wall",
-	);
-
-	// ── suggestions ───────────────────────────────────────────────────────
-	/** The suggestions as shown: one keeps its place once read, until the
-	 *  server stops listing it as open. */
-	let ordinary = $state<ProjectSuggestion[]>([]);
-
-	function merge(shown: ProjectSuggestion[], open: ProjectSuggestion[]): ProjectSuggestion[] {
-		const byId = new Map(open.map((s) => [s.id, s]));
-		const kept = shown.filter((s) => byId.has(s.id)).map((s) => byId.get(s.id) ?? s);
-		const ids = new Set(kept.map((s) => s.id));
-		return [...kept, ...open.filter((s) => !ids.has(s.id))];
-	}
-
-	const hasProjects = $derived(ordinary.length > 0);
-
-	/** Why some days come later, said once under the wall's title. */
-	const note = $derived(
-		meet?.pass.stopped_for_wallet
-			? "Your wallet ran out, so your server stopped writing your days. It writes the rest once you top up in Settings › Billing."
-			: meet?.pass.stopped_at_limit
-				? "Your server writes more of your last week later, one day at a time."
-				: null,
+		gate ? "gate" : unavailable && !meet ? "unavailable" : waiting ? "wait" : "ready",
 	);
 
 	// ── the pass ──────────────────────────────────────────────────────────
@@ -117,7 +90,6 @@
 			if (!live) return;
 			failures = 0;
 			meet = next;
-			ordinary = merge(ordinary, next.suggestions.ordinary);
 		} catch (e) {
 			if (!live) return;
 			failures += 1;
@@ -215,7 +187,8 @@
 	}
 
 	function connect(source: GateSource) {
-		void goto(source === "phone" ? "/onboarding/phone" : "/onboarding/more");
+		if (source === "phone") void goto("/onboarding/phone");
+		else void goto("/onboarding/more");
 	}
 
 	onMount(() => {
@@ -225,10 +198,23 @@
 		})();
 	});
 
-	// The wall on screen means this device has seen its pass's page, so the
-	// app shell's notice (MeetReadyNotice) has nothing to say about it.
+	/** Into the app on Welcome's answer's page, covered once with Welcome
+	 *  home. This device has then seen its pass's page, so the app shell's
+	 *  notice (MeetReadyNotice) has nothing to say about it. */
+	let went = false;
+	function goInto() {
+		if (!meet) return onenter("/chat");
+		markMeetSeen(meet.pass.started_at);
+		markWelcomeHome({
+			who: setup.profile?.preferred_name?.trim() ?? "",
+			line: welcomeLine(meet, pageFor(meet, setup.startWith), setup.assistantName),
+		});
+		onenter(routeFor(meet, setup.startWith));
+	}
 	$effect(() => {
-		if (phase === "wall") markMeetSeen(meet?.pass.started_at);
+		if (phase !== "ready" || !meet || went) return;
+		went = true;
+		goInto();
 	});
 
 	onDestroy(() => {
@@ -244,19 +230,10 @@
 		<MeetGate has={gate.has} missing={gate.missing} canContinue={gate.has.length > 0} onconnect={connect} oncontinue={continueAnyway} onskip={skipForNow} busy={gateBusy || entering} />
 	{:else if phase === "wait"}
 		<MeetWait {meet} onleave={() => onenter("/chat")} leaving={entering} />
-	{:else if phase === "threads"}
-		<MeetProjects {ordinary} tasks={meet?.compose?.tasks ?? {}} {onenter} {entering} />
-	{:else if phase === "wall" && meet}
-		<MeetWall
-			{meet}
-			{ordinary}
-			startWith={setup.startWith}
-			startLabel={hasProjects ? "Get started" : "Open Virtues"}
-			onstart={() => (hasProjects ? (onProjects = true) : onenter("/chat"))}
-			onopen={onenter}
-			{note}
-			{entering}
-		/>
+	{:else if phase === "ready" && meet}
+		<!-- The week stays on screen while the app opens over it; "Open
+		     Virtues now" tries again if opening failed. -->
+		<MeetWait {meet} onleave={goInto} leaving={entering} />
 	{:else}
 		<div class="meet-plain">
 			<h1>Welcome home</h1>

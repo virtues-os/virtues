@@ -47,7 +47,7 @@ vi.mock('$lib/api/client', () => ({
 	updateProfile: client.updateProfile,
 }));
 
-const { setup, orderFor, ORDER, renamedStep, joinsSetup } = await import('./setup.svelte');
+const { setup, orderFor, ORDER, SIDE_GROUPS, renamedStep, joinsSetup } = await import('./setup.svelte');
 
 function stream(name: string): StreamHealth {
 	return { name, status: 'live', count_7d: 1 } as StreamHealth;
@@ -68,23 +68,32 @@ beforeEach(async () => {
 });
 
 describe('the order', () => {
-	it('connects AI before any device, puts the device in hand first, and closes on Meet yourself', () => {
-		expect(orderFor(false)).toEqual(['welcome', 'server', 'names', 'ai', 'mac', 'phone', 'chats', 'more', 'meet']);
-		expect(orderFor(true)).toEqual(['welcome', 'server', 'names', 'ai', 'phone', 'mac', 'chats', 'more', 'meet']);
+	it('connects AI before any device, puts the device in hand first, and meets the assistant just before Meet yourself', () => {
+		expect(orderFor(false)).toEqual(['welcome', 'server', 'look', 'ai', 'mac', 'phone', 'more', 'chats', 'names', 'meet']);
+		expect(orderFor(true)).toEqual(['welcome', 'server', 'look', 'ai', 'phone', 'mac', 'more', 'chats', 'names', 'meet']);
 		expect(ORDER).toEqual(orderFor(false));
 		expect(setup.steps.at(-1)).toMatchObject({ id: 'meet', label: 'Meet yourself' });
+	});
+
+	it('lists Server to meeting the assistant in the sidebar, in three groups', () => {
+		expect(SIDE_GROUPS.map((g) => [g.label, g.ids])).toEqual([
+			['Set up', ['server', 'look', 'ai']],
+			['Bring in your life', ['mac', 'phone', 'more', 'chats']],
+			['', ['names']],
+		]);
 	});
 
 	it('names the steps in the progress list', () => {
 		expect(setup.steps.map((s) => s.label)).toEqual([
 			'Welcome',
 			'Server',
-			'You',
+			'Look',
 			'Your AI',
 			'This Mac',
 			'Your phone',
-			'Chats',
-			'Connections',
+			'Your accounts',
+			'Your AI chats',
+			'Meet Sol',
 			'Meet yourself',
 		]);
 	});
@@ -127,14 +136,36 @@ describe('where each step stands', () => {
 
 		setup.pass('welcome');
 		expect(welcome()).toMatchObject({ id: 'welcome', status: 'done', reachable: true });
-		expect(setup.resumeAt).toBe('names');
+		expect(setup.resumeAt).toBe('look');
+	});
+
+	it('counts Welcome done on a device that joins a Setup under way', () => {
+		expect(setup.status('welcome')).toBe('open');
+		setup.arrive(true);
+		expect(setup.status('welcome')).toBe('done');
+	});
+
+	it('is past fresh once a device is sending, though the assistant is not met yet', async () => {
+		expect(setup.fresh).toBe(true);
+		streams = [stream('communication_message')];
+		await setup.refresh();
+		expect(setup.fresh).toBe(false);
+		expect(setup.status('welcome')).toBe('done');
 	});
 
 	it('resumes a server past fresh at its step, with Welcome still listed to go back to', () => {
 		serverSteps.set('introductions', { status: 'done' });
 		expect(setup.fresh).toBe(false);
 		expect(setup.steps[0]).toMatchObject({ id: 'welcome', status: 'done', reachable: true });
+		expect(setup.resumeAt).toBe('look');
+		setup.pass('look', 'continued');
 		expect(setup.resumeAt).toBe('ai');
+	});
+
+	it('counts Look done once this device moved past it, or once a device is in', () => {
+		expect(setup.status('look')).toBe('open');
+		setup.pass('look', 'continued');
+		expect(setup.status('look')).toBe('done');
 	});
 
 	it('counts the Mac done once what it sends arrives, and set aside once passed', async () => {
@@ -184,7 +215,7 @@ describe('where each step stands', () => {
 		expect(setup.status('ai')).toBe('done');
 		expect(setup.status('more')).toBe('done');
 		expect(setup.fresh).toBe(false);
-		expect(setup.requiredDone).toBe(true);
+		expect(setup.ownStepReady).toBe(true);
 
 		// A current server with the step missing keeps it open.
 		gs.unsupported = false;
@@ -210,16 +241,18 @@ describe('where each step stands', () => {
 		expect(setup.status('ai')).toBe('open');
 	});
 
-	it('sets Chats aside once Connections after it is done, and not for AI before it', () => {
+	it('sets Chats aside once Meet the assistant after it is done, and not for the steps before it', () => {
 		expect(setup.status('chats')).toBe('open');
 		serverSteps.set('connect_ai', { status: 'done' });
-		expect(setup.status('chats')).toBe('open');
 		serverSteps.set('connect_world', { status: 'skipped', acknowledged: true });
+		expect(setup.status('chats')).toBe('open');
+		serverSteps.set('introductions', { status: 'done' });
 		expect(setup.status('chats')).toBe('skipped');
 	});
 
 	it('holds the devices shut until AI is connected', () => {
 		setup.pass('welcome');
+		setup.pass('look', 'continued');
 		serverSteps.set('introductions', { status: 'done' });
 		const reachable = () => Object.fromEntries(setup.steps.map((s) => [s.id, s.reachable]));
 		expect(reachable()).toMatchObject({ ai: true, mac: false, phone: false });
@@ -233,26 +266,28 @@ describe('where each step stands', () => {
 	it('holds later steps shut behind the first open one', () => {
 		setup.pass('welcome');
 		const byId = Object.fromEntries(setup.steps.map((s) => [s.id, s.reachable]));
-		expect(byId.names).toBe(true);
+		expect(byId.look).toBe(true);
 		expect(byId.mac).toBe(false);
+		expect(byId.names).toBe(false);
 	});
 
-	it('opens Meet yourself only once Your AI is done, and never as required', () => {
+	it('opens Meet yourself only once Your AI and Meet the assistant are done, and never as required', () => {
 		setup.pass('welcome');
 		setup.pass('mac');
 		setup.pass('phone');
-		setup.pass('chats');
 		setup.pass('more');
-		serverSteps.set('introductions', { status: 'done' });
+		setup.pass('chats');
 		const meet = () => setup.steps.find((s) => s.id === 'meet');
 		expect(meet()).toMatchObject({ status: 'open', reachable: false });
 		expect(setup.resumeAt).toBe('ai');
 
 		serverSteps.set('connect_ai', { status: 'done' });
+		expect(meet()).toMatchObject({ status: 'open', reachable: false });
+		expect(setup.resumeAt).toBe('names');
+
+		serverSteps.set('introductions', { status: 'done' });
 		expect(meet()).toMatchObject({ status: 'open', reachable: true });
 		expect(setup.resumeAt).toBe('meet');
-		// Meet is the close, not a step Setup holds anyone on.
-		expect(setup.requiredDone).toBe(true);
 	});
 
 	it('counts Meet yourself done once this device went on from it, never set aside', () => {
@@ -261,11 +296,11 @@ describe('where each step stands', () => {
 		expect(setup.status('meet')).toBe('done');
 	});
 
-	it('knows when only a device of its own is left to set up', () => {
-		expect(setup.requiredDone).toBe(false);
-		serverSteps.set('introductions', { status: 'done' });
+	it('knows when a device of its own can be set up, before the assistant is met', () => {
+		expect(setup.ownStepReady).toBe(false);
 		serverSteps.set('connect_ai', { status: 'done' });
-		expect(setup.requiredDone).toBe(true);
+		expect(setup.status('names')).toBe('open');
+		expect(setup.ownStepReady).toBe(true);
 	});
 });
 

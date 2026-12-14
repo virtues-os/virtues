@@ -24,7 +24,7 @@ user-facing string says "server"; code identifiers still say box.
 1. **The server's half of setup happens in a shell.** A person who ran
    `curl virtues.com/sh` is already in one, so the install ends there with a
    code to type into the app. Someone who opens the app first meets Setup's
-   "Where Virtues runs" page, which shows the same command.
+   "Where should Virtues run?" page, which shows the same command.
 
 2. **The app handles onboarding and the CLI handles infrastructure.** One
    setup state lives on the server (`/api/setup/state`), and both the app and
@@ -163,33 +163,44 @@ row, and there is no `/setup` route. The order is `orderFor` in
 `apps/web/src/lib/components/setup/setup.svelte.ts`:
 
 ```
-Welcome → Server → You → Your AI → this device → the other device
-        → Chats → Connections → Meet yourself → app
+Welcome → Server → Look → Your AI → this device → the other device
+        → Your accounts → Your AI chats → Meet the assistant → Meet yourself → app
 ```
 
+A computer with no server first chooses between two paths on Welcome. "Install
+Virtues" is the order above. "Connect to my server" is "Pair this Mac":
+Server opens on finding the server (`/onboarding/server?connect`), and once
+paired the device goes on to its own step when it joined a Setup, or to the
+first step still open on a new server. Both pages of that path are the page
+alone, with "1 of 2" and "2 of 2" along the top.
+
 On a phone the phone step comes before the Mac, because it is the device in
-hand. Server, You and Your AI are required (`REQUIRED`). Meet yourself is
-the close and cannot be set aside. The two device steps, Chats and
-Connections offer Skip for now.
+hand. Server, Your AI and Meet the assistant have no way past, and Meet
+yourself cannot be set aside. Meet yourself is the close: its "Open
+Virtues" goes into the app. The two device steps and Your AI chats offer
+Skip for now, and Your accounts goes on by Continue with nothing
+connected.
 
 | Step id | Label | Component (`steps/`) | Done when |
 |---|---|---|---|
 | `welcome` | Welcome | `StepWelcome` | this device moved past it, or the server is no longer fresh |
 | `server` | Server | `StepServer` | this device has a server |
-| `names` | You | `StepNames` | the server's `introductions` step is done |
+| `look` | Look | `StepLook` | this device moved past it, or a device step is settled |
 | `ai` | Your AI | `StepAi` | the server's `connect_ai` step is done |
 | `mac` | This Mac, or Your Mac | `StepMac` | messages, browsing or app sessions are arriving, or this device left by Continue |
 | `phone` | This iPhone, This iPad, or Your phone | `StepPhone` | locations, Health, recordings or photos are arriving, or this device left by Continue |
-| `chats` | Chats | `StepChats` | chat history has arrived, or this device left by Continue |
-| `more` | Connections | `StepMore` | the server's `connect_world` step is acknowledged |
+| `more` | Your accounts | `StepMore` | the server's `connect_world` step is acknowledged |
+| `chats` | Your AI chats | `StepChats` | chat history has arrived, or this device left by Continue |
+| `names` | Meet Ada (the assistant's name) | `StepNames` | the server's `introductions` step is done |
 | `meet` | Meet yourself | `StepMeet` | this device went on from it into the app |
 
 Why this order: Your AI comes before the devices because everything after
 it sends data the server's AI reads as it arrives, and the setup pass needs
-AI. The names come straight after the server so the assistant has a name
-before any step uses it. The devices come before the accounts because
-Messages and Safari history take longest to arrive. Chats follow the devices
-because exports arrive by email, sometimes days later.
+AI. The devices, accounts and chats come next, so the setup pass reads
+whatever they bring in. A chat export arrives by email, sometimes days
+later, so Your AI chats only asks for it. You meet the assistant last,
+right before it reads your week: its button is "Read my week". Until then
+the steps use the server's assistant name, Ada on a new server.
 
 `/onboarding/subscription` redirects to `/onboarding/ai` (`renamedStep()`),
 so a bookmark or an older shell still opens the step.
@@ -201,61 +212,113 @@ server makes once (`api/default_pages.rs`) and waits in Pages.
 
 ### How the pages look
 
-Every step but Welcome is a sheet on the desk with the page bar
-(`SetupBar.svelte`) along its top; `StepFrame.svelte` lays out each page and
-`setup.css` draws it on the app's theme tokens. The recovery screens use the
-same frame. The rules:
+Setup's window is the app's: the desk, and a page standing on it with the
+window's air around it. From Server to the devices, Setup's sidebar
+(`SetupSide.svelte`) stands on the desk to the page's left, listing those
+steps in three groups: "Set up" (Server, Look, Your AI), "Bring in your
+life" (the devices, Your accounts, Your AI chats), and Meet the assistant
+alone with no heading, its icon the ∴. Beside each step behind you is what
+was said there. The step on screen is one fill that glides from row to row.
+Welcome and Meet yourself's gate and wait fill the window; Welcome home
+stands on the page with "Setup" along its top. `StepFrame.svelte` lays out
+each page and `setup.css` draws it on the app's theme tokens, light or dark,
+Welcome included. The recovery
+screens use the same frame. The rules:
 
-- The ways on stand at the sheet's bottom right, in reading order with the
-  main one last, and stay in view while the step scrolls. Continue is in one
-  place on every step and Tab reaches it last.
+- A step opens with its title, then its sentence, then the rest rising in
+  40ms apart (`setup.css`). The ways on do not move.
+- The ways on stand at the page's bottom right, in reading order with the
+  main one last, and stay in view while the step scrolls. Back comes first
+  on every step that has one before it. Continue is in one place on every
+  step and Tab reaches it last.
+- On a narrow window the sidebar goes, and the page's header names the step
+  and how far along its group is ("Setup › Look 3 of 4").
 - Under a coarse pointer every control reaches 44px and field text is 16px,
   so iOS does not zoom into a field. The exception is a `TextAction inline`
   inside a sentence, which keeps the line's height so it does not take taps
   meant for the lines around it.
-- Arriving on a step moves focus to its heading. The step list in the bar is
-  plain buttons with `aria-current="step"` on the current one.
+- Arriving on a step moves focus to its heading. The sidebar's rows are
+  plain buttons, with `aria-current="step"` on the current one. A later step
+  that can't be entered yet is text, never a button.
 - A step left by Continue records it (`setup.pass(id, 'continued')`), so a
   device set up here counts as done before its first rows arrive. Skip
   records a plain pass.
-- The bar says "Connected" for Connections only when this device left it by
-  Continue, since Skip and Continue settle it the same way on the server.
 
 ### The steps
 
+- **Welcome**, on a computer with no server, first asks "How do you want to
+  start?" with two rows: **Connect to my server** (Recommended) and
+  **Install Virtues**, which goes on to the question and whose Back returns
+  to the rows. The opening plays into the first of them on screen. A phone
+  opens on pairing instead.
 - **Welcome** asks "What brings you here?" with five optional answers
   (`$lib/settings/startWith`) beside an invented example week
   (`welcome/life.ts`). The answer is the profile's `start_with`. It sets what
   the person sees first and is kept out of the assistant's prompt. A pick
   made before pairing waits on the device until a server takes it; after
   that the server's copy, which Settings changes, is the answer. Welcome is
-  the landing step only while the server is fresh (You and Connections both
-  open) and stays reachable from the list.
+  the landing step only while the server is fresh (the devices, Your
+  accounts and Meet the assistant all open), never on a device that joins a
+  Setup, and stays reachable from the list.
 - **Server** runs only on a device that has no server yet and carries the
   app itself: the iPhone and the Mac (`prepair.svelte.ts`). It opens on
-  "Where Virtues runs" with two cards: **A separate server** (Recommended,
-  with the install command) and **This Mac, for now** (marked "Not
-  recommended for lasting use", with **Install on this Mac** and a choice
-  between the released and the early build). A phone gets the first card
+  "Where should Virtues run?" with two cards: **A separate server**
+  (Recommended, with the install command) and **This Mac, for now** ("The
+  quickest start", with what sleep does to a server there as a plain fact,
+  **Install on this Mac** and a choice between the released and the early
+  build). A phone gets the first card
   only. **Find my server** scans the QR on an iPhone, or searches the
   network (`plugin:reach|discover`, a subnet scan, so it works where mDNS
   does not) and falls back to typing the address and code. One line pasted
   from `virtues pair` fills both fields (`splitPasted`). Rules:
+  - The install page puts the command above three numbered steps: open a
+    terminal, paste the line and type the login password when asked, then
+    leave it running and enter the code it shows through **Find my
+    server**. A side note, "No mini computer yet?", links the recommended
+    servers and, where this device can run the server, offers **Start on
+    this Mac instead**, which goes back to Where with that card picked.
   - The page never calls either computer more private, since the person owns
     both.
   - The page names no model of computer.
   - When the search finds nothing, the address form comes first, because
-    some networks block the search while the server is right there.
+    some networks block the search while the server is right there. One
+    server found goes straight to its code. More than one asks "Which
+    server is yours?": a pick-one list of each name, address and whether it
+    is set up, with the first picked and **Continue**. The search keeps
+    running while the list shows, and a server that turns up joins at the
+    end.
   - On a device that is already paired the page says so and offers
     **Continue**.
+  - The sidebar's **Connect to my server instead** switches to the connect
+    path, as Welcome's first row does. On that path the sidebar goes, and
+    Back from finding the server returns to Welcome's two rows.
+  - The code is six boxes over one field, on the same page as the address.
+    The page pairs once the code is complete and the address is there. After
+    a typed code, the server's fingerprint comes up under the code, to
+    compare with the one printed beside it, with **They match** and **They
+    don't match**. **They match** gathers the six digits into the ∴ where
+    the code was. The ∴ waits there while the server answers, then flies to
+    the sidebar's own ∴ as the window opens around the next step. With
+    reduced motion, or on a window too narrow for the sidebar, it goes on
+    without the flight.
   - In dev, `/onboarding?radio=fake` walks this step in a browser against a
-    scripted server.
-- **You** asks for the assistant's name, what it should call the person, a
-  home city and a time zone, plus appearance and background. Appearance
-  calls the same `setTheme` Settings uses. In the background picker, arrow
-  keys move focus only and Space, Enter or a click picks, so passing over a
-  style never starts its download. The step is done once `preferred_name` is
-  saved.
+    scripted server, which returns an invented fingerprint so the walk
+    reaches the check. `&nearby=diy` puts one server on its network,
+    `&nearby=two` two.
+- **Look** asks for the appearance, the background and, on a desktop, the
+  sidebar or tabs on top, beside a picture of the app in what was picked.
+  Appearance calls the same `setTheme` Settings uses. The backgrounds run
+  Gradients, Watercolors, the other styles, the ones to download, then
+  None. In the background picker, arrow keys move focus only and Space,
+  Enter or a click picks, so passing over a style never starts its
+  download. Under it the eight gradients are round swatches in a radio
+  group, dimmed until Gradients is the background; a swatch picks its
+  gradient (`gradients/<id>`), and the arrows pick too, since a gradient
+  downloads nothing. While Look is open with a gradient on, the window
+  draws it behind the sidebar and the page, and the page turns to the
+  app's glass (`--lq-fill`), so a glass setting of off keeps it solid.
+  Nothing is required, and the step is done once this device moves past
+  it.
 - **Your AI** is required, with no way past. It offers a Virtues
   subscription (checkout opens in the browser after the server is linked to
   an account by an emailed link), the person's ChatGPT plan
@@ -278,17 +341,33 @@ same frame. The rules:
   it brings and its state in words. The microphone first shows the same
   consent Settings asks for, because it records everyone in the room. On any
   other device the step pairs the phone with `PairDevice.svelte`.
-- **Chats** imports history from other assistants. ChatGPT and Claude get
+- **Your AI chats** imports history from other assistants. ChatGPT and Claude get
   **Request export**, which opens the site's own export setting; the zip is
   dropped on the page when it arrives. The server reads one export at a
   time, and a second drop meanwhile is refused in words. Hermes Agent and
   OpenClaw databases are found by `LocalAgentImport.svelte` in the Mac app.
   Gemini is left out until the importer has been checked against a real
   Google Takeout export.
-- **Connections** lists the source catalog less the two devices and past
-  chats. Each row connects the way Sources does (`connectDispatch.ts`).
-  Leaving it by Continue or Skip acknowledges `connect_world`. It does not
-  start the setup pass.
+- **Your accounts** lists the source catalog less the two devices and past
+  chats, in two columns (one on a narrow page). Pill tabs sort it into
+  Accounts, Meetings, Bookmarks and Data downloads, and a tab shows only
+  when the catalog has a source of that kind (`kindOf` in
+  `StepMore.svelte`); with one kind there are no tabs. Each row connects
+  the way Sources does (`connectDispatch.ts`). Its Continue acknowledges
+  `connect_world` and goes on to Your AI chats.
+- **Meet the assistant** (`StepNames.svelte`, titled with the assistant's
+  name, "Meet Ada") asks for the assistant's name first, then what it should
+  call the person, a home city and a time zone. Beside them, "What Ada says
+  first" shows the assistant's first line with the name in it. A field
+  nobody has saved yet is filled from `GET /api/setup/guesses`
+  (`api/setup_guess.rs`): the name on the mail the person sends most over
+  the last year, else the profile's full name, and the home city from the
+  place their nights are spent, named from the server's own map tiles. A
+  line under the field says where a guess came from ("From the mail you
+  send", "From your phone's places") until it is edited. There is no voice
+  picker: the voices on hand are licensed for non-commercial use only.
+  **Read my week** saves them and goes on to Meet yourself. The step is
+  done once `preferred_name` is saved.
 - **Meet yourself** (`StepMeet.svelte`, parts in `setup/meet/`) starts the
   setup pass and reads `GET /api/setup/meet` every five seconds while it
   runs. Its phases:
@@ -298,15 +377,20 @@ same frame. The rules:
     would add the most, never a count. **Skip for now** enters the app, and
     `MeetReadyNotice` then asks readiness every five minutes, starts the
     pass once there is enough, and says when Meet yourself is ready.
-  - **Wait** (`MeetWait`) lists the pass's steps and a ring per source that
-    says reading or read, with no number.
-  - **Wall** (`MeetWall`) shows the week as pictures read in code
-    (`api::setup_wall`), the two composed sentences, and the suggested
-    projects with their evidence. Every line a model wrote stands beside the
-    record it cites. Welcome's answer orders the parts.
-  - **Projects** (`MeetProjects`): a
-    checkbox per suggestion. Accepting enters on `/projects`; **Not now**
-    enters on `/chat`.
+  - **Reading your last week** (`MeetWait`): a dot per record of the week
+    in its day's column, at its time of day, coming out of the ∴. When a
+    day is written its dots settle onto that day's line and its title
+    appears. The counts under the week are the true totals. "Open Virtues
+    now" leaves, and the pass keeps going.
+  - **Into the app**: once the week is composed, Setup opens the app on
+    Welcome's answer's page (`answerPage.ts`): **days** opens the lead day's
+    own page; **numbers**, **insights**, **threads** and **ownership** open
+    `/welcome` (`WelcomeView`, drawing `MeetHome`). An answer with nothing to
+    show falls to the next that has something, in that order. The app
+    covers that page once with "Welcome home", the person's name and a line
+    that names the page (`WelcomeHome.svelte`), which a click, a key or
+    about two seconds takes away. If the person left early, `MeetReadyNotice` says "Your week is
+    ready" once it is, except on `/welcome` itself.
 
   Rules for Meet yourself:
   - **The page shows no counts, percentages or tallies**, because a person
@@ -328,10 +412,14 @@ still open.
 A device joins a Setup when another app of the same person is already paired
 (`joinsSetup`). Rules for a joining device:
 
-- Its own step is its whole Setup. It ends on "This device is set up",
-  because Meet yourself belongs to the device running the owner's Setup.
-- While You or Your AI is still open, it waits on "Setup is open on another
-  device", so two devices never edit the names at once.
+- Its own step is its whole Setup, because Meet yourself belongs to the
+  device running the owner's Setup. It ends on "This Mac is paired" (named
+  for the device), which lists the server's address, the other devices
+  already paired and the assistant's name above **Open Virtues**.
+- While Your AI is still open, it waits on "Setup is open on another
+  device", because its own step comes after Your AI. It never waits on Meet
+  the assistant, which comes near the end of the owner's Setup and is not
+  part of a joining device's.
 - Its close does not release the server's gate, which would let the other
   device skip Meet yourself. The app's gate (`(app)/+layout.ts`,
   `joinedDone`) lets this device alone in.
@@ -374,8 +462,8 @@ record only shows those steps again.
   the first step still to do. A dev build opens every step from the list
   (`OPEN_EVERY_STEP`); a release build and the tests keep the rule.
 - A step set aside is done later elsewhere: the Mac and the phone from
-  Devices, Chats and Connections from Sources.
-- Chats is set aside once Connections is done.
+  Devices, Your accounts and Your AI chats from Sources.
+- Your AI chats is set aside once Meet the assistant after it is done.
 - When the server does not answer, Setup shows "Couldn't reach your server"
   with **Try again**.
 - **The app gate** (`(app)/+layout.ts`) redirects to `/onboarding` on
