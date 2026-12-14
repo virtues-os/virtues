@@ -2297,8 +2297,8 @@
 	   mark and fading over the stretch before that, the same dissolve a
 	   hover uses for its controls. */
 	.pin-row:not(.renaming) .panel-row-text {
-		-webkit-mask-image: linear-gradient(to left, transparent 22px, black64px);
-		mask-image: linear-gradient(to left, transparent 22px, black64px);
+		-webkit-mask-image: linear-gradient(to left, transparent 22px, black 64px);
+		mask-image: linear-gradient(to left, transparent 22px, black 64px);
 	}
 
 	/* The row's control takes the end of the row. The title fades out over
@@ -2306,22 +2306,22 @@
 	   the fade stops just before that age: the controls hang a few pixels
 	   past the title, and the age is the part that sits on the words. */
 	.panel-row-has-actions:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
-		-webkit-mask-image: linear-gradient(to left, transparent 50px, black70px);
-		mask-image: linear-gradient(to left, transparent 50px, black70px);
+		-webkit-mask-image: linear-gradient(to left, transparent 50px, black 70px);
+		mask-image: linear-gradient(to left, transparent 50px, black 70px);
 	}
 	.panel-row-has-actions.has-age:not(.pin-row):not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
-		-webkit-mask-image: linear-gradient(to left, transparent calc(24px + var(--age-room)), blackcalc(44px + var(--age-room)));
-		mask-image: linear-gradient(to left, transparent calc(24px + var(--age-room)), blackcalc(44px + var(--age-room)));
+		-webkit-mask-image: linear-gradient(to left, transparent calc(24px + var(--age-room)), black calc(44px + var(--age-room)));
+		mask-image: linear-gradient(to left, transparent calc(24px + var(--age-room)), black calc(44px + var(--age-room)));
 	}
 	/* A pinned row has two controls, More and Unpin, so its title fades
 	   one control further from the end. */
 	.pin-row.panel-row-has-actions:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
-		-webkit-mask-image: linear-gradient(to left, transparent 76px, black96px);
-		mask-image: linear-gradient(to left, transparent 76px, black96px);
+		-webkit-mask-image: linear-gradient(to left, transparent 76px, black 96px);
+		mask-image: linear-gradient(to left, transparent 76px, black 96px);
 	}
 	.pin-row.panel-row-has-actions.has-age:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
-		-webkit-mask-image: linear-gradient(to left, transparent calc(52px + var(--age-room)), blackcalc(72px + var(--age-room)));
-		mask-image: linear-gradient(to left, transparent calc(52px + var(--age-room)), blackcalc(72px + var(--age-room)));
+		-webkit-mask-image: linear-gradient(to left, transparent calc(52px + var(--age-room)), black calc(72px + var(--age-room)));
+		mask-image: linear-gradient(to left, transparent calc(52px + var(--age-room)), black calc(72px + var(--age-room)));
 	}
 
 	/* A control is as tall as the row allows: it sits 3px inside the row's
