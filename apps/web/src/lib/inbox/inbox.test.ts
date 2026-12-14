@@ -637,6 +637,7 @@ describe('server questions', () => {
 	it('says why your server asks in one sentence', () => {
 		expect(reasonLine({ test: 'returns', day: '2026-10-03', days: 6 })).toBe("You've been here on 6 days since Oct 3.");
 		expect(reasonLine({ test: 'night', day: '2026-11-14', days: 0 })).toBe('You spent the night here on Nov 14.');
+		expect(reasonLine({ test: 'favorite', day: '2026-11-20', days: 0 })).toBe('You took a favorite photo here on Nov 20.');
 		expect(reasonLine(null)).toBeNull();
 	});
 

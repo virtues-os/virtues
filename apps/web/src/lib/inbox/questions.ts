@@ -6,13 +6,14 @@
  * asks "Is this home?" and "Is this where you work?" for the places where
  * most of your time goes, and never assumes either. Any other place it asks
  * about only when the place passes a test over the last eight weeks: you
- * keep going back, you stayed a long time, or a photo, or a calendar event
- * at a place the map names there, marks it (`reason`). It names a nearby
- * place when one sits within 60 m.
+ * keep going back, you slept there on a trip (one place a trip), or you
+ * marked a photo from there as a favorite (`reason`). A place you paid at,
+ * or one the map names clearly, is named without a question. It names a
+ * nearby place when one sits within 60 m.
  * Otherwise the question is open and you type the name.
  *
- * `GET /api/timeline/places/review` returns at most three at a time, and
- * `?more=1` the next one for "Name more places". An answer is written to the
+ * `GET /api/timeline/places/review` returns one at a time, at most one new
+ * a day, and `?more=1` the next one for "Name more places". An answer is written to the
  * place (`POST /api/timeline/places/:id/answer`), so a place is asked once.
  */
 import { apiGet, apiSend } from '$lib/api/client';
@@ -29,7 +30,7 @@ export interface PlaceCandidate {
 
 /** Why your server asks about a place (`place_review::Reason`). */
 export interface PlaceReason {
-	test: 'returns' | 'long' | 'night' | 'photos' | 'calendar';
+	test: 'returns' | 'night' | 'favorite';
 	/** YYYY-MM-DD: for `returns` the first of the days, otherwise the latest. */
 	day: string;
 	/** For `returns`: on how many days. */
@@ -183,14 +184,10 @@ export function reasonLine(r: PlaceReason | null | undefined): string | null {
 	switch (r.test) {
 		case 'returns':
 			return `You've been here on ${r.days} days since ${dayWords(r.day)}.`;
-		case 'long':
-			return `You spent a long time here on ${dayWords(r.day)}.`;
 		case 'night':
 			return `You spent the night here on ${dayWords(r.day)}.`;
-		case 'photos':
-			return `You took photos here on ${dayWords(r.day)}.`;
-		case 'calendar':
-			return `Your calendar had an event here on ${dayWords(r.day)}.`;
+		case 'favorite':
+			return `You took a favorite photo here on ${dayWords(r.day)}.`;
 	}
 }
 

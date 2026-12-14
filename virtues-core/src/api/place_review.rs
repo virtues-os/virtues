@@ -3,20 +3,21 @@
 //! 2113-2201`, `dayback/build.py:181-216` and `521-575`).
 //!
 //! A place's title is, in order: the name the person gave; Home or Work, as
-//! the person set them; the map's clear match (`maps::naming`), unless the
-//! person said it was wrong; else the city it lies in. A clear match is
-//! accepted without asking.
+//! the person set them; a place the map has there that the person paid at
+//! during a stay (`paid_match`); the map's clear match (`maps::naming`); else
+//! the city it lies in. A purchase or a clear match the person said was wrong
+//! steps aside. Either is accepted without asking.
 //!
-//! Every other place is asked about only when it passes one of three tests
-//! over the last `WINDOW_WEEKS` weeks (`reason_for`, `marks`), so a long
-//! history never turns into hundreds of questions: you keep going back (stays
-//! on `RETURN_DAYS` days or more), you stayed a long time (one stay of
-//! `LONG_STAY_MS` or a night away from home), or something else marks it (a
-//! photo taken there during a stay, or a calendar event during one whose
-//! location names a place the map has right there; an event's location
-//! alone says little, since some calendars give every event one). A single stop under
-//! `SHORT_STOP_MS` is never asked about. Home and Work come first, then places
-//! you keep going back to by hours, then the other two tests, latest first.
+//! Every other place is asked about only when it is likely to matter to the
+//! story of a life, by one of three tests over the last `WINDOW_WEEKS` weeks
+//! (`reason_for`, `one_a_trip`, `favorites`): you keep going back (stays on
+//! `RETURN_DAYS` days or more), you slept there away from home (one place a
+//! trip), or you marked a photo taken there as a favorite. A long visit, an
+//! ordinary photo or a calendar event asks nothing by itself, so a trip of
+//! museums and cafes is not a pile of questions; such a place keeps its
+//! city as its title. A single stop under `SHORT_STOP_MS` is never asked
+//! about. Home and Work come first, then places you keep going back to by
+//! hours, then the other two tests, latest first.
 //!
 //! At most `SHOWN_AT_ONCE` questions are returned, the ones already shown
 //! first, and at most `NEW_A_DAY` new ones a local day (`visible`). Reading
@@ -75,16 +76,18 @@ const LATER_LIMIT: i64 = 2;
 const WINDOW_WEEKS: i64 = 8;
 /// Stays on this many separate local days: you keep going back.
 const RETURN_DAYS: usize = 3;
-/// One stay this long: you stayed a long time.
-const LONG_STAY_MS: i64 = 3 * 3_600_000;
+/// Nights away whose stays are this many days apart or less are one trip.
+const TRIP_GAP_DAYS: i64 = 2;
+/// A night this far from home or farther is a night on a trip.
+const TRIP_M: f64 = 50_000.0;
 /// A place whose only stay is shorter than this is never asked about.
 const SHORT_STOP_MS: i64 = 30 * 60_000;
-/// A photo this near a stay, during it, marks the place.
+/// A favorite photo this near a stay, during it, marks the place.
 const MARK_M: f64 = 150.0;
 /// How many questions the list returns at a time.
-const SHOWN_AT_ONCE: usize = 3;
+const SHOWN_AT_ONCE: usize = 1;
 /// How many questions may be shown for the first time in one local day.
-const NEW_A_DAY: usize = 5;
+const NEW_A_DAY: usize = 1;
 /// The most phone points a question carries for its map.
 const POINTS_MAX: i64 = 300;
 
@@ -323,11 +326,12 @@ async fn set_home(pool: &PgPool) -> Result<Option<String>> {
 pub struct PlaceTitle {
     pub title: String,
     /// `named` (the person's own), `home` and `work` (as the person set
-    /// them), `map` (a clear match), `city`, or `none`.
+    /// them), `purchase` (a place the map has there that the person paid
+    /// at), `map` (a clear match), `city`, or `none`.
     pub source: &'static str,
 }
 
-fn title(p: &Place, naming: &Naming, home: Option<&str>) -> PlaceTitle {
+fn title(p: &Place, naming: &Naming, home: Option<&str>, paid: &[String]) -> PlaceTitle {
     let t = |title: &str, source| PlaceTitle { title: title.to_string(), source };
     if p.is_named {
         return t(&p.name, "named");
@@ -341,6 +345,11 @@ fn title(p: &Place, naming: &Naming, home: Option<&str>) -> PlaceTitle {
     // Slept at, with a hotel near: the person is asked whether it was the
     // hotel, never told it was the restaurant next door.
     let hotel_night = p.night_ms > OVERNIGHT_MS && naming.lodging.as_ref().is_some_and(|l| Some(&l.name) != naming.name.as_ref());
+    if !hotel_night {
+        if let Some(n) = paid_match(naming, paid).filter(|n| p.rejected_match.as_deref() != Some(n.as_str())) {
+            return t(&n, "purchase");
+        }
+    }
     match (&naming.name, &naming.city) {
         (Some(n), _) if naming.tier == "confident" && p.rejected_match.as_deref() != Some(n) && !hotel_night => t(n, "map"),
         (_, Some(c)) => t(c, "city"),
@@ -352,11 +361,14 @@ fn title(p: &Place, naming: &Naming, home: Option<&str>) -> PlaceTitle {
 pub async fn titles(pool: &PgPool, ids: &[String]) -> Result<HashMap<String, PlaceTitle>> {
     let all = places(pool).await?;
     let home = set_home(pool).await?;
+    let wanted: Vec<&Place> = all.iter().filter(|p| ids.contains(&p.id)).collect();
+    let unset: Vec<&Place> = wanted.iter().copied().filter(|p| !p.is_named && !p.is_work && home.as_deref() != Some(p.id.as_str())).collect();
+    let paid = purchases(pool, &unset).await?;
     let mut tiles = Tiles::default();
     let mut out = HashMap::new();
-    for p in all.iter().filter(|p| ids.contains(&p.id)) {
+    for p in wanted {
         let naming = tiles.name(p.latitude, p.longitude).await;
-        out.insert(p.id.clone(), title(p, &naming, home.as_deref()));
+        out.insert(p.id.clone(), title(p, &naming, home.as_deref(), paid_at(&paid, p)));
     }
     Ok(out)
 }
@@ -413,9 +425,9 @@ pub struct Question {
 /// Why a place is asked about.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Reason {
-    /// `returns` (stays on several days), `long` (one long stay), `night` (a
-    /// night there, away from home), `photos`, or `calendar` (an event whose
-    /// location names a place the map has there).
+    /// `returns` (stays on several days), `night` (a night there, away from
+    /// home, at the trip's main place), or `favorite` (a favorite photo taken
+    /// there).
     pub test: &'static str,
     /// For `returns` the first of those days, otherwise the latest day that
     /// passed the test, in the place's own time.
@@ -436,8 +448,8 @@ fn too_brief(p: &Place) -> bool {
 }
 
 /// The first two tests, which need nothing but the place's stays: you keep
-/// going back, or you stayed a long time. The third (`marks`) reads photos
-/// and the calendar.
+/// going back, or you slept there away from home (`one_a_trip` then keeps
+/// one place a trip). The third (`favorites`) reads photos.
 fn reason_for(p: &Place, home: Option<&str>, now: DateTime<Utc>) -> Option<Reason> {
     let mut days: Vec<NaiveDate> = window_stays(p, now).map(|(s, _)| local(*s, p.tz).date()).collect();
     days.sort();
@@ -445,15 +457,56 @@ fn reason_for(p: &Place, home: Option<&str>, now: DateTime<Utc>) -> Option<Reaso
     if days.len() >= RETURN_DAYS {
         return Some(Reason { test: "returns", day: days[0], days: days.len() });
     }
-    let away = home != Some(p.id.as_str());
+    if home == Some(p.id.as_str()) {
+        return None;
+    }
     window_stays(p, now)
-        .filter_map(|&(s, e)| {
-            let night = away && covers_small_hours(s, e, p.tz);
-            let long = (e - s).num_milliseconds() >= LONG_STAY_MS;
-            (night || long).then(|| (s, if night { "night" } else { "long" }))
+        .filter(|&&(s, e)| covers_small_hours(s, e, p.tz))
+        .map(|(s, _)| *s)
+        .max()
+        .map(|s| Reason { test: "night", day: local(s, p.tz).date(), days: 0 })
+}
+
+/// One place a trip. A trip is nights at places at least `TRIP_M` from
+/// `home` (anywhere, when home is not known yet) whose stays lie at most
+/// `TRIP_GAP_DAYS` apart. The place with the most time in a trip is its
+/// main place, whichever test it passed (three nights at a hotel is also
+/// "you keep going back"), and the trip's other places lose their `night`
+/// reason. A phone that puts one hotel in two places, or a trip that moves
+/// on, asks once. A night near home, at a friend's, is no trip and keeps
+/// its reason.
+fn one_a_trip(places: &[&Place], reasons: &mut HashMap<String, Reason>, home: Option<(f64, f64)>, now: DateTime<Utc>) {
+    let far = |p: &Place| home.is_none_or(|(lat, lon)| crate::geo::haversine_distance(lat, lon, p.latitude, p.longitude) >= TRIP_M);
+    let travel: Vec<&Place> =
+        places.iter().copied().filter(|p| far(p) && reasons.get(&p.id).is_some_and(|r| matches!(r.test, "night" | "returns"))).collect();
+    // (first day, last day, place, length) for each night stay.
+    let mut nights: Vec<(NaiveDate, NaiveDate, &str, i64)> = travel
+        .iter()
+        .flat_map(|p| {
+            window_stays(p, now)
+                .filter(|&&(s, e)| covers_small_hours(s, e, p.tz))
+                .map(|&(s, e)| (local(s, p.tz).date(), local(e, p.tz).date(), p.id.as_str(), (e - s).num_milliseconds()))
         })
-        .max_by_key(|(s, _)| *s)
-        .map(|(s, test)| Reason { test, day: local(s, p.tz).date(), days: 0 })
+        .collect();
+    nights.sort();
+    let mut keep = std::collections::HashSet::new();
+    let mut trip: HashMap<&str, i64> = HashMap::new();
+    let mut trip_end: Option<NaiveDate> = None;
+    let mut close = |trip: &mut HashMap<&str, i64>| {
+        if let Some((id, _)) = trip.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))) {
+            keep.insert(id.to_string());
+        }
+        trip.clear();
+    };
+    for (first, last, id, ms) in nights {
+        if trip_end.is_some_and(|end| (first - end).num_days() > TRIP_GAP_DAYS) {
+            close(&mut trip);
+        }
+        *trip.entry(id).or_default() += ms;
+        trip_end = Some(trip_end.map_or(last, |end| end.max(last)));
+    }
+    close(&mut trip);
+    reasons.retain(|id, r| r.test != "night" || keep.contains(id) || !travel.iter().any(|p| p.id == *id));
 }
 
 /// Hours in the window, for the order among places you keep going back to.
@@ -461,10 +514,10 @@ fn window_ms(p: &Place, now: DateTime<Utc>) -> i64 {
     window_stays(p, now).map(|(s, e)| (*e - *s).num_milliseconds().max(0)).sum()
 }
 
-/// The photo half of the third test, for `places`: a photo taken within
-/// `MARK_M` of a place during one of its stays in the window, with the
-/// latest such day. The calendar half is `calendar_match`.
-async fn marks(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<HashMap<String, Reason>> {
+/// The third test, for `places`: a photo you marked as a favorite, taken
+/// within `MARK_M` of a place during one of its stays in the window, with
+/// the latest such day.
+async fn favorites(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<HashMap<String, Reason>> {
     let (mut ids, mut starts, mut ends, mut lats, mut lons) = (vec![], vec![], vec![], vec![], vec![]);
     for p in places {
         for &(s, e) in window_stays(p, now) {
@@ -485,7 +538,7 @@ async fn marks(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<H
          AS s(place, started_at, ended_at, lat, lon)) \
          SELECT s.place, max(ph.occurred_at) AS at FROM s \
          JOIN data_content_photo ph ON ph.occurred_at >= s.started_at AND ph.occurred_at < s.ended_at \
-         AND ph.kind <> 'screenshot' AND ph.deleted_at_source IS NULL AND NOT ph.is_archived \
+         AND ph.is_favorite AND ph.kind <> 'screenshot' AND ph.deleted_at_source IS NULL AND NOT ph.is_archived \
          AND abs(ph.latitude - s.lat) < $6 AND abs(ph.longitude - s.lon) < $6 / greatest(cos(radians(s.lat)), 0.01) \
          GROUP BY s.place",
     )
@@ -504,7 +557,7 @@ async fn marks(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<H
         // absent-ok: this is a lookup in `places`, not a query result. The ids
         // sent to the query came from `places`, so the place is found.
         let tz = places.iter().find(|p| p.id == id).map(|p| p.tz).unwrap_or(chrono_tz::UTC);
-        out.insert(id, Reason { test: "photos", day: local(at, tz).date(), days: 0 });
+        out.insert(id, Reason { test: "favorite", day: local(at, tz).date(), days: 0 });
     }
     Ok(out)
 }
@@ -539,12 +592,78 @@ async fn located_events(pool: &PgPool, stays: &[(String, DateTime<Utc>, DateTime
 }
 
 /// The latest event whose location starts with the name of a place the map
-/// has near the stay, as that place's name and the event's start.
+/// has near the stay, as that place's name and the event's start: the place
+/// a question offers first.
 fn calendar_match(naming: &Naming, events: &[(String, DateTime<Utc>)]) -> Option<(String, DateTime<Utc>)> {
     events
         .iter()
         .filter_map(|(location, at)| naming.candidates.iter().find(|c| location.starts_with(&c.name.to_lowercase())).map(|c| (c.name.clone(), *at)))
         .max_by_key(|(_, at)| *at)
+}
+
+/// The merchants paid during `places`' stays, by place: card purchases with
+/// a time of day. A purchase stamped exactly midnight UTC carries a date and
+/// no time, so it cannot say which stay it was made in.
+async fn purchases(pool: &PgPool, places: &[&Place]) -> Result<HashMap<String, Vec<String>>> {
+    let (mut ids, mut starts, mut ends) = (vec![], vec![], vec![]);
+    for p in places {
+        for &(s, e) in &p.stays {
+            ids.push(p.id.clone());
+            starts.push(s);
+            ends.push(e);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        "SELECT DISTINCT s.place, t.merchant_name FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) AS s(place, a, b) \
+         JOIN data_financial_transaction t ON t.occurred_at >= s.a AND t.occurred_at < s.b \
+         WHERE nullif(trim(t.merchant_name), '') IS NOT NULL AND t.amount > 0 AND NOT t.is_archived \
+         AND (t.occurred_at AT TIME ZONE 'UTC')::time <> '00:00'",
+    )
+    .bind(&ids)
+    .bind(&starts)
+    .bind(&ends)
+    .fetch_all(pool)
+    .await?;
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for r in rows {
+        out.entry(r.try_get("place")?).or_default().push(r.try_get("merchant_name")?);
+    }
+    Ok(out)
+}
+
+/// A place's merchants out of `purchases`.
+fn paid_at<'a>(paid: &'a HashMap<String, Vec<String>>, p: &Place) -> &'a [String] {
+    paid.get(&p.id).map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// The place the map has there that the person paid at, when exactly one
+/// matches. A merchant names a place when their words are the same, or when
+/// one's words begin the other's and the shorter has two words or more: the
+/// merchant "Harbor Grill - Pier Market" is the map's "Harbor Grill". One
+/// word must match whole, so a merchant does not name a place that is only
+/// called "Cafe". A purchase made online during a stay matches nothing the
+/// map has there.
+fn paid_match(naming: &Naming, paid: &[String]) -> Option<String> {
+    let words = |s: &str| crate::maps::naming::same_name(s).split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    let same = |a: &[String], b: &[String]| {
+        let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+        !short.is_empty() && long.starts_with(short) && (short.len() >= 2 || short.len() == long.len())
+    };
+    let merchants: Vec<Vec<String>> = paid.iter().map(|m| words(m)).collect();
+    let mut found: Vec<&str> = naming
+        .candidates
+        .iter()
+        .filter(|c| merchants.iter().any(|m| same(m, &words(&c.name))))
+        .map(|c| c.name.as_str())
+        .collect();
+    found.dedup();
+    match found.as_slice() {
+        [one] => Some(one.to_string()),
+        _ => None,
+    }
 }
 
 /// Which of the queue to return, by index: the questions already shown keep
@@ -689,29 +808,21 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
 
     // The three tests. Home and Work are asked whatever they pass.
     let mut reasons: HashMap<String, Reason> = open.iter().filter_map(|p| reason_for(p, home.as_deref(), now).map(|r| (p.id.clone(), r))).collect();
+    // Trips are read without the place asked about as Home or Work.
+    let home_at = home.as_deref().or(ask_home.as_ref().map(|(h, _)| h.as_str())).and_then(|h| all.iter().find(|p| p.id == h)).map(|p| (p.latitude, p.longitude));
+    let others: Vec<&Place> = open.iter().copied().filter(|p| role(p).0 == "place").collect();
+    one_a_trip(&others, &mut reasons, home_at, now);
     let unmarked: Vec<&Place> = open.iter().copied().filter(|p| !reasons.contains_key(&p.id)).collect();
-    for (id, r) in marks(pool, &unmarked, now).await? {
+    for (id, r) in favorites(pool, &unmarked, now).await? {
         reasons.insert(id, r);
     }
-    // The calendar half: an event during a recent stay that names a place the
-    // map has there. Only places with such an event are looked up.
     let mut tiles = Tiles::default();
-    let unmarked: Vec<&Place> = unmarked.into_iter().filter(|p| !reasons.contains_key(&p.id)).collect();
-    let recent: Vec<(String, DateTime<Utc>, DateTime<Utc>)> =
-        unmarked.iter().flat_map(|p| window_stays(p, now).map(|&(s, e)| (p.id.clone(), s, e))).collect();
-    let located = located_events(pool, &recent).await?;
-    for p in unmarked.iter().filter(|p| located.contains_key(&p.id)) {
-        let naming = tiles.name(p.latitude, p.longitude).await;
-        if let Some((_, at)) = calendar_match(&naming, &located[&p.id]) {
-            reasons.insert(p.id.clone(), Reason { test: "calendar", day: local(at, p.tz).date(), days: 0 });
-        }
-    }
     let rank = |p: &Place| -> (u8, i64) {
         match (role(p).0, reasons.get(&p.id)) {
             ("home", _) => (0, 0),
             ("work", _) => (1, 0),
             (_, Some(r)) if r.test == "returns" => (2, -window_ms(p, now)),
-            (_, Some(r)) if r.test == "long" || r.test == "night" => (3, -r.day.num_days_from_ce() as i64),
+            (_, Some(r)) if r.test == "night" => (3, -r.day.num_days_from_ce() as i64),
             (_, Some(r)) => (4, -r.day.num_days_from_ce() as i64),
             _ => (5, -p.total_ms),
         }
@@ -719,13 +830,14 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
     let mut queue: Vec<&Place> = open.iter().copied().filter(|p| role(p).0 != "place" || reasons.contains_key(&p.id)).collect();
     queue.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.id.cmp(&b.id)));
 
-    // A place the map names clearly is not asked about; that takes a lookup,
-    // so only places that would be asked are looked up.
+    // A place the map names clearly, or one paid at, is not asked about;
+    // that takes a lookup, so only places that would be asked are looked up.
+    let paid = purchases(pool, &queue).await?;
     let mut asked: Vec<(&Place, Naming, PlaceTitle)> = Vec::new();
     for p in queue {
         let naming = tiles.name(p.latitude, p.longitude).await;
-        let t = title(p, &naming, home.as_deref());
-        if t.source != "map" || role(p).0 != "place" {
+        let t = title(p, &naming, home.as_deref(), paid_at(&paid, p));
+        if !matches!(t.source, "map" | "purchase") || role(p).0 != "place" {
             asked.push((p, naming, t));
         }
     }
@@ -740,11 +852,12 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
             None => {
                 let mut rest: Vec<&Place> = open.iter().copied().filter(|p| role(p).0 == "place" && !reasons.contains_key(&p.id)).collect();
                 rest.sort_by(|a, b| b.total_ms.cmp(&a.total_ms).then(a.id.cmp(&b.id)));
+                let paid = purchases(pool, &rest).await?;
                 let mut found = None;
                 for p in rest {
                     let naming = tiles.name(p.latitude, p.longitude).await;
-                    let t = title(p, &naming, home.as_deref());
-                    if t.source != "map" {
+                    let t = title(p, &naming, home.as_deref(), paid_at(&paid, p));
+                    if !matches!(t.source, "map" | "purchase") {
                         found = Some((p, naming, t));
                         break;
                     }
@@ -1237,25 +1350,50 @@ mod tests {
         };
         let mut p = place("p", 2, 3, 0);
         let clear = naming("confident", Some("Corner Cafe"), Some("Riverton"));
-        assert_eq!(title(&p, &clear, None).title, "Corner Cafe");
-        assert_eq!(title(&p, &naming("ambiguous", None, Some("Riverton")), None).source, "city");
-        assert_eq!(title(&p, &naming("none", None, None), None).title, "Unnamed place");
-        assert_eq!(title(&p, &clear, Some("p")).title, "Home", "the person's Home beats the map");
+        assert_eq!(title(&p, &clear, None, &[]).title, "Corner Cafe");
+        assert_eq!(title(&p, &naming("ambiguous", None, Some("Riverton")), None, &[]).source, "city");
+        assert_eq!(title(&p, &naming("none", None, None), None, &[]).title, "Unnamed place");
+        assert_eq!(title(&p, &clear, Some("p"), &[]).title, "Home", "the person's Home beats the map");
         p.is_work = true;
-        assert_eq!(title(&p, &clear, None).title, "Work");
+        assert_eq!(title(&p, &clear, None, &[]).title, "Work");
         p.is_work = false;
         // A night there, with a hotel 146 m off: the restaurant is no answer.
         let mut slept = p.clone();
         slept.night_ms = 10 * 3_600_000;
         let hotel = Candidate { meters: 146.0, kind: "hotel".into(), category: "lodging", name: "Riverton Inn".into(), lat: 0.0, lon: 0.0 };
         let near_hotel = Naming { lodging: Some(hotel), ..clear.clone() };
-        assert_eq!(title(&slept, &near_hotel, None).title, "Riverton", "asked about the hotel instead");
-        assert_eq!(title(&p, &near_hotel, None).title, "Corner Cafe", "an afternoon there: the café");
+        assert_eq!(title(&slept, &near_hotel, None, &[]).title, "Riverton", "asked about the hotel instead");
+        assert_eq!(title(&p, &near_hotel, None, &[]).title, "Corner Cafe", "an afternoon there: the café");
         p.rejected_match = Some("Corner Cafe".into());
-        assert_eq!(title(&p, &clear, None).title, "Riverton", "a rejected match steps aside");
+        assert_eq!(title(&p, &clear, None, &[]).title, "Riverton", "a rejected match steps aside");
         p.is_named = true;
         p.name = "The Farm".into();
-        assert_eq!(title(&p, &clear, Some("p")).title, "The Farm", "the person's name beats all");
+        assert_eq!(title(&p, &clear, Some("p"), &[]).title, "The Farm", "the person's name beats all");
+    }
+
+    #[test]
+    fn a_purchase_names_a_place_the_map_has_there() {
+        let near = |name: &str| Candidate { meters: 20.0, kind: "cafe".into(), category: "dining", name: name.into(), lat: 0.0, lon: 0.0 };
+        let naming = Naming {
+            tier: "ambiguous",
+            city: Some("Riverton".into()),
+            candidates: vec![near("Harbor Grill"), near("Cafe"), near("Nick's Corner Bakery")],
+            ..Naming::default()
+        };
+        let paid = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(paid_match(&naming, &paid(&["Harbor Grill - Pier Market"])).as_deref(), Some("Harbor Grill"));
+        assert_eq!(paid_match(&naming, &paid(&["NICKS CORNER BAKERY"])).as_deref(), Some("Nick's Corner Bakery"));
+        assert_eq!(paid_match(&naming, &paid(&["Cafe on Main"])), None, "one word must match whole");
+        assert_eq!(paid_match(&naming, &paid(&["Streaming Co", "Online Shop"])), None, "bought online: nothing the map has there");
+        assert_eq!(paid_match(&naming, &paid(&["Harbor Grill", "Nick's Corner Bakery"])), None, "two places paid at: no guess");
+
+        let mut p = place("p", 1, 2, 0);
+        let lunch = paid(&["Harbor Grill"]);
+        assert_eq!(title(&p, &naming, None, &lunch), PlaceTitle { title: "Harbor Grill".into(), source: "purchase" });
+        let clear = Naming { tier: "confident", name: Some("Cafe".into()), ..naming.clone() };
+        assert_eq!(title(&p, &clear, None, &lunch).title, "Harbor Grill", "what you paid for beats the map's guess");
+        p.rejected_match = Some("Harbor Grill".into());
+        assert_eq!(title(&p, &naming, None, &lunch).source, "city", "a purchase the person said was wrong steps aside");
     }
 
     #[test]
@@ -1269,9 +1407,9 @@ mod tests {
         assert_eq!(per_week(&lived("one", 1, 0, now)), (10.0, 1.0), "less than a week counts as one");
     }
 
-    /// A place in the open sea (no map, so no match) with one stay.
-    /// A place out at sea, with one four-hour stay yesterday afternoon (UTC),
-    /// so it passes the long-stay test and is asked about.
+    /// A place out at sea (no map, so no match), with one four-hour stay
+    /// yesterday afternoon (UTC) and a favorite photo taken during it, so it
+    /// is asked about.
     async fn sea_place(pool: &PgPool) -> String {
         for q in [
             "INSERT INTO wiki_places (id, name, latitude, longitude, radius_m) VALUES ('place_sea', 'Location 0.5000, -30.5000', 0.5, -30.5, 100)",
@@ -1283,7 +1421,22 @@ mod tests {
         ] {
             sqlx::query(q).execute(pool).await.unwrap();
         }
+        photo_at(pool, "visit_sea", true).await;
         "place_sea".into()
+    }
+
+    /// A photo taken ten minutes into a visit, where it was.
+    async fn photo_at(pool: &PgPool, visit: &str, favorite: bool) {
+        sqlx::query(
+            "INSERT INTO data_content_photo (id, occurred_at, kind, is_favorite, latitude, longitude, source_stream_id, source_table, source_provider) \
+             SELECT 'photo_' || v.id, v.started_at + interval '10 minutes', 'photo', $2, v.latitude, v.longitude, 'photo_' || v.id, 'photos', 'test' \
+             FROM data_location_visit v WHERE v.id = $1",
+        )
+        .bind(visit)
+        .bind(favorite)
+        .execute(pool)
+        .await
+        .unwrap();
     }
     async fn row(pool: &PgPool, id: &str) -> (String, bool, Option<String>, Option<String>, Option<String>) {
         sqlx::query_as(
@@ -1308,7 +1461,7 @@ mod tests {
         let q = r.questions.iter().find(|q| q.id == id).expect("asked");
         assert_eq!((q.hours, q.stop_count, q.overnight), (4.0, 1, false));
         assert!(q.best_day.is_some());
-        assert_eq!(q.reason.as_ref().map(|r| r.test), Some("long"), "four hours: a long stay");
+        assert_eq!(q.reason.as_ref().map(|r| r.test), Some("favorite"), "a favorite photo from there");
         answer(&pool, &id, &named("  The Boathouse ")).await.unwrap();
         let (name, is_named, category, source, _) = row(&pool, &id).await;
         assert_eq!((name.as_str(), is_named, category.as_deref(), source.as_deref()), ("The Boathouse", true, Some("dining"), Some("user")));
@@ -1469,17 +1622,37 @@ mod tests {
     }
 
     #[test]
-    fn a_long_stay_or_a_night_away_is_asked_about_once_is_enough() {
+    fn a_night_away_is_asked_about_and_a_long_visit_is_not() {
         let now = at(11, 28, 12);
-        let long = stayed("p", &[(11, 20, 13, 4)]);
-        assert_eq!(reason_for(&long, None, now).map(|r| r.test), Some("long"));
+        // A whole afternoon at a museum is not a question.
+        assert_eq!(reason_for(&stayed("p", &[(11, 20, 13, 4)]), None, now), None);
         // Two hours after midnight: short, but a night.
         let night = stayed("p", &[(11, 21, 0, 2)]);
         assert_eq!(reason_for(&night, None, now).map(|r| r.test), Some("night"));
         // A night at home passes nothing: home is never "away".
         assert_eq!(reason_for(&night, Some("p"), now), None);
-        // An hour's visit passes neither.
-        assert_eq!(reason_for(&stayed("p", &[(11, 22, 13, 1)]), None, now), None);
+    }
+
+    #[test]
+    fn only_the_main_place_of_a_trip_is_asked_about() {
+        let now = at(11, 28, 12);
+        // Three nights at the hotel, one night the phone put across the
+        // street, and a night at a cabin two weeks later: two trips.
+        let hotel = stayed("hotel", &[(11, 3, 21, 11), (11, 4, 21, 11), (11, 6, 21, 11)]);
+        let across = stayed("across", &[(11, 5, 21, 11)]);
+        let cabin = stayed("cabin", &[(11, 20, 21, 11)]);
+        let places = [&hotel, &across, &cabin];
+        let mut reasons: HashMap<String, Reason> = places.iter().filter_map(|p| reason_for(p, None, now).map(|r| (p.id.clone(), r))).collect();
+        reasons.insert("cafe".into(), Reason { test: "returns", day: NaiveDate::from_ymd_opt(2026, 11, 4).unwrap(), days: 3 });
+        one_a_trip(&places, &mut reasons, None, now);
+        let mut kept: Vec<&str> = reasons.keys().map(String::as_str).collect();
+        kept.sort();
+        assert_eq!(kept, vec!["cabin", "cafe", "hotel"], "the place across the street is the same trip; other tests are untouched");
+
+        // With home known and every place near it, no night is a trip.
+        let mut reasons: HashMap<String, Reason> = places.iter().filter_map(|p| reason_for(p, None, now).map(|r| (p.id.clone(), r))).collect();
+        one_a_trip(&places, &mut reasons, Some((0.0, 0.0)), now);
+        assert_eq!(reasons.len(), 3, "a night at a friend's in town keeps its reason");
     }
 
     #[test]
@@ -1492,13 +1665,14 @@ mod tests {
     }
 
     #[test]
-    fn three_show_at_once_and_five_new_a_day() {
-        // Shown ones keep their place, new ones fill the rest.
-        assert_eq!(visible(&[false, true, false, false, true], 0), vec![0, 1, 4]);
-        // Today's five are used: only what was shown before comes back.
-        assert_eq!(visible(&[false, true, false], NEW_A_DAY), vec![1]);
-        // One new left today.
-        assert_eq!(visible(&[false, false, false], NEW_A_DAY - 1), vec![0]);
+    fn one_shows_at_a_time_and_one_new_a_day() {
+        // The one shown before stays until it is answered.
+        assert_eq!(visible(&[false, true, false, true], 0), vec![1]);
+        // Nothing shown yet: the first is new today.
+        assert_eq!(visible(&[false, false, false], 0), vec![0]);
+        // Today's new one is used: only what was shown before comes back.
+        assert_eq!(visible(&[false, false], NEW_A_DAY), Vec::<usize>::new());
+        assert_eq!(visible(&[false, true], NEW_A_DAY), vec![1]);
         assert_eq!(visible(&[], 0), Vec::<usize>::new());
     }
 
@@ -1530,26 +1704,74 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn only_three_are_shown_and_the_rest_wait_without_a_count(pool: PgPool) {
-        for (i, id) in ["sea_a", "sea_b", "sea_c", "sea_d"].iter().enumerate() {
+    async fn one_is_shown_and_the_rest_wait_without_a_count(pool: PgPool) {
+        for (i, id) in ["sea_a", "sea_b", "sea_c"].iter().enumerate() {
             sea_stay(&pool, id, -30.0 - i as f64, 1 + i as i32, 4).await;
+            photo_at(&pool, &format!("v_{id}"), true).await;
         }
         sea_stay(&pool, "sea_brief", -40.0, 1, 0).await;
+        photo_at(&pool, "v_sea_brief", true).await;
+        // A whole afternoon with an ordinary photo: not a question.
+        sea_stay(&pool, "sea_museum", -45.0, 1, 4).await;
+        photo_at(&pool, "v_sea_museum", false).await;
         let r = review(&pool, false).await.unwrap();
         assert_eq!(r.questions.len(), SHOWN_AT_ONCE);
-        assert!(r.questions.iter().all(|q| q.reason.as_ref().is_some_and(|x| x.test == "long")));
-        assert!(r.questions.iter().all(|q| q.id != "sea_brief"), "a stop with no length is never asked about");
+        assert_eq!(r.questions[0].reason.as_ref().map(|x| x.test), Some("favorite"));
         let stamped: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_places WHERE metadata ? 'shown_at'").fetch_one(&pool).await.unwrap();
-        assert_eq!(stamped, 3, "the three returned are stamped as shown");
-        // The same three come back, in the same order.
+        assert_eq!(stamped, 1, "the one returned is stamped as shown");
+        // The same one comes back.
         let again: Vec<String> = review(&pool, false).await.unwrap().questions.into_iter().map(|q| q.id).collect();
-        assert_eq!(again, r.questions.iter().map(|q| q.id.clone()).collect::<Vec<_>>());
-        // "Name more places" offers the fourth, and stamps nothing.
+        assert_eq!(again, vec![r.questions[0].id.clone()]);
+        // "Name more places" offers the next, and stamps nothing; the brief
+        // stop and the museum are never among them.
         let more = review(&pool, true).await.unwrap();
         assert_eq!(more.questions.len(), 1);
-        assert!(r.questions.iter().all(|q| q.id != more.questions[0].id));
+        assert_ne!(more.questions[0].id, r.questions[0].id);
+        assert!(["sea_a", "sea_b", "sea_c"].contains(&more.questions[0].id.as_str()));
         let stamped: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_places WHERE metadata ? 'shown_at'").fetch_one(&pool).await.unwrap();
-        assert_eq!(stamped, 3);
+        assert_eq!(stamped, 1);
+    }
+
+    #[sqlx::test]
+    async fn only_purchases_with_a_time_during_a_stay_are_read(pool: PgPool) {
+        sea_stay(&pool, "sea_lunch", -33.0, 2, 3).await;
+        sqlx::query(
+            "INSERT INTO data_financial_account (id, account_name, account_type, source_stream_id, source_table, source_provider) \
+             VALUES ('acct', 'Card', 'credit', 's_acct', 'accounts', 'test')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, merchant, minutes, amount, midnight) in [
+            ("t_lunch", "Harbor Grill", 30, 2400, false),
+            ("t_refund", "Harbor Grill Refund", 40, -2400, false),
+            ("t_dated", "Dated Only", 0, 900, true),
+            ("t_after", "Later Shop", 600, 500, false),
+        ] {
+            sqlx::query(
+                "INSERT INTO data_financial_transaction (id, account_id, transaction_id, amount, merchant_name, occurred_at, source_stream_id, source_table, source_provider) \
+                 SELECT $1, 'acct', $1, $4, $2, CASE WHEN $5 THEN date_trunc('day', v.started_at) ELSE v.started_at + make_interval(mins => $3) END, \
+                 's_' || $1, 'transactions', 'test' FROM data_location_visit v WHERE v.id = 'v_sea_lunch'",
+            )
+            .bind(id)
+            .bind(merchant)
+            .bind(minutes)
+            .bind(amount as i64)
+            .bind(midnight)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // The stay starts at noon UTC, so the dated row falls before it; move
+        // the stay to cover midnight so only the missing time keeps it out.
+        sqlx::query("UPDATE data_location_visit SET started_at = started_at - interval '13 hours' WHERE id = 'v_sea_lunch'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let all = places(&pool).await.unwrap();
+        let lunch: Vec<&Place> = all.iter().filter(|p| p.id == "sea_lunch").collect();
+        let paid = purchases(&pool, &lunch).await.unwrap();
+        assert_eq!(paid.get("sea_lunch"), Some(&vec!["Harbor Grill".to_string()]), "a refund, a date with no time and a later purchase are left out");
     }
 
     #[sqlx::test]
@@ -1569,8 +1791,7 @@ mod tests {
 
     #[sqlx::test]
     async fn a_calendar_location_alone_does_not_mark_a_place(pool: PgPool) {
-        // A one-hour stay passes neither of the first two tests, and out at
-        // sea the map names nothing the event's location could match.
+        // A one-hour stay passes no test, and a calendar event is no test.
         sea_stay(&pool, "sea_meeting", -32.0, 3, 1).await;
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, location_name, started_at, ended_at, source_stream_id, source_table, source_provider) \
@@ -1585,13 +1806,13 @@ mod tests {
     }
 
     #[test]
-    fn a_calendar_event_marks_a_place_when_its_location_names_one_nearby() {
+    fn a_calendar_event_suggests_the_place_its_location_names() {
         let near = |name: &str| Candidate { meters: 20.0, kind: "office".into(), category: "work", name: name.into(), lat: 0.0, lon: 0.0 };
         let naming = Naming { candidates: vec![near("Harbor Office"), near("Corner Cup")], ..Default::default() };
         let (early, late) = (at(11, 3, 9), at(11, 10, 9));
         let events = vec![("harbor office, 4 pier st".to_string(), early), ("conference room b".to_string(), late), ("corner cup".to_string(), late)];
         assert_eq!(calendar_match(&naming, &events), Some(("Corner Cup".to_string(), late)), "the latest matching event");
-        assert_eq!(calendar_match(&naming, &events[1..2]), None, "a room the map does not know marks nothing");
+        assert_eq!(calendar_match(&naming, &events[1..2]), None, "a room the map does not know suggests nothing");
         assert_eq!(calendar_match(&Naming::default(), &events), None);
     }
 }
