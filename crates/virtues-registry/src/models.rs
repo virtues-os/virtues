@@ -194,29 +194,37 @@ pub fn image_model_answers_in_chat(model: &str) -> bool {
 
 pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
     match slot {
-        // DeepSeek V4.1 Flash 1017, chosen 2026-10-22 on cost at about the
-        // same quality as the models it was measured against. Chat spend is
-        // almost all input (a 26-turn chat billed 2.0M input tokens against
-        // 25k output), and this model's input is $0.07-0.30/M depending on
-        // the route, against $2.00/M for grok-4.7 and Sonnet 5.5.
+        // DeepSeek V4.1 Flash 1214, chosen 2026-12-14 over 1017, the model
+        // it updates, on speed and cost. Chat spend is almost all input (a
+        // 26-turn chat billed 2.0M input tokens against 25k output), and this
+        // model bills $0.10/M input and $0.40/M output, a third of 1017.
         //
-        // Measured on a real box, the same questions against Sonnet 5.5:
-        // $0.015 a turn against $0.052, 30s median against 21s, 5.4 steps a
-        // turn against 3.0. It queries again where Sonnet answers, so it
-        // sends about twice the input and is slower than its token rate
-        // suggests. The Artificial Analysis index puts it at 45, grok-4.7 at
-        // 46 and Sonnet 5.5 at 47-56.
+        // Against 1017 through the gateway with zero retention enforced, four
+        // runs each: about 0.7s a tool turn against 1.1s, about a third of
+        // the cost per call, and no reasoning tokens where 1017 spent about
+        // 45. It passed `slot_model_smoke` with parallel calls.
         //
-        // It wrote broken citation links until `agent::citations` gave the
-        // model short handles to cite: 52 of 55 broken before, every link
-        // resolving after. Before promoting another model to this slot, check
-        // its links against real tool output, not only `slot_model_smoke`.
+        // Its gaps when it was chosen:
+        //   - Two zero-retention routes, parasail and relace (which serves
+        //     fp4), against fourteen for 1017. virtues-api routes only to
+        //     those two, so if both fail, every unpinned chat fails. 1017 is
+        //     the fallback.
+        //   - No PDF input. A PDF attached in chat asks the person to switch
+        //     models (`modelChoice.svelte.ts`).
+        //   - Its citation links were not checked against real tool output.
+        //     1017 broke 52 of 55 links until `agent::citations` gave the
+        //     model short handles to cite. Before promoting a model to this
+        //     slot, check its links on real tool output, not only
+        //     `slot_model_smoke`.
         //
         // `zdr: some`: virtues-api pins every request to its zero-retention
         // routes (`Catalog::enforce_zdr`). If that enforcement is ever
         // removed, re-check this slot first.
         //
         // Measured and not chosen:
+        //   v4.1-flash-1017     three times the price per token, and slower.
+        //   claude-sonnet-5.5   on a real box, $0.052 a turn against 1017's
+        //                       $0.015, with fewer steps and clean citations.
         //   grok-4.7            the gateway now bills $2.00/M input and
         //                       $0.50/M cached, so on cached chats it costs
         //                       more than Sonnet 5.5 for the same quality.
@@ -224,7 +232,7 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         //   kimi-k2.6           its one zero-retention route runs ~47 tok/s.
         //   glm-5.3             3k reasoning tokens over 36s on a judgment turn.
         //   v4.1-flash-*-fast   Baseten is its only route.
-        ModelSlot::Standard => "deepseek/deepseek-v4.1-flash-1017",
+        ModelSlot::Standard => "deepseek/deepseek-v4.1-flash-1214",
         // Opus 5.5, chosen 2026-10-05 for the slot's first callers, deep
         // research. `zdr: all` and `no_training: all`, $4/M input
         // and $20/M output — cheaper per token than the opus-5 that was turned
