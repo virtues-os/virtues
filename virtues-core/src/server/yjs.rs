@@ -979,6 +979,12 @@ fn doc_from_state(page_id: &str, state: &[u8]) -> Doc {
 /// put back is not opened. A tree stamped above this server's contract (a
 /// newer server wrote it) is never put back: what this contract refuses
 /// there is the newer one's content.
+///
+/// A tree that was put back is stamped at this server's contract. The
+/// put-back writes in that contract, so a block stored under a former name
+/// is now under its new one, which a client at the tree's old stamp cannot
+/// read. Tiptap's binding deletes that from the shared document, and the
+/// stamp is what makes `bind` refuse that client.
 fn doc_from_tree_state(page_id: &str, state: &[u8]) -> anyhow::Result<(Doc, bool)> {
     let doc = virtues_document::new_doc();
     if let Err(error) = apply_v1(&doc, state) {
@@ -1006,6 +1012,10 @@ fn doc_from_tree_state(page_id: &str, state: &[u8]) -> anyhow::Result<(Doc, bool
                         problems = %problems_summary(&refused),
                         "a block page's saved document held what the contract refuses; put it back inside"
                     );
+                    let ours = virtues_document::contract().version;
+                    if version < ours {
+                        virtues_document::stamp_version_as(ours, &mut doc.transact_mut());
+                    }
                     Ok((doc, true))
                 }
                 Err(refused) => {
@@ -5393,6 +5403,77 @@ mod tests {
         assert!(quiet.is_err(), "the socket stayed open: {quiet:?}");
         let html = virtues_document::to_html(&restarted.read_tree(&page_id).await.unwrap(), false);
         assert_eq!(html, "<p>Hello</p><p>click me</p>", "no block twice");
+    }
+
+    /// A tree's saved state at the contract before this one: a paragraph,
+    /// and a block stored as an `applet` element when `former_name` is set.
+    /// `applet` is a former name of a node this contract still has.
+    fn older_tree_state(former_name: bool) -> Vec<u8> {
+        use yrs::{Xml, XmlElementPrelim, XmlFragment};
+        let c = virtues_document::contract();
+        let doc = virtues_document::doc_from_nodes(virtues_document::parse_markdown("Before.").nodes);
+        {
+            let mut txn = doc.transact_mut();
+            if former_name {
+                let frag = txn.get_or_insert_xml_fragment(c.fragment.as_str());
+                let block = frag.push_back(&mut txn, XmlElementPrelim::empty("applet"));
+                block.insert_attribute(&mut txn, "ref", "tea-log");
+                block.insert_attribute(&mut txn, c.id.attr.as_str(), "blk_tea");
+            }
+            virtues_document::stamp_version_as(c.version - 1, &mut txn);
+        }
+        let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+        state
+    }
+
+    /// A tree the load put back is stamped at this contract, and `bind`
+    /// then refuses the client one version lower. A tree with nothing to put
+    /// back keeps its stamp: opening a page raises nothing.
+    #[test]
+    fn a_tree_put_back_is_stamped_at_this_contract() {
+        let version = this_contract();
+        let older = version - 1;
+
+        let (doc, put_back) = doc_from_tree_state("p", &older_tree_state(true)).unwrap();
+        assert!(put_back, "a block under a former name is written back");
+        assert_eq!(virtues_document::stamped_version(&doc.transact()), Some(version));
+        assert!(bind(older, version).is_err());
+        assert_eq!(bind(version, version), Ok(Binding::ReadWrite));
+
+        let (doc, put_back) = doc_from_tree_state("p", &older_tree_state(false)).unwrap();
+        assert!(!put_back);
+        assert_eq!(virtues_document::stamped_version(&doc.transact()), Some(older));
+    }
+
+    /// A page whose block is stored under a former name is written back
+    /// under the new one when it is opened. A client at the page's old stamp
+    /// cannot read the new name, and its editor would delete the block for
+    /// every device, so that client is closed and the block is kept. The
+    /// stamp is saved with the write-back, so a restart closes it too.
+    #[sqlx::test]
+    async fn a_page_written_back_under_a_new_name_closes_the_client_at_its_old_stamp(pool: PgPool) {
+        let version = this_contract();
+        let older = version - 1;
+        let page_id = tree_page(&pool, "<p>Before.</p>").await;
+        sqlx::query("UPDATE app_pages SET yjs_state = $1 WHERE id = $2")
+            .bind(older_tree_state(true))
+            .bind(&page_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let yjs = YjsState::new(pool.clone());
+        let addr = serve(yjs.clone()).await;
+
+        let mut old = Client::connect(addr, &page_id, Some(older)).await;
+        assert_eq!(old.hear().await, Heard::Closed(CLOSE_CONTRACT));
+        let mut current = Client::connect(addr, &page_id, Some(version)).await;
+        assert_eq!(current.hear().await, Heard::Synced);
+
+        let (saved, put_back) = doc_from_tree_state(&page_id, &saved_state(&pool, &page_id).await.unwrap()).unwrap();
+        assert!(!put_back, "saved as written back");
+        assert_eq!(virtues_document::stamped_version(&saved.transact()), Some(version));
+        let html = virtues_document::to_html(&virtues_document::read_doc(&saved.transact()), false);
+        assert!(html.contains("tea-log"), "the block is kept: {html}");
     }
 
     /// Text written into a `content` root and deleted again in one update
