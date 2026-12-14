@@ -12,7 +12,7 @@ private func virtues_reach_warm()
 /// Talk back after "Hey Virtues": hands a wake to the page so it opens a live
 /// voice session (`voice/wake.ts`, `VoiceSession.swift`).
 ///
-/// On a wake, with talk back on:
+/// On a wake:
 /// 1. Apple's on-device recognizer reads the two seconds before the wake.
 ///    The wake is dropped only when it heard other speech: three words or
 ///    more, none of them sounding like the name. That is the false wake in
@@ -23,7 +23,7 @@ private func virtues_reach_warm()
 /// 2. The page is told over the channel it registered (`wake_listen`) and
 ///    claims the wake (`wake_claim`) before it asks your server for a session.
 ///    A page that does not claim within `claimWindow` is not running, and
-///    the wake stays on the silent path: buzz, cut, upload.
+///    the wake goes no further than the buzz.
 /// 3. If you paused after the name, a greeting your server wrote plays. With
 ///    the app open it plays as soon as the page has claimed the wake, while
 ///    the session connects. With the app in the background it waits for the
@@ -34,16 +34,14 @@ private func virtues_reach_warm()
 /// 4. The audio from the wake on is kept and handed to the session when it
 ///    opens (`takePreroll`), so words said before the socket was ready reach
 ///    the model. Audio under a greeting played on the speaker is left out.
-/// 5. A wake no session takes within `handOverSeconds` goes back to the
-///    silent path, so what you said is still uploaded as a spoken request.
-///    If you were led to expect a voice, by a greeting or by the app being
-///    open, the close sound (`VoiceCue`) plays then.
+/// 5. A wake no session takes within `handOverSeconds` is let go. If you
+///    were led to expect a voice, by a greeting or by the app being open, the
+///    close sound (`VoiceCue`) plays then.
 ///
 /// Nothing here leaves the phone. The recognizer runs on the device.
 final class WakeTalk {
   static let shared = WakeTalk()
 
-  private static let enabledKey = "virtues.wakeTalkBack.enabled"
   private static let greetingsVersionKey = "virtues.wakeTalkBack.greetingsVersion"
   /// How long the page has to claim a wake. A running page claims within
   /// a tenth of a second. One that iOS shut down while the phone was locked
@@ -120,8 +118,6 @@ final class WakeTalk {
   private let lock = NSLock()
   private var _inBackground = false
   private var _collecting = false
-  /// The spoken request waits for the outcome: a session, or the silent path.
-  private var _holding = false
   /// Levels still go to the pause check after the session has taken the
   /// audio: it often opens before you have paused long enough to tell.
   private var _measuring = false
@@ -129,11 +125,7 @@ final class WakeTalk {
   private var _prerollFrames: Double = 0
   private var _greetingEnds: CFTimeInterval = 0
 
-  private var cachedEnabled: Bool
-
   private init() {
-    UserDefaults.standard.register(defaults: [Self.enabledKey: true])
-    cachedEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
     let nc = NotificationCenter.default
     nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
       self?.setInBackground(true)
@@ -157,24 +149,13 @@ final class WakeTalk {
     locked { _inBackground = on }
   }
 
-  // MARK: Settings
-
-  func isEnabled() -> Bool { cachedEnabled }
-
-  /// Turning it on asks for speech recognition, which the check needs.
-  func setEnabled(_ on: Bool) {
-    cachedEnabled = on
-    UserDefaults.standard.set(on, forKey: Self.enabledKey)
-    if on, SFSpeechRecognizer.authorizationStatus() == .notDetermined {
-      SFSpeechRecognizer.requestAuthorization { _ in }
-    }
-  }
+  // MARK: The page
 
   /// The page's channel for wakes. A newer page replaces an older one, and
   /// is told about a wake the older one never claimed: iOS shuts the page
   /// down on a phone locked for a long time, and the wake is what brings it
-  /// back. Talk back is on by default, so the first page to listen asks for
-  /// the speech recognition the check needs.
+  /// back. The wake phrase is on by default, so the first page to listen asks
+  /// for the speech recognition the check needs.
   func listen(_ channel: Channel) {
     q.async { [self] in
       self.channel = channel
@@ -182,7 +163,7 @@ final class WakeTalk {
         diag?("wake: the page came back and was told about the wake")
       }
     }
-    if cachedEnabled, SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+    if WakePhrase.shared.isEnabled(), SFSpeechRecognizer.authorizationStatus() == .notDetermined {
       SFSpeechRecognizer.requestAuthorization { _ in }
     }
   }
@@ -225,7 +206,6 @@ final class WakeTalk {
   /// WakePhrase heard the name. `before` is the last two seconds of 16 kHz
   /// audio, the name included. Called on the wake queue.
   func heard(before: [Float], at now: Date) {
-    guard cachedEnabled else { return }
     q.async { [self] in
       // A second wake while the first is being handed over is the same
       // request said again. Starting over would drop the audio kept so far.
@@ -251,7 +231,6 @@ final class WakeTalk {
         _prerollFrames = 0
         _collecting = true
         _measuring = true
-        _holding = true
         return _inBackground
       }
       // Nothing is waiting on a wake that goes nowhere for long.
@@ -296,9 +275,7 @@ final class WakeTalk {
     }
   }
 
-  /// A session opened: the audio since the wake, to send first. For a wake
-  /// the page claimed, the request is a voice session from here on, so it is
-  /// not cut and uploaded as a spoken request.
+  /// A session opened: the audio since the wake, to send first.
   func takePreroll() -> [AVAudioPCMBuffer] {
     let taken: [AVAudioPCMBuffer] = locked {
       guard _collecting else { return [] }
@@ -311,7 +288,6 @@ final class WakeTalk {
     q.async { [self] in
       guard active != nil, claimed, !opened else { return }
       opened = true
-      WakePhrase.shared.handedOver()
       diag?("wake: the session opened")
       greetIfPaused()
     }
@@ -329,9 +305,6 @@ final class WakeTalk {
       greetIfPaused()
     }
   }
-
-  /// A wake is waiting for a session; the silent path waits for the outcome.
-  var handingOver: Bool { locked { _holding } }
 
   /// A wake is being checked or handed over. The recorder stays writing.
   var holdsRecording: Bool { locked { _collecting || _measuring } }
@@ -454,7 +427,6 @@ final class WakeTalk {
     locked {
       _collecting = false
       _measuring = false
-      _holding = false
       _preroll = []
       _prerollFrames = 0
     }

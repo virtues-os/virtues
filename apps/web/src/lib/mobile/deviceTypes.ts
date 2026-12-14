@@ -63,9 +63,11 @@ export interface AudioStatus {
 	/** The recorder is capturing right now. */
 	recording: boolean;
 	notify: boolean;
-	/** Listening for "Hey Virtues". Absent on a native build that predates it. */
+	/** Listening for "Hey Virtues", which opens a live voice session. Absent
+	 * on a native build that predates it. */
 	wakePhrase?: boolean;
-	/** A wake opens a live voice session. Absent on a native build that predates it. */
+	/** Whether a wake opens a voice session, on native builds where it could
+	 * be turned off. Newer builds always open one and leave this out. */
 	wakeTalkBack?: boolean;
 	/** The version of the greetings stored on the phone. Absent when none are. */
 	greetingsVersion?: string;

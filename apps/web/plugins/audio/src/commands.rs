@@ -107,16 +107,6 @@ pub(crate) async fn stop_dictation<R: Runtime>(app: AppHandle<R>) -> Result<()> 
   app.audio().stop_dictation()
 }
 
-/// Turn talk back after the wake phrase on or off (default on): a wake opens
-/// a live voice session.
-#[command]
-pub(crate) async fn set_wake_talk_back<R: Runtime>(
-  app: AppHandle<R>,
-  enabled: bool,
-) -> Result<AudioStatus> {
-  app.audio().set_wake_talk_back(enabled)
-}
-
 /// The page's channel for wakes it may answer out loud. Each arrives as
 /// `{ type: "wake", id }`, and the page claims it with `wake_claim`.
 #[command]

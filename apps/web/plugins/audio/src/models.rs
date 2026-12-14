@@ -129,9 +129,6 @@ pub struct AudioStatus {
   /// native build that predates it.
   #[serde(default)]
   pub wake_phrase: Option<bool>,
-  /// A wake opens a live voice session. Absent on a native build that predates it.
-  #[serde(default)]
-  pub wake_talk_back: Option<bool>,
   /// The version of the greetings stored on the phone. Absent when none are.
   #[serde(default)]
   pub greetings_version: Option<String>,

@@ -92,14 +92,14 @@ async function answer(id: number, within: number): Promise<void> {
 }
 
 /**
- * Copy your server's greetings to the phone when talk back is on and the
- * phone's copy is missing or out of date. The set changes with the voice,
- * the assistant's name and its style notes.
+ * Copy your server's greetings to the phone when it listens for the wake
+ * phrase and the phone's copy is missing or out of date. The set changes
+ * with the voice, the assistant's name and its style notes.
  */
 export async function syncGreetings(): Promise<void> {
 	try {
 		const status = await invoke<AudioStatus>('status');
-		if (!status.wakeTalkBack) return;
+		if (!status.wakePhrase || status.wakeTalkBack === false) return;
 		const set = await request<Greetings>('/voice/greetings');
 		if (!set?.clips?.length || set.version === status.greetingsVersion) return;
 		const clips = await Promise.all(

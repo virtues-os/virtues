@@ -10,7 +10,6 @@ const COMMANDS: &[&str] = &[
   "status",
   "set_notify",
   "set_wake_phrase",
-  "set_wake_talk_back",
   "wake_listen",
   "wake_claim",
   "set_greetings",

@@ -12,8 +12,8 @@
 	    place is a wiki place; this screen and the place's own page on the
 	    desktop are the two doors to the same flag.
 	  - Notify me if recording stops (the gap nudge).
-	  - Listen for "Hey Virtues": the phone's wake phrase, shown only on a
-	    native build that reports it.
+	  - Listen for "Hey Virtues": the phone's wake phrase, which opens a
+	    voice session, shown only on a native build that reports it.
 	  - How recording works: the consent text, on its own page.
 
 	Everything here is mute-don't-release: the mic stays armed, chunks stop
@@ -76,13 +76,9 @@
 	}
 
 	// ── Wake phrase ──────────────────────────────────────────────────────
-	function toggleWakePhrase() {
-		void call("set_wake_phrase", { enabled: !audio.wakePhrase });
-	}
-
-	async function toggleTalkBack() {
-		const on = !audio.wakeTalkBack;
-		await call("set_wake_talk_back", { enabled: on });
+	async function toggleWakePhrase() {
+		const on = !audio.wakePhrase;
+		await call("set_wake_phrase", { enabled: on });
 		if (on) void syncGreetings();
 	}
 
@@ -355,12 +351,6 @@
 			<span class="r-label">Listen for "Hey Virtues"</span>
 			<span class="switch" class:on={audio.wakePhrase} aria-hidden="true"></span>
 		</button>
-		{#if audio.wakePhrase && audio.wakeTalkBack !== undefined}
-			<button class="row" type="button" onclick={toggleTalkBack}>
-				<span class="r-label">Answer out loud</span>
-				<span class="switch" class:on={audio.wakeTalkBack} aria-hidden="true"></span>
-			</button>
-		{/if}
 	{/if}
 	<button class="row" type="button" onclick={() => (aboutOpen = true)}>
 		<div class="r-icon"><Icon icon="mynaui:info-circle" width={16} /></div>
@@ -368,6 +358,9 @@
 		<Icon icon="mynaui:chevron-right" width={18} class="chev" />
 	</button>
 </div>
+{#if audio.wakePhrase !== undefined}
+	<p class="fine outside">When you say "Hey Virtues", your assistant answers out loud.</p>
+{/if}
 
 {#if pickerOpen}
 	<MobilePlacePicker muted={places} {fix} onDone={pickerDone} onClose={() => (pickerOpen = false)} />
