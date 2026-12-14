@@ -138,9 +138,12 @@
 		saved = null;
 	}
 
-	// Y and N answer a yes-or-no question, when no field has the keys.
+	let root = $state<HTMLElement | null>(null);
+	// Y and N answer a yes-or-no question, when no field has the keys and
+	// its tab is the one on screen: a kept tab stays mounted, hidden.
 	function onKey(e: KeyboardEvent) {
 		if (saved || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+		if (!root?.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })) return;
 		if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
 		const label = e.key === 'y' ? 'Yes' : e.key === 'n' ? 'No' : null;
 		const r = label ? question.replies.find((x) => x.label === label) : null;
@@ -188,7 +191,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="question" class:compact>
+<div class="question" class:compact bind:this={root}>
 	<!-- One map for every question: it flies from place to place. -->
 	<div class="strip">
 		<PlaceMap
