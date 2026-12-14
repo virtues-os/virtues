@@ -21,7 +21,7 @@
 	import IconButton from '$lib/components/IconButton.svelte';
 	import WikiListPane from '$lib/components/wiki/WikiListPane.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
-	import { usePageActions } from '$lib/stores/paneActions.svelte';
+	import { paneActions, usePageActions } from '$lib/stores/paneActions.svelte';
 	import { pageWidth } from '$lib/stores/pageWidth.svelte';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 	import { isListKind, type ListKind } from '$lib/wiki/subjectsList';
@@ -157,7 +157,7 @@
 
 <div class="split" bind:clientWidth={paneWidth}>
 	{#if listShown}
-		<div class="list" style:width="{listWidth}px">
+		<div class="list" class:under-bar={paneActions.crumbsFor(tab.id)?.overCover} style:width="{listWidth}px">
 			<WikiListPane
 				bind:this={pane}
 				kind={listKind}
@@ -193,6 +193,15 @@
 		height: 100%;
 		min-width: 0;
 		border-right: 1px solid var(--color-border-subtle);
+	}
+	/* A page that opens on a cover (a day's painting, a place's map) lays the
+	   toolbar over its top, so the bar takes no room (ActionToolbar `.over`).
+	   The list keeps the bar's row free, as it has when the bar is solid.
+	   TODO(2026-12-14): the bar also stands solid when the pins bar is under
+	   it; match that here once the pins bar's check is committed. */
+	.list.under-bar {
+		box-sizing: border-box;
+		padding-top: var(--main-header-h, 48px);
 	}
 	.page {
 		position: relative;
