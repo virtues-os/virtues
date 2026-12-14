@@ -14,10 +14,9 @@
  * taken as seen, so an update lights nothing. The dot never shows a count.
  */
 import { getInboxSeen, putInboxSeen } from '$lib/api/client';
-import { buildItems, changeItem, questionItem, suggestionItem, waitingItem } from '$lib/inbox/items';
+import { buildItems, changeItem, questionItem, waitingItem } from '$lib/inbox/items';
 import { notesStore } from './notes.svelte';
 import { questionsStore } from './questions.svelte';
-import { projectSuggestionsStore } from './project-suggestions.svelte';
 import { suggestionsStore } from './suggestions.svelte';
 import { waitingStore } from './waiting.svelte';
 
@@ -34,14 +33,13 @@ class InboxDotStore {
 		[
 			...buildItems({ tasks: [], notes: notesStore.items, attention: [], active: new Set() }),
 			...questionsStore.items.map(questionItem),
-			...projectSuggestionsStore.items.map(suggestionItem),
 			...suggestionsStore.items.map(changeItem),
 			...waitingStore.items.map((w) => waitingItem(w, new Set())),
 		].map((it) => it.key),
 	);
 
 	private readonly ready = $derived(
-		notesStore.loaded && questionsStore.loaded && projectSuggestionsStore.loaded && suggestionsStore.loaded && waitingStore.loaded,
+		notesStore.loaded && questionsStore.loaded && suggestionsStore.loaded && waitingStore.loaded,
 	);
 
 	readonly shown = $derived.by(() => {
@@ -63,7 +61,6 @@ class InboxDotStore {
 		await Promise.all([
 			notesStore.load(),
 			questionsStore.load(),
-			projectSuggestionsStore.load(),
 			suggestionsStore.load(),
 			waitingStore.load(),
 			this.readSeen(),

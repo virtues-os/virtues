@@ -11,17 +11,12 @@
 	             night's in large type, and the findings with their bars.
 	  insights   the findings, each sentence over its bars and how it was
 	             worked out, then what else your server noticed.
-	  threads    the projects your server found, with where each came from
-	             and its first task. Keep makes one a project, with its
-	             first tasks, and it shows in the sidebar.
 	  ownership  each source your server has read, read through or still
 	             reading.
 -->
 <script lang="ts">
-	import { SvelteMap } from "svelte/reactivity";
-	import { ApiError, acceptProjectSuggestion, type SetupMeet, type SetupMeetDay, type SetupMeetWall } from "$lib/api/client";
+	import type { SetupMeet, SetupMeetDay, SetupMeetWall } from "$lib/api/client";
 	import { parseDateSlug } from "$lib/utils/dateUtils";
-	import Button from "$lib/components/Button.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import { leadDay, weekday, type AnswerPage } from "./answerPage";
@@ -33,11 +28,9 @@
 		name: string;
 		/** Open a record's route. */
 		onopen: (route: string) => void;
-		/** A project was kept: the sidebar's list has a new one. */
-		onkept?: () => void;
 	}
 
-	let { meet, page, name, onopen, onkept }: Props = $props();
+	let { meet, page, name, onopen }: Props = $props();
 
 	type Sleep = NonNullable<SetupMeetWall["sleep"]>;
 
@@ -53,36 +46,6 @@
 	const findings = $derived(meet.findings.slice(0, 3));
 	const discoveries = $derived(meet.compose?.discoveries ?? []);
 	const sources = $derived(meet.wall?.sources ?? []);
-
-	const ordinary = $derived(meet.suggestions.ordinary);
-	const tasks = $derived(meet.compose?.tasks ?? {});
-
-	// ── keeping a project ─────────────────────────────────────────────────
-	/** Kept projects, by suggestion id, with the project's route. */
-	const kept = new SvelteMap<string, string>();
-	const keeping = new SvelteMap<string, boolean>();
-	const errors = new SvelteMap<string, string>();
-
-	async function keep(id: string) {
-		if (keeping.get(id) || kept.has(id)) return;
-		keeping.set(id, true);
-		errors.delete(id);
-		try {
-			const made = await acceptProjectSuggestion(
-				id,
-				(tasks[id] ?? []).map((t) => t.id),
-			);
-			kept.set(id, made.route);
-			onkept?.();
-		} catch (e) {
-			errors.set(
-				id,
-				e instanceof ApiError && e.status === 400 && e.message ? e.message : "Your server couldn't start this project. Try again.",
-			);
-		} finally {
-			keeping.delete(id);
-		}
-	}
 
 	function dayLine(d: SetupMeetDay): string {
 		if (d.state === "written") return d.title ?? "Written";
@@ -254,29 +217,6 @@
 				{@render findingBlock(f, i)}
 			{/each}
 			{@render noticed(findings.length ? "Also noticed" : "What your server noticed")}
-		{:else if page === "threads"}
-			<ul class="home-projects" aria-label="Projects {name} found">
-				{#each ordinary.slice(0, 5) as p, i (p.id)}
-					{@const next = tasks[p.id]?.[0]}
-					<li class="home-project" style="--d: {0.12 + i * 0.06}s">
-						<div class="home-project-words">
-							<span class="home-project-name">{p.name}</span>
-							{#if next}<span class="home-project-brief">Next · {next.title}</span>
-							{:else}<span class="home-project-brief">{p.brief}</span>{/if}
-							{#if p.evidence.length}
-								<span class="home-project-from">From {p.evidence.slice(0, 2).map((e) => e.text).join(" and ")}</span>
-							{/if}
-							{#if errors.has(p.id)}<span role="alert" class="home-project-error">{errors.get(p.id)}</span>{/if}
-						</div>
-						{#if kept.has(p.id)}
-							<TextAction quiet onclick={() => onopen(kept.get(p.id) ?? "/projects")}>Kept</TextAction>
-						{:else}
-							<Button variant="secondary" onclick={() => keep(p.id)} loading={keeping.get(p.id) ?? false}>Keep</Button>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-			{@render noticed("Also noticed")}
 		{:else if page === "ownership"}
 			<ul class="home-sources" aria-label="What {name} has read">
 				{#each sources as s, i (s.id)}
@@ -310,7 +250,6 @@
 	.home-finding,
 	.home-rows > li,
 	.home-week > li,
-	.home-project,
 	.home-source {
 		animation: home-rise 0.5s var(--ease-premium) var(--d, 0.08s) backwards;
 	}
@@ -355,7 +294,6 @@
 	}
 	.home-week,
 	.home-rows,
-	.home-projects,
 	.home-sources {
 		margin: 0;
 		padding: 0;
@@ -502,7 +440,7 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	/* What else your server noticed, and the projects: rows between rules. */
+	/* What else your server noticed: rows between rules. */
 	.home-rows {
 		border-top: 1px solid var(--color-border-subtle);
 	}
@@ -515,47 +453,16 @@
 		color: inherit;
 		text-decoration: none;
 	}
-	.home-row-title,
-	.home-project-name {
+	.home-row-title {
 		font-family: var(--font-serif);
 		font-size: 18px;
 		line-height: 24px;
 	}
-	.home-row-line,
-	.home-project-brief {
+	.home-row-line {
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
 	}
-	.home-projects {
-		max-width: 640px;
-		border-top: 1px solid var(--color-border-subtle);
-	}
-	.home-project {
-		display: flex;
-		align-items: center;
-		gap: 16px;
-		padding: 12px 0;
-		border-bottom: 1px solid var(--color-border-subtle);
-	}
-	.home-project-words {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-	.home-project-error {
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-error);
-	}
-	.home-project-from {
-		font-size: var(--text-caption);
-		line-height: 18px;
-		color: var(--color-foreground-subtle);
-	}
-
 	/* Ownership: each source, read through or still reading. */
 	.home-sources {
 		max-width: 640px;
@@ -647,7 +554,6 @@
 		.home-finding,
 		.home-rows > li,
 		.home-week > li,
-		.home-project,
 		.home-source,
 		.home-sleep-chart .night,
 		.home-bar {

@@ -19,7 +19,6 @@ function meet(over: Partial<SetupMeet> = {}): SetupMeet {
 			{ date: '2026-11-21', state: 'written', title: 'Dinner with David', abstract: '', route: '/day/day_2026-11-21' },
 		],
 		findings: [],
-		suggestions: { ordinary: [] },
 		wall: {
 			coming_up: [],
 			places: [],
@@ -48,7 +47,6 @@ describe('answerPage', () => {
 				state: 'done',
 				first_read: { title: 'A slow Sunday by the river', route: '/day/day_2026-11-22', lede: 'You stayed in.' },
 				quote: null,
-				tasks: {},
 				discoveries: [],
 			},
 		});
@@ -65,6 +63,7 @@ describe('answerPage', () => {
 
 	it('goes to the next page with something when the answer has nothing, and to chat with nothing at all', () => {
 		expect(pageFor(meet(), 'insights')).toBe('days');
+		expect(pageFor(meet(), 'threads'), 'the threads answer has no page of its own').toBe('days');
 		const empty = meet({ days: [], wall: { ...meet().wall!, reading: [] } });
 		expect(pageFor(empty, 'insights')).toBeNull();
 		expect(routeFor(empty, 'insights')).toBe('/chat');

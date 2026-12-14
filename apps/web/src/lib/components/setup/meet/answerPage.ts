@@ -6,8 +6,10 @@
  *   days       the day written in full, on its own day page
  *   numbers    your sleep beside your usual range, and the findings' bars
  *   insights   the findings, and what else your server noticed
- *   threads    the projects your server found, each kept with one click
  *   ownership  each source your server has read
+ *
+ * The threads answer has no page of its own: your server suggests no
+ * projects, so it opens the first page below that has something.
  *
  * Every answer but days opens /welcome (WelcomeView.svelte), which draws
  * the page from GET /api/setup/meet. An answer whose page would be empty
@@ -23,7 +25,7 @@ export type AnswerPage = StartWith;
 
 export const WELCOME_ROUTE = '/welcome';
 
-const ORDER: AnswerPage[] = ['days', 'numbers', 'insights', 'threads', 'ownership'];
+const ORDER: AnswerPage[] = ['days', 'numbers', 'insights', 'ownership'];
 
 export interface LeadDay {
 	date: string | null;
@@ -68,7 +70,7 @@ function has(meet: SetupMeet, page: AnswerPage): boolean {
 		case 'insights':
 			return meet.findings.length > 0 || (meet.compose?.discoveries.length ?? 0) > 0;
 		case 'threads':
-			return meet.suggestions.ordinary.length > 0;
+			return false;
 		case 'ownership':
 			return (meet.wall?.sources.length ?? 0) > 0;
 	}
@@ -103,8 +105,6 @@ export function welcomeLine(meet: SetupMeet, page: AnswerPage | null, name: stri
 			return `${name} compared your last week with your own history.`;
 		case 'insights':
 			return `${name} read your last week. Here is what stood out.`;
-		case 'threads':
-			return `${name} found what you're in the middle of.`;
 		case 'ownership':
 			return `Everything ${name} reads stays yours. Here is what it has read so far.`;
 		default:

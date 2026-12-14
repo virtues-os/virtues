@@ -4030,18 +4030,6 @@ export interface SetupFinding {
 	chart: SetupFindingChart | null;
 }
 
-export interface ProjectSuggestionEvidence {
-	text: string;
-	route: string | null;
-}
-
-export interface ProjectSuggestion {
-	id: string;
-	name: string;
-	brief: string;
-	evidence: ProjectSuggestionEvidence[];
-}
-
 export interface SetupMeet {
 	/** `stopped_at_limit`: on the wallet, the pass's own AI spend reached the
 	 *  server's setup limit, and it left the rest of its days to the hourly
@@ -4057,13 +4045,11 @@ export interface SetupMeet {
 	/** Newest first. */
 	days: SetupMeetDay[];
 	findings: SetupFinding[];
-	suggestions: { ordinary: ProjectSuggestion[] };
 	/** The wall's cards your server reads from its own tables, and how far
 	 *  it has read each source. A server older than the wall sends none. */
 	wall?: SetupMeetWall;
-	/** What the compose step wrote, once: the first read, a pull quote,
-	 *  first tasks per suggested project, and the skill's discoveries. A
-	 *  server older than the wall sends none. */
+	/** What the compose step wrote, once: the first read, a pull quote and
+	 *  the skill's discoveries. A server older than the wall sends none. */
 	compose?: SetupMeetCompose;
 }
 
@@ -4138,13 +4124,6 @@ export interface SetupMeetYears {
 	places: { name: string; when: string }[];
 }
 
-export interface SetupTaskProposal {
-	id: string;
-	title: string;
-	from_route: string;
-	from_label: string;
-}
-
 export interface SetupDiscovery {
 	id: string;
 	title: string;
@@ -4162,8 +4141,6 @@ export interface SetupMeetCompose {
 	always_line?: string | null;
 	first_read: { title: string; route: string; lede: string } | null;
 	quote: { text: string; route: string; label: string } | null;
-	/** By suggestion id. */
-	tasks: Record<string, SetupTaskProposal[]>;
 	discoveries: SetupDiscovery[];
 	years?: SetupMeetYears;
 }
@@ -4203,27 +4180,6 @@ export interface SetupGuesses {
 /** GET /api/setup/guesses. */
 export function getSetupGuesses(): Promise<SetupGuesses> {
 	return apiGet<SetupGuesses>('/setup/guesses');
-}
-
-/** GET /api/project-suggestions: the open suggestions the Inbox lists. */
-export function listProjectSuggestions(): Promise<ProjectSuggestion[]> {
-	return apiGet<ProjectSuggestion[]>('/project-suggestions');
-}
-
-/** Make the suggested project, and from Meet yourself the first tasks kept
- *  for it (`taskIds`, from `SetupMeetCompose.tasks`). */
-export function acceptProjectSuggestion(id: string, taskIds?: string[]): Promise<{ project_id: string; route: string }> {
-	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/accept`, taskIds ? { task_ids: taskIds } : undefined);
-}
-
-/** Set the suggestion aside. */
-/** DELETE /api/project-suggestions/:id — delete it; your server keeps only what stops it coming back. */
-export function deleteProjectSuggestion(id: string): Promise<Record<string, never>> {
-	return apiSend('DELETE', `/project-suggestions/${encodeURIComponent(id)}`);
-}
-
-export function dismissProjectSuggestion(id: string): Promise<Record<string, never>> {
-	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/dismiss`);
 }
 
 /**

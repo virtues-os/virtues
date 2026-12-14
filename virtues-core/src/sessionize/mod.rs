@@ -28,7 +28,6 @@
 //! steps is in `agents/plan/resolution-pipeline-plan.md`.
 
 pub mod about;
-pub mod arcs;
 pub mod audio;
 pub mod browsing;
 pub mod carry;

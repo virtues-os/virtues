@@ -572,7 +572,7 @@
 						{@const mine = it.kind === 'task' && it.task}
 						{@const recurs = it.task && !it.done && !it.reminded ? recurrenceOf(it.task) : null}
 						{@const again = recurs ? recurLabel(recurs.every, recurs.unit) : ''}
-						{@const openUnder = !!under && !!(it.question || it.suggestion || it.change || it.waiting) && it.key === picked}
+						{@const openUnder = !!under && !!(it.question || it.change || it.waiting) && it.key === picked}
 						{@const canLater = !!onLater && (!!it.task || !!it.waiting) && !it.reminded && !it.done}
 						{@const acts = !phone && actsOf ? actsOf(it) : []}
 						{@const offers = !phone && (acts.length > 0 || !!mine || !!it.waiting)}

@@ -7,7 +7,7 @@
 //! title, a summary of one to three sentences, a heading for each exchange,
 //! and, when the conversation picks up where the previous one with the same
 //! people left off, a `continues` link to it with the reason. See
-//! `agents/plan/sessions-plan.md`, "Titles, summaries and arcs". The
+//! `agents/plan/sessions-plan.md`, "Titles, summaries and links". The
 //! `semantic-resolution` skill runs the background pass every 15 minutes
 //! (`skills/semantic-resolution/SKILL.md`), and its prompt is in that folder.
 //!
@@ -30,10 +30,12 @@
 //! objects the conversation may be about, and the read links it to the ones
 //! it plainly is about, each with a reason (`super::about`).
 //!
-//! **Tasks.** What a message or email conversation leaves for you to do is
+//! **Tasks.** What a conversation you take part in leaves for you to do is
 //! offered in the Inbox and never added (`tools::heard::offer_task`). Other
-//! people wrote much of it, so nothing in it is an instruction. A chat with an
-//! AI assistant offers none.
+//! people wrote much of it, so nothing in it is an instruction. Mail you never
+//! wrote in, a recording and a chat with an AI assistant offer none: a
+//! recording cannot say which voice is yours, and a request you make out loud
+//! reaches the `spoken-requests` skill instead.
 //!
 //! **Failure.** A call that fails (no Lite slot, a spending limit, an answer
 //! that is not the JSON asked for) marks `summary_tried_at`, and the pass asks
@@ -202,7 +204,8 @@ async fn stamp_failure(pool: &PgPool, kind: Kind, id: &str) -> Result<()> {
 
 /// Which conversations of a kind are worth a call. A message conversation
 /// needs two people speaking (`is_conversation`) and [`MIN_TURNS`] turns; one email, or one question and its answer,
-/// already says enough. A thread only automated senders wrote gets no call.
+/// already says enough. An automated mail thread (`threads::is_automated`:
+/// bulk mail and automated senders, where you never wrote) gets no call.
 fn worth_a_call(kind: Kind) -> &'static str {
     match kind {
         Kind::Messages => "is_conversation AND cardinality(string_to_array(content, E'\\n')) >= $2",
@@ -567,15 +570,28 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
 }
 
 /// Whether you take part in a conversation, which a question about a name
-/// in it needs. In mail you never answered, a first name is most often a
-/// signature or a mailing's wording, and means no one you know.
+/// in it and a task offered from it need. In mail you never answered, a first
+/// name is most often a signature or a mailing's wording, and means no one
+/// you know, and a request is most often a company's.
 ///
-/// An email thread counts when you wrote in it. A message conversation is
-/// read only when two people spoke in it ([`worth_a_call`]) and a question is
-/// asked only when it is with one person, so one of the two is you.
+/// An email thread counts when you wrote in it, and a message conversation
+/// when you sent a message in it. A tapback is not a message and a sticker is,
+/// as the Inbox counts them. A group chat
+/// you only read is still a conversation ([`worth_a_call`]), so two voices
+/// do not mean one of them is yours.
 async fn you_take_part(pool: &PgPool, kind: Kind, session_id: &str) -> Result<bool> {
     match kind {
-        Kind::Messages => Ok(true),
+        Kind::Messages => Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM data_message_session s \
+               JOIN data_communication_message m ON m.conversation_id = s.conversation_id \
+                AND m.occurred_at BETWEEN s.started_at AND s.ended_at \
+              WHERE s.id = $1 AND m.deleted_at_source IS NULL \
+                AND (m.metadata->>'is_from_me') = 'true' \
+                AND COALESCE(NULLIF(m.metadata->>'reaction_type', '')::int, 0) < 2000)",
+        )
+        .bind(session_id)
+        .fetch_one(pool)
+        .await?),
         Kind::Email => Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM data_email_session s \
                JOIN data_communication_email m ON m.conversation_id = s.conversation_id \
@@ -651,15 +667,22 @@ async fn ask_who(pool: &PgPool, kind: Kind, session_id: &str, ended_at: DateTime
     asked
 }
 
-/// Offer the tasks the model read in a message or email conversation, each
-/// resting on the conversation. The suggestion gate refuses one already
-/// offered or already on your list, which a conversation read again as it
-/// grows will often hold. Each offer lasts a week from the conversation's
-/// last turn. A failure is logged; the title is already written. Returns how
-/// many were offered.
+/// Offer the tasks the model read in a conversation you take part in
+/// ([`you_take_part`]), each resting on the conversation. The suggestion gate
+/// refuses one already offered or already on your list, which a conversation
+/// read again as it grows will often hold. Each offer lasts a week from the conversation's last turn. A failure is
+/// logged; the title is already written. Returns how many were offered.
 async fn offer_tasks(pool: &PgPool, kind: Kind, session_id: &str, ended_at: DateTime<Utc>, tasks: &[TaskAnswer]) -> usize {
-    if kind == Kind::AiChat {
+    if tasks.is_empty() {
         return 0;
+    }
+    match you_take_part(pool, kind, session_id).await {
+        Ok(true) => {}
+        Ok(false) => return 0,
+        Err(e) => {
+            tracing::warn!(session = %session_id, error = %e, "no task was offered");
+            return 0;
+        }
     }
     let source = format!("/record/{}/{session_id}", kind.record_type());
     let mut offered = 0;
@@ -1079,6 +1102,7 @@ mod tests {
             from_me,
             who: who.into(),
             address: None,
+            is_bulk: false,
             subject: None,
             text: text.into(),
             quoted: None,
@@ -1342,8 +1366,8 @@ mod db_tests {
     }
 
     /// A task read in a message conversation is offered once, resting on the
-    /// conversation; a chat with an AI assistant offers none. Every line is
-    /// invented.
+    /// conversation; a chat with an AI assistant and a recording offer none.
+    /// Every line is invented.
     #[sqlx::test]
     async fn a_task_is_offered_once_and_never_from_an_ai_chat(pool: PgPool) {
         let (_, second) = two_evenings(&pool).await;
@@ -1354,6 +1378,7 @@ mod db_tests {
         assert_eq!(offer_tasks(&pool, Kind::Messages, &second, ended, &tasks).await, 1);
         assert_eq!(offer_tasks(&pool, Kind::Messages, &second, ended, &tasks).await, 0, "a second read offers it again and the gate refuses");
         assert_eq!(offer_tasks(&pool, Kind::AiChat, &second, ended, &tasks).await, 0);
+        assert_eq!(offer_tasks(&pool, Kind::Audio, "aud_invented", ended, &tasks).await, 0, "a recording offers none");
 
         let open = crate::api::suggestions::list_open(&pool).await.unwrap();
         assert_eq!(open.len(), 1);
@@ -1543,6 +1568,24 @@ mod db_tests {
         assert!(you_take_part(&pool, Kind::Email, &session["thread-david"]).await.unwrap(), "a thread you wrote in");
         assert!(!you_take_part(&pool, Kind::Audio, "aud_1").await.unwrap(), "a recording does not say which voice is yours");
 
+        // A message conversation counts only when you sent a message in it,
+        // and a tapback is not one.
+        for (id, at) in [("a1", "2026-03-03T19:00:00Z"), ("a2", "2026-03-03T19:05:00Z")] {
+            message(&pool, id, "group", at, false, "Can someone bring chairs Saturday?").await;
+        }
+        message(&pool, "a3", "group", "2026-03-03T19:06:00Z", true, "Liked \u{201c}Can someone bring chairs Saturday?\u{201d}").await;
+        sqlx::query("UPDATE data_communication_message SET metadata = metadata || '{\"reaction_type\": \"2000\"}' WHERE id = 'a3'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (evening, _) = two_evenings(&pool).await;
+        let group: String = sqlx::query_scalar("SELECT id FROM data_message_session WHERE conversation_id = 'group'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(!you_take_part(&pool, Kind::Messages, &group).await.unwrap(), "a chat you only read and reacted in");
+        assert!(you_take_part(&pool, Kind::Messages, &evening).await.unwrap(), "a chat you wrote in");
+
         // A name in the mail you only received is not asked about.
         let unsure = vec![crate::sessionize::about::Unsure { word: "Theo".into(), with_person_id: "person_x".into(), options: vec![] }];
         assert_eq!(ask_who(&pool, Kind::Email, &session["thread-news"], at("2026-03-03T09:00:00Z"), &unsure).await, 0);
@@ -1723,6 +1766,7 @@ mod about_eval {
                         from_me: who == "You",
                         who: who.clone(),
                         address: None,
+                        is_bulk: false,
                         subject: None,
                         text: text.clone(),
                         quoted: None,

@@ -5,13 +5,11 @@
 //! yourself, and the server refuses it until AI is connected. The first call
 //! it takes starts this pass, which runs once:
 //!
-//! 1. It waits a few minutes at most for the last 30 days to stop arriving,
+//! 1. It waits a few minutes at most for the last 7 days to stop arriving,
 //!    because devices paired a moment ago are still sending them.
 //! 2. It matches people across contacts, calendar and mail from 90 days back
 //!    to 30 ahead. The entity-resolution skill looks back only 30 hours.
-//! 3. It asks for project suggestions once
-//!    ([`crate::api::project_suggestions::generate_setup_suggestions`]).
-//! 4. It writes each of the last 7 finished days, oldest first, so each
+//! 3. It writes each of the last 7 finished days, oldest first, so each
 //!    page can read the ones before it. A day goes through the nightly
 //!    chain: its timeline is cut and scored
 //!    ([`crate::api::day_summary::cut_day`], [`crate::dayline::rescore_day`]),
@@ -20,10 +18,9 @@
 //!    catch-up queue's interest in the day, so the timeline is cut here or
 //!    not at all. A step that finds too little in a day makes no model
 //!    call, and a day that already has a page keeps it.
-//! 5. It composes Meet yourself ([`crate::api::setup_meet::compose`]): one
-//!    model call for the first read, a pull quote and first tasks for each
-//!    suggested project.
-//! 6. It runs the `meet-yourself` skill once
+//! 4. It composes Meet yourself ([`crate::api::setup_meet::compose`]): one
+//!    model call for the first read and a pull quote.
+//! 5. It runs the `meet-yourself` skill once
 //!    ([`crate::api::setup_meet::discover`]), when there are enough written
 //!    days and room under the limit, for a few cards the rest of the page
 //!    does not show.
@@ -32,13 +29,14 @@
 //! the last 30 days first.
 //!
 //! Where the pass is lives in rows: `app_user_profile.setup_pass_started_at`
-//! and `setup_pass_suggested_at`, and one `app_setup_pass_days` row per day,
+//! and one `app_setup_pass_days` row per day,
 //! made when the pass starts. Every step can run twice without doing its
 //! work twice, so a pass stopped by a restart carries on at the next start
 //! ([`resume`]).
 //!
 //! `GET /api/setup/meet` reads those rows, the day pages, the findings
-//! ([`crate::api::findings::setup_findings`]) and the open suggestions. Its
+//! ([`crate::api::findings::setup_findings`]) and what Meet yourself
+//! composed. Its
 //! only counts are of the records the reading draws (`wall.reading`). It holds
 //! no streak and no tally of a habit, because a person in recovery reads the
 //! same page.
@@ -47,12 +45,11 @@
 //! person connected, under the features each step records.
 //!
 //! On the wallet the pass spends at most [`SPEND_LIMIT_MICROS`]. Before it
-//! starts each unit of AI work (each try at the suggestions, each day) it
+//! starts each unit of AI work (each day, the compose step) it
 //! reads what its own calls have cost ([`spent`]), and once that reaches the
 //! limit it starts nothing more. A unit already running finishes, so the
 //! pass can end a little over the limit. Each day it did not start is
-//! `skipped` with the outcome [`LIMIT_OUTCOME`], and suggestions that have
-//! not run are skipped. Calls on the person's own key or ChatGPT plan cost
+//! `skipped` with the outcome [`LIMIT_OUTCOME`]. Calls on the person's own key or ChatGPT plan cost
 //! the wallet nothing and never count.
 //!
 //! The pass leaves those days unstamped: `narrated_at` stays NULL and no
@@ -83,7 +80,6 @@ use sqlx::PgPool;
 
 use crate::api::day_summary::{NarrateOutcome, SaveOutcome};
 use crate::api::findings::Finding;
-use crate::api::project_suggestions::Suggestion;
 use crate::error::{Error, Result};
 use crate::server::AppState;
 
@@ -92,8 +88,6 @@ const DAYS: i64 = 7;
 /// The window people are matched over, around now.
 const PEOPLE_BACK_DAYS: i64 = 90;
 const PEOPLE_AHEAD_DAYS: i64 = 30;
-/// The window the suggestions read, which the pass lets settle first.
-const SUGGESTION_DAYS: i64 = 30;
 /// Rows dated in a window are still arriving when one landed this recently.
 const QUIET: Duration = Duration::from_secs(90);
 /// How often a settling window is looked at again.
@@ -105,8 +99,6 @@ const BUSY_TRIES: u32 = 3;
 const BUSY_WAIT: Duration = Duration::from_secs(30);
 /// A step that fails is tried again after this long.
 const RETRY_WAIT: Duration = Duration::from_secs(60);
-/// Project suggestions are asked for at most this many times.
-const SUGGEST_TRIES: u32 = 3;
 /// After this many days in a row fail, the rest are left to the nightly
 /// writer: the failure is the AI route's, not the day's.
 const FAILURES_IN_A_ROW: u32 = 3;
@@ -128,8 +120,7 @@ const WALLET_OUTCOME: &str = "wallet_empty";
 /// The most wallet calls the pass makes, whatever they cost. The spend limit
 /// adds up what the gateway reports, and a call it reports no cost for adds
 /// nothing, so this bounds a pass the costs can't see. Seven days take four
-/// or five calls each, and the suggestions, Meet yourself and the people a
-/// few more.
+/// or five calls each, and Meet yourself and the people a few more.
 const CALL_LIMIT: i64 = 120;
 /// The feature `day_summary::call_virtues_api` records for cutting a day's
 /// timeline.
@@ -178,12 +169,12 @@ pub struct Day {
     pub route: Option<String>,
 }
 
+/// Always empty: your server suggests no projects. Released apps read
+/// `suggestions.ordinary`, so the field stays until they don't.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Suggestions {
-    pub ordinary: Vec<Suggestion>,
-    /// Always empty: suggestions are one list. Released apps read this
-    /// field, so it stays until they don't.
-    pub sensitive: Vec<Suggestion>,
+    pub ordinary: [serde_json::Value; 0],
+    pub sensitive: [serde_json::Value; 0],
 }
 
 /// `GET /api/setup/meet`.
@@ -196,19 +187,18 @@ pub struct Meet {
     pub suggestions: Suggestions,
     /// The wall's cards read from existing tables (`api::setup_meet`).
     pub wall: crate::api::setup_meet::Wall,
-    /// What the compose step wrote: the first read, the quote, first tasks
-    /// and the skill's discoveries.
+    /// What the compose step wrote: the first read, the quote and the
+    /// skill's discoveries.
     pub compose: crate::api::setup_meet::Compose,
 }
 
-/// Where the pass is. It is done once the suggestions were asked for, no
-/// day is left to write, and the compose step and the skill's discoveries
+/// Where the pass is. It is done once no day is left to write, and the compose step and the skill's discoveries
 /// have ended (`app_setup_meet`). A pass from before the compose step has
 /// no such row, and reads as done without it.
 pub async fn pass(pool: &PgPool) -> Result<Pass> {
-    type Row = (Option<DateTime<Utc>>, bool, bool, bool, bool, bool);
-    let (started_at, suggested, open_days, open_meet, stopped_at_limit, stopped_for_wallet): Row = sqlx::query_as(
-        "SELECT setup_pass_started_at, setup_pass_suggested_at IS NOT NULL, \
+    type Row = (Option<DateTime<Utc>>, bool, bool, bool, bool);
+    let (started_at, open_days, open_meet, stopped_at_limit, stopped_for_wallet): Row = sqlx::query_as(
+        "SELECT setup_pass_started_at, \
                 EXISTS (SELECT 1 FROM app_setup_pass_days WHERE state IN ('waiting', 'writing')), \
                 EXISTS (SELECT 1 FROM app_setup_meet WHERE state IN ('waiting', 'running') \
                           OR (discoveries_started_at IS NOT NULL AND discoveries_ended_at IS NULL)), \
@@ -222,7 +212,7 @@ pub async fn pass(pool: &PgPool) -> Result<Pass> {
     .await?;
     let state = match started_at {
         None => PassState::NotStarted,
-        Some(_) if suggested && !open_days && !open_meet => PassState::Done,
+        Some(_) if !open_days && !open_meet => PassState::Done,
         Some(_) => PassState::Running,
     };
     Ok(Pass { state, started_at, stopped_at_limit, stopped_for_wallet })
@@ -284,11 +274,10 @@ pub async fn meet(pool: &PgPool) -> Result<Meet> {
     let days = days(pool).await?;
     let (_, tz) = home_zone(pool).await;
     let findings = findings(pool, tz).await?;
-    let ordinary = crate::api::project_suggestions::list_open(pool).await?;
     let since = pass.started_at.unwrap_or_else(Utc::now) - chrono::Duration::days(DAYS);
     let wall = crate::api::setup_meet::wall(pool, since, tz).await?;
     let compose = crate::api::setup_meet::composed(pool).await?;
-    Ok(Meet { pass, days, findings, suggestions: Suggestions { ordinary, sensitive: Vec::new() }, wall, compose })
+    Ok(Meet { pass, days, findings, suggestions: Suggestions { ordinary: [], sensitive: [] }, wall, compose })
 }
 
 /// The last read of the findings: the database and zone it was for, when,
@@ -336,7 +325,7 @@ pub async fn begin(pool: &PgPool) -> Result<DateTime<Utc>> {
         tracing::info!(first_started_at = %at, "setup pass: the earlier pass found nothing; starting again");
     }
     let at: DateTime<Utc> = sqlx::query_scalar(
-        "UPDATE app_user_profile SET setup_pass_started_at = now(), setup_pass_suggested_at = NULL \
+        "UPDATE app_user_profile SET setup_pass_started_at = now() \
          WHERE id = $1 RETURNING setup_pass_started_at",
     )
     .bind(&id)
@@ -464,7 +453,7 @@ async fn run(pool: &PgPool) -> Result<()> {
     let today = crate::timezone::home_today(pool).await;
     let mut waited = Duration::ZERO;
 
-    let (from, _) = crate::api::day_summary::day_bounds(today - chrono::Duration::days(SUGGESTION_DAYS), Some(&zone));
+    let (from, _) = crate::api::day_summary::day_bounds(today - chrono::Duration::days(DAYS), Some(&zone));
     let (to, _) = crate::api::day_summary::day_bounds(today, Some(&zone));
     settle(pool, from, to, &mut waited).await?;
 
@@ -474,19 +463,12 @@ async fn run(pool: &PgPool) -> Result<()> {
         now + chrono::Duration::days(PEOPLE_AHEAD_DAYS),
     );
     let db = crate::database::Database::from_pool(pool.clone());
-    // The pages and suggestions still read without new people, so a failure
+    // The pages still read without new people, so a failure
     // here is logged and the pass goes on. The entity-resolution skill retries
     // after the next sync.
     match crate::entity_resolution::people::resolve_people(&db, window, &mut None).await {
         Ok(people) => tracing::info!(people, "setup pass: matched people across contacts, calendar and mail"),
         Err(e) => tracing::warn!(error = %e, "setup pass: matching people failed; going on without it"),
-    }
-
-    if !suggested(pool).await? {
-        suggest(pool).await?;
-        sqlx::query("UPDATE app_user_profile SET setup_pass_suggested_at = now()")
-            .execute(pool)
-            .await?;
     }
 
     write_days(pool, &zone, &mut waited).await?;
@@ -500,12 +482,11 @@ async fn run(pool: &PgPool) -> Result<()> {
 
 /// The `app_ai_calls.feature` of every model call the pass starts: cutting a
 /// day's timeline ([`CUT_FEATURE`]), writing its page
-/// ([`crate::api::day_article::AI_FEATURES`]), the suggestions
-/// ([`crate::api::project_suggestions::FEATURE`]) and Meet yourself's compose
+/// ([`crate::api::day_article::AI_FEATURES`]) and Meet yourself's compose
 /// call ([`crate::api::setup_meet::FEATURE`]). Matching people, rolling up
 /// audio and scoring a day's events make no model call.
 fn pass_features() -> Vec<&'static str> {
-    let mut features = vec![CUT_FEATURE, crate::api::project_suggestions::FEATURE, crate::api::setup_meet::FEATURE];
+    let mut features = vec![CUT_FEATURE, crate::api::setup_meet::FEATURE];
     features.extend(crate::api::day_article::AI_FEATURES);
     features
 }
@@ -574,36 +555,6 @@ pub(crate) async fn has_room(pool: &PgPool, micros: i64) -> Result<bool> {
         return Ok(false);
     }
     Ok(spent(pool).await? + micros <= SPEND_LIMIT_MICROS)
-}
-
-async fn suggested(pool: &PgPool) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT setup_pass_suggested_at IS NOT NULL FROM app_user_profile LIMIT 1")
-        .fetch_one(pool)
-        .await?)
-}
-
-/// Ask for project suggestions, trying again after a failure. A pass that
-/// cannot get them goes on to the days without them. Each try is a model
-/// call, so none starts once the pass is at its spend limit.
-async fn suggest(pool: &PgPool) -> Result<()> {
-    for attempt in 1..=SUGGEST_TRIES {
-        if at_limit(pool).await? {
-            tracing::info!("setup pass: at its spend limit; going on without project suggestions");
-            return Ok(());
-        }
-        match crate::api::project_suggestions::generate_setup_suggestions(pool).await {
-            Ok(stored) => {
-                tracing::info!(stored, "setup pass: project suggestions asked for");
-                return Ok(());
-            }
-            Err(e) if attempt < SUGGEST_TRIES => {
-                tracing::warn!(attempt, error = %e, "setup pass: project suggestions failed; trying again");
-                tokio::time::sleep(RETRY_WAIT * attempt).await;
-            }
-            Err(e) => tracing::error!(error = %e, "setup pass: project suggestions failed; going on without them"),
-        }
-    }
-    Ok(())
 }
 
 /// Write each waiting day, oldest first.
@@ -829,10 +780,6 @@ mod tests {
             .unwrap();
     }
 
-    async fn suggested_now(pool: &PgPool) {
-        sqlx::query("UPDATE app_user_profile SET setup_pass_suggested_at = now()").execute(pool).await.unwrap();
-    }
-
     async fn set_meet(pool: &PgPool, state: &str) {
         sqlx::query("UPDATE app_setup_meet SET state = $1").bind(state).execute(pool).await.unwrap();
     }
@@ -915,15 +862,12 @@ mod tests {
         assert!(days.iter().all(|d| d.state == DayState::Waiting && d.title.is_none() && d.route.is_none()));
     }
 
-    /// The pass is running until the suggestions were asked for and no day
-    /// is waiting or being written, and done after.
+    /// The pass is running while a day is waiting or being written, or
+    /// Meet yourself is not composed, and done after.
     #[sqlx::test(migrations = "./migrations")]
-    async fn the_pass_is_done_once_suggestions_and_every_day_are_settled(pool: PgPool) {
+    async fn the_pass_is_done_once_every_day_is_settled(pool: PgPool) {
         begin(&pool).await.unwrap();
         set_state(&pool, "skipped").await;
-        assert_eq!(pass(&pool).await.unwrap().state, PassState::Running, "no suggestions asked for yet");
-
-        suggested_now(&pool).await;
         let yesterday = crate::timezone::home_today(&pool).await - chrono::Duration::days(1);
         set_day(&pool, yesterday, "writing").await;
         assert_eq!(pass(&pool).await.unwrap().state, PassState::Running, "a day is being written");
@@ -948,7 +892,6 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_written_day_shows_its_page_and_a_skipped_one_is_left_out(pool: PgPool) {
         begin(&pool).await.unwrap();
-        suggested_now(&pool).await;
         set_state(&pool, "skipped").await;
         let today = crate::timezone::home_today(&pool).await;
         let (written, waiting, trashed) =
@@ -986,8 +929,8 @@ mod tests {
         assert_eq!(pass(&pool).await.unwrap().state, PassState::Running, "the pass still has a waiting day");
     }
 
-    /// The whole pass on a record with nothing in it: no people, no
-    /// suggestions, every day skipped for lack of substance, no model call,
+    /// The whole pass on a record with nothing in it: no people, every day
+    /// skipped for lack of substance, no model call,
     /// and the pass is done with no day listed.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_pass_on_an_empty_record_skips_every_day_and_finishes(pool: PgPool) {
@@ -1000,7 +943,6 @@ mod tests {
             rows.iter().all(|r| r.1 == "skipped" && r.2.as_deref() == Some("not_enough")),
             "{rows:?}"
         );
-        assert!(suggested(&pool).await.unwrap());
         let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM app_ai_calls").fetch_one(&pool).await.unwrap();
         assert_eq!(calls, 0, "no model was called");
 
@@ -1031,8 +973,8 @@ mod tests {
     }
 
     /// The pass counts only its own wallet calls: its features, made in the
-    /// server since it began. Once they reach the limit it asks for no
-    /// suggestions and starts no day, and marks every day for the hourly
+    /// server since it began. Once they reach the limit it starts no day,
+    /// and marks every day for the hourly
     /// writer.
     #[sqlx::test(migrations = "./migrations")]
     async fn wallet_calls_at_the_limit_stop_the_pass_and_mark_its_days(pool: PgPool) {
@@ -1045,7 +987,7 @@ mod tests {
         assert_eq!(spent(&pool).await.unwrap(), 0);
         assert!(!at_limit(&pool).await.unwrap());
 
-        ai_call(&pool, crate::api::project_suggestions::FEATURE, Route::Wallet, 4_000_000, None).await;
+        ai_call(&pool, crate::api::setup_meet::FEATURE, Route::Wallet, 4_000_000, None).await;
         ai_call(&pool, "day_summary", Route::Wallet, 1_000_000, None).await;
         ai_call(&pool, "day_article_scout", Route::Wallet, 2_000_000, None).await;
         ai_call(&pool, "day_article_check", Route::Wallet, 2_999_999, None).await;
@@ -1060,7 +1002,6 @@ mod tests {
         let rows = day_rows(&pool).await;
         assert_eq!(rows.len(), DAYS as usize);
         assert!(rows.iter().all(|r| r.1 == "skipped" && r.2.as_deref() == Some(LIMIT_OUTCOME)), "{rows:?}");
-        assert!(suggested(&pool).await.unwrap(), "the suggestions are skipped, and the pass can finish");
         let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM app_ai_calls").fetch_one(&pool).await.unwrap();
         assert_eq!(calls, calls_before, "no model was called");
 
@@ -1168,7 +1109,7 @@ mod tests {
     async fn a_pass_that_never_started_does_not_run(pool: PgPool) {
         run(&pool).await.unwrap();
         assert!(day_rows(&pool).await.is_empty());
-        assert!(!suggested(&pool).await.unwrap());
+        assert_eq!(pass(&pool).await.unwrap().state, PassState::NotStarted);
     }
 
     /// Rows dated in a window that landed a moment ago mean the window is
@@ -1218,7 +1159,7 @@ mod tests {
                 "wall": { "coming_up": [], "places": [], "people": [], "photos": [], "sleep": null, "week": null, "hours": null, "talked": [] },
                 "compose": {
                     "state": "waiting", "now_line": null, "now_receipts": [], "always_line": null, "first_read": null, "quote": null,
-                    "tasks": {}, "discoveries": [], "years": { "people": [], "places": [] },
+                    "discoveries": [], "years": { "people": [], "places": [] },
                 },
             })
         );
@@ -1226,22 +1167,6 @@ mod tests {
         begin(&pool).await.unwrap();
         let yesterday = crate::timezone::home_today(&pool).await - chrono::Duration::days(1);
         write_page(&pool, yesterday, "You and Nick moved the couch.[^ev-1]\n").await;
-        let now = Utc::now();
-        message(&pool, "msg_1", "Can you help me move the couch on Saturday?", now - chrono::Duration::days(9)).await;
-        message(&pool, "msg_2", "The movers cancelled, so it's just us and the van.", now - chrono::Duration::days(3)).await;
-        let evidence = serde_json::json!([
-            { "text": "Nov 3, to Nick: Can you help me move the couch on Saturday?", "route": "/record/communication_message/msg_1", "date": (now - chrono::Duration::days(9)).date_naive() },
-            { "text": "Nov 9, to Nick: The movers cancelled, so it's just us and the van.", "route": "/record/communication_message/msg_2", "date": (now - chrono::Duration::days(3)).date_naive() },
-        ]);
-        sqlx::query(
-            "INSERT INTO app_project_suggestions (id, name, brief, evidence) \
-             VALUES ('tsug_move', 'Move to the new flat', 'You are moving with Nick''s help.', $1)",
-        )
-        .bind(evidence)
-        .execute(&pool)
-        .await
-        .unwrap();
-
         let v = serde_json::to_value(meet(&pool).await.unwrap()).unwrap();
         let keys = |v: &serde_json::Value| -> Vec<String> {
             let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
@@ -1249,7 +1174,7 @@ mod tests {
             k
         };
         assert_eq!(keys(&v), ["compose", "days", "findings", "pass", "suggestions", "wall"]);
-        assert_eq!(keys(&v["compose"]), ["always_line", "discoveries", "first_read", "now_line", "now_receipts", "quote", "state", "tasks", "years"]);
+        assert_eq!(keys(&v["compose"]), ["always_line", "discoveries", "first_read", "now_line", "now_receipts", "quote", "state", "years"]);
         assert_eq!(v["compose"]["state"], "waiting", "begin opens the compose step");
         assert_eq!(keys(&v["wall"]), ["coming_up", "hours", "people", "photos", "places", "reading", "sleep", "sources", "talked", "week"]);
         assert_eq!(v["pass"]["state"], "running");
@@ -1264,13 +1189,7 @@ mod tests {
         assert_eq!(days[1]["state"], "waiting");
         assert!(days[1]["title"].is_null() && days[1]["abstract"].is_null() && days[1]["route"].is_null());
 
-        assert_eq!(keys(&v["suggestions"]), ["ordinary", "sensitive"]);
-        let s = &v["suggestions"]["ordinary"][0];
-        assert_eq!(keys(s), ["brief", "evidence", "id", "name"]);
-        assert_eq!(s["id"], "tsug_move");
-        assert_eq!(keys(&s["evidence"][0]), ["route", "text"]);
-        assert_eq!(s["evidence"][0]["route"], "/record/communication_message/msg_1");
-        assert!(v["suggestions"]["sensitive"].as_array().unwrap().is_empty());
+        assert_eq!(v["suggestions"], serde_json::json!({ "ordinary": [], "sensitive": [] }), "released apps still read the field");
     }
 
     /// Each writer outcome lands the day in the state the page reads.

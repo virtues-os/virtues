@@ -51,7 +51,8 @@ of it opens the thing in the list.
 - **A suggested project.** Where stars thicken away from every project, a
   dashed ring and a card say "These look like one thing" with Make it a
   project and Not now. Not now carries no penalty and does not come back for
-  the same records.
+  the same records. On hold: on 2026-12-14 the owner turned suggested
+  projects off ("not working well"). Ask the owner before building this.
 - **The time bar.** 12 weeks, with the 4-week window. Play steps through the
   weeks and the clusters gather and thin.
 - **3D and Share.** 3D tilts the field so height is time and turns slowly;
@@ -68,9 +69,6 @@ of it opens the thing in the list.
 - **Filing** (`api/project_records.rs`) puts records in projects with a
   reason, and a removal stays removed. Records are mostly filed at the level
   of a conversation (`data_*_session`), not single messages.
-- **Project suggestions** (`api/project_suggestions.rs`) propose projects
-  from cited evidence, with neutral names for sensitive subjects. They run
-  once, after setup.
 - **A last-seen mark** exists for skills (`app_skills.seen_at`,
   `api/attention.rs`). The Inbox has none yet.
 - **`app_projects.centroid`** is kept at the embedding width but nothing reads
@@ -114,7 +112,8 @@ of it opens the thing in the list.
    mark is `ui_preferences.inbox_seen_at`, and the digest is a panel on the
    field.
 3. **The sentence and suggestions.** The header sentence with linked names,
-   and suggested projects where stars thicken. Needs gaps 4 and 5.
+   and suggested projects where stars thicken (on hold, see above). Needs
+   gaps 4 and 5.
 4. **3D and Share.** The 3D field, flying, and the Share snapshot. Built:
    height is time over the twelve weeks, the fly keys work only while the
    pointer is on the field, and Share copies or saves a picture with people's

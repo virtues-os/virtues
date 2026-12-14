@@ -77,7 +77,6 @@ export function reasonOf(it: InboxItem, now: Date = new Date()): string {
 	if (it.task) return taskReason(it, now);
 	if (it.change) return CHANGE_REASON[it.change.kind];
 	// What your server noticed says when it is for, a question says what it
-	// is about, and a suggested project and what your server needs say what
-	// they are.
+	// is about, and what your server needs says what it is.
 	return it.meta;
 }

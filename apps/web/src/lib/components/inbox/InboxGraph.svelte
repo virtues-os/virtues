@@ -650,8 +650,8 @@
 	});
 
 	// ── what floats over the field ─────────────────────────────────────────
-	const itemKind = (it: InboxItem) => (it.suggestion || it.change ? 'Suggested by Virtues' : it.kind === 'task' ? 'Task' : it.kind === 'insight' ? 'Insight' : 'For you');
-	const markOf = (it: InboxItem) => (it.suggestion || it.change ? 'star' : it.done ? 'done' : it.ring <= 1 ? 'now' : 'later');
+	const itemKind = (it: InboxItem) => (it.change ? 'Suggested by Virtues' : it.kind === 'task' ? 'Task' : it.kind === 'insight' ? 'Insight' : 'For you');
+	const markOf = (it: InboxItem) => (it.change ? 'star' : it.done ? 'done' : it.ring <= 1 ? 'now' : 'later');
 	const openCount = (id: string) => items.filter((it) => projectIdOf(it) === id && !it.done).length;
 	const counts = (id: string) => {
 		const c = clusterOf.get(id)!;

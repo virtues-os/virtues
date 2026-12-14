@@ -33,7 +33,7 @@
 	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
-	import type { Note, ProjectSuggestion, ProjectSummary, Suggestion, Task } from '$lib/api/client';
+	import type { Note, ProjectSummary, Suggestion, Task } from '$lib/api/client';
 	import { SNAPPY } from '$lib/utils/springEasing';
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
@@ -56,7 +56,6 @@
 	import InboxGraph from '$lib/components/inbox/InboxGraph.svelte';
 	import InboxMap from '$lib/components/inbox/InboxMap.svelte';
 	import QuestionDetail from '$lib/components/inbox/QuestionDetail.svelte';
-	import SuggestionDetail from '$lib/components/inbox/SuggestionDetail.svelte';
 	import ChangeDetail from '$lib/components/inbox/ChangeDetail.svelte';
 	import InboxCalendar from '$lib/components/inbox/InboxCalendar.svelte';
 	import CalendarPopover from '$lib/components/inbox/CalendarPopover.svelte';
@@ -68,7 +67,6 @@
 		capSections,
 		WAITING_OPEN,
 		questionItem,
-		suggestionItem,
 		changeItem,
 		waitingItem,
 		inboxItems,
@@ -99,7 +97,6 @@
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { questionsStore } from '$lib/stores/questions.svelte';
-	import { projectSuggestionsStore } from '$lib/stores/project-suggestions.svelte';
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
 	import { waitingStore } from '$lib/stores/waiting.svelte';
 	import { openExternal } from '$lib/tauri/bridge';
@@ -230,7 +227,6 @@
 		notesStore.start();
 		attention.start();
 		void questionsStore.load();
-		void projectSuggestionsStore.load();
 		void suggestionsStore.load();
 		if (at === 'inbox') waitingStore.start();
 		const tick = setInterval(() => (now = new Date()), 60_000);
@@ -315,8 +311,6 @@
 
 	/** What your server asks you. Only the List draws these. */
 	const asks = $derived(questionsStore.items.map(questionItem));
-	/** The projects your server suggests. Only the List draws these. */
-	const suggests = $derived(projectSuggestionsStore.items.map(suggestionItem));
 	/** The changes your server suggests. Only the List draws these. */
 	const changes = $derived(suggestionsStore.items.map(changeItem));
 	/** The messages, mail and invites that wait on you. Only the Inbox lists these. */
@@ -331,7 +325,7 @@
 			: [],
 	);
 	/** The rows that are not in `items`, which only the List draws. */
-	const listOnly = $derived([...asks, ...suggests, ...changes, ...waits, ...doneRows]);
+	const listOnly = $derived([...asks, ...changes, ...waits, ...doneRows]);
 	// Looking at the Inbox is what clears its sidebar dot: what shows while it
 	// is in front is seen, including what arrives while you read.
 	$effect(() => {
@@ -342,7 +336,7 @@
 
 	/** Every part of the list has arrived once, so its rows do not move down as you start to read. */
 	const listReady = $derived(
-		tasksStore.loaded && questionsStore.loaded && projectSuggestionsStore.loaded && suggestionsStore.loaded && attention.loaded && (at !== 'inbox' || waitingStore.loaded),
+		tasksStore.loaded && questionsStore.loaded && suggestionsStore.loaded && attention.loaded && (at !== 'inbox' || waitingStore.loaded),
 	);
 
 	/**
@@ -405,7 +399,7 @@
 	 * after it what left on its own overnight (`gone`), which is no longer
 	 * waiting and is not counted.
 	 */
-	const waitingRows = $derived(inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }, now));
+	const waitingRows = $derived(inboxItems({ items, questions: asks, suggestions: changes, waiting: waits }, now));
 	/**
 	 * The pills over Now. The same kinds are there every day, so the row does
 	 * not move; a kind with nothing in it shows no number. Invites join when
@@ -553,15 +547,6 @@
 		slideRow(`change:${c.id}`);
 		void suggestionsStore.setAside(c);
 	}
-	/** Start or leave a project your server suggests, with its row closing up. */
-	function startSuggested(p: ProjectSuggestion) {
-		slideRow(`suggest:${p.id}`);
-		void projectSuggestionsStore.start(p);
-	}
-	function suggestedNotNow(p: ProjectSuggestion) {
-		slideRow(`suggest:${p.id}`);
-		void projectSuggestionsStore.setAside(p);
-	}
 	/** Set a task for later, at `when`. It leaves the list, and the toast is the way back. */
 	async function laterAt(it: InboxItem, when: Date) {
 		later = null;
@@ -644,13 +629,6 @@
 			// A question about a name is answered by choosing a person on its page.
 			if (c.kind === 'who') return [notNow];
 			return [{ label: c.kind === 'task' ? 'Add task' : 'Stop adding them', primary: true, run: () => acceptChange(c) }, notNow];
-		}
-		if (it.suggestion) {
-			const p = it.suggestion;
-			return [
-				{ label: 'Start this project', primary: true, run: () => startSuggested(p) },
-				{ label: "Don't suggest this", run: () => suggestedNotNow(p) },
-			];
 		}
 		const task = it.task;
 		if (!task || it.kind !== 'task' || isClosed(task)) return [];
@@ -796,13 +774,6 @@
 			return url ? [{ label: 'Open', run: () => void openExternal(url) }] : [];
 		}
 		if (it.question) return [{ label: 'Answer', run: () => pick(it.key) }];
-		if (it.suggestion) {
-			const s = it.suggestion;
-			return [
-				{ label: 'Start', run: () => startSuggested(s) },
-				{ label: 'Not now', run: () => suggestedNotNow(s) },
-			];
-		}
 		if (it.change) {
 			const c = it.change;
 			const notNow = { label: 'Not now', run: () => changeNotNow(c) };
@@ -835,14 +806,7 @@
 			const t = it.task;
 			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => putAway(t) });
 		}
-		if (it.suggestion) {
-			const s = it.suggestion;
-			menu.push(
-				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => startSuggested(s) },
-				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => suggestedNotNow(s) },
-				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => projectSuggestionsStore.remove(s) },
-			);
-		} else if (it.change) {
+		if (it.change) {
 			const c = it.change;
 			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => acceptChange(c) });
 			menu.push(
@@ -1120,7 +1084,7 @@
 		// A narrow pane, as on a phone, opens these under their row: a question,
 		// a suggestion, and a message, an email or an invite, which have no
 		// page of their own to go to.
-		const under = !!(it.question || it.suggestion || it.change || it.waiting);
+		const under = !!(it.question || it.change || it.waiting);
 		if (!wide && under && pickedKey === key) {
 			choice = { kind: 'rest' };
 			return;
@@ -1230,7 +1194,7 @@
 	 * page: the kinds `nextSteps` answers for.
 	 */
 	const docked = $derived(
-		at === 'inbox' && current && (current.waiting || current.change || current.suggestion || (current.kind === 'task' && current.task && !isClosed(current.task))) ? current : null,
+		at === 'inbox' && current && (current.waiting || current.change || (current.kind === 'task' && current.task && !isClosed(current.task))) ? current : null,
 	);
 	/**
 	 * The List is empty: nothing of yours is waiting at all, today or later.
@@ -1495,9 +1459,6 @@
 {#snippet rowUnder(it: InboxItem)}
 	{#if it.question}
 		<QuestionDetail question={it.question} compact onAnswer={(a) => reply(it, a)} />
-	{:else if it.suggestion}
-		{@const s = it.suggestion}
-		<SuggestionDetail suggestion={s} compact onStart={() => startSuggested(s)} onNotNow={() => suggestedNotNow(s)} />
 	{:else if it.change}
 		{@const c = it.change}
 		<ChangeDetail change={c} compact onAccept={() => acceptChange(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => changeNotNow(c)} />
@@ -1555,7 +1516,7 @@
 			{#if current}
 				<IconButton icon="mynaui:chevron-up" label="Previous" shortcut="K" onclick={() => step(-1)} />
 				<IconButton icon="mynaui:chevron-down" label="Next" shortcut="J" onclick={() => step(1)} />
-				{#if !current.question && !current.suggestion && !current.change}
+				{#if !current.question && !current.change}
 					<IconButton icon="mynaui:arrow-up-right" label="Open on its own" shortcut="↵" onclick={() => openItem(current)} />
 				{/if}
 			{/if}
@@ -1760,11 +1721,6 @@
 				{:else if current?.question}
 					{@const q = current.question}
 					<div class="map-fill"><QuestionDetail question={q} onAnswer={(a) => reply(current, a)} /></div>
-				{:else if current?.suggestion}
-					{@const s = current.suggestion}
-					<div class="block">
-						<SuggestionDetail suggestion={s} docked={!!docked} onStart={() => startSuggested(s)} onNotNow={() => suggestedNotNow(s)} />
-					</div>
 				{:else if current?.change}
 					{@const c = current.change}
 					<div class="block">
@@ -1832,7 +1788,7 @@
 				{#if docked}
 					{@const it = docked}
 					<!-- What to do with it next, floating at the bottom of its page. -->
-					<div class="command" class:left={!it.task} class:in-block={!!it.change || !!it.suggestion}>
+					<div class="command" class:left={!it.task} class:in-block={!!it.change}>
 						<CommandDock
 							steps={nextSteps(it)}
 							placeholder="Say what to do with this, or press Return for the next"

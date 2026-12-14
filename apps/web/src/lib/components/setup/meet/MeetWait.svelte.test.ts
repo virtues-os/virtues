@@ -25,7 +25,6 @@ function meet(over: { days?: SetupMeet['days']; reading?: boolean } = {}): Setup
 		pass: { state: 'running', started_at: '2026-12-09T09:00:00Z' },
 		days,
 		findings: [],
-		suggestions: { ordinary: [] },
 		wall: {
 			coming_up: [],
 			places: [],

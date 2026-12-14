@@ -1080,25 +1080,6 @@ async fn forget_quotes(tx: &mut Transaction<'_, Postgres>, routes: &[String]) ->
         .execute(&mut **tx)
         .await?
         .rows_affected();
-    // The setup pass's suggestions arrive with migration 0103. A server that
-    // has not applied it has none to change.
-    // TODO(2026-11-28): drop this check once 0103 is committed and applied.
-    let has_setup_suggestions: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.app_project_suggestions') IS NOT NULL").fetch_one(&mut **tx).await?;
-    if has_setup_suggestions {
-        changed += sqlx::query(&format!(
-            "DELETE FROM app_project_suggestions WHERE {QUOTES} AND status = 'open' AND jsonb_array_length({LEFT}) < 2"
-        ))
-        .bind(routes)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
-        changed += sqlx::query(&format!("UPDATE app_project_suggestions SET evidence = {LEFT} WHERE {QUOTES}"))
-            .bind(routes)
-            .execute(&mut **tx)
-            .await?
-            .rows_affected();
-    }
     Ok(changed)
 }
 

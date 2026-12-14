@@ -21,7 +21,7 @@
 
 use anyhow::Result;
 use virtues::api::project_records::{self, FiledNew, ReadThrough};
-use virtues::sessionize::{arcs, summaries, Kind};
+use virtues::sessionize::{summaries, Kind};
 use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
 /// Where the new-records step read to, in this skill's state.
@@ -52,14 +52,6 @@ async fn main() -> Result<()> {
                 notes.push(format!("{} not read: {e}", noun(kind)));
             }
         }
-    }
-
-    // A chain of conversations that continue each other and are filed
-    // nowhere is offered as a suggestion, at most one a day. It reads the
-    // `continues` links the reads above write.
-    if let Err(e) = arcs::suggest(&pool).await {
-        tracing::warn!(error = %e, "linked conversations not checked");
-        notes.push(format!("linked conversations not checked: {e}"));
     }
 
     // Absent on the first run, and unreadable after a change to its shape.

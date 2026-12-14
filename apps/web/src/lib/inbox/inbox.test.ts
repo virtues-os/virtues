@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink, Waiting } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { buildItems, changeItem, doneItem, earlierStart, goneStart, inboxItems, laterItems, listSections, pillOf, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
+import { buildItems, changeItem, doneItem, earlierStart, goneStart, inboxItems, laterItems, listSections, pillOf, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
@@ -114,18 +114,12 @@ describe('buildItems', () => {
 		]);
 	});
 
-	it('lists a suggested project under Triage in every arrangement', () => {
+	it('lists a suggested change under Triage in every arrangement', () => {
 		const items = buildItems({ tasks: [task({ id: 'b', due_on: '2026-03-12' })], notes: [note], attention: [alert], active: new Set(), now: NOW });
-		const suggested = suggestionItem({
-			id: 'tsug_1',
-			name: 'Fix the bike before the spring ride',
-			brief: 'You wrote to the bike shop twice and put the ride on your calendar.',
-			evidence: [{ text: 'Spring ride, Saturday', route: '/day/2026-03-14' }],
-		});
-		expect(suggested).toMatchObject({ key: 'suggest:tsug_1', title: 'Fix the bike before the spring ride', meta: 'Suggested project', glyph: 'mynaui:layers-three' });
+		const suggested = changeItem({ id: 'sug_1', kind: 'who', sentence: 'Who is Sam?', project_id: null, project_name: null, payload: {}, evidence: [] } as never);
 		for (const arrange of ['time', 'threads', 'people', 'places'] as const) {
 			const sections = shape(sectionsOf(items, arrange, { suggestions: [suggested] }));
-			expect(sections[0]).toEqual(['Triage', ['suggest:tsug_1']]);
+			expect(sections[0]).toEqual(['Triage', ['change:sug_1']]);
 			expect(sections.at(-1)).toEqual(['Your server', ['attention:backup']]);
 		}
 	});

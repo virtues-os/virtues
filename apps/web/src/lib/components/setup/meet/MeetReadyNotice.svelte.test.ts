@@ -24,10 +24,9 @@ const { default: MeetReadyNotice, markMeetSeen, markMeetSkipped } = await import
 const START = '2030-03-04T10:00:00Z';
 const meet = (pass: string, compose: string | null) => ({
 	pass: { state: pass, started_at: pass === 'not_started' ? null : START },
-	compose: compose ? { state: compose, first_read: null, quote: null, tasks: {}, discoveries: [] } : null,
+	compose: compose ? { state: compose, first_read: null, quote: null, discoveries: [] } : null,
 	days: [],
 	findings: [],
-	suggestions: { ordinary: [] },
 });
 
 let mounted: ReturnType<typeof mount> | null = null;
