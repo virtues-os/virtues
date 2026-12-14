@@ -201,8 +201,9 @@
 	function navigateToDay(date: Date) {
 		const slug = getLocalDateSlug(date);
 		if (slug === currentDateSlug) return;
-		// Stepping through days moves this tab, kept or not.
-		windowShellStore.open(`/day/day_${slug}`);
+		// Stepping through days moves this item in place, so the days list
+		// beside it keeps its place.
+		windowShellStore.openInPlace(`/day/day_${slug}`);
 	}
 
 	let scrollContainerEl = $state<HTMLElement | null>(null);

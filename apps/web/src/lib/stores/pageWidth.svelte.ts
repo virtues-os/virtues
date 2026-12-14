@@ -89,6 +89,8 @@ interface Declared {
 class PageWidthStore {
 	#chosen = $state<Record<string, PageWidthChoice>>(load());
 	#byTab = $state<Record<string, Declared>>({});
+	/** What a view draws beside its page column, in px: the wiki's list. */
+	#beside = $state<Record<string, number>>({});
 	#fit = $state(loadFit());
 
 	/** What a tab's view declared, if it has a width at all. */
@@ -144,7 +146,23 @@ class PageWidthStore {
 		const w = this.widthFor(d.kind, d.initial, d.sheet);
 		if (w === "full") return undefined;
 		const css = w === "reading" && d.reading ? d.reading : PAGE_WIDTH_CSS[w];
-		return `calc(${css} + 2 * var(--page-fit-gutter))`;
+		const beside = this.#beside[tabId] ?? 0;
+		return `calc(${css} + 2 * var(--page-fit-gutter)${beside ? ` + ${beside}px` : ""})`;
+	}
+
+	/**
+	 * Say that a tab's view draws something beside its page column, `px`
+	 * wide, so a fitted page makes room for it. The result takes it away.
+	 */
+	besideFor(tabId: string, px: number): () => void {
+		untrack(() => {
+			this.#beside[tabId] = px;
+		});
+		return () => {
+			untrack(() => {
+				if (this.#beside[tabId] === px) delete this.#beside[tabId];
+			});
+		};
 	}
 
 	declare(tabId: string, d: Omit<Declared, "token">): () => void {

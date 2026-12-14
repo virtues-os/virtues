@@ -2,12 +2,25 @@
 	/**
 	 * WikiDetailView - Tab wrapper for WikiContent
 	 *
-	 * This is a thin wrapper that passes tab data to the platform-agnostic
-	 * WikiContent component and handles tab-specific concerns like label updates.
+	 * It passes tab data to the platform-agnostic WikiContent component and
+	 * handles tab-specific concerns like label updates.
+	 *
+	 * A day page has your days listed beside it (WikiListPane), as a mail app
+	 * keeps its list beside the message. You can hide the list (⌘⇧D) and drag
+	 * its edge; both choices are kept in this browser. A pane narrower than
+	 * the list and a page together, and the phone, show the page alone.
 	 */
+	import { untrack } from 'svelte';
 	import type { Tab } from '$lib/tabs/types';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { WikiContent } from '$lib/components/views';
+	import PaneDivider from '$lib/components/PaneDivider.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
+	import WikiListPane from '$lib/components/wiki/WikiListPane.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
+	import { usePageActions } from '$lib/stores/paneActions.svelte';
+	import { pageWidth } from '$lib/stores/pageWidth.svelte';
+	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
@@ -21,11 +34,148 @@
 	function handleLabelChange(label: string) {
 		windowShellStore.updateTab(tab.id, { label });
 	}
+
+	// ── The list beside the page ──────────────────────────────────────────
+
+	const SHOWN_KEY = 'virtues-wiki-list';
+	const WIDTH_KEY = 'virtues-wiki-list-width';
+	const LIST_MIN = 260;
+	const LIST_DEFAULT = 340;
+	/** The page keeps at least this much beside the list. */
+	const PAGE_MIN = 560;
+
+	const current = $derived(kind === 'day' && entityId?.startsWith('day_') ? entityId.slice(4) : null);
+	const hasList = $derived(kind === 'day');
+
+	let paneWidth = $state(0);
+	let hidden = $state(read(SHOWN_KEY) === 'hidden');
+	let chosenWidth = $state<number | null>(Number(read(WIDTH_KEY)) || null);
+	let pane = $state<ReturnType<typeof WikiListPane> | null>(null);
+
+	/** Room for the list and a page beside it. Before the pane is measured, assume there is. */
+	const roomy = $derived(!mobileLayout.isMobile && (paneWidth === 0 || paneWidth >= LIST_MIN + PAGE_MIN));
+	const listShown = $derived(hasList && roomy && !hidden);
+	const listMax = $derived(Math.max(LIST_MIN, paneWidth - PAGE_MIN));
+	const listWidth = $derived(Math.min(chosenWidth ?? LIST_DEFAULT, listMax));
+
+	function read(key: string): string | null {
+		try {
+			return localStorage.getItem(key);
+		} catch {
+			// Storage can be off (a private window): the list shows at its own width.
+			return null;
+		}
+	}
+	function write(key: string, value: string | null) {
+		try {
+			if (value === null) localStorage.removeItem(key);
+			else localStorage.setItem(key, value);
+		} catch {
+			// Storage can be off: the choice lasts until the page is left.
+		}
+	}
+
+	function setHidden(h: boolean) {
+		hidden = h;
+		write(SHOWN_KEY, h ? 'hidden' : null);
+	}
+	function setWidth(w: number | null) {
+		chosenWidth = w;
+		write(WIDTH_KEY, w === null ? null : String(w));
+	}
+
+	function openDay(date: string) {
+		if (date === current) return;
+		windowShellStore.openInPlace(`/day/day_${date}`);
+	}
+
+	// A fitted page makes room for the list.
+	$effect(() => {
+		if (!listShown) return;
+		return pageWidth.besideFor(tab.id, listWidth);
+	});
+
+	// With the list hidden, the page's toolbar has the button that shows it.
+	usePageActions(() => (hasList && roomy && hidden ? showList : null));
+
+	// The registry is state, and registering reads it: untracked, or this
+	// effect would run again on its own write.
+	$effect(() => {
+		if (!hasList) return;
+		return untrack(() => shortcuts.register(
+			{
+				id: 'wiki.list.toggle',
+				keys: 'mod+shift+d',
+				label: 'Show or hide your days',
+				group: 'Wiki',
+				when: () => active && roomy,
+				run: () => setHidden(!hidden),
+			},
+			{
+				id: 'wiki.list.date',
+				keys: 'mod+g',
+				label: 'Go to a date',
+				group: 'Wiki',
+				when: () => active && roomy,
+				run: () => {
+					setHidden(false);
+					queueMicrotask(() => pane?.openCalendar());
+				},
+			},
+			{
+				id: 'wiki.list.search',
+				keys: 'mod+f',
+				label: 'Search your days',
+				group: 'Wiki',
+				when: () => active && roomy,
+				run: () => {
+					setHidden(false);
+					queueMicrotask(() => void pane?.startSearch());
+				},
+			},
+		));
+	});
 </script>
 
-<WikiContent
-	{kind}
-	{entityId}
-	{active}
-	onLabelChange={handleLabelChange}
-/>
+{#snippet showList()}
+	<IconButton icon="mynaui:sidebar" label="Show your days" shortcut={shortcuts.hint('mod+shift+d')} onclick={() => setHidden(false)} />
+{/snippet}
+
+<div class="split" bind:clientWidth={paneWidth}>
+	{#if listShown}
+		<div class="list" style:width="{listWidth}px">
+			<WikiListPane bind:this={pane} {current} onOpenDay={openDay} onHide={() => setHidden(true)} />
+		</div>
+		<PaneDivider
+			width={listWidth}
+			min={LIST_MIN}
+			max={listMax}
+			label="Resize your days. Double-click to put it back"
+			onchange={setWidth}
+			onreset={() => setWidth(null)}
+		/>
+	{/if}
+	<div class="page">
+		<WikiContent {kind} {entityId} {active} onLabelChange={handleLabelChange} />
+	</div>
+</div>
+
+<style>
+	.split {
+		display: flex;
+		height: 100%;
+		min-height: 0;
+	}
+	.list {
+		flex: none;
+		height: 100%;
+		min-width: 0;
+		border-right: 1px solid var(--color-border-subtle);
+	}
+	.page {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+	}
+</style>

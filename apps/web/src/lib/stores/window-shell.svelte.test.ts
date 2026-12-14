@@ -93,6 +93,20 @@ describe('the main view', () => {
 	});
 });
 
+describe('opening in place', () => {
+	it('keeps one item and walks back through its own history', () => {
+		shell.open('/day/day_2026-12-01');
+		const id = shell.main?.id;
+		shell.openInPlace('/day/day_2026-12-02');
+		shell.openInPlace('/day/day_2026-12-03');
+		expect(items()).toEqual(['/chat/chat_a', '/day/day_2026-12-03']);
+		expect(shell.main?.id).toBe(id);
+		shell.goBack();
+		expect(main()).toBe('/day/day_2026-12-02');
+		expect(shell.main?.id).toBe(id);
+	});
+});
+
 describe('the side pane', () => {
 	it('opens beside as a tab in the main item\'s set, without replacing one', () => {
 		shell.openBeside('/page/page_1');

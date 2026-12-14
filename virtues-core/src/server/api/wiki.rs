@@ -165,6 +165,7 @@ pub fn routes() -> Router<AppState> {
         )
         // Wiki - Day
         .route("/api/wiki/days", get(wiki_list_days_handler))
+        .route("/api/wiki/days/search", post(wiki_search_days_handler))
         .route("/api/wiki/activity", get(wiki_day_activity_handler))
         .route("/api/wiki/on-this-day", get(wiki_on_this_day_handler))
         .route(
@@ -1095,6 +1096,24 @@ pub async fn wiki_list_days_handler(
         .unwrap_or(today - chrono::Duration::days(30));
     let end_date = query.end_date.unwrap_or(today);
     api_response(crate::api::wiki_days::list_days(state.db.pool(), start_date, end_date).await)
+}
+
+#[derive(Deserialize)]
+pub struct DaySearchBody {
+    pub q: String,
+}
+
+/// The days whose page mentions `q`, newest first, at most 50. A POST, so
+/// what you search your own days for stays out of URLs and access logs.
+pub async fn wiki_search_days_handler(
+    State(state): State<AppState>,
+    Json(b): Json<DaySearchBody>,
+) -> Response {
+    let q = b.q.trim();
+    if q.is_empty() {
+        return api_response(Ok::<_, Error>(Vec::<crate::api::wiki_days::WikiDay>::new()));
+    }
+    api_response(crate::api::wiki_days::search_days(state.db.pool(), q, 50).await)
 }
 
 /// Per-day activity counts for the wiki calendar heatmap

@@ -1226,6 +1226,23 @@ class WindowShellStore {
 			: this.openMain(route, options?.label);
 	}
 
+	/**
+	 * Open a route in the item in front, in place: its view stays mounted and
+	 * Back walks that item's own history. Moving from one day to another uses
+	 * it, so the days list beside the page keeps its place and its scroll.
+	 */
+	openInPlace(route: string, surface?: Surface): string {
+		if (this.wantsSide(surface)) return this.openSideHere(route);
+		const main = this.main;
+		const { effectiveRoute, fields } = this.identityFromRoute(route);
+		if (!main || main.type === 'browser' || fields.type === 'browser') return this.open(route, { surface });
+		if (main.route === effectiveRoute) {
+			this.focus = 'main';
+			return main.id;
+		}
+		return this.walk(main.id, effectiveRoute, fields);
+	}
+
 	/** The new chat on a surface that has no message yet, if there is one. */
 	private emptyChatIn(surface?: Surface): Tab | undefined {
 		if (this.wantsSide(surface)) {
