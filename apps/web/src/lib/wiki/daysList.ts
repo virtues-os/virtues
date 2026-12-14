@@ -1,8 +1,8 @@
 /**
  * The days list beside a day page: each day's date and nothing else, newest
  * first. A day with a page reads in full ink, a day with records and no page
- * reads quieter, and a run of days with nothing recorded folds into one
- * small row ("December 1–3, 2026"). A little air separates the weeks.
+ * reads quieter and says "No page yet", and a run of days with nothing
+ * recorded folds into one row that says so ("December 1–3, 2026").
  *
  * Everything here is pure, so the list's shape is tested without a page.
  */
@@ -27,8 +27,7 @@ export type DayTitle = string;
 
 export type DayRow =
 	| { kind: 'day'; date: string; title: DayTitle; page: boolean; today: boolean }
-	| { kind: 'gap'; from: string; to: string; title: DayTitle }
-	| { kind: 'week' };
+	| { kind: 'gap'; from: string; to: string; title: DayTitle };
 
 export function dayTitle(slug: string): DayTitle {
 	const d = parseDateSlug(slug);
@@ -52,12 +51,6 @@ function addDays(slug: string, n: number): string {
 	return getLocalDateSlug(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
 }
 
-/** The Monday a day's week starts on. */
-function weekOf(slug: string): string {
-	const d = parseDateSlug(slug);
-	return addDays(slug, -((d.getDay() + 6) % 7));
-}
-
 /**
  * The rows from `today` back to `until`, newest first. Today is always a
  * row, so the list opens on it even before your server has the day. A day
@@ -67,18 +60,11 @@ function weekOf(slug: string): string {
 export function dayRows(days: readonly ListedDay[], today: string, until: string): DayRow[] {
 	const byDate = new Map(days.map((d) => [d.date, d]));
 	const rows: DayRow[] = [];
-	/** The oldest day of the last row, to tell when a week ends. */
-	let last: string | null = null;
-	const push = (row: DayRow, newest: string, oldest: string) => {
-		if (last && weekOf(last) !== weekOf(newest)) rows.push({ kind: 'week' });
-		rows.push(row);
-		last = oldest;
-	};
 
 	let gapTo: string | null = null;
 	let gapFrom: string | null = null;
 	const closeGap = () => {
-		if (gapTo && gapFrom) push({ kind: 'gap', from: gapFrom, to: gapTo, title: gapTitle(gapFrom, gapTo) }, gapTo, gapFrom);
+		if (gapTo && gapFrom) rows.push({ kind: 'gap', from: gapFrom, to: gapTo, title: gapTitle(gapFrom, gapTo) });
 		gapTo = gapFrom = null;
 	};
 
@@ -91,7 +77,7 @@ export function dayRows(days: readonly ListedDay[], today: string, until: string
 		}
 		closeGap();
 		const page = !!day?.article?.trim();
-		push({ kind: 'day', date, title: dayTitle(date), page, today: date === today }, date, date);
+		rows.push({ kind: 'day', date, title: dayTitle(date), page, today: date === today });
 	}
 	closeGap();
 	return rows;

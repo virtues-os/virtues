@@ -16,7 +16,7 @@
 	import PersonPicture from "./PersonPicture.svelte";
 	import { glide } from "$lib/actions/glide";
 	import { listOrganizations, listPeople, listPlaces, listThings } from "$lib/wiki/api";
-	import { byName, kindLabel, matchName, subjectDetail, type SubjectKind, type SubjectRow } from "$lib/wiki/subjectsList";
+	import { byName, kindLabel, matchName, mentions, subjectDetail, tellApart, type SubjectKind, type SubjectRow } from "$lib/wiki/subjectsList";
 	import { veil } from "$lib/stores/veil.svelte";
 
 	interface Props {
@@ -35,39 +35,65 @@
 	let failed = $state(false);
 	let body = $state<HTMLElement | null>(null);
 
+	// Rows that share a name end in what tells them apart (`tellApart`): a
+	// place's address, then its category, then how often it is mentioned.
 	async function load(k: SubjectKind): Promise<SubjectRow[]> {
 		switch (k) {
 			case "person":
-				return (await listPeople()).map((p) => ({ id: p.id, name: p.name, detail: subjectDetail(p.relationship_category, p.name), picture: p.picture, page: true }));
+				return tellApart(
+					(await listPeople()).map((p) => {
+						const detail = subjectDetail(p.relationship_category, p.name);
+						return { id: p.id, name: p.name, detail, picture: p.picture, page: true, alts: [detail, mentions(p.ref_count)] };
+					}),
+				);
 			case "place":
-				return (await listPlaces()).map((p) => ({ id: p.id, name: p.name, detail: subjectDetail(p.category, p.name), picture: null, page: true }));
+				return tellApart(
+					(await listPlaces()).map((p) => {
+						const detail = subjectDetail(p.category, p.name);
+						return { id: p.id, name: p.name, detail, picture: null, page: true, alts: [p.address?.trim() || null, detail, mentions(p.ref_count)] };
+					}),
+				);
 			case "org":
-				return (await listOrganizations()).map((o) => ({ id: o.id, name: o.name, detail: subjectDetail(o.organization_type, o.name), picture: null, page: true }));
+				return tellApart(
+					(await listOrganizations()).map((o) => {
+						const detail = subjectDetail(o.organization_type, o.name);
+						return { id: o.id, name: o.name, detail, picture: null, page: true, alts: [detail, subjectDetail(o.relationship_type, o.name), mentions(o.ref_count)] };
+					}),
+				);
 			case "object":
-				return (await listThings()).map((t) => ({ id: t.id, name: t.title, detail: null, picture: null, page: t.has_article }));
+				return tellApart(
+					(await listThings()).map((t) => ({ id: t.id, name: t.title, detail: null, picture: null, page: t.has_article, alts: [t.summary?.trim() || null] })),
+				);
 		}
 	}
 
 	let attempt = $state(0);
+	/** The list has taken long enough to load that a blank pane needs a word. */
+	let slow = $state(false);
 	$effect(() => {
 		const k = kind;
 		void attempt;
 		let stale = false;
 		all = null;
 		failed = false;
+		slow = false;
+		const timer = setTimeout(() => (slow = true), 400);
 		load(k)
 			.then(async (rows) => {
+				clearTimeout(timer);
 				if (stale) return;
 				all = byName(rows);
 				await tick();
 				reveal("center");
 			})
 			.catch((e) => {
+				clearTimeout(timer);
 				console.error(`Failed to load your ${kindLabel(k).toLowerCase()}:`, e);
 				if (!stale) failed = true;
 			});
 		return () => {
 			stale = true;
+			clearTimeout(timer);
 		};
 	});
 
@@ -137,6 +163,8 @@
 			Your server couldn't load your {kindLabel(kind).toLowerCase()}.
 			<button type="button" class="retry" onclick={() => attempt++}>Try again</button>
 		</p>
+	{:else if all === null && slow}
+		<p class="note" role="status">Loading your {kindLabel(kind).toLowerCase()}…</p>
 	{:else if all && all.length === 0}
 		<p class="note">No {kindLabel(kind).toLowerCase()} yet. Your server adds them as it reads your records.</p>
 	{/if}

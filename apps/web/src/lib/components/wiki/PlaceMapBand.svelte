@@ -4,12 +4,16 @@
 	gets no picture: the map is its cover. The pin is the place, and its
 	address, when your server has one, sits on the map in glass.
 
-	The band is a still map: it scrolls with the page and takes no drag or
-	zoom. Every place your server's map files have streets for opens at one
+	On a desktop the map can be dragged, and a double-click zooms in (with
+	Shift, out); the wheel and trackpad still scroll the page. On a phone it
+	stays still, so a finger on it scrolls the page. A resize puts the place
+	back in the middle. Every place your server's map files have streets for opens at one
 	street scale, so two places read alike; elsewhere the map opens as close
 	as it still has detail (`detailZoomAt`). The basemap is your server's own
 	map files, in the app's theme. While the veil is on (`hidden`) the map is
-	blurred and the address is left off, as a day's cover is blurred.
+	blurred and the address is left off, as a day's cover is blurred. When
+	your server has no map files (or cannot be reached) the band calls
+	`onmissing`, and the page opens without it.
 
 	`full` is the band under the desktop's action toolbar: it runs from the
 	pane's top edge and from side to side, like DayCover's, and the pin sits
@@ -29,9 +33,11 @@
 		full?: boolean;
 		/** The veil is on. */
 		hidden?: boolean;
+		/** There is no basemap to draw. */
+		onmissing?: () => void;
 	}
 
-	let { lat, lon, label = null, full = false, hidden = false }: Props = $props();
+	let { lat, lon, label = null, full = false, hidden = false, onmissing }: Props = $props();
 
 	/** One street scale for every place with street detail (home's squares
 	 *  have more, the regions you visited have this much). */
@@ -63,9 +69,8 @@
 		map = L.map(container, {
 			zoomControl: false,
 			attributionControl: true,
-			dragging: false,
 			scrollWheelZoom: false,
-			doubleClickZoom: false,
+			dragging: !L.Browser.mobile,
 			touchZoom: false,
 			boxZoom: false,
 			keyboard: false,
@@ -84,7 +89,9 @@
 			frame();
 		});
 		resize.observe(container);
-		unfollow = themedBasemap(map);
+		unfollow = themedBasemap(map, (layer) => {
+			if (!layer) onmissing?.();
+		});
 		zoom = Math.min(STREET_ZOOM, await detailZoomAt(lat, lon));
 		frame();
 	});

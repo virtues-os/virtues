@@ -53,6 +53,41 @@ export function subjectDetail(category: string | null | undefined, name: string)
 	return label && fold(label) !== fold(name.trim()) ? label : null;
 }
 
+/** "1 mention", "12 mentions": how many of your records name a subject. */
+export function mentions(count: number | null | undefined): string {
+	const n = count ?? 0;
+	return n === 0 ? 'No mentions' : n === 1 ? '1 mention' : `${n} mentions`;
+}
+
+/**
+ * Rows that share a name, told apart. Each row's `alts` are the words that
+ * could stand at its end in place of its detail, best first (a place's
+ * address, then its category, then how often it is mentioned). Among rows
+ * with one name, the detail becomes the first of those that differs for
+ * every one of them. Where none does, a word would not tell them apart
+ * either, so each keeps its own detail, as rows with a name of their own do.
+ */
+export function tellApart(rows: readonly (SubjectRow & { alts: (string | null)[] })[]): SubjectRow[] {
+	const groups = new Map<string, number[]>();
+	rows.forEach((r, i) => {
+		const key = fold(r.name.trim());
+		groups.set(key, [...(groups.get(key) ?? []), i]);
+	});
+	const details = rows.map((r) => r.detail);
+	for (const members of groups.values()) {
+		if (members.length < 2) continue;
+		const longest = Math.max(...members.map((i) => rows[i].alts.length));
+		let chosen = -1;
+		for (let k = 0; k < longest && chosen < 0; k++) {
+			const values = members.map((i) => rows[i].alts[k]);
+			if (values.every((v) => v) && new Set(values.map((v) => fold(v!))).size === values.length) chosen = k;
+		}
+		if (chosen < 0) continue;
+		for (const i of members) details[i] = rows[i].alts[chosen];
+	}
+	return rows.map(({ alts: _alts, ...r }, i) => ({ ...r, detail: details[i] }));
+}
+
 /** Case and accents set aside, so "cafe" finds "Café". */
 function fold(text: string): string {
 	return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();

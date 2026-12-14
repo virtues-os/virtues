@@ -2,9 +2,9 @@
 	DaysList: your days beside the day page, newest first, each one only its
 	date ("December 13, 2026"), in the Inbox list's rows. The rows themselves
 	are in lib/wiki/daysList.ts: a day with a page in full ink, a day with
-	records and no page quieter, a run of days with nothing recorded folded
-	into one small row, and a little air between the weeks. Today is in the
-	accent.
+	records and no page quieter, with "No page yet" at its end, and a run of
+	days with nothing recorded folded into one row that says "Nothing
+	recorded". Today is in the accent.
 
 	With `query` set the list is a search instead: a date you type ("last
 	friday", "oct 5") is offered as a day to go to, and the days whose page
@@ -248,16 +248,15 @@
 			</ListRow>
 		{/each}
 	{:else}
-		{#each rows as row, i (row.kind === "day" ? row.date : row.kind === "gap" ? `gap:${row.to}` : `week:${i}`)}
-			{#if row.kind === "week"}
-				<div class="twk" aria-hidden="true"></div>
-			{:else if row.kind === "gap"}
-				<div class="gap" title="Nothing recorded">{row.title}</div>
+		{#each rows as row (row.kind === "day" ? row.date : `gap:${row.to}`)}
+			{#if row.kind === "gap"}
+				<div class="gap"><span class="gt">{row.title}</span><span class="gw">Nothing recorded</span></div>
 			{:else}
 				<ListRow
 					id={row.date}
 					on={row.date === current}
 					tone={row.today ? "today" : row.page ? null : "quiet"}
+					detail={row.page ? null : "No page yet"}
 					onclick={() => onOpen(row.date)}
 				>
 					{row.title}
@@ -284,18 +283,31 @@
 	}
 
 	/* Days with nothing recorded: one small line for the run. */
+	/* Days with nothing recorded: a row the size of the others, in the
+	   faintest ink, that cannot be opened. */
 	.gap {
-		padding: 4px 12px;
-		font-size: var(--text-caption);
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 36px;
+		padding: 8px 12px;
+		box-sizing: border-box;
+		font-size: var(--text-label);
 		line-height: 20px;
 		color: var(--color-foreground-subtle);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+	}
+	.gt {
+		flex: 1;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.twk {
-		height: 8px;
+	.gw {
+		flex: none;
+		font-size: var(--text-caption);
+		line-height: 18px;
 	}
 
 	/* A search hit's words, in the line under its date. */

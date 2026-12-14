@@ -49,12 +49,16 @@
 	 *  place with no category is a "Place"; one whose category only repeats
 	 *  its name (Home) has none. */
 	const kindWord = $derived(page.category ? subjectDetail(page.category, page.name) : "Place");
-	/** A place with no map shows its address under its name, unless the veil is on. */
-	const metaAddress = $derived(!coordinates && !veil.hiding ? address : null);
 	// The page has no controls of its own; this says whether the toolbar lies
 	// over its top, so the map can run up under it.
 	const bar = usePageActions(() => null);
-	const fullMap = $derived(!!coordinates && bar.inToolbar);
+	/** The place your server had no map files to draw, if it is this one. */
+	let missingFor = $state<string | null>(null);
+	const mapMissing = $derived(missingFor === page.id);
+	const showMap = $derived(!!coordinates && !mapMissing);
+	const fullMap = $derived(showMap && bar.inToolbar);
+	/** A place with no map shows its address under its name, unless the veil is on. */
+	const metaAddress = $derived(!showMap && !veil.hiding ? address : null);
 	const firstVisit = $derived(page.first_seen ? new Date(page.first_seen) : null);
 	const lastVisit = $derived(page.last_seen ? new Date(page.last_seen) : null);
 
@@ -92,12 +96,12 @@
 <div class="page-layout">
 	<article class="wiki-article" style:--place-col={width.css}>
 		{#if fullMap && coordinates}
-			<div class="map-bleed"><PlaceMapBand full lat={coordinates.lat} lon={coordinates.lng} label={address} hidden={veil.hiding} /></div>
+			<div class="map-bleed"><PlaceMapBand full lat={coordinates.lat} lon={coordinates.lng} label={address} hidden={veil.hiding} onmissing={() => (missingFor = page.id)} /></div>
 		{/if}
 		<div style:max-width={width.css} class="page-content">
 			<WikiCrumbs bar overCover={fullMap} path={[{ label: "Places", route: "/wiki/places" }, { label: page.name }]} />
-			{#if coordinates && !fullMap}
-				<PlaceMapBand lat={coordinates.lat} lon={coordinates.lng} label={address} hidden={veil.hiding} />
+			{#if showMap && coordinates && !fullMap}
+				<PlaceMapBand lat={coordinates.lat} lon={coordinates.lng} label={address} hidden={veil.hiding} onmissing={() => (missingFor = page.id)} />
 			{/if}
 			<!-- Header -->
 			<header class="page-header">
@@ -179,10 +183,10 @@
 				</section>
 			{/if}
 
-			<!-- Visit History -->
+			<!-- Visit history -->
 			{#if firstVisit || lastVisit || page.seen_count}
 				<section class="section" id="visit-history">
-					<h2 class="section-title">Visit History</h2>
+					<h2 class="section-title">Visit history</h2>
 					<dl class="info-list">
 						{#if firstVisit}
 							<div class="info-item">
