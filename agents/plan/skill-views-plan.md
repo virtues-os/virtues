@@ -1,6 +1,7 @@
 # A site becomes a skill with a view
 
-**Status:** Decided 2026-12-13, nothing built. The owner asked for the plan
+**Status:** Decided 2026-12-13. Slice 1 is built on `wave` (2026-12-14) and
+the other slices are not. The owner asked for the plan
 that day ("Write the plan") and answered its eight decisions the same day.
 Three independent reviews then checked the plan against the code, and this
 version carries their corrections: the page block could have been deleted
@@ -225,11 +226,12 @@ A record's card even has the same menu item, "Open site"
   back under the new name when the page loads (`put_back_in_contract`,
   called from `doc_from_tree_state`). A page nobody opens keeps the old
   name, so a former name is read for good.
-- That write-back does not raise the stamp. Only an edit by a newer client
-  or by the server does. So after a rename, a page that was only opened
-  holds the new name under the old stamp, an older client is allowed in,
-  and its editor deletes the block. Version 4, which renamed `applet` to
-  `site`, has the same gap.
+- Until slice 1 of this plan the write-back did not raise the stamp. Only
+  an edit by a newer client or by the server did. So after a rename, a page
+  that was only opened held the new name under the old stamp, an older
+  client was allowed in, and its editor deleted the block. Version 4, which
+  renamed `applet` to `site`, shipped with that gap, and the releases
+  through `v0.2.2` have it.
 
 ### The API only grows
 
@@ -423,12 +425,13 @@ real servers.
 Slices 1 to 6 ship in one release. Each is its own commit and names what
 proves it.
 
-1. **A page put back under a new name is stamped.** In
+1. **A page put back under a new name is stamped.** Built 2026-12-14. In
    `doc_from_tree_state`, when the write-back changed anything, the page is
    stamped at the server's format version before it is saved. It closes the
-   gap that version 4 already has. Proof: a test that a page written back
-   refuses a client one version lower, beside the existing
-   `a_block_under_its_former_name_is_written_back_under_the_new_one`.
+   gap that version 4 shipped with. Proof, in `virtues-core/src/server/yjs.rs`:
+   `a_tree_put_back_is_stamped_at_this_contract`, and over the socket
+   `a_page_written_back_under_a_new_name_closes_the_client_at_its_old_stamp`.
+   Both fail with the stamp switched off, where the older client is let in.
 2. **The app's words and rules.** Every string in the table, the address
    word in `routes.ts` (with `sites.svelte.ts` and `SharedLinksView.svelte`,
    which pass the literal), the Skills page's order, and the helpers in
