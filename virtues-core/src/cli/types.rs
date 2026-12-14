@@ -189,9 +189,9 @@ pub enum SkillCmd {
     ///
     /// The same check chat runs before it creates a skill: cron shape, SQL
     /// conditions EXPLAINed, schema DDL dry-run and drift, table names in the
-    /// prompt, limit keys. Takes a skill folder (`manifest.toml`,
-    /// `face/index.html`, `schema/NNNN_*.sql`) or `-` for skill setup's
-    /// JSON arguments on stdin. Exits 1 when there are findings.
+    /// prompt, limit keys. Takes a skill folder (`SKILL.md`, `view.html`,
+    /// `tables/NNNN_*.sql`) or `-` for skill setup's JSON arguments on
+    /// stdin. Exits 1 when there are findings.
     Check {
         /// The skill folder, or `-` for JSON on stdin.
         path: String,

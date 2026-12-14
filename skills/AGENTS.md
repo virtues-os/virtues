@@ -1,12 +1,11 @@
 # Authoring skills
 
-"Skill" is the code's word and never appears on screen. People see three
-words. A **site** is something with a view: a page they open and look at. A
-**task** is work that gets done: a prompt that starts on its own is a task
-the assistant does, and a program the server runs is one of the server's
-tasks. A **skill** is a prompt they start from chat, or that the assistant
-loads on its own. In any name, description or reply a person reads, use the
-word that fits what you made.
+People see one word for what you make here: a **skill**, on the Skills
+page. A skill can have a **view**, which is its own screen: a chart, a
+tracker, a list. A program the server runs is still called a **task** on
+the Server tasks page in Settings. Nothing is called a site. In any name,
+description or reply a person reads, say skill, and say view only for the
+screen. The words are in [agents/build/ontology.md](../agents/build/ontology.md).
 
 A skill is a short file, `SKILL.md` in the
 [Agent Skills](https://agentskills.io/specification) format: a name, a
@@ -186,7 +185,7 @@ A check on new data, with no model call unless a reading is high:
   in recovery may be the one reading it.
 
 An example that ships: `skills/spoken-requests/` (a prompt started by new
-data, with a gate and a limit). No site ships with the server; the water log's view above is the
+data, with a gate and a limit). No skill that ships with the server has a view; the water log's view above is the
 example of one.
 
 ## For builtin (Rust) skill development

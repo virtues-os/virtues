@@ -87,7 +87,7 @@ pub async fn mint_face_token_handler(
     if face_for(&skill_id).is_none() {
         return (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "skill has no face" })),
+            Json(serde_json::json!({ "error": "skill has no view" })),
         )
             .into_response();
     }

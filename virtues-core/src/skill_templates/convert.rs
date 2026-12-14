@@ -15,7 +15,7 @@
 //! - `tool` in `triggers` becomes `invoke: assistant`, and `invoke` is always
 //!   written, so a converted prompt skill does not appear in the `/` menu.
 //!   A folder with nothing to run (no prompt, `command` or `condition`) gets
-//!   `invoke: none`, a plain site, because the reader refuses
+//!   `invoke: none`, a skill that only shows its view, because the reader refuses
 //!   `invoke: assistant` there.
 //! - `command` becomes `run`: a binary by name, or a script moved under
 //!   `scripts/`. A `condition` becomes `gate: select 1 where (…)`, which
@@ -137,11 +137,11 @@ pub(crate) fn skill_md_for(
     // Who starts it by hand. `tool` let the assistant start it, which means
     // nothing for a folder with no prompt, program or condition, such as a
     // view over its own tables. The reader refuses that pairing, so such a
-    // folder becomes a plain site.
+    // folder becomes a skill that only shows its view.
     let runs = has_prompt || run.is_some() || gate.is_some();
     let by_tool = t.triggers.iter().any(|t| t == "tool");
     if by_tool && !runs {
-        notes.push("`tool` in `triggers` was dropped: it has nothing to run, so it is a site.".into());
+        notes.push("`tool` in `triggers` was dropped: it has nothing to run, so the assistant cannot start it.".into());
     }
     let invoke = if by_tool && runs { vec!["assistant".into()] } else { vec!["none".into()] };
     if let Some(obj) = config.as_object() {
@@ -505,10 +505,10 @@ mod tests {
     }
 
     /// A view over its own tables, which the assistant could "start" with
-    /// nothing to run, converts to a plain site that loads, keeping its
+    /// nothing to run, converts to a skill that loads and only shows its view, keeping its
     /// former id and its legacy `schema.sql` as table version 1.
     #[test]
-    fn a_view_with_nothing_to_run_becomes_a_site() {
+    fn a_view_with_nothing_to_run_drops_the_start_by_the_assistant() {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("user/tea_log");
         std::fs::create_dir_all(folder.join("face")).unwrap();
@@ -525,7 +525,7 @@ mod tests {
         )
         .unwrap();
         let c = convert_folder(root.path(), "user/tea_log", false, &|_| None).unwrap();
-        assert!(c.notes.iter().any(|n| n.contains("it is a site")), "{:?}", c.notes);
+        assert!(c.notes.iter().any(|n| n.contains("the assistant cannot start it")), "{:?}", c.notes);
         let new = root.path().join(&c.dir);
         assert!(new.join("view.html").is_file());
         let text = std::fs::read_to_string(new.join("SKILL.md")).unwrap();

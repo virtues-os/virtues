@@ -50,7 +50,7 @@ skills/<name>/
 ├── scripts/      optional code
 ├── references/   optional files the model may read
 ├── assets/       optional files the skill uses
-├── view.html     optional view; a skill with a view is what people call a site
+├── view.html     optional view: the skill's own screen
 └── tables/       optional tables the skill owns, 0001_*.sql, append-only
 ```
 
@@ -342,9 +342,11 @@ recovery sees every page.
 ## What a row is
 
 `kind_of` in `scheduler/skills.rs` is the one rule, read in order: a row with
-a view is a **site**; a row that runs a program is a **server task**;
-otherwise it is a **skill**. Nothing stores the kind, because whether a row
-has a view is a file on disk.
+a view is `site`; a row that runs a program is `server_task`; otherwise it
+is `skill`. Nothing stores the kind, because whether a row has a view is a
+file on disk. `site` is only the API's value now. People see "skill" for a
+row with a view, and the web app reads `kind` only to ask whether a row is a
+server task (`isServerTask` in `apps/web/src/lib/skills/kind.ts`).
 
 `origin_of` gives who made a row: `system`, `user`, `ai` or `source`. The
 server's own work has `invoke: none` and is listed only on Server tasks, never
@@ -393,7 +395,7 @@ finds a shipped one too.
 
 - Imports from a git URL or an archive, with one consent at import, and export
   of a folder as a zip.
-- A site that is a whole app with its own back end on a port. Build it when
-  someone asks for a site that cannot work any other way.
+- A view that is a whole app with its own back end on a port. Build it when
+  someone asks for a view that cannot work any other way.
 - Chat's own leak paths, which skills share: `browser_open` and
   `send_imessage` need their own pass.

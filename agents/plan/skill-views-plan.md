@@ -1,7 +1,7 @@
 # A site becomes a skill with a view
 
-**Status:** Decided 2026-12-13. Slice 1 is built on `wave` (2026-12-14) and
-the other slices are not. The owner asked for the plan
+**Status:** Decided 2026-12-13. Slices 1 to 3 are built on `wave`
+(2026-12-14) and the other slices are not. The owner asked for the plan
 that day ("Write the plan") and answered its eight decisions the same day.
 Three independent reviews then checked the plan against the code, and this
 version carries their corrections: the page block could have been deleted
@@ -432,7 +432,9 @@ proves it.
    `a_tree_put_back_is_stamped_at_this_contract`, and over the socket
    `a_page_written_back_under_a_new_name_closes_the_client_at_its_old_stamp`.
    Both fail with the stamp switched off, where the older client is let in.
-2. **The app's words and rules.** Every string in the table, the address
+2. **The app's words and rules.** Built 2026-12-14, except that the
+   first load of the Skills page with twelve views has not been measured.
+   Every string in the table, the address
    word in `routes.ts` (with `sites.svelte.ts` and `SharedLinksView.svelte`,
    which pass the literal), the Skills page's order, and the helpers in
    `lib/skills/kind.ts`: one for "has a view", one for "is a server task",
@@ -441,7 +443,7 @@ proves it.
    by a kind the server may still send. Proof: `kind.test.ts`,
    `routes` and `recents` tests, and the tests that assert strings
    (`document/access.test.ts`, `pageDocument.test.ts`, `editor.test.ts`).
-3. **What the assistant is told.** The `skill` tool's description,
+3. **What the assistant is told.** Built 2026-12-14. The `skill` tool's description,
    `skills/new-skill/SKILL.md`, the capability sentences in
    `api/capabilities.rs` and `api/settings_draft.rs`, the notes
    `skill_templates/convert.rs` writes, and the `skill check` help. For

@@ -1317,7 +1317,7 @@ fn skill_tool_with(actions: &[&str], setup_line: Option<String>) -> ToolConfig {
         // Setup's guide is in the new-skill skill, loaded only when a skill
         // is written, so the other turns don't carry it.
         llm_description: format!(
-            "Skills are the owner's scheduled tasks, reminders, monitors, trackers and dashboards; one with a view is a site. Set `action`:\n{}",
+            "Skills are the owner's scheduled tasks, reminders, monitors, trackers and dashboards. A skill can have a view, which is its own screen; when the owner says site, they mean a skill with a view. Set `action`:\n{}",
             lines.join("\n")
         ),
         parameters: serde_json::json!({ "type": "object", "required": ["action"], "properties": properties }),

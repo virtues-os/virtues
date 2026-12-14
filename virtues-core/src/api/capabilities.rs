@@ -222,7 +222,7 @@ pub fn refusal(capability: &str) -> String {
     let what = match capability {
         "web_search" => "searching the web",
         "browser" => "using the browser",
-        "skills" => "making and changing skills and sites (listing and running them still works)",
+        "skills" => "making and changing skills (listing and running them still works)",
         "pages" => "writing pages",
         "email" => "changing your mail",
         "calendar" => "changing your calendar",

@@ -442,7 +442,7 @@ pub async fn standalone_face(pool: &PgPool, skill_id: &str) -> Result<(String, S
         .map(|a| a.name)
         .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
     let face_dir = crate::server::faces::face_for(skill_id)
-        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
+        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no view to share")))?;
     let html = standalone_html(&face_dir)?;
     Ok((name, html))
 }
@@ -786,7 +786,7 @@ async fn build_skill(pool: &PgPool, skill_id: &str, live: bool) -> Result<(Strin
         .map(|a| a.name)
         .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
     let face_dir = crate::server::faces::face_for(skill_id)
-        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
+        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no view to share")))?;
     let (html, reads) = shareable_html(&face_dir)?;
     if !reads {
         let page = if html.to_lowercase().contains("virtues.") { freeze(&html, &[], false)? } else { html };
