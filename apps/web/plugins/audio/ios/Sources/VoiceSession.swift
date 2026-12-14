@@ -21,10 +21,10 @@ import Tauri
 /// its own with the microphone and the speaker for as long as the session
 /// lasts, as dictation does.
 ///
-/// A session never changes the recorder's engine. Playing on it meant
+/// A session never changes the recorder's engine. Playback on it meant
 /// rewiring the engine that records when the assistant first spoke and again
-/// when the session ended, and that left the app's audio stopped, with the
-/// recorder off until you opened the app.
+/// when the session ended, and each time the recorder stopped until you
+/// opened the app, it stopped right after one of those changes.
 ///
 /// Every session ends with the close sound (`VoiceCue`), a failed start
 /// included.
@@ -99,6 +99,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   private var speakerEngine: AVAudioEngine?
   /// The speaker engine stopped and would not start again; logged once.
   private var speakerDownNoted = false
+  /// When the stopped speaker engine was last asked to start (`restartSpeaker`).
+  private var speakerRetryAt: CFTimeInterval = 0
+  private var speakerObserver: NSObjectProtocol?
   private var ownEngine: AVAudioEngine?
   private var routeObserver: NSObjectProtocol?
 
@@ -380,14 +383,37 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     }
     speakerEngine = engine
     speakerDownNoted = false
+    speakerRetryAt = 0
+    // A route change, such as headphones coming or going or the recorder
+    // moving output between the earpiece and the speaker, stops the engine.
+    // It starts again at once, so the audio already queued still plays: the
+    // next sound may never come, once the assistant has finished a reply.
+    speakerObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+    ) { [weak self, weak engine] _ in
+      guard let self, let engine else { return }
+      self.q.async { self.speakerStopped(engine) }
+    }
     WakeTalk.shared.diag?("voice: speaker engine started")
     return nil
   }
 
-  /// A route change, such as headphones coming or going, stops an engine.
-  /// The speaker engine starts again on the next sound. True when it runs.
-  private func restartSpeaker(_ engine: AVAudioEngine) -> Bool {
+  /// The speaker engine stopped for a configuration change.
+  private func speakerStopped(_ engine: AVAudioEngine) {
+    guard engine === speakerEngine, !engine.isRunning else { return }
+    if restartSpeaker(engine, now: true), queued > 0, !player.isPlaying { player.play() }
+  }
+
+  /// Start the stopped speaker engine again, at most once a second unless
+  /// `now`, so a route that refuses does not cost an attempt per sound. When
+  /// it will not start, the audio queued on it is dropped, since while any is
+  /// queued the session counts as speaking, and on the speaker it sends no
+  /// microphone audio. True when it runs.
+  private func restartSpeaker(_ engine: AVAudioEngine, now: Bool = false) -> Bool {
     guard engine === speakerEngine else { return false }
+    let t = CACurrentMediaTime()
+    guard now || t - speakerRetryAt >= 1 else { return false }
+    speakerRetryAt = t
     do {
       try engine.start()
       return true
@@ -395,6 +421,13 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       if !speakerDownNoted {
         speakerDownNoted = true
         WakeTalk.shared.diag?("voice: the speaker engine stopped and would not start again: \(error.localizedDescription)")
+      }
+      // A player on a stopped engine may never call back for its buffers,
+      // so the count is cleared here and their late callbacks find it zero.
+      if queued > 0 {
+        player.stop()
+        queued = 0
+        drained()
       }
       return false
     }
@@ -414,6 +447,10 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     }
     // The recorder keeps its engine and the audio session, so only the
     // speaker engine stops.
+    if let speakerObserver {
+      NotificationCenter.default.removeObserver(speakerObserver)
+      self.speakerObserver = nil
+    }
     if let engine = speakerEngine {
       player.stop()
       engine.stop()
