@@ -10,6 +10,7 @@
  */
 
 import type { Skill, SkillLogEntry, SkillWatch } from '$lib/api/client';
+import { hasView } from './kind';
 
 /** A data trigger in words: "On new workouts", "30 min before calendar events". */
 export function describeWatch(w: SkillWatch): string {
@@ -162,7 +163,7 @@ export function limitsOf(config: Record<string, unknown> | null | undefined): st
 /**
  * The Atlas glyph for where a skill's work goes. What the skill declares
  * (`config.delivers.kind`) comes first; otherwise what the server can see: a
- * live view (its face), its conversation, or the server itself for built-in
+ * live view, its conversation, or the server itself for built-in
  * and source skills. Anything else draws the skills star.
  */
 const DELIVERS_GLYPH: Record<string, string> = { page: 'pages', chat: 'chats', dashboard: 'dashboard' };
@@ -171,7 +172,7 @@ export function skillGlyph(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): st
 	if (a.origin === 'system' || a.origin === 'source') return 'settings';
 	const delivers = (a.config?.delivers as { kind?: unknown } | undefined)?.kind;
 	if (typeof delivers === 'string' && DELIVERS_GLYPH[delivers]) return DELIVERS_GLYPH[delivers];
-	if (a.has_face) return 'dashboard';
+	if (hasView(a)) return 'dashboard';
 	if (typeof a.config?.chat_id === 'string' && a.config.chat_id) return 'chats';
 	return 'skills';
 }

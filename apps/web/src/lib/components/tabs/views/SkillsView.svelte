@@ -4,9 +4,9 @@
 	 * the top chooses whose skills it shows, and both sides are cards
 	 * (`SkillCard`).
 	 *
-	 * Yours is everything you set up: sites, skills and tasks. The first
-	 * place in the grid makes a new one, and the ones that need you come
-	 * first. A card opens the skill's page.
+	 * Yours is everything you set up. The first place in the grid makes a
+	 * new one. The ones that need you come first, then the ones with a view,
+	 * then the rest (`yoursInOrder`). A card opens the skill's page.
 	 *
 	 * Virtues is the skills that came with your server. Each card carries a
 	 * switch, and turning one off asks first (`mayTurnOff`), because your
@@ -28,7 +28,7 @@
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import NewSkillSheet from '$lib/components/skills/NewSkillSheet.svelte';
 	import SkillCard from '$lib/components/skills/SkillCard.svelte';
-	import { KIND_WORD, isPlainSite, neverRuns, pageOf, startsItself } from '$lib/skills/kind';
+	import { isOff, neverRuns, onlyShows, pageOf, startsItself } from '$lib/skills/kind';
 	import { patchSkill, runSkill, type Skill } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
@@ -69,19 +69,15 @@
 	// What `/` types to start each one, from the menu in a chat.
 	const slashName = $derived(new Map(menu.items.flatMap((s) => (s.skill_id ? [[s.skill_id, s.name] as const] : []))));
 
-	/** Turned off, for one that has something to run. */
-	const isOff = (a: Skill) => !a.enabled && !isPlainSite(a);
-
 	function matches(a: Skill): boolean {
 		const q = query.trim().toLowerCase();
 		if (!q) return true;
 		return [a.name, a.description ?? '', slashName.get(a.id) ?? ''].some((text) => text.toLowerCase().includes(q));
 	}
 
-	// Yours: the ones that need you first (the store's order), then the ones
-	// that are on. A site that only shows something has nothing to turn off,
-	// so it counts as on.
-	const yours = $derived([...skillsStore.mine].sort((a, b) => Number(isOff(a)) - Number(isOff(b))));
+	// Both lists come in the store's order: the ones with a view before the
+	// rest, and under Yours the ones that need you before either.
+	const yours = $derived(skillsStore.mine);
 	const shipped = $derived(skillsStore.shipped);
 	const shown = $derived((whose === 'yours' ? yours : shipped).filter(matches));
 	// One of yours that needs you, with the button that fixes it.
@@ -96,15 +92,17 @@
 		{ value: 'virtues' as const, label: 'Virtues', count: shipped.length },
 	]);
 
-	/** The line under one of yours: what it needs, that it is off, or when it runs and how the last run went. */
+	/**
+	 * The line under one of yours, chosen by what the skill does and not by
+	 * whether it has a view: what it needs, that it is off, when it was made
+	 * for one that only shows something, when it runs and how the last run
+	 * went for one that runs, or what `/` starts it by.
+	 */
 	function yoursLine(a: Skill): string {
 		const trouble = problemOf(a);
 		if (trouble) return `Needs you - ${trouble}`;
 		if (isOff(a)) return 'Off';
-		if (a.kind === 'site') {
-			const ran = a.last_run?.status === 'success' ? a.last_run.started_at : null;
-			return ran ? `Refreshed ${whenInWords(ran)}` : `Made ${whenInWords(a.created_at)}`;
-		}
+		if (onlyShows(a)) return `Made ${whenInWords(a.created_at)}`;
 		if (startsItself(a) || a.last_run) return skillLine(a);
 		const slash = slashName.get(a.id);
 		return slash ? `/${slash} in a chat` : 'Runs when you ask';
@@ -172,7 +170,7 @@
 	function cardMenu(a: Skill, e: MouseEvent) {
 		e.preventDefault();
 		const items: ContextMenuItem[] = [
-			{ id: 'open', label: `Open ${KIND_WORD[a.kind].toLowerCase()}`, icon: 'atlas:skills', action: () => open(a) },
+			{ id: 'open', label: 'Open', icon: 'atlas:skills', action: () => open(a) },
 		];
 		if (chatOf(a)) {
 			items.push({ id: 'chat', label: 'Open conversation', icon: 'mynaui:message', action: () => openConversation(a) });

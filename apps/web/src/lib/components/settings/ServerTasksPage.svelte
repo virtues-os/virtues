@@ -273,11 +273,11 @@
 				</Fold>
 			{/if}
 			{#if groups.finished.length}
-				<Fold label="Finished" sub="One-time tasks and sites that already ran. They keep what they made.">
+				<Fold label="Finished" sub="One-time tasks and skills that already ran. They keep what they made.">
 					{@render list(groups.finished)}
 				</Fold>
 			{/if}
-			<Fold label="For troubleshooting" sub="Pick up site, task and skill folders that changed outside the app.">
+			<Fold label="For troubleshooting" sub="Pick up skill folders that changed outside the app.">
 				<Button variant="secondary" disabled={reconciling} onclick={reconcile}>
 					{reconciling ? 'Reading…' : 'Re-read folders'}
 				</Button>
@@ -286,7 +286,7 @@
 		</div>
 
 		<p class="settings-aside">
-			Tasks and sites sign in with the
+			Tasks and skills sign in with the
 			<button type="button" class="settings-link" onclick={() => openSettingsPage('/virtues/data/keys', DEFAULT_ASSISTANT_NAME)}
 				>keys</button
 			> on Your data. What you set up yourself is on the Skills page.

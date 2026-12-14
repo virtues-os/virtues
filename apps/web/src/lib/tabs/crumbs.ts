@@ -47,7 +47,7 @@ const DOORS: { prefixes: string[]; root: Crumb; glyph: string }[] = [
 	// A task's page sits under the Inbox.
 	{ prefixes: ['/task/'], root: { label: 'Inbox', route: '/inbox' }, glyph: 'tasks' },
 	{ prefixes: ['/projects', '/project', '/insight'], root: projectsCrumb(), glyph: 'projects' },
-	// A site's and a skill's page sit under Skills. A server task's sits under Settings.
+	// A skill's page sits under Skills, at either of its addresses. A server task's sits under Settings.
 	{ prefixes: [SKILLS_ROUTE, '/site', '/skill'], root: { label: 'Skills', route: SKILLS_ROUTE }, glyph: 'skills' },
 ];
 

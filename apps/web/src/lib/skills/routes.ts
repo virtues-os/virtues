@@ -1,13 +1,16 @@
 /**
- * The addresses of sites, skills and server tasks.
+ * The addresses of skills and server tasks.
  *
- * All three are rows of one kind on the server. An address starts with the
- * word a person sees and then the id, which is the skill's name:
- * `/site/water-log`, `/skill/meeting-prep`, `/server-task/embedding-index`,
- * and `/server-task/google-gmail-sync.<account id>` for one account's sync,
- * each with `/options` for the other side of the page.
+ * Both are rows of one kind on the server. An address starts with a word and
+ * then the id, which is the skill's name: `/skill/meeting-prep`,
+ * `/server-task/embedding-index`, and
+ * `/server-task/google-gmail-sync.<account id>` for one account's sync, each
+ * with `/options` for the other side of the page.
+ *
+ * `/site/<name>` is the address a skill with a view had. It still opens,
+ * because a link in a page's text or inside a view cannot be found and
+ * rewritten, and the skill's page then corrects its own address.
  */
-import type { SkillKind } from '$lib/api/client';
 
 /** The Skills page, which the sidebar's Skills door opens. */
 export const SKILLS_ROUTE = '/skills';
@@ -24,26 +27,20 @@ export function opensSkillsPage(path: string): boolean {
 /** The Server tasks page in Settings. */
 export const SERVER_TASKS_ROUTE = '/virtues/server-tasks';
 
-/** The first word of an address. */
+/** The first word of an address as it is read. Nothing writes `site`. */
 export type AddressWord = 'site' | 'skill' | 'server-task';
 
-/** The word an address starts with, from what the skill is. */
-function wordFor(kind?: SkillKind | null): AddressWord {
-	if (kind === 'skill') return 'skill';
-	if (kind === 'server_task') return 'server-task';
-	// A site, or a caller that knows only the id. The page corrects its own
-	// address once it has loaded.
-	return 'site';
-}
-
-/** A skill's page. Pass its kind when it is known; the page corrects its own address once it has loaded. */
-export function homeRoute(id: string, kind?: SkillKind | null): string {
-	return `/${wordFor(kind)}/${id}`;
+/**
+ * A skill's page. A caller that knows only the id leaves `serverTask` out,
+ * and the page corrects its own address once it has loaded.
+ */
+export function homeRoute(id: string, serverTask = false): string {
+	return `/${serverTask ? 'server-task' : 'skill'}/${id}`;
 }
 
 /** The options side of that page, with Run history or Technical details open when asked. */
-export function optionsRoute(id: string, open?: 'history' | 'details' | null, kind?: SkillKind | null): string {
-	return `${homeRoute(id, kind)}/options${open ? `?panel=${open}` : ''}`;
+export function optionsRoute(id: string, open?: 'history' | 'details' | null, serverTask = false): string {
+	return `${homeRoute(id, serverTask)}/options${open ? `?panel=${open}` : ''}`;
 }
 
 export interface Address {
@@ -57,7 +54,7 @@ export interface Address {
 	route: string;
 }
 
-/** Read a site's, a skill's or a server task's address. Null for any other route. */
+/** Read a skill's or a server task's address, `/site/` included. Null for any other route. */
 export function readAddress(route: string): Address | null {
 	const url = new URL(route, 'http://localhost');
 	const panel = url.searchParams.get('panel');

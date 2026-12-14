@@ -8,7 +8,7 @@
 	import { skillsStore } from '$lib/stores/skills.svelte';
 	import { openSiteBeside } from '$lib/skills/sites.svelte';
 	import { homeRoute } from '$lib/skills/routes';
-	import { pageOf } from '$lib/skills/kind';
+	import { hasView as hasViewOf, pageOf } from '$lib/skills/kind';
 
 	/**
 	 * The receipt for a skill the assistant made or changed: what it does,
@@ -61,16 +61,15 @@
 		}
 	}
 
-	// A site opens as its view. Anything else opens the page that says how it runs.
-	const site = $derived(hasView ?? skillsStore.list.find((a) => a.id === skillId)?.has_face ?? false);
+	// The list says what setup's result may not: whether it has a view, and whether it is a task.
+	const known = $derived(skillsStore.list.find((a) => a.id === skillId));
+	// One with a view opens as its view. Anything else opens the page that says how it runs.
+	const viewed = $derived(hasView ?? (known ? hasViewOf(known) : false));
 
 	function open() {
-		if (site) openSiteBeside(skillId, name);
-		else {
-			// The list says what kind it is. Without it, the page corrects its own address.
-			const known = skillsStore.list.find((a) => a.id === skillId);
-			windowShellStore.openBeside(known ? pageOf(known) : homeRoute(skillId));
-		}
+		if (viewed) openSiteBeside(skillId, name);
+		// Without the list, the page corrects its own address.
+		else windowShellStore.openBeside(known ? pageOf(known) : homeRoute(skillId));
 	}
 
 	// The skills list says what setup's result does not: a data trigger. The
@@ -92,8 +91,8 @@
 	);
 </script>
 
-{#if site}
-	<!-- A site is open beside the chat, so the chat keeps one line for it:
+{#if viewed}
+	<!-- The view is open beside the chat, so the chat keeps one line for it:
 	     its name, when it refreshes, what that costs, and the switch. -->
 	<div class="site">
 		<div class="head">

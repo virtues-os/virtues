@@ -1,5 +1,5 @@
 <!--
-	SkillNode: a site block in a page.
+	SkillNode: a skill view block in a page.
 
 	Mounted once the block scrolls near the screen (the node view is lazy), so
 	a page with a dozen skills loads one frame per skill the reader reaches,
@@ -87,7 +87,7 @@
 				},
 				{
 					id: "remove",
-					label: "Remove site",
+					label: "Remove skill view",
 					icon: "mynaui:trash",
 					variant: "destructive",
 					dividerBefore: true,
@@ -111,7 +111,7 @@
 			class="doc-site-handle"
 			role="slider"
 			tabindex="0"
-			aria-label="Site height"
+			aria-label="Skill view height"
 			aria-orientation="vertical"
 			aria-valuemin={MIN_HEIGHT}
 			aria-valuemax={Math.max(MAX_HEIGHT, height)}

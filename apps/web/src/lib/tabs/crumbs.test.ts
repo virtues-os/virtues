@@ -73,7 +73,7 @@ describe('the path menu', () => {
 });
 
 describe("the Skills page's crumbs", () => {
-	it('put a site and a skill under Skills, and name the page alone on the door', () => {
+	it('put a skill under Skills at either of its addresses, and name the page alone on the door', () => {
 		expect(crumbsForRoute('/skills', 'Skills').crumbs).toEqual([{ label: 'Skills' }]);
 		expect(crumbsForRoute('/site/water-log', 'Water log').crumbs).toEqual([{ label: 'Skills', route: '/skills' }, { label: 'Water log' }]);
 		expect(crumbsForRoute('/skill/meeting-prep', 'Meeting prep').crumbs).toEqual([{ label: 'Skills', route: '/skills' }, { label: 'Meeting prep' }]);

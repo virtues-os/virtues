@@ -22,7 +22,7 @@
 	import type { Snippet } from 'svelte';
 	import type { Skill } from '$lib/api/client';
 	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
-	import { isPlainSite } from '$lib/skills/kind';
+	import { hasView, isOff } from '$lib/skills/kind';
 	import { lastMade } from '$lib/skills/standing';
 
 	let {
@@ -53,9 +53,10 @@
 	let shot = $state<HTMLElement | null>(null);
 	let width = $state(0);
 	let seen = $state(false);
+	const viewed = $derived(hasView(skill));
 
 	$effect(() => {
-		if (!shot || seen || !skill.has_face) return;
+		if (!shot || seen || !viewed) return;
 		const watch = new IntersectionObserver(
 			(entries) => {
 				if (entries.some((e) => e.isIntersecting)) seen = true;
@@ -66,11 +67,11 @@
 		return () => watch.disconnect();
 	});
 
-	const made = $derived(skill.has_face ? '' : lastMade(skill));
+	const made = $derived(viewed ? '' : lastMade(skill));
 	/** The compact card's middle line: what the latest run left, or what the skill is for. */
 	const said = $derived(lastMade(skill) || skill.description || '');
 	// One that has something to run and is turned off is drawn at half strength.
-	const off = $derived(!skill.enabled && !isPlainSite(skill));
+	const off = $derived(isOff(skill));
 </script>
 
 {#if compact}
@@ -93,7 +94,7 @@
 	<button
 		type="button"
 		class="shot"
-		class:words={!skill.has_face}
+		class:words={!viewed}
 		class:off
 		tabindex="-1"
 		aria-hidden="true"
@@ -101,7 +102,7 @@
 		bind:clientWidth={width}
 		onclick={onopen}
 	>
-		{#if skill.has_face}
+		{#if viewed}
 			{#if seen && width > 0}
 				<span
 					class="drawn"
@@ -122,7 +123,7 @@
 		<button type="button" class="name" class:off onclick={onopen}>{skill.name}</button>
 		{@render end?.()}
 	</div>
-	{#if (made || skill.has_face) && skill.description}
+	{#if (made || viewed) && skill.description}
 		<span class="line">{skill.description}</span>
 	{/if}
 	<span class="line" class:needs>{line}</span>

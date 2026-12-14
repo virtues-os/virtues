@@ -40,7 +40,7 @@ import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { visits, visitOf } from '$lib/stores/visits.svelte';
 import type { VisitKind } from '$lib/api/client';
-import { recentRows, type RecentKind, type RecentRow } from '$lib/sidebar/recents.svelte';
+import { RECENT_KIND_LABEL, recentRows, type RecentKind, type RecentRow } from '$lib/sidebar/recents.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
 import { isUntitled } from '$lib/refs/identity.svelte';
 import { namedDays, type NamedDay } from '$lib/search/dates';
@@ -387,8 +387,6 @@ export function contentGlyph(hit: LocalSearchHit): string {
 	return ROOMS[hit.ontology]?.glyph ?? 'atlas:sources';
 }
 
-const RECORD_NOUN: Record<RecentKind, string> = { chat: 'Chat', page: 'Page', project: 'Project', skill: 'Site', web: 'Web page' };
-
 /** `content_bookmark` → "Bookmark": the kind as a noun, without the table's prefix. */
 function contentNoun(hit: LocalSearchHit): string {
 	const noun = ROOMS[hit.ontology]?.noun ?? hit.ontology.replace(/^[a-z]+_/, '').replaceAll('_', ' ');
@@ -399,7 +397,7 @@ function contentNoun(hit: LocalSearchHit): string {
 export function rowNoun(row: SearchRow): string | null {
 	switch (row.kind) {
 		case 'record':
-			return RECORD_NOUN[row.record.kind];
+			return RECENT_KIND_LABEL[row.record.kind];
 		case 'day':
 			return 'Day';
 		case 'entity':

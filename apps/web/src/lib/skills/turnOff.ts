@@ -9,7 +9,7 @@
  */
 import type { Skill } from '$lib/api/client';
 import { confirmAction, type ConfirmOptions } from '$lib/stores/dialog.svelte';
-import { isYours, startsItself } from './kind';
+import { isServerTask, isYours, startsItself } from './kind';
 import { sentence } from './standing';
 
 type Asked = Pick<Skill, 'name' | 'kind' | 'description' | 'origin' | 'schedule' | 'triggers'> & { watch?: Skill['watch'] };
@@ -21,7 +21,7 @@ type Asked = Pick<Skill, 'name' | 'kind' | 'description' | 'origin' | 'schedule'
 export function turnOffQuestion(a: Asked, slash?: string): ConfirmOptions {
 	const stays = 'What it already made stays. You can turn it back on at any time.';
 	let stops: string;
-	if (a.kind === 'server_task') {
+	if (isServerTask(a)) {
 		const does = a.description?.trim();
 		stops = `${does ? `${sentence(does)} That stops` : 'It stops running'} while it is off, and the pages, search and answers that use it get nothing new.`;
 	} else if (slash) {

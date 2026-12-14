@@ -1,19 +1,20 @@
-// The addresses of sites, skills and server tasks. Every name here is invented.
+// The addresses of skills and server tasks. Every name here is invented.
 import { describe, expect, it } from 'vitest';
 import { SKILLS_ROUTE, homeRoute, opensSkillsPage, optionsRoute, readAddress } from './routes';
 
-describe('a site, skill or server task address', () => {
-	it('says the word for its kind when the kind is known, and site when it is not', () => {
-		expect(homeRoute('star-map', 'site')).toBe('/site/star-map');
-		expect(homeRoute('meeting-prep', 'skill')).toBe('/skill/meeting-prep');
-		expect(homeRoute('tides', 'server_task')).toBe('/server-task/tides');
-		expect(homeRoute('water-log')).toBe('/site/water-log');
-		expect(optionsRoute('star-map', null, 'site')).toBe('/site/star-map/options');
-		expect(optionsRoute('embedding-index', 'history', 'server_task')).toBe('/server-task/embedding-index/options?panel=history');
+describe('a skill or server task address', () => {
+	it('says skill unless it is known to be a server task', () => {
+		expect(homeRoute('star-map')).toBe('/skill/star-map');
+		expect(homeRoute('meeting-prep', false)).toBe('/skill/meeting-prep');
+		expect(homeRoute('tides', true)).toBe('/server-task/tides');
+		expect(optionsRoute('star-map')).toBe('/skill/star-map/options');
+		expect(optionsRoute('star-map', 'details')).toBe('/skill/star-map/options?panel=details');
+		expect(optionsRoute('embedding-index', 'history', true)).toBe('/server-task/embedding-index/options?panel=history');
 	});
 
 	it('shows the id as it is, and reads it back as the whole id', () => {
-		expect(homeRoute('google-gmail-sync.cred_1a2b', 'server_task')).toBe('/server-task/google-gmail-sync.cred_1a2b');
+		expect(homeRoute('google-gmail-sync.cred_1a2b', true)).toBe('/server-task/google-gmail-sync.cred_1a2b');
+		// The address a skill with a view had still reads.
 		expect(readAddress('/site/water-log')).toEqual({
 			id: 'water-log',
 			word: 'site',

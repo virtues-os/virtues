@@ -20,6 +20,14 @@ describe("toolPresentation", () => {
 		);
 	});
 
+	it("says a setup makes a skill, with or without a view, and says less when its input does not show it", () => {
+		const setup = (input: Record<string, unknown>, live: boolean) =>
+			describeTool({ type: "tool-skill", input: { action: "setup", ...input } }, live);
+		expect(setup({ name: "Water log", view: "<!doctype html>" }, true)).toBe("Setting up a skill");
+		expect(setup({ name: "Week in review", trigger: "every sunday at 18:00" }, false)).toBe("Set up a skill");
+		expect(setup({ name: "Water log", limit: "$1 per day" }, true)).not.toContain("a skill");
+	});
+
 	it("never leaves a short string clipped", () => {
 		expect(clip("short")).toBe("short");
 	});

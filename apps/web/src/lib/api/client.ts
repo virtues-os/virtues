@@ -432,7 +432,11 @@ export interface SkillLastRun {
  */
 export type SkillOrigin = 'source' | 'system' | 'user' | 'ai';
 
-/** A site, a skill, or a task of the server's. */
+/**
+ * What the server calls a skill's row. The app asks only whether it is
+ * `server_task` (`isServerTask` in lib/skills/kind.ts). `site` is what the
+ * server sends for a skill with a view, which the app reads from `has_face`.
+ */
 export type SkillKind = 'site' | 'server_task' | 'skill';
 
 export interface Skill {
@@ -456,7 +460,7 @@ export interface Skill {
 	/** Set when the skill is one paired device's ingest webhook (iOS/Mac). */
 	device_id: string | null;
 	origin: SkillOrigin;
-	/** What it is to the person who meets it, as the server decides it. */
+	/** The server's word for the row. Read it through `isServerTask`. */
 	kind: SkillKind;
 	/** Polyglot escape: explicit argv to spawn instead of resolving a Cargo
 	 *  binary by `function_name`. Null when the action uses the function_name
@@ -482,7 +486,7 @@ export interface Skill {
 	 *  skipped. Not the same as the last run's `started_at`: a catch-up run at
 	 *  07:12 handles the 06:00 slot. */
 	last_slot_at: string | null;
-	/** True when the skill folder ships a face/ (sandboxed-iframe HTML UI). */
+	/** Whether the skill has a view (`view.html`, or the older `face/` folder). Read it through `hasView`. */
 	has_face: boolean;
 	/** The named keys the skill declares (`secrets` in its manifest), each
 	 *  with whether the owner has set it. Names only. On the one-skill
