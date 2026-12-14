@@ -671,13 +671,16 @@
 		visibility: hidden;
 		transition:
 			opacity 700ms var(--ease-premium),
-			visibility 0s linear 700ms;
+			visibility 0s linear 700ms,
+			--paper-top var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	.window-scene.shown {
 		opacity: 1;
 		visibility: visible;
-		transition: opacity 700ms var(--ease-premium);
+		transition:
+			opacity 700ms var(--ease-premium),
+			--paper-top var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	@keyframes scene-settle {
@@ -705,13 +708,17 @@
 	   height in the strip. The length is registered (app.css), so the
 	   paper's top, the views' paper and their corners ease there on the
 	   sidebar's curve as it opens and closes, and the boxes of the cards
-	   and the views never move. */
-	.split-container {
-		--paper-top: 0px;
-		transition: --paper-top var(--motion-sidebar) var(--ease-sidebar);
-	}
+	   and the views never move.
 
-	.split-container.strip {
+	   It does not inherit, so it is set, and eased, on each element that
+	   draws with it: the paper, the picture, the main view's slot and its
+	   body. Eased on the container and inherited, it changed on every
+	   element of the open view on every frame of ⌘B, and working out their
+	   styles again took about 10ms a frame on a long chat. */
+	.split-container.strip .pane-shell::before,
+	.split-container.strip .window-scene,
+	.split-container.strip .tab-slot[data-side="left"],
+	.split-container.strip .tab-slot[data-side="left"] :global(.tab-body) {
 		--paper-top: calc(var(--main-header-h) - 1px);
 	}
 
@@ -728,7 +735,9 @@
 		border-radius: inherit;
 		background-color: var(--color-page);
 		pointer-events: none;
-		transition: opacity var(--motion-layout) var(--ease-premium);
+		transition:
+			opacity var(--motion-layout) var(--ease-premium),
+			--paper-top var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	/* A page that fits its content draws its own, narrower paper
@@ -777,6 +786,7 @@
 	.tab-slot[data-side="left"] :global(.tab-body) {
 		/* design-ok: the card's corner inside its 1px edge; square with no top strip, where the card clips */
 		border-radius: min(var(--paper-top), calc(var(--radius-lg) - 1px)) min(var(--paper-top), calc(var(--radius-lg) - 1px)) 0 0;
+		transition: --paper-top var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	.split-enabled .tab-slot[data-side="left"] :global(.tab-body) {
@@ -816,7 +826,8 @@
 		transition:
 			left var(--motion-layout) var(--ease-premium),
 			top var(--motion-layout) var(--ease-premium),
-			width var(--motion-layout) var(--ease-premium);
+			width var(--motion-layout) var(--ease-premium),
+			--paper-top var(--motion-sidebar) var(--ease-sidebar);
 	}
 
 	/* A kept tab is hidden without `display: none`, which threw its layout
