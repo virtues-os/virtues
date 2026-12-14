@@ -7,7 +7,8 @@ version carries their corrections: the page block could have been deleted
 by an app on an older build, the API has to stay additive, the stored names
 are rewritten at server start instead of by migration, and about twenty
 places the first version missed are listed. The owner answered the four
-questions the reviews raised the same day, and nothing is open.
+questions the reviews raised the same day, and nothing is open. The plan
+was checked against the code again on 2026-12-14.
 
 The app has three words for one thing. A folder with a `SKILL.md` is a
 skill, and the server calls it a site when it has a view and a server task
@@ -109,7 +110,7 @@ the right-hand column is this plan's wording.
 | Right-click on a card | Open site | Open | `SkillsView.svelte` |
 | The line under a card | "Refreshed …" or "Made …" for one with a view, never its `/name` | chosen by what the skill does (see "The Skills page") | `yoursLine` in `SkillsView.svelte` |
 | A tab's label before the name loads | Site | Skill | `lib/tabs/registry.ts` |
-| Search: a result's noun | Site | Skill | `lib/search/results.ts` |
+| Search: a result's noun | Site | Skill | `RECORD_NOUN` in `lib/search/results.ts`, and its second copy, `RECENT_KIND_LABEL` in `lib/sidebar/recents.svelte.ts` |
 | The delete dialog | "Delete site", "This removes the site and can't be undone." | "Delete skill", "This removes the skill and can't be undone." | `DeleteSkillModal.svelte` |
 | What a chat made | Site | Skill | `chat/about/inThisChat.ts` |
 | The line while the assistant works | "Setting up a site" | "Setting up a skill" | `chat/state/toolPresentation.ts`, `lib/skills/words.ts` |
@@ -131,8 +132,12 @@ the right-hand column is this plan's wording.
 | The manual | the glossary's Site entry and its description line, "Use one of your sites as the background", "your skills and sites" in two places, two planned pages named Sites | reworded after the release (slice 7) | `docs/understand/glossary.md`, `docs/use/backgrounds.md`, `docs/operate/backup-and-restore.md`, `docs/manifest.json` |
 
 The cards on the Skills page carry no Site or Skill label. A card with a
-view shows a live shot of it, and one without shows a text tile. Skills are
-not in the sidebar's Recents, so the noun there does not change.
+view shows a live shot of it, and one without shows a text tile. The
+sidebar's Recents leaves skills out, so no row there changes. The longer
+list that search reads holds the skills with a view that you have opened
+(`recentRows` in `lib/sidebar/recents.svelte.ts`), and it keeps that rule.
+Search takes `site` and `sites` as words for a skill, and keeps taking
+them.
 
 A description your assistant already wrote into one of your skills can say
 "site", and it shows on that skill's card. Nothing rewrites a person's own
@@ -159,6 +164,7 @@ which stopped being true when the Skills door was built.
 | Store | What it holds | Who writes it |
 |---|---|---|
 | `app_pins.url` | `/site/<name>` | the app when you pin, and `skill_templates/former_ids.rs` at every server start for a pin at an older address |
+| `virtues-pins` in `localStorage` | each device's copy of the pin list, drawn until your server's list arrives | `stores/pins.svelte.ts` |
 | A page's content | the node `site`, written `<virtues-site ref="…">` in page text | the editor and the assistant. The name is also written by hand in `crates/virtues-document/src/render.rs` and `diff.rs`, `virtues-core/src/api/publish_page.rs`, and the web's `document/markdown.ts`, `stats.ts`, `views.ts` and `commands.ts` |
 | `ui_preferences.background` | `site:<name>` | the background picker, and `former_ids.rs` at every server start |
 | `ui_preferences.background_today` | an object `{setting, day, address}` whose `setting` can be `site:<name>` | the picker. `former_ids.rs` compares the whole object to a string, so its statement for this key never matches |
@@ -229,7 +235,7 @@ A record's card even has the same menu item, "Open site"
 
 `virtues-core/src/api_version.rs` states the rule: response fields are
 added and never removed or retyped, and a rename keeps the old name as an
-alias. `API_VERSION` is 26.
+alias. `API_VERSION` is 27 on `wave` as of 2026-12-14.
 
 ## The shape
 
@@ -327,7 +333,7 @@ The page already draws every skill as one grid. What changes:
 The API stays additive, by the rule in `api_version.rs`:
 
 - The skills API adds `has_view` beside `has_face`, and `API_VERSION`
-  becomes 27.
+  goes up by one: 28, unless another change takes that number first.
 - `kind` is left as it is, `site` included, because an older web build
   reads it. The plan for server tasks decides what becomes of the field.
 - The web app reads whether a skill has a view in one helper
@@ -347,6 +353,12 @@ spellings in the same commit, or they would undo the rewrite.
 - **Pins.** `/site/<name>` becomes `/skill/<name>`, skipping a pin whose
   new address is already pinned. The app also matches a pin by the skill's
   id (`readAddress`), so a pin under either address counts as pinned.
+  Today the pin store compares addresses (`isPinned` and the lookup beside
+  it in `stores/pins.svelte.ts`), and the pin button (`pins/pinAction.ts`)
+  and the pins bar (`PinBar.svelte`) both ask the store, so the matching
+  goes there. Each device also draws its own last copy of the list until
+  your server's arrives, so an old address can show for a moment after the
+  rewrite. Matching by id covers that, and the copy needs no pass.
 - **The background and saved looks.** `site:<name>` becomes `view/<name>`
   in `background`, in `background_today`'s `setting` and in each saved
   look's `background`, where one statement rebuilds the list in its order.
@@ -360,7 +372,7 @@ spellings in the same commit, or they would undo the rewrite.
   that background in the list, saves it back unchanged, and draws the
   default picture for it (`parseSetting` in `lib/backgrounds/resolve.ts`
   and `canonicalBackground` in `lib/appearance/looks.ts`, the same in the
-  newest stable release). It reads `view:<name>` as no setting at all,
+  stable releases `v0.2.1` and `v0.2.2`). It reads `view:<name>` as no setting at all,
   drops that look from the list, and erases it the next time a look is
   saved there. A skill's name is at most 64 lowercase letters, digits and
   hyphens (`check_name` in `skill_templates/skill.rs`), which one part of
@@ -435,11 +447,13 @@ proves it.
    [backgrounds.md](../build/backgrounds.md) and
    [design.md](../build/design.md). Add skill and view to
    [ontology.md](../build/ontology.md), which has no entry for either.
-4. **The server's side.** `has_view` and `API_VERSION` 27, `/skill/{id}` in
+4. **The server's side.** `has_view` and the next `API_VERSION`, `/skill/{id}` in
    `api/attention.rs`, and the `FOLLOWERS` statements for pins, the
    background and saved looks. The web reads both background spellings, in
    the setting and inside a saved look, writes `view/<name>`, and matches
-   pins by id. Proof: the tests in `former_ids.rs` and `attention.rs`; a
+   pins by id. Setup's look step (`StepLook.svelte`) and the background's
+   controls (`lib/backgrounds/controls.ts`) read the setting through
+   `parseSetting`, so changing `parseSetting` covers them. Proof: the tests in `former_ids.rs` and `attention.rs`; a
    new one that a `/site/` pin, a `site:` background and a `site:` look are
    rewritten once, with the looks in their order, and left alone on a
    second pass; a test in `looks.test.ts` that a look whose background
@@ -455,7 +469,8 @@ proves it.
    version tests in `lib.rs` and `skew.test.ts`, `ingest.rs`, and the
    release test below.
 6. **One code name for the front end.** In Rust: `faces.rs` and its
-   handlers and types, `read_face` and `face_dir` in `api/publications.rs`,
+   handlers and types, `face_csp` and the comment in
+   `middleware/security.rs` that names it, `read_face` and `face_dir` in `api/publications.rs`,
    `is_face_path` and `face_origin_allowed` in `server/mod.rs` and
    `middleware/security.rs`, and the callers of
    `faces::ensure_skill_db_grants`. On the web: `FaceFrame.svelte`,
@@ -486,6 +501,11 @@ proves it.
 
 It needs a server on the current release and one device that stays on the
 older web build, which a Mac app whose window is never hidden does.
+
+A release without the rule that lets the Mac and phone apps frame a view
+(`face_csp` in `faces.rs`, added on 2026-12-14 and not in `v0.2.2`) leaves
+a skill view's frame empty in those apps. The block is still in the page,
+and an empty frame there does not fail a step.
 
 1. On the current release make two pages: one with text, a skill view and
    more text, and one with only a skill view. Open both in the Mac app and
