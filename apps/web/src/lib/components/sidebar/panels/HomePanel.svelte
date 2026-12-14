@@ -105,6 +105,7 @@
 	import AtlasIcon from '../AtlasIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from '$lib/components/sidebar/AtlasIcon.svelte';
+	import { kindGlyph } from '$lib/utils/iconHelpers';
 	import { openMenuItems } from '$lib/utils/openMenuItems';
 	import { VERBS, verbMenus } from '$lib/sidebar/verbMenus.svelte';
 	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
@@ -1265,12 +1266,11 @@
 	{/if}
 {/snippet}
 
-<!-- One row for every kind. No glyph: Recent is a list of titles, and they
-     start under the group's label. Ten repeated marks would make it a second
-     block of doors. When a title is cut off, its tooltip gives it in full
-     and says what kind of thing it is. Under Earlier (`at`) the row starts
-     under Earlier's label and ends in the time it was last opened or
-     changed, which gives way to its controls on hover. -->
+<!-- One row for every kind: its kind's glyph where a door's glyph stands, as
+     the phone's menu draws it (`kindGlyph`), then its title. When a title is
+     cut off, its tooltip gives it in full and says what kind of thing it is.
+     Under Earlier (`at`) the row is in a quieter ink and ends in the time it
+     was last opened or changed, which gives way to its controls on hover. -->
 {#snippet recentRow(row: RecentRow, at?: number)}
 	{@const chatId = row.kind === 'chat' ? row.session.conversation_id : null}
 	{@const home = row.kind === 'chat' && row.session.project_id ? projectStore.byId(row.session.project_id) : undefined}
@@ -1310,6 +1310,7 @@
 		}}
 		oncontextmenu={(e) => showMenu(e, recentMenu(row))}
 	>
+		<span class="door-glyph"><AtlasIcon name={kindGlyph(row.url)} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable /></span>
 		{@render rowTitle(row.url, row.title, row.untitled)}
 		{#if chatId && chatActivity.running(chatId)}
 			<span class="row-running" role="img" aria-label="Replying">
@@ -1582,8 +1583,8 @@
 	}
 
 	/* Earlier is a row like a door: its glyph, its label, and a chevron
-	   that turns as it opens. What it holds starts under its label, in the
-	   quieter ink of a project's contents. */
+	   that turns as it opens. What it holds are rows like Recents' own, in
+	   the quieter ink of a project's contents. */
 	.earlier-row {
 		color: var(--sidebar-ink);
 	}
@@ -1602,11 +1603,14 @@
 		transform: none;
 	}
 	.panel-row.earlier-item {
-		padding-left: calc(8px + 16px + var(--sidebar-interactive-gap));
 		color: var(--color-foreground-muted);
 	}
 	.earlier-all {
 		color: var(--color-foreground-subtle);
+	}
+	/* Show all has no glyph, so its words start on the titles' column. */
+	.panel-row.earlier-all {
+		padding-left: calc(8px + 16px + var(--sidebar-interactive-gap));
 	}
 	/* A day's label: quieter and shorter than a row, set on the rows'
 	   column, with its air above it. */

@@ -19,7 +19,8 @@ export const PROJECT_ICON = 'atlas:projects';
  * it shows (its pin, its tab, the icon picker's preview).
  */
 export function kindGlyph(url: string): string {
-	if (/^https?:\/\//i.test(url)) return 'wiki';
+	// A web address, and a web page open in the Mac app (`/web/<id>`).
+	if (/^https?:\/\//i.test(url) || url.startsWith('/web/')) return 'wiki';
 	if (url.startsWith('/chat')) return 'chats';
 	if (url.startsWith('/project/')) return 'projects';
 	if (/^\/(sites?|skill|server-task)(\/|$)/.test(url)) return 'skills';

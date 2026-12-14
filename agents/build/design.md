@@ -876,6 +876,9 @@ The sidebar is one list (`HomePanel`):
    every row (`/recents`, or the chats or pages list while the filter is
    on).
    - A pinned thing is listed once, under Pinned.
+   - **A row starts with its kind's glyph** where a door's glyph stands,
+     as on the phone (`kindGlyph`): a chat, a page, a project, a site, and
+     the globe for a web page. Earlier's rows do the same in quieter ink.
    - **Chats and pages**: chats in no project or in the main item's
      project, and pages (`lib/sidebar/recents.svelte.ts`). Rows related to
      the main item come first, then the rest, newest first by the later of
