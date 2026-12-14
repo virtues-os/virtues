@@ -49,7 +49,7 @@ skills/<name>/
 ├── SKILL.md      name, description, allowed-tools, metadata; the body is the prompt
 ├── scripts/      optional code
 ├── references/   optional files the model may read
-├── assets/       optional files the skill uses
+├── assets/       optional files the skill uses; its view loads the pictures, videos and fonts here
 ├── view.html     optional view: the skill's own screen
 └── tables/       optional tables the skill owns, 0001_*.sql, append-only
 ```

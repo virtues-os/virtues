@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, widen, viewSetting, srcset, widest, VIEW_STYLE, type StyleManifest, type Variant } from './resolve';
+import { dayNumber, filesOf, find, isDrawn, loopSources, parseSetting, pickForDay, pool, widen, viewSetting, srcset, widest, VIEW_STYLE, type StyleManifest, type Variant } from './resolve';
 import { BUILTIN_STYLES, DEFAULT_STYLE } from './builtin';
 import { narrowest, stepFrom } from './browse';
 
@@ -125,6 +125,22 @@ describe('dayNumber', () => {
 describe('srcset', () => {
 	it('lists widths narrowest first', () => {
 		expect(srcset(variant('oak'), 'avif', (r) => `/f/${r}`)).toBe('/f/c/light/oak-896.avif 896w, /f/c/light/oak-1792.avif 1792w');
+	});
+});
+
+describe('loopSources', () => {
+	const url = (rel: string) => `/api/backgrounds/files/paintings/${rel}`;
+
+	it('lists a loop MP4 first, as video sources', () => {
+		const moving = { ...variant('oak'), loop: { webm: 'c/light/oak.webm', mp4: 'c/light/oak.mp4' } };
+		expect(loopSources(moving, url)).toEqual([
+			{ src: '/api/backgrounds/files/paintings/c/light/oak.mp4', type: 'video/mp4' },
+			{ src: '/api/backgrounds/files/paintings/c/light/oak.webm', type: 'video/webm' },
+		]);
+	});
+
+	it('is empty for a still', () => {
+		expect(loopSources(variant('oak'), url)).toEqual([]);
 	});
 });
 

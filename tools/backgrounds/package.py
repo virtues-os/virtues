@@ -44,13 +44,15 @@ PREVIEW_WIDTH = 480
 
 
 def files_of(manifest: dict) -> list[str]:
-    """Every file path the manifest names, relative to the style folder."""
+    """Every file path the manifest names, relative to the style folder: the
+    pictures, and the loops of the ones that move."""
     out = []
     for collection in manifest["collections"]:
         for picture in collection["pictures"]:
             for theme in ("light", "dark"):
                 for fmt in picture[theme]["files"].values():
                     out.extend(fmt.values())
+                out.extend(picture[theme].get("loop", {}).values())
     return sorted(set(out))
 
 

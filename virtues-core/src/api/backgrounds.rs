@@ -608,15 +608,17 @@ fn is_style_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// A picture file and its content type.
+/// A file of an installed style: where it is, and its content type.
 pub struct File {
-    pub bytes: Vec<u8>,
+    pub path: PathBuf,
     pub content_type: &'static str,
 }
 
 /// One file of an installed style, by its path relative to the backgrounds
-/// folder (`<style>/<collection>/<theme>/<name>-<width>.avif`). Only picture
-/// files are served, and only from inside the folder.
+/// folder: a picture (`<style>/<collection>/<theme>/<name>-<width>.avif`) or
+/// a picture's loop (`<name>.mp4` or `.webm` beside it). Only pictures and
+/// loops are served, and only from inside the folder. The route streams the
+/// file in the byte ranges a video player asks for.
 pub async fn file(rel: &str) -> Result<File> {
     file_in(&state_dir(), rel).await
 }
@@ -627,6 +629,8 @@ async fn file_in(root: &Path, rel: &str) -> Result<File> {
         Some("webp") => "image/webp",
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("png") => "image/png",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
         _ => return Err(Error::NotFound(format!("no background file {rel}"))),
     };
     // Each segment is a plain name: no `..`, no hidden files, no separators
@@ -643,8 +647,10 @@ async fn file_in(root: &Path, rel: &str) -> Result<File> {
     if !safe {
         return Err(Error::NotFound(format!("no background file {rel}")));
     }
-    match tokio::fs::read(root.join(rel)).await {
-        Ok(bytes) => Ok(File { bytes, content_type }),
+    let path = root.join(rel);
+    match tokio::fs::metadata(&path).await {
+        Ok(meta) if meta.is_file() => Ok(File { path, content_type }),
+        Ok(_) => Err(Error::NotFound(format!("no background file {rel}"))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             Err(Error::NotFound(format!("no background file {rel}")))
         }
@@ -714,7 +720,13 @@ mod tests {
 
         let ok = file_in(root, "s/forest/light/a-896.webp").await.unwrap();
         assert_eq!(ok.content_type, "image/webp");
-        assert_eq!(ok.bytes, b"webp");
+        assert_eq!(ok.path, root.join("s/forest/light/a-896.webp"));
+
+        std::fs::write(root.join("s/forest/light/a.mp4"), b"mp4").unwrap();
+        std::fs::write(root.join("s/forest/light/a.webm"), b"webm").unwrap();
+        std::fs::create_dir_all(root.join("s/folder.webp")).unwrap();
+        assert_eq!(file_in(root, "s/forest/light/a.mp4").await.unwrap().content_type, "video/mp4");
+        assert_eq!(file_in(root, "s/forest/light/a.webm").await.unwrap().content_type, "video/webm");
 
         for bad in [
             "s/manifest.json",
@@ -724,6 +736,8 @@ mod tests {
             "s//forest/a.webp",
             "s/.hidden.webp",
             "s/forest/light/missing.webp",
+            "s/forest/light/missing.mp4",
+            "s/folder.webp",
         ] {
             assert!(
                 matches!(file_in(root, bad).await, Err(Error::NotFound(_))),

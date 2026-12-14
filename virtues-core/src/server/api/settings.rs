@@ -4,7 +4,7 @@
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post, put},
     Json,
@@ -1099,18 +1099,18 @@ pub async fn background_install_handler(State(state): State<AppState>, Path(styl
     }
 }
 
-/// GET /api/backgrounds/files/*path — one picture of an installed style.
+/// GET /api/backgrounds/files/*path — one picture of an installed style, or
+/// its loop, streamed in byte ranges (`ranged::file_response`).
 /// Cached for a day: a rebuild of a style can rewrite a file in place.
-pub async fn background_file_handler(Path(path): Path<String>) -> Response {
+pub async fn background_file_handler(Path(path): Path<String>, req_headers: HeaderMap) -> Response {
     match crate::api::backgrounds::file(&path).await {
-        Ok(file) => (
-            [
-                (axum::http::header::CONTENT_TYPE, file.content_type),
-                (axum::http::header::CACHE_CONTROL, "private, max-age=86400"),
-            ],
-            file.bytes,
-        )
-            .into_response(),
+        Ok(file) => {
+            let headers = HeaderMap::from_iter([
+                (header::CONTENT_TYPE, HeaderValue::from_static(file.content_type)),
+                (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400")),
+            ]);
+            super::ranged::file_response(&file.path, headers, &req_headers).await
+        }
         Err(e) => error_response(e),
     }
 }

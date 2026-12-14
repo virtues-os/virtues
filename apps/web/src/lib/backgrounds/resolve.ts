@@ -42,9 +42,34 @@ export interface Variant {
 	 * picture: it is the light one, dimmed in Dark (`--window-scene-filter`).
 	 */
 	dim?: boolean;
+	/**
+	 * The picture moving: a video that loops, by format, as a path under
+	 * /api/backgrounds/files/<style>/. `files` are its still, shown while it
+	 * loads, in the pickers and under Reduce motion.
+	 */
+	loop?: Partial<Record<LoopFormat, string>>;
 }
 
 export type ImageFormat = 'avif' | 'webp';
+
+export type LoopFormat = 'mp4' | 'webm';
+
+/** A video source for a picture's loop. */
+export interface LoopSource {
+	src: string;
+	type: `video/${LoopFormat}`;
+}
+
+/**
+ * A variant's loop as `<source>`s, MP4 first: every app plays H.264, and
+ * WebM is there for a browser that does not.
+ */
+export function loopSources(v: Variant, url: (rel: string) => string): LoopSource[] {
+	return (['mp4', 'webm'] as const).flatMap((format) => {
+		const rel = v.loop?.[format];
+		return rel ? [{ src: url(rel), type: `video/${format}` as const }] : [];
+	});
+}
 
 /** A variant's files from narrowest to widest, AVIF before WebP. */
 export function filesOf(v: Variant): { width: number; rel: string }[] {

@@ -24,6 +24,19 @@ A set with no new-chat-dark folder (photographs, say) has one version of
 each picture: its dark version is the light one marked `"dim": true`, which
 the apps dim in Dark as they dim the lake. No pairs file is needed.
 
+A picture can move. A video beside it with the same name (`<name>.mp4`,
+`.mov` or `.webm`) is its loop, and a video alone is a picture whose still
+is the video's first frame. A still given beside a video should be that
+frame, or the picture jumps when the loop fades in over it. The loop is
+encoded with ffmpeg as H.264 MP4 at 20 frames a second and at most the
+widest picture width, with no sound:
+
+    <collection>/<theme>/<name>.mp4
+
+A video has no transparent edge, so a moving picture is marked `"fade":
+"top"`: it stands along the bottom of the window like a watercolor, and the
+apps' mask fades its top.
+
 Pictures are AVIF only: every browser the apps run in shows it, and a second
 format would double each download.
 
@@ -44,7 +57,10 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -55,6 +71,10 @@ from PIL import Image
 THEMES = ("light", "dark")
 WIDTHS = (1792, 896)
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+VIDEO_EXTS = (".mp4", ".mov", ".m4v", ".webm")
+# A loop plays at its own rate, and the apps draw a moving background at 20
+# frames a second at most (agents/build/backgrounds.md, Renderers).
+LOOP_FPS = 20
 AVIF = {"quality": 55, "speed": 6}
 PAIRS_DIR = Path(__file__).resolve().parent / "pairs"
 
@@ -71,10 +91,13 @@ STOP = set(
 # ---------------------------------------------------------------- sources
 
 
-def scan_source(source: Path) -> dict[str, dict[str, dict[str, Path]]]:
-    """theme -> collection -> picture name -> file. A set with no dark folder
-    has an empty "dark"; its pictures are dimmed for Dark instead."""
+def scan_source(source: Path) -> tuple[dict[str, dict[str, dict[str, Path]]], dict[tuple[str, str, str], Path]]:
+    """theme -> collection -> picture name -> file, and each moving picture's
+    video by (theme, collection, name). A set with no dark folder has an
+    empty "dark"; its pictures are dimmed for Dark instead. A picture with a
+    video and no still has the video as its file."""
     found: dict[str, dict[str, dict[str, Path]]] = {}
+    loops: dict[tuple[str, str, str], Path] = {}
     if not (source / "new-chat-light").is_dir():
         sys.exit(f"build.py: {source / 'new-chat-light'} is missing; --source must hold new-chat-light")
     for theme in THEMES:
@@ -83,19 +106,24 @@ def scan_source(source: Path) -> dict[str, dict[str, dict[str, Path]]]:
         if not root.is_dir():
             continue
         for col in sorted(p for p in root.iterdir() if p.is_dir()):
-            files = {p.stem: p for p in sorted(col.iterdir()) if p.suffix.lower() in IMAGE_EXTS}
+            videos = {p.stem: p for p in sorted(col.iterdir()) if p.suffix.lower() in VIDEO_EXTS}
+            files = {**videos, **{p.stem: p for p in sorted(col.iterdir()) if p.suffix.lower() in IMAGE_EXTS}}
             if files:
                 found[theme][col.name] = files
+            for name, video in videos.items():
+                loops[(theme, col.name, name)] = video
+    if loops and not shutil.which("ffmpeg"):
+        sys.exit("build.py: the source has videos, and encoding them needs ffmpeg on the PATH")
     light, dark = set(found["light"]), set(found["dark"])
     if not dark:
-        return found
+        return found, loops
     if light != dark:
         sys.exit(f"build.py: collections differ between light and dark: {sorted(light ^ dark)}")
     for col in light:
         nl, nd = len(found["light"][col]), len(found["dark"][col])
         if nl != nd:
             sys.exit(f"build.py: {col} has {nl} light pictures and {nd} dark ones; a pair needs one of each")
-    return found
+    return found, loops
 
 
 ENTRY = re.compile(r"^(?P<title>\S.*?)\s{2,}\(new-chat-(?P<theme>light|dark)/(?P<col>[^/]+)/(?P<name>[^)]+)\)")
@@ -322,11 +350,38 @@ def analyze(img: Image.Image) -> dict:
     }
 
 
-def process(job: tuple[str, str, str, str, str]) -> tuple[str, str, str, dict]:
-    """Encode one source picture at every width and measure it."""
-    src, out_dir, col, theme, name = job
-    img = Image.open(src)
-    img.load()
+def first_frame(video: str, dest: Path) -> Path:
+    """The video's first frame, as a PNG at `dest`."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video, "-frames:v", "1", str(dest)], check=True)
+    return dest
+
+
+def encode_loop(video: str, dest: Path) -> None:
+    """The loop the apps play: H.264 in MP4, which every app plays, at
+    LOOP_FPS and at most the widest picture width, with no sound, and its
+    index at the front so it starts before it has all arrived."""
+    if dest.exists() and dest.stat().st_mtime >= os.path.getmtime(video):
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error", "-i", video, "-an",
+            "-vf", f"fps={LOOP_FPS},scale='min({WIDTHS[0]},iw)':-2",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(dest),
+        ],
+        check=True,
+    )
+
+
+def process(job: tuple[str, str, str, str, str, str | None]) -> tuple[str, str, str, dict]:
+    """Encode one source picture at every width, and its loop if it has one,
+    and measure it."""
+    src, out_dir, col, theme, name, loop = job
+    with tempfile.TemporaryDirectory() as tmp:
+        still = first_frame(src, Path(tmp) / "still.png") if Path(src).suffix.lower() in VIDEO_EXTS else src
+        img = Image.open(still)
+        img.load()
     has_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
     img = img.convert("RGBA" if has_alpha else "RGB")
     files: dict[str, dict[str, str]] = {"avif": {}}
@@ -344,6 +399,10 @@ def process(job: tuple[str, str, str, str, str]) -> tuple[str, str, str, dict]:
             files[fmt][str(w)] = rel
     meta = analyze(img)
     meta.update({"width": img.width, "height": img.height, "files": files})
+    if loop:
+        rel = f"{col}/{theme}/{name}.mp4"
+        encode_loop(loop, Path(out_dir) / rel)
+        meta.update({"fade": "top", "loop": {"mp4": rel}})
     return col, theme, name, meta
 
 
@@ -406,7 +465,7 @@ def main() -> None:
     args = ap.parse_args()
 
     source, out = args.source.expanduser(), args.out.expanduser()
-    found = scan_source(source)
+    found, loops = scan_source(source)
     entries, col_titles = parse_prompts(args.prompts.expanduser()) if args.prompts else ({}, {})
     single = not found["dark"]
 
@@ -449,7 +508,7 @@ def main() -> None:
         sys.exit("a style cannot be named view: view/<name> is the setting for a skill's view")
 
     jobs = [
-        (str(path), str(out), col, theme, name)
+        (str(path), str(out), col, theme, name, str(loops[(theme, col, name)]) if (theme, col, name) in loops else None)
         for theme in THEMES
         for col, files in found[theme].items()
         for name, path in files.items()

@@ -23,6 +23,7 @@ pub mod imports;
 pub mod library;
 pub mod mcp;
 pub mod pages;
+pub(crate) mod ranged;
 pub mod tasks;
 pub mod things;
 pub mod settings;
@@ -56,88 +57,4 @@ fn success_message(message: &str) -> Response {
         Json(serde_json::json!({ "message": message })),
     )
         .into_response()
-}
-
-#[cfg(test)]
-mod range_tests {
-    use super::drive::{resolve_range, RangeOutcome};
-
-    #[test]
-    fn no_header_serves_full() {
-        assert_eq!(resolve_range(None, 100), RangeOutcome::Full);
-    }
-
-    #[test]
-    fn bounded_range() {
-        assert_eq!(
-            resolve_range(Some("bytes=0-49"), 100),
-            RangeOutcome::Partial(0, 50)
-        );
-        assert_eq!(
-            resolve_range(Some("bytes=10-19"), 100),
-            RangeOutcome::Partial(10, 10)
-        );
-        // End past EOF clamps
-        assert_eq!(
-            resolve_range(Some("bytes=90-199"), 100),
-            RangeOutcome::Partial(90, 10)
-        );
-    }
-
-    #[test]
-    fn open_ended_range() {
-        assert_eq!(
-            resolve_range(Some("bytes=40-"), 100),
-            RangeOutcome::Partial(40, 60)
-        );
-    }
-
-    #[test]
-    fn suffix_range() {
-        assert_eq!(
-            resolve_range(Some("bytes=-10"), 100),
-            RangeOutcome::Partial(90, 10)
-        );
-        // Suffix longer than the object serves the whole object
-        assert_eq!(
-            resolve_range(Some("bytes=-500"), 100),
-            RangeOutcome::Partial(0, 100)
-        );
-    }
-
-    #[test]
-    fn unsatisfiable_ranges() {
-        assert_eq!(
-            resolve_range(Some("bytes=100-"), 100),
-            RangeOutcome::Unsatisfiable
-        );
-        assert_eq!(
-            resolve_range(Some("bytes=200-300"), 100),
-            RangeOutcome::Unsatisfiable
-        );
-        assert_eq!(
-            resolve_range(Some("bytes=-0"), 100),
-            RangeOutcome::Unsatisfiable
-        );
-        // Any range against an empty object is unsatisfiable
-        assert_eq!(
-            resolve_range(Some("bytes=0-10"), 0),
-            RangeOutcome::Unsatisfiable
-        );
-        assert_eq!(
-            resolve_range(Some("bytes=-5"), 0),
-            RangeOutcome::Unsatisfiable
-        );
-    }
-
-    #[test]
-    fn ignored_forms_serve_full() {
-        // Multi-range: permitted to ignore, serve 200
-        assert_eq!(resolve_range(Some("bytes=0-1,5-9"), 100), RangeOutcome::Full);
-        // Malformed
-        assert_eq!(resolve_range(Some("bytes=abc-def"), 100), RangeOutcome::Full);
-        assert_eq!(resolve_range(Some("bytes=50-10"), 100), RangeOutcome::Full);
-        assert_eq!(resolve_range(Some("bytes=-"), 100), RangeOutcome::Full);
-        assert_eq!(resolve_range(Some("items=0-10"), 100), RangeOutcome::Full);
-    }
 }

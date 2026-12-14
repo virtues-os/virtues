@@ -15,6 +15,11 @@
 	 * view draws nothing here: home shows it behind a new chat, where it
 	 * can take clicks (ChatView).
 	 *
+	 * A picture with a loop plays it over its still, fading it in once it is
+	 * playing. The still shows while the loop loads, under Reduce motion,
+	 * and wherever the loop cannot play, such as a phone in Low Power Mode.
+	 * The loop pauses while the window is hidden.
+	 *
 	 * A change of picture crossfades. The new picture is a layer over the old
 	 * one, kept clear until it has loaded and decoded, then faded in; the old
 	 * layer goes once the fade ends. So stepping through pictures never shows
@@ -24,7 +29,7 @@
 	 */
 	import { onMount, untrack } from "svelte";
 	import { background, isStrip, type Shown } from "$lib/stores/background.svelte";
-	import { reducedMotion } from "$lib/stores/motion.svelte";
+	import { motion, reducedMotion } from "$lib/stores/motion.svelte";
 	import { loadRenderer } from "$lib/backgrounds/renderers";
 
 	let {
@@ -42,6 +47,8 @@
 		key: string;
 		shown: Shown;
 		ready: boolean;
+		/** Its loop has started playing. */
+		playing: boolean;
 	}
 
 	let layers = $state<Layer[]>([]);
@@ -60,7 +67,7 @@
 		const key = keyOf(shown);
 		untrack(() => {
 			if (layers.at(-1)?.key === key) return;
-			const layer: Layer = { id: nextId++, key, shown, ready: false };
+			const layer: Layer = { id: nextId++, key, shown, ready: false, playing: false };
 			layers.push(layer);
 			// Nothing to load for these.
 			if (!opaque(shown)) settle(layer.id);
@@ -101,6 +108,24 @@
 		};
 	}
 
+	/** Play a loop while the window shows, and pause it while it is hidden. */
+	function plays(video: HTMLVideoElement) {
+		// Autoplay needs the property set, not only the attribute.
+		video.muted = true;
+		const play = () => {
+			// Refused, as in Low Power Mode: the still stays in view.
+			if (!document.hidden) video.play().catch(() => {});
+		};
+		const onVisibility = () => (document.hidden ? video.pause() : play());
+		document.addEventListener("visibilitychange", onVisibility);
+		play();
+		return {
+			destroy() {
+				document.removeEventListener("visibilitychange", onVisibility);
+			},
+		};
+	}
+
 	// The newest layer that has arrived. When it is not opaque, the ones
 	// under it fade out rather than staying behind it.
 	const top = $derived(layers.findLast((l) => l.ready));
@@ -128,6 +153,24 @@
 					<source srcset={shown.avif} sizes={shown.strip ? "(max-width: 700px) 300vw, 100vw" : "100vw"} type="image/avif" />
 					<img use:loaded={layer.id} class:dim={shown.dim} src={shown.src} alt="" aria-hidden="true" decoding="async" style:object-position={shown.strip ? position : `${shown.focus[0] * 100}% ${shown.focus[1] * 100}%`} />
 				</picture>
+				{#if shown.loop.length && !motion.reduced}
+					<video
+						use:plays
+						class:dim={shown.dim}
+						class:playing={layer.playing}
+						onplaying={() => (layer.playing = true)}
+						muted
+						loop
+						playsinline
+						preload="auto"
+						aria-hidden="true"
+						style:object-position={shown.strip ? position : `${shown.focus[0] * 100}% ${shown.focus[1] * 100}%`}
+					>
+						{#each shown.loop as source (source.src)}
+							<source src={source.src} type={source.type} />
+						{/each}
+					</video>
+				{/if}
 			{/if}
 		</div>
 	{/each}
@@ -141,6 +184,7 @@
 		height: 100%;
 	}
 	.layer {
+		position: relative;
 		grid-area: 1 / 1;
 		height: 100%;
 		min-width: 0;
@@ -159,7 +203,8 @@
 	/* A painting's top is unpainted, so the strip shows its lower part at
 	   most. In a wide window the crop to the strip's shape already does
 	   that; in a narrow one the picture is drawn taller than the strip. */
-	.layer.strip img {
+	.layer.strip img,
+	.layer.strip video {
 		position: absolute;
 		left: 0;
 		bottom: 0;
@@ -171,7 +216,8 @@
 	picture {
 		display: contents;
 	}
-	img {
+	img,
+	video {
 		display: block;
 		width: 100%;
 		height: 100%;
@@ -179,7 +225,18 @@
 		pointer-events: none;
 		user-select: none;
 	}
-	img.dim {
+	/* Over the still, in the same place, and clear until it plays. */
+	video {
+		position: absolute;
+		left: 0;
+		bottom: 0;
+		opacity: 0;
+		transition: opacity var(--fade) cubic-bezier(0.33, 0, 0.2, 1);
+	}
+	video.playing {
+		opacity: 1;
+	}
+	.dim {
 		filter: var(--window-scene-filter);
 	}
 </style>

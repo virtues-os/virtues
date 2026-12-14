@@ -33,6 +33,7 @@ import {
 	parseSetting,
 	pickForDay,
 	inkOver,
+	loopSources,
 	pool,
 	srcset,
 	widen,
@@ -42,6 +43,7 @@ import {
 	type AvailableStyle,
 	type DrawnRenderer,
 	type DownloadProgress,
+	type LoopSource,
 	type Picture,
 	type SceneInk,
 	type StyleManifest,
@@ -56,11 +58,12 @@ const PICTURE_KEY = 'virtues-background-picture';
  * `drawn` is drawn by its renderer (lib/backgrounds/renderers.ts); `view`
  * is a skill's view, which home draws itself. `strip` and `focus` say
  * where a picture goes (`isStrip`); `ink` and `sample`, its narrowest file,
- * are for the words on it (lib/backgrounds/onScene.svelte.ts).
+ * are for the words on it (lib/backgrounds/onScene.svelte.ts). `loop` is
+ * the picture moving, played over it, or empty for a still.
  */
 export type Shown =
 	| { kind: 'none' }
-	| { kind: 'picture'; key: string; avif: string; src: string; title: string; dim: boolean; strip: boolean; focus: [number, number]; ink: SceneInk; sample: string }
+	| { kind: 'picture'; key: string; avif: string; src: string; title: string; dim: boolean; strip: boolean; focus: [number, number]; ink: SceneInk; sample: string; loop: LoopSource[] }
 	| { kind: 'drawn'; key: string; renderer: DrawnRenderer; params: unknown }
 	| { kind: 'view'; key: string; skillId: string };
 
@@ -277,6 +280,7 @@ class BackgroundStore {
 			focus: focusPoint(v),
 			ink: inkOver(dim ? v.luminance * DIM_LUMINANCE : v.luminance),
 			sample: url(filesOf(v)[0].rel),
+			loop: loopSources(v, url),
 		};
 	});
 

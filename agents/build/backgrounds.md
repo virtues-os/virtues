@@ -17,7 +17,8 @@ file     = picture × appearance (Light or Dark)
   renderer (`image`, `dots`, `ascii`, `gradient`, `wash`) and lists its collections.
 - **Collection**: a curated set inside a style.
 - **Picture**: one entry in a collection. An image style's picture is a file
-  set per appearance; a drawn style's picture is parameters.
+  set per appearance, and a loop per appearance when it moves (see "A video
+  loop"); a drawn style's picture is parameters.
 - **Appearance** is never part of the setting. Every picture has a Light and
   a Dark version, or its renderer derives one: an image pack with one
   version marks its dark version `dim`, and a drawn style draws in the
@@ -28,7 +29,8 @@ file     = picture × appearance (Light or Dark)
   style folder with that id and `tools/backgrounds/build.py` refuses to
   build one. `site:<skill id>` is the earlier spelling. The app still
   reads it, and the server rewrites a stored one when it starts
-  (`FOLLOWERS` in `skill_templates/former_ids.rs`).
+  (`FOLLOWERS` in `skill_templates/former_ids.rs`). A view can play a video
+  loop that its skill keeps in `assets/` (see "A video loop").
 
 The setting is stored in `ui_preferences.background`, so every device shows
 the same picture. `''` shows Watercolors, changing daily (`DEFAULT_STYLE` in
@@ -236,11 +238,42 @@ new that stands there.
 
 ### A video loop
 
-Not built. A loop is files, so it would be a downloaded style with its own
-renderer. The server's file route (`GET /api/backgrounds/files/...`) reads a
-whole file into memory and has no `Range` support, which Safari needs for
-video. It needs streaming with ranges first, and a still frame under Reduce
-motion.
+A picture of an image style can move: its version for an appearance names a
+`loop`, a video by format (`mp4`, `webm`) as a path beside its `files`. The
+renderer stays `image`, and the `files` are the loop's still. An app that
+does not read `loop` shows the still.
+
+1. Put the video in the source beside the picture, with the same name
+   (`<name>.mp4`, `.mov` or `.webm`), or alone, when its first frame is the
+   still. A still given beside it should be that frame, or the picture jumps
+   when the loop fades in.
+2. Build and package as for an image pack. `build.py` encodes each loop with
+   ffmpeg as H.264 MP4 at 20 frames a second, at most 1792 wide, with no
+   sound, and marks the picture `fade: top`, since a video has no
+   transparent edge: it stands along the bottom edge and the strip's mask
+   fades its top. A dimmed dark version plays the light one's loop, dimmed.
+   `package.py` puts the loops in the archive.
+
+`Background.svelte` plays the loop over its still and fades it in once it is
+playing. The still shows while the loop loads, under Reduce motion (no
+`<video>` is made), and wherever the loop cannot play, such as a phone in
+Low Power Mode. The loop pauses while the window is hidden. It plays at the
+rate it was encoded, 20 frames a second, also while another app has the
+focus, where a drawn style drops to 10.
+
+A browser asks for a video in byte ranges; WebKit (Safari, and the Mac and
+phone apps) asks for its first two bytes, then the rest. A route that ignores
+the range sends the whole file each time, and on a phone a large file sent
+that way can stall. The file route (`GET /api/backgrounds/files/...`) and a
+view's files stream from disk through `server/api/ranged.rs`, which answers
+the range with 206.
+
+A skill's view can play a loop too. Its page loads the pictures, videos and
+fonts in its skill's `assets/` folder as `assets/<file>`, and nothing else
+there, because the view's files answer anyone who can reach the server. Its
+CSP allows media from the server. The view keeps the rules above itself:
+`<video src="assets/<file>" muted loop playsinline autoplay>` over an image
+of its first frame, and no video under `prefers-reduced-motion`.
 
 ## Rules every style keeps
 

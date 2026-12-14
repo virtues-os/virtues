@@ -36,6 +36,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::api::ranged;
 use super::webhook::AppState;
 
 // ============================================================================
@@ -230,6 +231,7 @@ fn view_csp(req_headers: &HeaderMap) -> String {
          script-src 'self' {origin} 'unsafe-inline'; \
          style-src 'self' {origin} 'unsafe-inline'; \
          img-src 'self' {origin} data: blob:; \
+         media-src 'self' {origin} blob:; \
          font-src 'self' {origin} data:; \
          connect-src 'self' {origin}; \
          frame-ancestors {origin} {APP_ORIGIN}"
@@ -264,27 +266,51 @@ async fn serve_view_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap
         return static_lib(VIRTUES_CSS, "text/css; charset=utf-8");
     }
 
-    let folder = match view_for(skill_id) {
-        Some(ViewFiles::Folder(dir)) => dir,
-        // `view.html` is one file: its page, and nothing beside it.
-        Some(ViewFiles::File(file)) => {
-            if rel != "index.html" {
-                return StatusCode::NOT_FOUND.into_response();
-            }
-            let Ok(bytes) = tokio::fs::read(&file).await else {
-                return StatusCode::NOT_FOUND.into_response();
-            };
-            return (view_file_headers("text/html; charset=utf-8", req_headers), bytes).into_response();
-        }
-        None => return StatusCode::NOT_FOUND.into_response(),
-    };
+    match view_for(skill_id) {
+        Some(view) => serve_from_view(view, rel, req_headers).await,
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
 
+/// One file of a view, streamed from disk in the byte ranges a video player
+/// asks for ([`ranged::file_response`]). A `face/` folder serves every file in
+/// it. `view.html` is the page, and beside it the view may load the
+/// pictures, videos and fonts in its skill's `assets/` folder as
+/// `assets/<file>`. Nothing else in that folder is served, because this
+/// route answers anyone who can reach the server.
+async fn serve_from_view(view: ViewFiles, rel: &str, req_headers: &HeaderMap) -> Response {
+    let (folder, rel, media_only) = match view {
+        ViewFiles::Folder(dir) => (dir, rel, false),
+        ViewFiles::File(file) => {
+            if rel == "index.html" {
+                let headers = view_file_headers("text/html; charset=utf-8", req_headers);
+                return ranged::file_response(&file, headers, req_headers).await;
+            }
+            match (rel.strip_prefix("assets/"), file.parent()) {
+                (Some(asset), Some(skill)) => (skill.join("assets"), asset, true),
+                _ => return StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    };
+    let full = match file_inside(&folder, rel) {
+        Ok(full) => full,
+        Err(status) => return status.into_response(),
+    };
+    let mime = view_file_type(&full);
+    if media_only && !["image/", "video/", "font/"].iter().any(|kind| mime.starts_with(kind)) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    ranged::file_response(&full, view_file_headers(mime, req_headers), req_headers).await
+}
+
+/// `rel` inside `folder`, as a real path, or the status to answer with.
+fn file_inside(folder: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, StatusCode> {
     // Path-traversal guard: reject any segment that isn't a plain name.
     if rel
         .split('/')
         .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.contains('\\'))
     {
-        return StatusCode::BAD_REQUEST.into_response();
+        return Err(StatusCode::BAD_REQUEST);
     }
 
     // Second pass, and the one that holds: resolve the real path and require
@@ -294,16 +320,17 @@ async fn serve_view_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap
     // the LAN. Same guard as `api/skill_source.rs`.
     let candidate = folder.join(rel);
     let (Ok(full), Ok(real_dir)) = (candidate.canonicalize(), folder.canonicalize()) else {
-        return StatusCode::NOT_FOUND.into_response();
+        return Err(StatusCode::NOT_FOUND);
     };
     if !full.starts_with(&real_dir) || !full.is_file() {
-        return StatusCode::NOT_FOUND.into_response();
+        return Err(StatusCode::NOT_FOUND);
     }
-    let Ok(bytes) = tokio::fs::read(&full).await else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+    Ok(full)
+}
 
-    let mime = match full.extension().and_then(|e| e.to_str()) {
+/// A view file's content type, by its extension.
+fn view_file_type(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "application/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
@@ -312,11 +339,12 @@ async fn serve_view_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap
         Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
         Some("woff2") => "font/woff2",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
         _ => "application/octet-stream",
-    };
-
-    (view_file_headers(mime, req_headers), bytes).into_response()
+    }
 }
 
 /// The headers a view's file is served with: its type, CORS, and the view's
@@ -812,6 +840,70 @@ mod tests {
         let current = view_in(folder.path()).expect("view.html is a view");
         assert!(matches!(current, ViewFiles::File(_)));
         assert_eq!(current.index(), folder.path().join("view.html"));
+    }
+
+    /// A browser asks for a video in byte ranges. A view's video is answered
+    /// with 206 and only the bytes asked for, typed as video, with the
+    /// view's sandbox kept, and its CSP lets the page play media from the
+    /// server.
+    #[tokio::test]
+    async fn a_views_video_is_served_in_ranges_inside_its_sandbox() {
+        let skill = tempfile::tempdir().unwrap();
+        std::fs::write(skill.path().join("view.html"), "<video src=assets/loop.mp4></video>").unwrap();
+        std::fs::create_dir(skill.path().join("assets")).unwrap();
+        std::fs::write(skill.path().join("assets/loop.mp4"), b"0123456789").unwrap();
+        std::fs::write(skill.path().join("assets/loop.webm"), b"0123456789").unwrap();
+        let mut req = HeaderMap::new();
+        req.insert(header::HOST, HeaderValue::from_static("127.0.0.1:7117"));
+        req.insert(header::RANGE, HeaderValue::from_static("bytes=0-1"));
+        for (rel, mime) in [("assets/loop.mp4", "video/mp4"), ("assets/loop.webm", "video/webm")] {
+            let res = serve_from_view(view_in(skill.path()).unwrap(), rel, &req).await;
+            assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT, "{rel}");
+            let headers = res.headers();
+            assert_eq!(headers[header::CONTENT_TYPE], mime);
+            assert_eq!(headers[header::CONTENT_RANGE], "bytes 0-1/10");
+            assert_eq!(headers[header::ACCEPT_RANGES], "bytes");
+            let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+            assert!(csp.starts_with("sandbox allow-scripts;"), "{csp}");
+            assert!(csp.contains("media-src 'self' http://127.0.0.1:7117"), "{csp}");
+        }
+    }
+
+    /// Beside `view.html`, a view loads only the pictures, videos and fonts
+    /// in its skill's `assets/` folder: not the skill's other files, not
+    /// data in `assets/`, and not a link that leads out of it.
+    #[tokio::test]
+    async fn beside_view_html_only_media_in_assets_is_served() {
+        let skill = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let assets = skill.path().join("assets");
+        std::fs::write(skill.path().join("view.html"), "<p>tides</p>").unwrap();
+        std::fs::write(skill.path().join("SKILL.md"), "---\nname: tides\n---\n").unwrap();
+        std::fs::create_dir(&assets).unwrap();
+        std::fs::write(assets.join("still.avif"), b"avif").unwrap();
+        std::fs::write(assets.join("serif.woff2"), b"woff2").unwrap();
+        std::fs::write(assets.join("log.csv"), b"when,ml").unwrap();
+        std::fs::write(assets.join("notes.json"), b"{}").unwrap();
+        std::fs::write(outside.path().join("elsewhere.mp4"), b"elsewhere").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("elsewhere.mp4"), assets.join("away.mp4")).unwrap();
+        std::os::unix::fs::symlink(assets.join("log.csv"), assets.join("log.mp4")).unwrap();
+        let req = HeaderMap::new();
+        for (rel, status) in [
+            ("index.html", StatusCode::OK),
+            ("assets/still.avif", StatusCode::OK),
+            ("assets/serif.woff2", StatusCode::OK),
+            ("assets/log.csv", StatusCode::NOT_FOUND),
+            ("assets/notes.json", StatusCode::NOT_FOUND),
+            ("assets/away.mp4", StatusCode::NOT_FOUND),
+            ("assets/log.mp4", StatusCode::NOT_FOUND),
+            ("assets/missing.mp4", StatusCode::NOT_FOUND),
+            ("SKILL.md", StatusCode::NOT_FOUND),
+            ("view.html", StatusCode::NOT_FOUND),
+            ("assets/../SKILL.md", StatusCode::BAD_REQUEST),
+        ] {
+            let res = serve_from_view(view_in(skill.path()).unwrap(), rel, &req).await;
+            assert_eq!(res.status(), status, "{rel}");
+        }
     }
 
     /// The assistant reads the record as `virtues_view_reader`. Every

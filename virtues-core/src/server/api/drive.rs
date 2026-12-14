@@ -13,6 +13,7 @@ use axum::{
 use serde::Deserialize;
 
 use super::{api_response, error_response, sanitize_content_disposition, success_message};
+use super::ranged::{resolve_range, RangeOutcome};
 use crate::server::AppState;
 
 /// This area's authenticated routes. Merged into the protected router, whose
@@ -128,74 +129,6 @@ pub async fn get_drive_file_handler(
 pub struct DriveDownloadQuery {
     /// `inline` renders in-browser (viewer surfaces); default is attachment.
     pub disposition: Option<String>,
-}
-
-/// Outcome of resolving a Range header against an object size.
-#[derive(Debug, PartialEq)]
-pub(super) enum RangeOutcome {
-    /// No (or ignorable) range — serve the full object with 200.
-    Full,
-    /// Serve `(start, len)` with 206.
-    Partial(u64, u64),
-    /// Range present but unsatisfiable — 416.
-    Unsatisfiable,
-}
-
-/// Resolve a single-range `Range: bytes=…` header against a total size.
-/// Malformed and multi-range headers are ignored (RFC 7233 permits a full 200
-/// response); syntactically valid but out-of-bounds ranges are unsatisfiable.
-pub(super) fn resolve_range(header: Option<&str>, total: u64) -> RangeOutcome {
-    let Some(header) = header else {
-        return RangeOutcome::Full;
-    };
-    let Some(spec) = header.trim().strip_prefix("bytes=") else {
-        return RangeOutcome::Full;
-    };
-    if spec.contains(',') {
-        return RangeOutcome::Full;
-    }
-    let Some((start_s, end_s)) = spec.split_once('-') else {
-        return RangeOutcome::Full;
-    };
-    let (start_s, end_s) = (start_s.trim(), end_s.trim());
-    match (start_s.is_empty(), end_s.is_empty()) {
-        (true, true) => RangeOutcome::Full,
-        // Suffix form: last N bytes.
-        (true, false) => {
-            let Ok(n) = end_s.parse::<u64>() else {
-                return RangeOutcome::Full;
-            };
-            if n == 0 || total == 0 {
-                return RangeOutcome::Unsatisfiable;
-            }
-            let start = total.saturating_sub(n);
-            RangeOutcome::Partial(start, total - start)
-        }
-        // Open-ended: from start to EOF.
-        (false, true) => {
-            let Ok(start) = start_s.parse::<u64>() else {
-                return RangeOutcome::Full;
-            };
-            if start >= total {
-                return RangeOutcome::Unsatisfiable;
-            }
-            RangeOutcome::Partial(start, total - start)
-        }
-        // Bounded: start–end inclusive, end clamped to EOF.
-        (false, false) => {
-            let (Ok(start), Ok(end)) = (start_s.parse::<u64>(), end_s.parse::<u64>()) else {
-                return RangeOutcome::Full;
-            };
-            if start > end {
-                return RangeOutcome::Full;
-            }
-            if start >= total {
-                return RangeOutcome::Unsatisfiable;
-            }
-            let end = end.min(total - 1);
-            RangeOutcome::Partial(start, end - start + 1)
-        }
-    }
 }
 
 pub async fn download_drive_file_handler(
