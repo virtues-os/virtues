@@ -644,7 +644,13 @@ jobs:
   # `already-tested` to find on the push that merges it. Kept for 7 days.
   tested:
     name: Record the tested tree
-    if: github.event_name == 'pull_request'
+    # Spelled out: the implicit success() also fails when any job upstream
+    # was skipped, and `already-tested` is always skipped on a pull request.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request'
+      && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
+      && !contains(needs.*.result, 'skipped') }}
     needs: [actions, web, ota, document-conformance, rust]
     runs-on: ubuntu-latest
     steps:
