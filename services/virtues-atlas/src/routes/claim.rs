@@ -10,7 +10,6 @@
 //! The rest of the module is the key lookups (`key_owner` and friends) and
 //! `mint_box_key`, the one place a box key is recorded.
 
-use chrono::{TimeZone, Utc};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 
@@ -33,7 +32,6 @@ pub(crate) struct PaidSession {
     /// The address the payer typed at Stripe. Stored as the customer's
     /// contact address only; it never chooses an account.
     pub email: String,
-    pub period_end: chrono::DateTime<Utc>,
 }
 
 /// Anti-replay-claim the session id, retrieve it from Stripe, and run every
@@ -148,14 +146,6 @@ pub(crate) async fn verify_and_claim_session(
         .and_then(|d| d.email.clone())
         .unwrap_or_else(|| "unknown@unknown".to_string());
 
-    // Period end from metadata if present, else 30d out (webhooks correct it).
-    let period_end = session
-        .metadata
-        .get("current_period_end")
-        .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
-        .and_then(|ts| Utc.timestamp_opt(ts, 0).single())
-        .unwrap_or_else(|| Utc::now() + chrono::Duration::days(30));
-
     let Some(account_id) = bound_account_id(&session.metadata) else {
         tracing::warn!(session_id, "paid checkout session carries no account_id");
         return Err(FinalizeErr {
@@ -169,7 +159,6 @@ pub(crate) async fn verify_and_claim_session(
         stripe_customer_id,
         stripe_subscription_id,
         email,
-        period_end,
     })
 }
 

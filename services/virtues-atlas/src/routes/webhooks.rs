@@ -10,7 +10,12 @@
 //!   1. Verify the `Stripe-Signature` HMAC.
 //!   2. Idempotency via `stripe_webhook_events` (released on handler error so
 //!      Stripe retries).
-//!   3. Update `subscriptions.status` / `current_period_end`; credit on renewal.
+//!   3. Read the event's subscription from Stripe and store its status, period
+//!      end and planned end; credit on renewal.
+//!
+//! Field locations follow the endpoint's API version, 2025-11-17.clover: an
+//! invoice names its subscription under `parent.subscription_details`, and a
+//! subscription's period is on its items.
 
 use axum::{
     body::Bytes,
@@ -20,13 +25,13 @@ use axum::{
     routing::post,
     Router,
 };
-use chrono::{TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use virtues_helpers::crypto::{verify_stripe_signature, StripeWebhookError};
 
 use crate::routes::AppState;
+use crate::stripe_api::Subscription;
 
 const STRIPE_TIMESTAMP_TOLERANCE_SECONDS: i64 = 300;
 
@@ -80,38 +85,33 @@ async fn handle_webhook(
     }
 
     let result = match event.event_type.as_str() {
-        "customer.subscription.updated" => set_period_and_status(&state.pool, &event.data.object, None, None).await,
-        "customer.subscription.deleted" => set_status(&state.pool, &event.data.object, "canceled").await,
-        // M4: `invoice.paid`'s event object has no top-level `current_period_end`
-        // (that lives on the *subscription*). Without retrieving the
-        // subscription, renewals silently leave the period in the past and
-        // otherwise a *paying* customer's renewal lands in the past. Pull it from the sub.
-        "invoice.paid" => {
-            let mut explicit = None;
-            if let Some(sid) = event.data.object.get("subscription").and_then(|v| v.as_str()) {
-                match state.stripe.retrieve_subscription(sid).await {
-                    Ok(sub) => explicit = Some(sub.period_end()),
-                    Err(e) => tracing::warn!(subscription_id = %sid, "retrieve_subscription on invoice.paid failed: {e:#}"),
-                }
-            }
-            let r = set_period_and_status(&state.pool, &event.data.object, Some("active"), explicit).await;
+        // Each of these can change a subscription's status or period. The
+        // subscription is read from Stripe, so an event that arrives late never
+        // writes an older state over a newer one.
+        "customer.subscription.created"
+        | "customer.subscription.updated"
+        | "customer.subscription.deleted"
+        | "invoice.payment_failed" => match subscription_of(&event.data.object) {
+            Some(sid) => sync_subscription(&state, sid).await,
+            None => Ok(()),
+        },
+        "invoice.paid" => match subscription_of(&event.data.object) {
             // Renewal: SET the wallet to the monthly allotment. If the credit
             // fails (transient virtues-api blip), propagate the error so the
             // webhook 500s and Stripe retries (the idempotency row is released
             // above). `renew_wallet` returns Ok when the customer has no row yet,
             // so the first-invoice-before-done-page race doesn't retry forever
             // (the done page funds the wallet itself).
-            match r {
+            Some(sid) => match sync_subscription(&state, sid).await {
                 Ok(()) => match event.data.object.get("customer").and_then(|v| v.as_str()) {
                     Some(cust) => renew_wallet(&state, cust).await,
                     None => Ok(()),
                 },
                 Err(e) => Err(e),
-            }
-        }
-        // Handle dunning so the active-sub gate (credits/auto-topup) closes on
-        // failed renewals.
-        "invoice.payment_failed" => set_status(&state.pool, &event.data.object, "past_due").await,
+            },
+            // An invoice that no subscription billed is not a renewal.
+            None => Ok(()),
+        },
         // A subscription checkout is finished here as well as on the success
         // page, so a payer who closes the tab before the redirect still gets
         // their subscription and wallet. The async event covers payment
@@ -236,91 +236,50 @@ async fn finish_subscription_checkout(state: &AppState, object: &Value) -> anyho
     }
 }
 
-/// Which subscription rows an event is about: its own subscription when the
-/// event names one (a subscription object's `id`, an invoice's
-/// `subscription`), else every subscription of its customer. Scoping by
-/// customer alone would mark every subscription of that customer when one
-/// of them is cancelled.
-fn event_scope(object: &Value) -> anyhow::Result<(&'static str, String)> {
-    let sub = if object.get("object").and_then(|v| v.as_str()) == Some("subscription") {
-        object.get("id").and_then(|v| v.as_str())
+/// The subscription an event is about: a subscription object's own `id`, or
+/// the subscription that billed an invoice. `None` for an invoice that no
+/// subscription billed.
+fn subscription_of(object: &Value) -> Option<&str> {
+    let id = if object.get("object").and_then(|v| v.as_str()) == Some("subscription") {
+        object.get("id")
     } else {
-        object.get("subscription").and_then(|v| v.as_str())
+        object.pointer("/parent/subscription_details/subscription")
     };
-    match sub.filter(|s| !s.is_empty()) {
-        Some(id) => Ok(("stripe_subscription_id", id.to_string())),
-        None => Ok(("stripe_customer_id", extract_customer(object)?)),
-    }
+    id.and_then(|v| v.as_str()).filter(|s| !s.is_empty())
 }
 
-/// Set status (cancellation and dunning).
-async fn set_status(pool: &PgPool, object: &Value, status: &str) -> anyhow::Result<()> {
-    let (col, id) = event_scope(object)?;
-    sqlx::query(&format!("UPDATE subscriptions SET status = $1 WHERE {col} = $2"))
-        .bind(status)
-        .bind(&id)
-        .execute(pool)
+/// Read a subscription from Stripe and store what it says now. A subscription
+/// that is not in the table yet is left alone: it enters the table when its
+/// checkout finishes, which reads Stripe itself.
+async fn sync_subscription(state: &AppState, subscription_id: &str) -> anyhow::Result<()> {
+    let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM subscriptions WHERE stripe_subscription_id = $1)")
+        .bind(subscription_id)
+        .fetch_one(&state.pool)
         .await?;
-    tracing::info!(scope = col, id = %id, status, "subscription status updated");
-    Ok(())
-}
-
-/// Update current_period_end (and optionally status) from the event object.
-/// `explicit_period` overrides the object's `current_period_end` — used for
-/// `invoice.paid` where the period lives on the subscription, not the invoice.
-async fn set_period_and_status(
-    pool: &PgPool,
-    object: &Value,
-    status: Option<&str>,
-    explicit_period: Option<chrono::DateTime<Utc>>,
-) -> anyhow::Result<()> {
-    let (col, id) = event_scope(object)?;
-    let period_end = explicit_period.or_else(|| {
-        object
-            .get("current_period_end")
-            .and_then(|v| v.as_i64())
-            .and_then(|ts| Utc.timestamp_opt(ts, 0).single())
-    });
-
-    match (period_end, status) {
-        (Some(end), Some(st)) => {
-            sqlx::query(&format!(
-                "UPDATE subscriptions SET current_period_end = $1, status = $2, updated_at = now() \
-                 WHERE {col} = $3"
-            ))
-            .bind(end)
-            .bind(st)
-            .bind(&id)
-            .execute(pool)
-            .await?;
-        }
-        (Some(end), None) => {
-            sqlx::query(&format!(
-                "UPDATE subscriptions SET current_period_end = $1, updated_at = now() WHERE {col} = $2"
-            ))
-            .bind(end)
-            .bind(&id)
-            .execute(pool)
-            .await?;
-        }
-        (None, Some(st)) => {
-            sqlx::query(&format!("UPDATE subscriptions SET status = $1 WHERE {col} = $2"))
-                .bind(st)
-                .bind(&id)
-                .execute(pool)
-                .await?;
-        }
-        (None, None) => {}
+    if !known {
+        tracing::debug!(subscription_id, "webhook for a subscription atlas does not store");
+        return Ok(());
     }
+    let sub = state.stripe.retrieve_subscription(subscription_id).await?;
+    record_subscription(&state.pool, subscription_id, &sub).await?;
+    tracing::info!(subscription_id, status = %sub.status, "subscription updated from Stripe");
     Ok(())
 }
 
-fn extract_customer(object: &Value) -> anyhow::Result<String> {
-    object
-        .get("customer")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .ok_or_else(|| anyhow::anyhow!("event object missing 'customer' field"))
+/// Store a subscription's status, period end and planned end. A missing
+/// period end keeps the stored one.
+async fn record_subscription(pool: &PgPool, subscription_id: &str, sub: &Subscription) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE subscriptions SET status = $2, current_period_end = COALESCE($3, current_period_end), \
+         cancel_at = $4, updated_at = now() WHERE stripe_subscription_id = $1",
+    )
+    .bind(subscription_id)
+    .bind(&sub.status)
+    .bind(sub.period_end())
+    .bind(sub.cancel_at())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 fn stripe_err_code(e: &StripeWebhookError) -> &'static str {
@@ -340,17 +299,56 @@ fn err(status: StatusCode, code: &str, message: &str) -> axum::response::Respons
 }
 
 #[cfg(test)]
-mod scope_tests {
-    use super::event_scope;
+mod tests {
+    use super::{record_subscription, subscription_of};
+    use crate::stripe_api::Subscription;
     use serde_json::json;
 
+    /// A subscription event names itself. An invoice names its subscription
+    /// under `parent.subscription_details`, where API version
+    /// 2025-11-17.clover puts it; there is no top-level `subscription`.
     #[test]
-    fn an_event_is_scoped_to_its_own_subscription() {
+    fn finds_the_subscription_an_event_is_about() {
         let sub = json!({ "object": "subscription", "id": "sub_1", "customer": "cus_1" });
-        assert_eq!(event_scope(&sub).unwrap(), ("stripe_subscription_id", "sub_1".to_string()));
-        let inv = json!({ "object": "invoice", "id": "in_1", "subscription": "sub_2", "customer": "cus_1" });
-        assert_eq!(event_scope(&inv).unwrap(), ("stripe_subscription_id", "sub_2".to_string()));
-        let bare = json!({ "object": "invoice", "id": "in_2", "customer": "cus_1" });
-        assert_eq!(event_scope(&bare).unwrap(), ("stripe_customer_id", "cus_1".to_string()));
+        assert_eq!(subscription_of(&sub), Some("sub_1"));
+        let inv = json!({ "object": "invoice", "id": "in_1", "customer": "cus_1",
+            "parent": { "type": "subscription_details", "subscription_details": { "subscription": "sub_2" } } });
+        assert_eq!(subscription_of(&inv), Some("sub_2"));
+        let one_off = json!({ "object": "invoice", "id": "in_2", "customer": "cus_1", "parent": null });
+        assert_eq!(subscription_of(&one_off), None);
+    }
+
+    /// Stripe's status is stored as it is, trials included, with the period
+    /// from the items and the planned end. A missing period keeps the old one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn stores_what_stripe_says(pool: sqlx::PgPool) {
+        for q in [
+            "INSERT INTO accounts (account_id, email, stripe_customer_id) VALUES ('acct_a', 'owner@example.com', 'cus_1')",
+            "INSERT INTO customers (stripe_customer_id, email, account_id) VALUES ('cus_1', 'owner@example.com', 'acct_a')",
+            "INSERT INTO subscriptions (stripe_subscription_id, stripe_customer_id, status, current_period_end) VALUES ('sub_1', 'cus_1', 'active', '2026-01-01T00:00:00Z')",
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        let sub: Subscription = serde_json::from_value(json!({ "status": "trialing", "cancel_at": 1_800_000_000,
+            "items": { "data": [{ "current_period_end": 1_799_999_000 }] } }))
+        .unwrap();
+        record_subscription(&pool, "sub_1", &sub).await.unwrap();
+        let row: (String, i64, Option<i64>) = sqlx::query_as(
+            "SELECT status, extract(epoch FROM current_period_end)::bigint, extract(epoch FROM cancel_at)::bigint FROM subscriptions WHERE stripe_subscription_id = 'sub_1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row, ("trialing".to_string(), 1_799_999_000, Some(1_800_000_000)));
+
+        let bare: Subscription = serde_json::from_value(json!({ "status": "past_due" })).unwrap();
+        record_subscription(&pool, "sub_1", &bare).await.unwrap();
+        let row: (String, i64, Option<i64>) = sqlx::query_as(
+            "SELECT status, extract(epoch FROM current_period_end)::bigint, extract(epoch FROM cancel_at)::bigint FROM subscriptions WHERE stripe_subscription_id = 'sub_1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row, ("past_due".to_string(), 1_799_999_000, None));
     }
 }

@@ -401,7 +401,7 @@ pub(crate) async fn resolve_active_customer(
         ));
     };
 
-    if sub_status.as_deref() != Some("active") {
+    if !sub_status.as_deref().is_some_and(|s| super::account::ENTITLED_STATUSES.contains(&s)) {
         return Err(err(
             StatusCode::PAYMENT_REQUIRED,
             "subscription_inactive",

@@ -395,8 +395,9 @@ impl StripeClient {
         Err(anyhow!("stripe customer deletion failed: {status} — {}", stripe_error_message(&body)))
     }
 
-    /// Retrieve a subscription by ID. Used by `invoice.paid` to compute
-    /// `current_period_end` (which is on the subscription, NOT the invoice).
+    /// Retrieve a subscription by ID, as it is now. The webhook and the
+    /// checkout finish read it here instead of trusting an event's copy,
+    /// because Stripe can deliver events out of order.
     pub async fn retrieve_subscription(&self, subscription_id: &str) -> Result<Subscription> {
         let resp = self
             .http
@@ -507,16 +508,66 @@ pub struct CreatedCheckoutSession {
     pub url: String,
 }
 
+/// The parts of a Stripe subscription atlas keeps. The shape is the one the
+/// account's API version (2025-11-17.clover) sends: the billing period is on
+/// each item, and the subscription object itself has no period.
 #[derive(Debug, Deserialize)]
 pub struct Subscription {
-    /// Unix timestamp.
-    pub current_period_end: i64,
+    /// Stripe's status: `active`, `trialing`, `past_due`, `canceled`, and so on.
+    pub status: String,
+    /// When the subscription is set to end (unix seconds), if it is.
+    #[serde(default)]
+    cancel_at: Option<i64>,
+    #[serde(default)]
+    items: SubscriptionItems,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SubscriptionItems {
+    #[serde(default)]
+    data: Vec<SubscriptionItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SubscriptionItem {
+    current_period_end: Option<i64>,
+}
+
+fn unix(ts: i64) -> Option<DateTime<Utc>> {
+    Utc.timestamp_opt(ts, 0).single()
 }
 
 impl Subscription {
-    pub fn period_end(&self) -> DateTime<Utc> {
-        Utc.timestamp_opt(self.current_period_end, 0)
-            .single()
-            .unwrap_or_else(Utc::now)
+    /// When the current period ends, which is when Stripe bills next: the
+    /// latest end among the items. `None` if Stripe sent no item period.
+    pub fn period_end(&self) -> Option<DateTime<Utc>> {
+        self.items.data.iter().filter_map(|i| i.current_period_end).max().and_then(unix)
+    }
+
+    pub fn cancel_at(&self) -> Option<DateTime<Utc>> {
+        self.cancel_at.and_then(unix)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Subscription;
+
+    /// A subscription as API version 2025-11-17.clover sends it, cut to the
+    /// fields atlas reads. The period is only on the item.
+    #[test]
+    fn reads_the_period_from_the_items() {
+        let sub: Subscription = serde_json::from_value(serde_json::json!({
+            "id": "sub_1", "object": "subscription", "status": "trialing", "cancel_at": 1_800_000_000,
+            "items": { "object": "list", "data": [{ "id": "si_1", "current_period_end": 1_799_999_000 }] }
+        }))
+        .unwrap();
+        assert_eq!(sub.status, "trialing");
+        assert_eq!(sub.period_end().unwrap().timestamp(), 1_799_999_000);
+        assert_eq!(sub.cancel_at().unwrap().timestamp(), 1_800_000_000);
+
+        let bare: Subscription = serde_json::from_value(serde_json::json!({ "status": "active", "cancel_at": null })).unwrap();
+        assert_eq!(bare.period_end(), None);
+        assert_eq!(bare.cancel_at(), None);
     }
 }
