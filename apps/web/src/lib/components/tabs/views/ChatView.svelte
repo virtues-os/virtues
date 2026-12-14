@@ -3347,8 +3347,9 @@
 
 
 	/* ── Essay layout (every chat but the interview) ──
-	   The reply is set like the Labs essay pages: the article serif at the
-	   article's size (17px at Medium), which Settings, Text size moves for
+	   The reply is set like the Labs essay pages: the article's face (the
+	   serif when Settings, Body is Serif, the body font otherwise) at the
+	   article's size (17px at Medium in the serif), which Text size moves for
 	   chat replies, pages and the wiki together (stores/pageDisplay.svelte.ts),
 	   the chat's name as one title with a details line, and figures,
 	   tables and page cards in the card-in-card frame. Your turns keep their
@@ -3430,11 +3431,11 @@
 	}
 	/* A reply's bold and its tables are prose.css's, under `.prose--essay`,
 	   which the reply's wrapper carries in this layout. */
-	/* Your turn reads in the same serif and size as the reply, in its bubble,
+	/* Your turn reads in the same face and size as the reply, in its bubble,
 	   so a name you mention is the same size as the reply's mention of it.
-	   The size follows Settings, Text size. */
+	   The face follows Settings, Body and the size follows Text size. */
 	.page-container.essay .message-wrapper[data-role="user"] :global(.user-message-content) {
-		font-family: var(--font-serif);
+		font-family: var(--md-article-family);
 		font-size: var(--md-article-size);
 		line-height: 1.45;
 	}
