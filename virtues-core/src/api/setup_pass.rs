@@ -38,8 +38,10 @@
 //! ([`resume`]).
 //!
 //! `GET /api/setup/meet` reads those rows, the day pages, the findings
-//! ([`crate::api::findings::setup_findings`]) and the open suggestions. It
-//! holds no count or tally, because a person in recovery reads the same page.
+//! ([`crate::api::findings::setup_findings`]) and the open suggestions. Its
+//! only counts are of the records the reading draws (`wall.reading`). It holds
+//! no streak and no tally of a habit, because a person in recovery reads the
+//! same page.
 //!
 //! Its AI calls are billed like any other background call on the AI the
 //! person connected, under the features each step records.
@@ -1189,14 +1191,23 @@ mod tests {
         assert!(!still_arriving(&pool, from, to).await.unwrap(), "it arrived an hour ago");
     }
 
-    /// The response is the contract's shape, key for key, and holds no
-    /// count.
+    /// The response is the contract's shape, key for key.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_response_has_the_contract_shape(pool: PgPool) {
         let mut fresh = serde_json::to_value(meet(&pool).await.unwrap()).unwrap();
         // The wall's sources follow whatever streams the test database has.
         let sources = fresh["wall"].as_object_mut().unwrap().remove("sources");
         assert!(sources.is_some_and(|s| s.is_array()));
+        // The reading's days follow today's date. An empty database has
+        // nothing on any of them.
+        let reading = fresh["wall"].as_object_mut().unwrap().remove("reading");
+        let reading = reading.and_then(|r| r.as_array().cloned()).expect("the wall has its reading");
+        assert!(!reading.is_empty());
+        for day in &reading {
+            for kind in ["messages", "events", "places", "heart"] {
+                assert_eq!(day[kind], serde_json::json!({ "count": 0, "minutes": [] }), "{kind}");
+            }
+        }
         assert_eq!(
             fresh,
             serde_json::json!({
@@ -1240,7 +1251,7 @@ mod tests {
         assert_eq!(keys(&v), ["compose", "days", "findings", "pass", "suggestions", "wall"]);
         assert_eq!(keys(&v["compose"]), ["always_line", "discoveries", "first_read", "now_line", "now_receipts", "quote", "state", "tasks", "years"]);
         assert_eq!(v["compose"]["state"], "waiting", "begin opens the compose step");
-        assert_eq!(keys(&v["wall"]), ["coming_up", "hours", "people", "photos", "places", "sleep", "sources", "talked", "week"]);
+        assert_eq!(keys(&v["wall"]), ["coming_up", "hours", "people", "photos", "places", "reading", "sleep", "sources", "talked", "week"]);
         assert_eq!(v["pass"]["state"], "running");
         assert!(v["pass"]["started_at"].is_string());
 

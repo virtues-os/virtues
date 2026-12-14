@@ -393,8 +393,10 @@ screens use the same frame. The rules:
     ready" once it is, except on `/welcome` itself.
 
   Rules for Meet yourself:
-  - **The page shows no counts, percentages or tallies**, because a person
-    in recovery reads the same page. `GET /api/setup/meet` returns none.
+  - **The page's only counts are the records the reading drew**: messages,
+    events, places and heart readings (`wall.reading`). It shows no
+    percentage, streak or tally of a habit, because a person in recovery
+    reads the same page.
   - Code checks every part the model writes before it is stored.
   - **Open Virtues** and every card release the app's gate first, so a link
     into a day page does not bounce back.
