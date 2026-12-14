@@ -450,7 +450,13 @@ async fn add_conversations(pool: &PgPool, days: &mut [SkyDay]) -> Result<()> {
             found.iter().filter(|c| clock.start <= c.started_at && c.started_at < clock.end).collect();
         if mine.len() > CONVERSATIONS_MAX {
             let filed = |c: &ConversationIn| projects.contains_key(&format!("/conversation/{}", c.id));
-            mine.sort_by(|a, b| filed(b).cmp(&filed(a)).then((b.ended_at - b.started_at).cmp(&(a.ended_at - a.started_at))));
+            // Filed first, then longest first. The key is plain integers: comparing two
+            // chrono durations inside this sort crashes LLVM's aarch64 backend at the
+            // release profile's opt-level 3 (rustc 1.100.1).
+            mine.sort_by_cached_key(|c| {
+                let length = c.ended_at.timestamp_millis() - c.started_at.timestamp_millis();
+                (std::cmp::Reverse(filed(c)), std::cmp::Reverse(length))
+            });
             mine.truncate(CONVERSATIONS_MAX);
             mine.sort_by_key(|c| c.started_at);
         }
