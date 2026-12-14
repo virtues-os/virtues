@@ -1371,10 +1371,11 @@ mod db_tests {
     #[sqlx::test]
     async fn a_task_is_offered_once_and_never_from_an_ai_chat(pool: PgPool) {
         let (_, second) = two_evenings(&pool).await;
-        let tasks = [TaskAnswer { title: "Move the dinner booking to Friday".into(), due: NaiveDate::from_ymd_opt(2026, 3, 6) }];
-        // The invented evenings are in March; the offer lasts a week from the
-        // last turn handed in, so a recent one keeps it open.
+        // The invented evenings are in March. The offer lasts a week from the
+        // last turn handed in, or until its due day, so a recent turn and a
+        // day ahead keep it open.
         let ended = Utc::now() - Duration::hours(2);
+        let tasks = [TaskAnswer { title: "Move the dinner booking to Friday".into(), due: Some((Utc::now() + Duration::days(3)).date_naive()) }];
         assert_eq!(offer_tasks(&pool, Kind::Messages, &second, ended, &tasks).await, 1);
         assert_eq!(offer_tasks(&pool, Kind::Messages, &second, ended, &tasks).await, 0, "a second read offers it again and the gate refuses");
         assert_eq!(offer_tasks(&pool, Kind::AiChat, &second, ended, &tasks).await, 0);

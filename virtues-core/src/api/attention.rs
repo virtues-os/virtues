@@ -901,7 +901,7 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, command, enabled) VALUES \
-             ('keeper', 'Article keeper', 'system', NULL, '[\"article_keeper\"]', TRUE), \
+             ('keeper', 'Article keeper', 'system', 'Write the article.', '[\"article_keeper\"]', TRUE), \
              ('weekly', 'Weekly notes', 'system', 'Write the week.', NULL, TRUE)",
         )
         .execute(&pool)
@@ -922,7 +922,9 @@ mod tests {
         run("run_r2", "review", "success", "manual", Some("Started by hand."), 30.0).await;
         run("run_q1", "quiet", "success", "cron", Some("A shipped skill's own report."), 30.0).await;
         run("run_s1", "sync", "error", "cron", None, 30.0).await;
-        // A shipped program's page is upkeep; a shipped prompt skill's page is for you.
+        // A shipped skill with a program, like the wiki maintainer, whose
+        // prompt part writes the page, is upkeep. A shipped prompt skill's
+        // page is for you.
         run("run_k1", "keeper", "success", "cron", None, 20.0).await;
         run("run_w1", "weekly", "success", "cron", None, 20.0).await;
         for (id, run_id, title) in [("pg_k1", "run_k1", "Nick"), ("pg_w1", "run_w1", "Your week")] {

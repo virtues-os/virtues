@@ -224,6 +224,12 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
 /// conversation passes its last turn, because a thread that began weeks ago
 /// would otherwise offer a task already out of date. `zone` is the run's
 /// timezone, or None for the home one.
+///
+/// The offer lasts a week from `said_at`, or until the end of its due day if
+/// that comes first. A task whose due day has already passed is not offered
+/// at all, and nothing is stored: a stored suggestion that has already ended
+/// would still count as a repeat and block the same task offered later with
+/// the right day.
 pub(crate) async fn offer_task(
     pool: &PgPool,
     title: &str,
@@ -242,13 +248,19 @@ pub(crate) async fn offer_task(
         None => crate::timezone::home_timezone_or_utc(pool, chrono::Utc::now().date_naive()).await,
     };
     let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let until = offer_ends(said_at.unwrap_or_else(chrono::Utc::now), due_on, zone);
+    if until <= chrono::Utc::now() {
+        return Err(crate::error::Error::InvalidInput(
+            "Its due day has already passed, so the task would be late before it was added.".into(),
+        ));
+    }
     let new = NewSuggestion {
         kind: Kind::Task,
         project_id: None,
         sentence: sentence(source, said_at.map(|at| at.with_timezone(&zone)), title),
         evidence,
         payload: Payload { title: Some(title.to_string()), due_on, ..Default::default() },
-        until: Some(offer_ends(said_at.unwrap_or_else(chrono::Utc::now), due_on, zone)),
+        until: Some(until),
     };
     suggestions::propose(pool, new).await
 }
@@ -369,6 +381,22 @@ mod tests {
         assert_eq!((title.as_str(), project, task_source.as_deref()), ("Bring the charger", None, Some(source)));
         assert_eq!(due, NaiveDate::from_ymd_opt(2030, 1, 4));
         assert!(suggestions::list_open(&pool).await.unwrap().is_empty());
+    }
+
+    /// A task whose due day has passed is refused and leaves nothing behind,
+    /// so the same task offered later with the right day still goes through.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_task_whose_day_has_passed_is_not_offered(pool: PgPool) {
+        heard(&pool, "tr_1", "[Speaker]: send Nick the slides by Friday.").await;
+        let ctx = ToolContext { timezone: Some("UTC".into()), ..Default::default() };
+        let source = "/record/communication_transcription/tr_1";
+        let late = suggest(&pool, &json!({ "title": "Send Nick the slides", "due": "2020-01-03", "source": source }), &ctx).await;
+        assert!(!late.success);
+        let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM app_suggestions").fetch_one(&pool).await.unwrap();
+        assert_eq!(stored, 0);
+
+        let right = suggest(&pool, &json!({ "title": "Send Nick the slides", "due": "2099-01-03", "source": source }), &ctx).await;
+        assert!(right.success, "{:?}", right.error);
     }
 
     /// With no project there is no daily limit: every task offered in a day
