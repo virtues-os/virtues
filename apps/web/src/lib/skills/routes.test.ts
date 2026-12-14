@@ -14,14 +14,15 @@ describe('a skill or server task address', () => {
 
 	it('shows the id as it is, and reads it back as the whole id', () => {
 		expect(homeRoute('google-gmail-sync.cred_1a2b', true)).toBe('/server-task/google-gmail-sync.cred_1a2b');
-		// The address a skill with a view had still reads.
+		// The address a skill with a view had still reads, as the address it has today.
 		expect(readAddress('/site/water-log')).toEqual({
 			id: 'water-log',
 			word: 'site',
 			side: 'home',
 			open: null,
-			route: '/site/water-log',
+			route: '/skill/water-log',
 		});
+		expect(readAddress('/site/water-log/options?panel=history')?.route).toBe('/skill/water-log/options?panel=history');
 		expect(readAddress('/server-task/google-gmail-sync.cred_1a2b/options?panel=details')).toEqual({
 			id: 'google-gmail-sync.cred_1a2b',
 			word: 'server-task',

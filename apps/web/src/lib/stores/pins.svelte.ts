@@ -16,6 +16,15 @@ import { sameData } from '$lib/utils/sameData';
 import { listPins, createPin, deletePin, reorderPins, type Pin } from '$lib/api/client';
 import { sameAddress } from '$lib/skills/routes';
 
+/**
+ * Whether a route is the place a pin keeps, which is what lights its row.
+ * A skill's page is one place under any of its addresses, so a pin still
+ * kept at `/site/<name>` lights on `/skill/<name>`.
+ */
+export function pinIsAt(pin: Pick<Pin, 'url'>, route: string | null | undefined): boolean {
+	return !!route && (pin.url === route || sameAddress(pin.url, route));
+}
+
 /** How long a pin shows that something just happened to it. The sidebar's `pin-flash` animations run as long. */
 const FLASH_MS = 900;
 /** The last list your server sent, drawn until the next one arrives. */

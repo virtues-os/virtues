@@ -69,10 +69,10 @@ fn name_from_old_id(old: &str) -> Option<String> {
 /// unique key skips a value whose new form is already there, which leaves
 /// the old one inert.
 const FOLLOWERS: &[&str] = &[
-    // Pages a site published.
+    // Pages a skill published.
     "UPDATE app_publications p SET producer_id = a.id FROM app_skills a \
      WHERE p.producer_kind = 'skill' AND p.producer_id = a.former_id",
-    // Visits to a site's page.
+    // Visits to a skill's page.
     "UPDATE app_visits v SET record_id = a.id FROM app_skills a \
      WHERE v.kind = 'skill' AND v.record_id = a.former_id",
     // A file a skill keeps in the lake names the skill that wrote it.
@@ -86,6 +86,16 @@ const FOLLOWERS: &[&str] = &[
      WHERE n.key = 'skill:' || a.former_id \
        AND NOT (n.kind = 'raised' AND EXISTS ( \
            SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'skill:' || a.id))",
+    // A pin at `/site/<name>`, the address a skill with a view had, moves to
+    // `/skill/<name>` with whatever follows the name. Where the new address
+    // is already pinned the old pin stays as it is: `/site/` still opens,
+    // and the app counts a skill pinned under either address. This runs
+    // before the `/applet/` statement below. One skill can have a pin under
+    // each earlier address, and the `/site/` pin is the one that still
+    // opened, so it is the one that takes the new address.
+    "UPDATE app_pins p SET url = '/skill/' || substr(p.url, 7) \
+      WHERE starts_with(p.url, '/site/') \
+        AND NOT EXISTS (SELECT 1 FROM app_pins x WHERE x.url = '/skill/' || substr(p.url, 7))",
     // A pinned skill at an address from before the rename to skills,
     // `/applet/<id>` with anything after the id, opens at `/skill/<id>`; the
     // page of a server task moves itself to its own word. A former id gives
@@ -102,13 +112,6 @@ const FOLLOWERS: &[&str] = &[
      UPDATE app_pins p SET url = m.target FROM m \
       WHERE p.id = m.id AND m.n = 1 \
         AND NOT EXISTS (SELECT 1 FROM app_pins x WHERE x.url = m.target)",
-    // A pin at `/site/<name>`, the address a skill with a view had, moves to
-    // `/skill/<name>` with whatever follows the name. Where the new address
-    // is already pinned the old pin stays as it is: `/site/` still opens,
-    // and the app counts a skill pinned under either address.
-    "UPDATE app_pins p SET url = '/skill/' || substr(p.url, 7) \
-      WHERE starts_with(p.url, '/site/') \
-        AND NOT EXISTS (SELECT 1 FROM app_pins x WHERE x.url = '/skill/' || substr(p.url, 7))",
     // The Skills icon under its name before the rename, which the icon picker
     // saved on a page, a pin or a chat.
     "UPDATE app_pages SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
@@ -313,7 +316,9 @@ mod tests {
             .unwrap();
         sqlx::query(
             "UPDATE app_assistant_profile SET ui_preferences = \
-             '{\"background\": \"site:applet_user__water_log\", \"glass\": \"low\"}'::jsonb",
+             '{\"background\": \"site:applet_user__water_log\", \
+               \"background_today\": {\"setting\": \"site:applet_user__water_log\", \"day\": 20800}, \
+               \"glass\": \"low\"}'::jsonb",
         )
         .execute(&pool)
         .await
@@ -342,6 +347,11 @@ mod tests {
         assert_eq!(one("SELECT key FROM app_note_dismissals").await, "skill:google-gmail-sync.cred_1a2b");
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
         assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "view/water-log");
+        assert_eq!(
+            one("SELECT ui_preferences->'background_today'->>'setting' FROM app_assistant_profile").await,
+            "view/water-log"
+        );
+        assert_eq!(one("SELECT ui_preferences->'background_today'->>'day' FROM app_assistant_profile").await, "20800");
         assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");
 
         assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 0, "a second pass moves nothing");
@@ -425,6 +435,59 @@ mod tests {
         move_to_names(&pool, &[]).await.unwrap();
         assert_eq!(pins().await, pinned, "a second pass moves no pin");
         assert_eq!(prefs().await, after, "a second pass changes no setting");
+    }
+
+    /// One skill can be pinned under both earlier addresses: a pin at
+    /// `/applet/` that never moved because the skill was pinned again at
+    /// `/site/`. The `/site/` pin is the one that still opened, so it takes
+    /// the new address and the other stays where it was.
+    #[sqlx::test]
+    async fn a_skill_pinned_under_both_earlier_addresses_moves_the_pin_that_opened(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, former_id) \
+             VALUES ('water-log', 'Water log', 'ai', 'applet_user__water_log')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, url) in [("pin_1", "/applet/applet_user__water_log/options"), ("pin_2", "/site/water-log")] {
+            sqlx::query("INSERT INTO app_pins (id, url) VALUES ($1, $2)").bind(id).bind(url).execute(&pool).await.unwrap();
+        }
+        let pins = || {
+            let pool = pool.clone();
+            async move { sqlx::query_scalar::<_, String>("SELECT url FROM app_pins ORDER BY id").fetch_all(&pool).await.unwrap() }
+        };
+
+        move_to_names(&pool, &[]).await.unwrap();
+        assert_eq!(pins().await, ["/applet/applet_user__water_log/options", "/skill/water-log"]);
+
+        move_to_names(&pool, &[]).await.unwrap();
+        assert_eq!(pins().await, ["/applet/applet_user__water_log/options", "/skill/water-log"], "a second pass moves no pin");
+    }
+
+    /// A saved look moves even when its list also holds entries that are
+    /// not looks, and those entries stay in their places.
+    #[sqlx::test]
+    async fn a_look_moves_beside_entries_that_are_not_looks(pool: PgPool) {
+        sqlx::query(
+            r#"UPDATE app_assistant_profile SET ui_preferences = '{
+                "looks": ["text", null, 7, {"id": "bare", "name": "Bare"},
+                          {"id": "tides", "name": "Tides", "background": "site:tide-notes"}]
+            }'::jsonb"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        move_to_names(&pool, &[]).await.unwrap();
+        let after: serde_json::Value =
+            sqlx::query_scalar("SELECT ui_preferences FROM app_assistant_profile").fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            after,
+            serde_json::json!({
+                "looks": ["text", null, 7, { "id": "bare", "name": "Bare" },
+                          { "id": "tides", "name": "Tides", "background": "view/tide-notes" }]
+            })
+        );
     }
 
     /// Preferences in a shape the app does not write are left as they are:

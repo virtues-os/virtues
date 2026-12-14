@@ -8,7 +8,7 @@ vi.mock('$lib/api/client', () => ({
 	reorderPins: vi.fn(),
 }));
 
-const { pinsStore } = await import('./pins.svelte');
+const { pinsStore, pinIsAt } = await import('./pins.svelte');
 
 const pin = (id: string, url: string): Pin => ({ id, url, label: null, icon: null, sort_order: 0, pinned_at: '2026-01-05T09:00:00Z', color: null });
 
@@ -38,5 +38,17 @@ describe('finding the pin for a page', () => {
 		expect(pinsStore.isPinned('/page/page_2')).toBe(false);
 		expect(pinsStore.isPinned('/skill/water-log')).toBe(false);
 		expect(pinsStore.isPinned('https://example.com/skill/water-log')).toBe(true);
+	});
+});
+
+describe('whether a pin is the open page', () => {
+	it("lights a skill's pin under either of its addresses, and no other", () => {
+		expect(pinIsAt(pin('pin_1', '/site/water-log'), '/skill/water-log')).toBe(true);
+		expect(pinIsAt(pin('pin_1', '/skill/water-log'), '/skill/water-log')).toBe(true);
+		expect(pinIsAt(pin('pin_1', '/site/water-log'), '/skill/water-log/options')).toBe(false);
+		expect(pinIsAt(pin('pin_1', '/site/water-log'), '/skill/tides')).toBe(false);
+		expect(pinIsAt(pin('pin_1', '/page/page_1'), '/page/page_1')).toBe(true);
+		expect(pinIsAt(pin('pin_1', '/page/page_1'), '/page/page_2')).toBe(false);
+		expect(pinIsAt(pin('pin_1', '/page/page_1'), null)).toBe(false);
 	});
 });

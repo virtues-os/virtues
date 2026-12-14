@@ -49,9 +49,14 @@ describe('parseSetting', () => {
 			expect(parseSetting(bad)).toEqual({ kind: 'default' });
 		}
 		// `view` alone names nothing, and neither does a longer path under it.
-		for (const bad of ['view', 'view/', 'view/water_log', 'view/Big', 'view/a/b']) {
+		for (const bad of ['view', 'view/', 'view/water_log', 'view/Big', 'view/a/b', 'view/-a', 'view/a-', 'view/a--b']) {
 			expect(parseSetting(bad)).toEqual({ kind: 'default' });
 		}
+		// Any name the server accepts is read: 64 characters, however many hyphens.
+		const manyParts = Array.from({ length: 20 }, () => 'ab').join('-');
+		expect(parseSetting(`view/${manyParts}`)).toEqual({ kind: 'view', id: manyParts });
+		expect(parseSetting(`view/${'a'.repeat(64)}`)).toEqual({ kind: 'view', id: 'a'.repeat(64) });
+		expect(parseSetting(`view/${'a'.repeat(65)}`)).toEqual({ kind: 'default' });
 	});
 
 	it('names no picture style view, which the setting for a skill\'s view starts with', () => {

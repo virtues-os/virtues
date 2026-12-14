@@ -178,19 +178,6 @@ export function skillGlyph(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): st
 }
 
 /**
- * Where a skill's work goes, in words, for the table's "Goes to" column.
- * The same reading as `skillGlyph`, so the icon and the words agree.
- */
-export function skillDestination(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): string {
-	const glyph = skillGlyph(a);
-	const title = (a.config?.delivers as { title?: unknown } | undefined)?.title;
-	if (glyph === 'pages') return typeof title === 'string' && title ? title : 'Pages';
-	return (
-		{ dashboard: 'Its dashboard', chats: 'Its conversation' } as Record<string, string>
-	)[glyph] ?? '-';
-}
-
-/**
  * The fix a failed run needs when running it again can't help: an account
  * whose sign-in lapsed has to be reconnected first. Null means Retry is the
  * fix. "Gmail is disconnected" names the account, so the button can too.

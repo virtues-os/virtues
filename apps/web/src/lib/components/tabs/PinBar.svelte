@@ -21,7 +21,7 @@
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { reducedMotion } from "$lib/stores/motion.svelte";
-	import { pinsStore } from "$lib/stores/pins.svelte";
+	import { pinIsAt, pinsStore } from "$lib/stores/pins.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -54,7 +54,7 @@
 	/** Whether the main view shows what the pin keeps. Its ink comes up, as a lit sidebar row's does. */
 	function here(pin: Pin): boolean {
 		if (isExternalPin(pin)) return mainWeb?.url === pin.url;
-		return windowShellStore.main?.route === pin.url;
+		return pinIsAt(pin, windowShellStore.main?.route);
 	}
 
 	/** A web page's own icon: the page's for a pinned page, or any page's of the same site for a pinned address. */

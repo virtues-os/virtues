@@ -195,8 +195,9 @@ export type Setting =
 	| { kind: 'path'; style: string; collection?: string; picture?: string };
 
 const SEGMENT = /^[a-z0-9-]{1,64}$/;
-// A skill's id is its name: lowercase words and hyphens.
-const SKILL_ID = /^[a-z0-9]+(?:-[a-z0-9]+){0,15}$/;
+// A skill's id is its name: 1 to 64 lowercase letters, digits and single
+// hyphens (`check_name` in virtues-core/src/skill_templates/skill.rs).
+const SKILL_ID = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * The first part of the setting for a skill's view. No picture style may

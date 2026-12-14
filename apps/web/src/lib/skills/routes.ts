@@ -9,7 +9,8 @@
  *
  * `/site/<name>` is the address a skill with a view had. It still opens,
  * because a link in a page's text or inside a view cannot be found and
- * rewritten, and the skill's page then corrects its own address.
+ * rewritten. It is read as `/skill/<name>`, so the window finds the tab that
+ * skill already has open and does not open a second one.
  */
 
 /** The Skills page, which the sidebar's Skills door opens. */
@@ -50,7 +51,7 @@ export interface Address {
 	side: 'home' | 'options';
 	/** The part of Options to open, when the address names one. */
 	open: 'history' | 'details' | null;
-	/** The address as it is written, without other query parameters. */
+	/** The address as it is written today, so `/site/` gives `/skill/`, without other query parameters. */
 	route: string;
 }
 
@@ -66,7 +67,8 @@ export function readAddress(route: string): Address | null {
 	const word = m[1] as AddressWord;
 	const id = decodeURIComponent(m[2]);
 	const side: Address['side'] = m[3] ? 'options' : 'home';
-	const home = `/${word}/${id}`;
+	// The window looks for an open tab by comparing routes as text.
+	const home = `/${word === 'site' ? 'skill' : word}/${id}`;
 	return { id, word, side, open, route: side === 'options' ? `${home}/options${open ? `?panel=${open}` : ''}` : home };
 }
 

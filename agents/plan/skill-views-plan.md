@@ -1,7 +1,9 @@
 # A site becomes a skill with a view
 
 **Status:** Decided 2026-12-13. Slices 1 to 6 are built on `wave`
-(2026-12-14) and slices 7 and 8 are not. The owner asked for the plan
+(2026-12-14) and slices 7 and 8 are not. One condition of slice 2 is open:
+the first load of the Skills page with twelve views has not been measured.
+The owner asked for the plan
 that day ("Write the plan") and answered its eight decisions the same day.
 Three independent reviews then checked the plan against the code, and this
 version carries their corrections: the page block could have been deleted
@@ -71,7 +73,11 @@ After the audit he answered four more:
     in the page editor and on Shared links, "View" only on a skill's own
     page.
 
-## What the code has today
+## What the code had before the build
+
+This section and its tables describe the code on 2026-12-13, before slices
+2 to 6. A file that slice 6 renamed is given under the name it has now.
+The Slices section says what each slice changed.
 
 ### One row, and the kind is worked out
 
@@ -106,12 +112,12 @@ the right-hand column is this plan's wording.
 
 | Where | Today | After | Code |
 |---|---|---|---|
-| The switch on a skill's page | Site, beside Options | View, beside Options | `SkillPageSwitch.svelte`, `KIND_WORD` |
+| The switch on a skill's page | Site, beside Options | View, beside Options | `SkillPageSwitch.svelte` |
 | A skill's page before its first view | "No dashboard yet. It's set to make one and hasn't yet." | "No view yet. It's set to make one and hasn't yet." | `SkillDetailView.svelte` |
 | Right-click on a card | Open site | Open | `SkillsView.svelte` |
 | The line under a card | "Refreshed …" or "Made …" for one with a view, never its `/name` | chosen by what the skill does (see "The Skills page") | `yoursLine` in `SkillsView.svelte` |
 | A tab's label before the name loads | Site | Skill | `lib/tabs/registry.ts` |
-| Search: a result's noun | Site | Skill | `RECORD_NOUN` in `lib/search/results.ts`, and its second copy, `RECENT_KIND_LABEL` in `lib/sidebar/recents.svelte.ts` |
+| Search: a result's noun | Site | Skill | `RECENT_KIND_LABEL` in `lib/sidebar/recents.svelte.ts`, which `lib/search/results.ts` reads |
 | The delete dialog | "Delete site", "This removes the site and can't be undone." | "Delete skill", "This removes the skill and can't be undone." | `DeleteSkillModal.svelte` |
 | What a chat made | Site | Skill | `chat/about/inThisChat.ts` |
 | The line while the assistant works | "Setting up a site" | "Setting up a skill" | `chat/state/toolPresentation.ts`, `lib/skills/words.ts` |
@@ -120,7 +126,7 @@ the right-hand column is this plan's wording.
 | The page editor's two messages | "You have no site to show in a page yet. Ask for one in chat.", "Couldn't load your sites" | "None of your skills has a view to show in a page yet. Ask for one in chat.", "Couldn't load your skills" | `DocumentEditor.svelte` |
 | The background picker | "Your sites" | "From your skills" | `BackgroundPicker.svelte` |
 | The background button | "Your site", "One of your sites" | "Your skill", "One of your skills" | `BackgroundControl.svelte` |
-| A view that did not load | "Your server couldn't load this site: …", "Your server couldn't load your background site: …" | "Your server couldn't load this view: …", "Your server couldn't load the view behind your background: …" | `FaceFrame.svelte`; the server's "skill has no face" in `faces.rs` becomes "skill has no view" |
+| A view that did not load | "Your server couldn't load this site: …", "Your server couldn't load your background site: …" | "Your server couldn't load this view: …", "Your server couldn't load the view behind your background: …" | `SkillViewFrame.svelte`; the server's "skill has no face" became "skill has no view" in `skill_views.rs` |
 | Shared links | "A site, shared", "Every page, chat or site you've shared.", "Share a page, a chat or a site, and the link appears here." | "A skill view, shared", "Every page, chat or skill view you've shared.", "Share a page, a chat or a skill view, and the link appears here." | `SharedLinksView.svelte`, `DataSettings.svelte` |
 | The share sheet | "1 site or file stays on your server." | "1 skill view or file stays on your server." | `ShareSheet.svelte` |
 | What the assistant can do | "Make sites and skills", "Builds sites and skills, and edits them." | "Make skills", "Builds skills, with a view when you ask for one, and edits them." | `CapabilitiesSettings.svelte`, `settings/changes.ts`, `api/capabilities.rs`, `api/settings_draft.rs` |
@@ -203,7 +209,8 @@ A record's card even has the same menu item, "Open site"
   the same name, and the built-in How to use page calls the Inbox's
   layouts views (`virtues-core/default-pages/how_to_use.md`).
 - The page editor has "View as markdown" (`DisplaySettingsPopover.svelte`).
-- Any tab that fails says "This view didn't load" (`TabContent.svelte`).
+- Any tab that failed said "This view didn't load" (`TabContent.svelte`).
+  Slice 2 made it "This page didn't load".
 - Toasts have a button that says View (`utils/toasts.ts`).
 
 ### How an app gets its web build, and what a block it cannot read does
@@ -239,7 +246,7 @@ A record's card even has the same menu item, "Open site"
 
 `virtues-core/src/api_version.rs` states the rule: response fields are
 added and never removed or retyped, and a rename keeps the old name as an
-alias. `API_VERSION` is 27 on `wave` as of 2026-12-14.
+alias. `API_VERSION` is 28 since slice 4, which added `has_view`.
 
 ## The shape
 
@@ -277,17 +284,20 @@ The page already draws every skill as one grid. What changes:
 
 - **Order under Yours:** the skills that need you, then the skills with a
   view, then the rest. Inside the last two groups the ones that are on come
-  before the ones that are off, and each run is by name. Today it is the
-  ones that need you, then on, then off.
+  before the ones that are off, and each run is by name. Before slice 2
+  it was the ones that need you, then on, then off.
 - **Order under Virtues:** skills with a view, then the rest, each by name.
-  Today it is by name, and none has a view.
+  Before slice 2 it was by name. No skill that ships has a view yet.
 - **The line under a card** is chosen by what the skill does. One that runs
   on its own says when, and how the last run went. One you start says its
-  `/name`. One that only shows something says when it was made. A skill
-  with a view and a `/name` shows the `/name`, which it does not today.
+  `/name` until a run of it is recorded, and after that the line says how
+  that run went (`yoursLine` in `SkillsView.svelte`). One that only shows
+  something says when it was made. A skill with a view and a `/name`
+  follows the same rule. Before slice 2 its line was chosen by its kind.
 - Right-click says Open.
 - A skill that came with your server and has a view is listed under
-  Virtues. Today `cameWithServer` leaves it out because its kind is `site`.
+  Virtues. Before slice 2 `cameWithServer` left it out because its kind
+  was `site`.
 - On a phone the cards have no picture, so the order has no visible cause
   there. Nothing is added for it in this plan.
 - A card loads its live shot when it comes near the screen
@@ -325,7 +335,8 @@ The page already draws every skill as one grid. What changes:
 - The page editor's entry is "Skill view". It lists the skills that have a
   view.
 - The background picker lists the same skills under "From your skills",
-  the ones you made and the ones that came with your server.
+  the ones you made and the ones that came with your server, without the
+  finished ones (`archived_at`). The page editor's list includes those.
 - Sharing a skill's view works as it does today.
 - Deleting a skill leaves its pin, its block in a page, a background that
   uses it and its shared link behind, as it does today
@@ -355,14 +366,21 @@ statements that write `/site/` and `site:` today are changed to the new
 spellings in the same commit, or they would undo the rewrite.
 
 - **Pins.** `/site/<name>` becomes `/skill/<name>`, skipping a pin whose
-  new address is already pinned. The app also matches a pin by the skill's
-  id (`readAddress`), so a pin under either address counts as pinned.
-  Today the pin store compares addresses (`isPinned` and the lookup beside
-  it in `stores/pins.svelte.ts`), and the pin button (`pins/pinAction.ts`)
-  and the pins bar (`PinBar.svelte`) both ask the store, so the matching
-  goes there. Each device also draws its own last copy of the list until
-  your server's arrives, so an old address can show for a moment after the
-  rewrite. Matching by id covers that, and the copy needs no pass.
+  new address is already pinned. That statement runs before the one for
+  `/applet/` pins, so where one skill has a pin under each earlier address
+  the `/site/` pin takes the new one. The app also matches a pin by the
+  skill's id (`readAddress`), so a pin under either address counts as
+  pinned and lights its row. Both rules are in `stores/pins.svelte.ts`:
+  `getByUrl` for the pin button (`pins/pinAction.ts`), and `pinIsAt` for
+  the four places that draw a pin's row (the pins bar, the sidebar, the
+  hidden sidebar's icons and the phone's drawer). `readAddress` gives an
+  earlier address as the `/skill/` one, so opening `/site/<name>` finds
+  the tab that skill already has. Each device also draws its own last copy
+  of the list until your server's arrives, so an old address can show for
+  a moment after the rewrite. Matching by id covers that, and the copy
+  needs no pass. A tab saved at `/site/<name>` that is not in front keeps
+  that address until it is shown, so opening the same skill before then
+  opens a second tab, once.
 - **The background and saved looks.** `site:<name>` becomes `view/<name>`
   in `background`, in `background_today`'s `setting` and in each saved
   look's `background`, where one statement rebuilds the list in its order.
@@ -400,13 +418,15 @@ An app that has not reloaded since the server updated:
 | The block | "Update the app to open it" on a page with a skill view, and on any page edited by an updated app | until it reloads |
 | The background | the default picture where a skill's view was chosen | until it reloads |
 | A saved look | the look stays in its list, and applying it draws the default picture | until it reloads |
-| Pins | a pinned skill looks unpinned on its own page | until it reloads |
+| Pins | a pinned skill looks unpinned on its own page, and pinning it again there adds a second pin at `/site/<name>` | until it reloads; the second pin stays until you unpin it |
 | The API | nothing, since `has_face` and `kind` are still sent | |
 
 After `virtues rollback` to the release before this one: a page stamped
 with the new version opens and refuses every edit until the server is
 updated again, and a `view/<name>` background, in the setting or in a
-saved look, draws the default picture. Nothing is deleted.
+saved look, draws the default picture. A pin stays at `/skill/<name>`.
+That release opens it, and shows the skill as unpinned on its own page.
+Nothing is deleted.
 
 A newer build against an older server happens only when a server serves no
 build the app can use. Pages with blocks are read-only there and their
@@ -441,10 +461,11 @@ proves it.
    which pass the literal), the Skills page's order, and the helpers in
    `lib/skills/kind.ts`: one for "has a view", one for "is a server task",
    and the renamed rule for a skill that only shows something.
-   `KIND_WORD` is replaced by a function of those two, so no code indexes
-   by a kind the server may still send. Proof: `kind.test.ts`,
-   `routes` and `recents` tests, and the tests that assert strings
-   (`document/access.test.ts`, `pageDocument.test.ts`, `editor.test.ts`).
+   `KIND_WORD` is replaced by `nounOf`, a function of the second, so no
+   code indexes by a kind the server may still send. Proof: the `kind`,
+   `order`, `routes`, `words` and `crumbs` tests, and the tests that assert
+   strings (`toolPresentation.test.ts`, `document/access.test.ts`,
+   `pageDocument.test.ts`).
 3. **What the assistant is told.** Built 2026-12-14. The `skill` tool's description,
    `skills/new-skill/SKILL.md`, the capability sentences in
    `api/capabilities.rs` and `api/settings_draft.rs`, the notes
@@ -512,8 +533,11 @@ proves it.
    [semantic-resolution-plan.md](semantic-resolution-plan.md),
    [publishing-plan.md](publishing-plan.md),
    [context-panel-plan.md](context-panel-plan.md),
-   [document-contract-plan.md](document-contract-plan.md) and
-   [wiki-maintainer-plan.md](wiki-maintainer-plan.md).
+   [document-contract-plan.md](document-contract-plan.md),
+   [wiki-maintainer-plan.md](wiki-maintainer-plan.md) and
+   [appearance-lab-plan.md](appearance-lab-plan.md). One line in
+   [inbox-list-plan.md](inbox-list-plan.md) says "sites" and may mean
+   websites, so it is read before it is changed.
 
 ## The test before the release
 

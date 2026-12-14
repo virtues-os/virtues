@@ -337,7 +337,7 @@ export function searchGroups(input: {
 	};
 	if (commands.leading) groups.push(commandGroup);
 
-	// Your chats, pages, projects and sites and the wiki's subjects form one
+	// Your chats, pages, projects and skills and the wiki's subjects form one
 	// list ranked by how well the name matches, so an exact name is not
 	// listed under a looser title. A row you chose before for these letters
 	// comes first; on a tie, what you open most and latest.

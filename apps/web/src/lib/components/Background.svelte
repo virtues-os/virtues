@@ -11,8 +11,8 @@
 	 * with one version of each is dimmed in Dark through
 	 * `--window-scene-filter`. A style the app draws itself (Dots)
 	 * comes from its renderer, loaded the first time a setting needs it
-	 * (lib/backgrounds/renderers.ts), and draws in the theme's ink. A site
-	 * of yours draws nothing here: home shows it behind a new chat, where it
+	 * (lib/backgrounds/renderers.ts), and draws in the theme's ink. A skill's
+	 * view draws nothing here: home shows it behind a new chat, where it
 	 * can take clicks (ChatView).
 	 *
 	 * A change of picture crossfades. The new picture is a layer over the old
