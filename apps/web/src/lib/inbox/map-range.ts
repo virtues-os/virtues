@@ -99,15 +99,17 @@ export function placeOf(it: Pick<InboxItem, 'task' | 'note' | 'question'>): Item
 
 /**
  * The one of your places a calendar entry's location names: the longest
- * name it contains, so "Gymnastics Center" wins over "Gym". A name shorter
- * than three letters matches nothing.
+ * name it holds as whole words, so "Gymnastics Center" wins over "Gym", and
+ * "City Parking" is not the place called "Park". A name shorter than three
+ * letters matches nothing.
  */
 export function namedPlace<T extends { name: string }>(location: string, places: T[]): T | null {
-	const where = location.toLowerCase();
 	let best: T | null = null;
 	for (const p of places) {
-		const name = p.name.trim().toLowerCase();
-		if (name.length >= 3 && where.includes(name) && (!best || name.length > best.name.trim().length)) best = p;
+		const name = p.name.trim();
+		if (name.length < 3 || (best && name.length <= best.name.trim().length)) continue;
+		const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		if (new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(location)) best = p;
 	}
 	return best;
 }

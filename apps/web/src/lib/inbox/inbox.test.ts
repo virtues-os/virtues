@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink, Waiting } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
 import { buildItems, changeItem, doneItem, earlierStart, goneStart, inboxItems, laterItems, listSections, pillOf, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, taskRing, type Arrangement, type InboxItem } from './items';
-import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
+import { clueLine, distance, placeQuestion, placesNear, reasonLine, typedMatch, visitDay, visitPart, visitWhen, type PlaceQuestion, type PlaceVisit } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
 
@@ -604,27 +604,28 @@ describe('server questions', () => {
 		expect(work.replies.map((r) => r.answer.kind)).toEqual(['work', 'not_work']);
 	});
 
-	it('names a place only when one named place is close, and never one you turned down', () => {
-		const one = placeQuestion(place({ naming: { candidates: [cafe], lodging: null } }));
-		expect(one.text).toBe('Were you at Corner Cup?');
-		expect(one.replies[0].answer).toEqual({ kind: 'name', name: 'Corner Cup', category: 'dining' });
-		expect(one.replies[1].answer).toEqual({ kind: 'not_this', name: 'Corner Cup' });
-		const turnedDown = placeQuestion(place({ naming: { candidates: [cafe], lodging: null }, rejected_match: 'Corner Cup' }));
-		expect(turnedDown.text).toBe('Where were you?');
-		expect(turnedDown.typed).not.toBeNull();
-		expect(turnedDown.replies.map((r) => r.label)).toEqual(['Just passing through']);
-	});
-
-	it('offers the close places to pick from when there are several', () => {
+	it('offers the close places to pick from, nearest first, and never one you turned down', () => {
 		const q = placeQuestion(place({ naming: { candidates: [cafe, shop], lodging: null } }));
-		expect(q.text).toBe('Which of these were you at?');
-		expect(q.replies.map((r) => r.label)).toEqual(['Corner Cup', 'Reed Hardware', 'Just passing through']);
-		expect(q.typed).not.toBeNull();
+		expect(q.text).toBe('Where were you?');
+		expect(q.picks.map((p) => [p.name, p.note])).toEqual([
+			['Corner Cup', '20 m'],
+			['Reed Hardware', '40 m'],
+		]);
+		expect(q.preselect).toBeNull();
+		expect(q.typed?.label).toBe('Somewhere else? Say it your way');
+		expect(q.passing).toBe(true);
+		const turnedDown = placeQuestion(place({ naming: { candidates: [cafe], lodging: null }, rejected_match: 'Corner Cup' }));
+		expect(turnedDown.picks).toEqual([]);
+		expect(turnedDown.typed?.label).toBe('Say it your way');
 	});
 
-	it('asks first about the place your calendar names', () => {
+	it('puts the place your calendar names first, chosen', () => {
 		const q = placeQuestion(place({ naming: { candidates: [cafe, shop], lodging: null }, suggested: 'Reed Hardware' }));
-		expect(q.text).toBe('Were you at Reed Hardware?');
+		expect(q.picks.map((p) => [p.name, p.note])).toEqual([
+			['Reed Hardware', 'On your calendar'],
+			['Corner Cup', '20 m'],
+		]);
+		expect(q.preselect).toBe('Reed Hardware');
 		expect(q.context).toBe('Your calendar says Reed Hardware');
 	});
 
@@ -639,9 +640,47 @@ describe('server questions', () => {
 		const far = { name: 'Harbor Inn', meters: 180, category: 'lodging', lat: 29.95, lon: -90.07 };
 		const open = placeQuestion(place({ overnight: true, naming: { candidates: [cafe], lodging: far } }));
 		expect(open.text).toBe('Where did you stay that night?');
-		expect(open.replies).toEqual([]);
+		expect(open.picks.map((p) => p.name)).toEqual(['Harbor Inn']);
+		expect(open.preselect).toBeNull();
+		expect(open.passing).toBe(false);
 		const close = placeQuestion(place({ overnight: true, naming: { candidates: [], lodging: { ...far, meters: 30 } } }));
-		expect(close.text).toBe('Were you at Harbor Inn?');
+		expect(close.preselect).toBe('Harbor Inn');
+	});
+
+	it('finds the nearby place your own words mean', () => {
+		const bagels = { name: 'Corner Bakery & Bagels', meters: 80, category: 'dining', lat: 0, lon: 0 };
+		const cafes = [
+			{ name: 'Harbor Cafe', meters: 200, category: 'dining', lat: 0, lon: 0 },
+			{ name: 'Café Rosa', meters: 40, category: 'dining', lat: 0, lon: 0 },
+		];
+		const near = [cafe, shop, bagels, ...cafes];
+		expect(typedMatch('the bagel place by work', near)?.name).toBe('Corner Bakery & Bagels');
+		expect(typedMatch('reed hardware', near)?.name).toBe('Reed Hardware');
+		expect(typedMatch('the cafe by the station', near)?.name).toBe('Café Rosa');
+		expect(typedMatch('my friend’s house', near)).toBeNull();
+		expect(typedMatch('the place by work', near)).toBeNull();
+		expect(distance(1234)).toBe('1.2 km');
+		const q = place({ naming: { candidates: [cafe], lodging: null, nearby: [bagels, cafe] }, rejected_match: 'Reed Hardware' });
+		expect(placesNear(q).map((p) => p.name)).toEqual(['Corner Cup', 'Corner Bakery & Bagels']);
+	});
+
+	it('says what else happened on a visit, in the place’s own time', () => {
+		const visit: PlaceVisit = { started_at: '2026-10-17T19:10:00Z', ended_at: '2026-10-17T21:40:00Z', tz: 'UTC', clues: [] };
+		expect(visitWhen(visit)).toBe('Saturday, Oct 17 · 7:10 – 9:40 pm');
+		expect(visitWhen({ ...visit, tz: 'America/Chicago' })).toBe('Saturday, Oct 17 · 2:10 – 4:40 pm');
+		expect(visitWhen({ ...visit, started_at: '2026-10-17T11:30:00Z' })).toBe('Saturday, Oct 17 · 11:30 am – 9:40 pm');
+		expect(visitDay({ ...visit, tz: 'America/Chicago' })).toEqual({ date: '2026-10-17', name: 'Saturday' });
+		expect(visitPart({ ...visit, tz: 'America/Chicago' })).toBe('That afternoon');
+		expect(visitPart({ ...visit, ended_at: '2026-10-18T08:00:00Z' })).toBe('That night');
+		const at = visit.started_at;
+		expect(clueLine({ at, kind: 'paid', name: 'Corner Bakery', cents: 640, currency: 'USD' })).toBe('Paid $6.40 at Corner Bakery.');
+		expect(clueLine({ at, kind: 'paid', name: 'Padaria Rosa', cents: 940, currency: 'EUR' })).toBe('Paid €9.40 at Padaria Rosa.');
+		expect(clueLine({ at, kind: 'event', name: 'Lunch with Nick' })).toBe('On your calendar: Lunch with Nick.');
+		expect(clueLine({ at, kind: 'talked', name: 'Plans for the weekend?' })).toBe('A conversation: Plans for the weekend?');
+		expect(clueLine({ at, kind: 'sent', name: 'David Okafor', words: 'At the bakery by the ferry' })).toBe('Messaged David: “At the bakery by the ferry”');
+		expect(clueLine({ at, kind: 'sent', words: 'On our way' })).toBe('You wrote: “On our way”');
+		expect(clueLine({ at, kind: 'photos', count: 3, favorites: 1 })).toBe('Took 3 photos. You kept one as a favorite.');
+		expect(clueLine({ at, kind: 'photos', count: 1, favorites: 1 })).toBe('Took a photo you kept as a favorite.');
 	});
 
 	it('lists a question as a thing that waits on you and is always shown', () => {

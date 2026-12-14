@@ -43,7 +43,14 @@
 //!
 //! "Not now" sets a question aside for `LATER_DAYS` (`ask_after` in the
 //! metadata). Each question carries the last four weeks there, day by day,
-//! so the person can see why it is asked.
+//! so the person can see why it is asked, and one visit with what else
+//! happened during it (`Visit`): what you paid for, your calendar, a recorded
+//! conversation, a message you sent, the photos you took. Those clues are read
+//! from your own records when the question is asked; nothing is stored.
+//!
+//! Naming a place names the unnamed places beside it that are the same place,
+//! split where the phone's position drifted (`name_neighbors`). Undo takes
+//! the name back from them too.
 
 use std::collections::HashMap;
 
@@ -88,6 +95,14 @@ const MARK_M: f64 = 150.0;
 const SHOWN_AT_ONCE: usize = 1;
 /// How many questions may be shown for the first time in one local day.
 const NEW_A_DAY: usize = 1;
+/// The most clues a question shows about its visit.
+const MAX_CLUES: usize = 4;
+/// A message you sent is quoted up to this many characters, cut at a word.
+const WORDS_MAX: usize = 90;
+/// An unnamed place this close to one you name can be the same place.
+const NEIGHBOR_M: f64 = 150.0;
+/// Two map places of one name this close together are the same place.
+const SAME_SPOT_M: f64 = 25.0;
 /// The most phone points a question carries for its map.
 const POINTS_MAX: i64 = 300;
 
@@ -420,6 +435,9 @@ pub struct Question {
     /// A nearby place your calendar names: an event during a stay whose
     /// location starts with that place's name. Offered first.
     pub suggested: Option<String>,
+    /// One stay there and what else happened during it, so you can tell
+    /// where you were. None for a place with no stay to show.
+    pub visit: Option<Visit>,
 }
 
 /// Why a place is asked about.
@@ -434,6 +452,41 @@ pub struct Reason {
     pub day: NaiveDate,
     /// For `returns`: on how many days.
     pub days: usize,
+}
+
+/// The visit a question shows: one stay at the place, and what else happened
+/// during it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Visit {
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    /// The place's time zone, so the times read as they did there.
+    pub tz: String,
+    /// At most `MAX_CLUES`, in order of time.
+    pub clues: Vec<Clue>,
+}
+
+/// One thing that happened during a visit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Clue {
+    pub at: DateTime<Utc>,
+    /// `paid` (`name` is the merchant, with `cents` and `currency`), `event`
+    /// (`name` is its title), `talked` (`name` is the recorded conversation's
+    /// title), `sent` (`words` is your message and `name` who it went to,
+    /// unless it went to a group), or `photos` (`count`, and `favorites`).
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cents: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favorites: Option<i64>,
 }
 
 /// The stays begun in the last `WINDOW_WEEKS` weeks, or still running then.
@@ -776,6 +829,116 @@ fn per_week(p: &Place) -> (f64, f64) {
     (round(p.total_ms as f64 / 3_600_000.0 / weeks), round(nights.len() as f64 / weeks))
 }
 
+/// The stay a question shows. After a night or a favorite photo, the longest
+/// stay begun that day; otherwise the latest stay in the window that is more
+/// than a short stop, else the longest of all.
+fn visit_stay(p: &Place, reason: Option<&Reason>, now: DateTime<Utc>) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let span = |s: &&(DateTime<Utc>, DateTime<Utc>)| s.1 - s.0;
+    reason
+        .filter(|r| r.test != "returns")
+        .and_then(|r| p.stays.iter().filter(|(s, _)| local(*s, p.tz).date() == r.day).max_by_key(span))
+        .or_else(|| window_stays(p, now).filter(|(s, e)| (*e - *s).num_milliseconds() >= SHORT_STOP_MS).max_by_key(|(s, _)| *s))
+        .or_else(|| p.stays.iter().max_by_key(span))
+        .copied()
+}
+
+/// What else happened during a stay, from your own records: purchases with a
+/// time of day (as `purchases` reads them), a calendar event, a recorded
+/// conversation, the longest message you sent, and the photos you took. When
+/// there are more than `MAX_CLUES`, they are kept in that order.
+async fn visit(pool: &PgPool, p: &Place, (from, to): (DateTime<Utc>, DateTime<Utc>)) -> Result<Visit> {
+    let mut found: Vec<Clue> = Vec::new();
+    let paid = sqlx::query(
+        "SELECT occurred_at, merchant_name, amount, currency FROM data_financial_transaction \
+         WHERE occurred_at >= $1 AND occurred_at < $2 AND nullif(trim(merchant_name), '') IS NOT NULL \
+         AND amount > 0 AND NOT is_archived AND (occurred_at AT TIME ZONE 'UTC')::time <> '00:00' \
+         ORDER BY occurred_at LIMIT 2",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    for r in paid {
+        found.push(Clue {
+            at: r.try_get("occurred_at")?,
+            kind: "paid",
+            name: r.try_get("merchant_name")?,
+            cents: Some(r.try_get("amount")?),
+            currency: Some(r.try_get("currency")?),
+            ..Clue::default()
+        });
+    }
+    let event = sqlx::query(
+        "SELECT greatest(started_at, $1) AS at, title FROM data_calendar_event \
+         WHERE started_at < $2 AND ended_at > $1 AND NOT is_all_day AND deleted_at_source IS NULL AND NOT is_archived \
+         AND lower(coalesce(status, '')) <> 'cancelled' AND lower(coalesce(response_status, '')) <> 'declined' \
+         AND nullif(trim(title), '') IS NOT NULL ORDER BY started_at LIMIT 1",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(r) = event {
+        found.push(Clue { at: r.try_get("at")?, kind: "event", name: r.try_get("title")?, ..Clue::default() });
+    }
+    let talked = sqlx::query(
+        "SELECT greatest(started_at, $1) AS at, title FROM data_audio_session \
+         WHERE started_at < $2 AND ended_at > $1 AND nullif(trim(title), '') IS NOT NULL \
+         ORDER BY least(ended_at, $2) - greatest(started_at, $1) DESC LIMIT 1",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(r) = talked {
+        found.push(Clue { at: r.try_get("at")?, kind: "talked", name: r.try_get("title")?, ..Clue::default() });
+    }
+    // Who a message went to is the last other person who wrote in that
+    // conversation under a name. A group has no one name.
+    let sent = sqlx::query(
+        "SELECT m.occurred_at, m.body, m.is_group_message, \
+                (SELECT o.from_name FROM data_communication_message o \
+                 WHERE o.conversation_id = m.conversation_id AND coalesce(o.metadata->>'is_from_me', '') <> 'true' \
+                 AND o.from_name ~ '[[:alpha:]]' ORDER BY o.occurred_at DESC LIMIT 1) AS other \
+         FROM data_communication_message m \
+         WHERE m.occurred_at >= $1 AND m.occurred_at < $2 AND m.metadata->>'is_from_me' = 'true' \
+         AND m.deleted_at_source IS NULL AND NOT m.is_archived \
+         AND coalesce(m.metadata->>'reaction_type', '0') IN ('0', '') AND length(trim(coalesce(m.body, ''))) >= 12 \
+         ORDER BY length(m.body) DESC, m.occurred_at LIMIT 1",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(r) = sent {
+        let body: String = r.try_get("body")?;
+        let group: bool = r.try_get("is_group_message")?;
+        let other: Option<String> = r.try_get("other")?;
+        found.push(Clue {
+            at: r.try_get("occurred_at")?,
+            kind: "sent",
+            name: other.filter(|_| !group),
+            words: Some(crate::api::setup_wall::clip(&body, WORDS_MAX)),
+            ..Clue::default()
+        });
+    }
+    let photos = sqlx::query(
+        "SELECT min(occurred_at) AS at, count(*) AS n, count(*) FILTER (WHERE is_favorite) AS fav FROM data_content_photo \
+         WHERE occurred_at >= $1 AND occurred_at < $2 AND kind <> 'screenshot' AND deleted_at_source IS NULL AND NOT is_archived \
+         HAVING count(*) > 0",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(r) = photos {
+        found.push(Clue { at: r.try_get("at")?, kind: "photos", count: Some(r.try_get("n")?), favorites: Some(r.try_get("fav")?), ..Clue::default() });
+    }
+    found.truncate(MAX_CLUES);
+    found.sort_by_key(|c| c.at);
+    Ok(Visit { started_at: from, ended_at: to, tz: p.tz.name().to_string(), clues: found })
+}
+
 /// The place questions to show now. `more` is "Name
 /// more places": the next place past the limit, one at a time, stamped as
 /// nothing.
@@ -893,6 +1056,10 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
         let (ask, changed) = role(p);
         let (recall, best_day) = recall_line(&p.stays, p.tz);
         let (hours_a_week, nights_a_week) = per_week(p);
+        let visit = match visit_stay(p, reasons.get(&p.id), now) {
+            Some(stay) => Some(visit(pool, p, stay).await?),
+            None => None,
+        };
         questions.push(Question {
             ask,
             changed,
@@ -913,6 +1080,7 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
             days: recent_days(p, now),
             reason: reasons.get(&p.id).cloned(),
             points: stay_points(pool, p, now).await?,
+            visit,
         });
     }
     Ok(Review { questions })
@@ -1087,7 +1255,8 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
     let q = match a.kind.as_str() {
         "name" => sqlx::query(
             "UPDATE wiki_places SET name = $2, category = COALESCE($3, category), is_named = true, \
-             metadata = (COALESCE(metadata, '{}'::jsonb) - 'passing_through' - 'rejected_match') || '{\"source\": \"user\"}'::jsonb, \
+             metadata = (COALESCE(metadata, '{}'::jsonb) - 'passing_through' - 'rejected_match' - 'named_with' - 'name_before') \
+                 || '{\"source\": \"user\"}'::jsonb, \
              updated_at = NOW() WHERE id = $1",
         )
         .bind(id)
@@ -1166,6 +1335,7 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
                     .fetch_optional(pool)
                     .await?
                     .ok_or_else(|| Error::NotFound(format!("No place {id}")))?;
+                unname_neighbors(pool, id).await?;
                 sqlx::query(
                     "UPDATE wiki_places SET name = $2, is_named = false, \
                      metadata = COALESCE(metadata, '{}'::jsonb) - 'source', updated_at = NOW() WHERE id = $1",
@@ -1215,7 +1385,103 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
     if q.execute(pool).await?.rows_affected() == 0 {
         return Err(Error::NotFound(format!("No place {id}")));
     }
+    if let ("name", Some(name)) = (a.kind.as_str(), name) {
+        name_neighbors(pool, id, name, a.category.as_deref().filter(|c| !c.trim().is_empty())).await?;
+    }
     Ok(Answered { place_id: None })
+}
+
+/// Which of `near` (unnamed places, how far each is from the place named
+/// `name`, and what the map has around it) are that same place: those within
+/// `NEIGHBOR_M` whose map has a place of that name within `SAME_SPOT_M` of
+/// the one beside the named place. A name the map does not have there names
+/// nothing else.
+fn same_place<'a>(name: &str, here: &Naming, near: &'a [(String, f64, Naming)]) -> Vec<&'a str> {
+    let want = crate::maps::naming::same_name(name);
+    let Some(spot) = here.candidates.iter().chain(&here.nearby).find(|c| crate::maps::naming::same_name(&c.name) == want) else {
+        return Vec::new();
+    };
+    near.iter()
+        .filter(|(_, m, n)| {
+            *m <= NEIGHBOR_M
+                && n.candidates.iter().any(|c| {
+                    crate::maps::naming::same_name(&c.name) == want
+                        && crate::geo::haversine_distance(c.lat, c.lon, spot.lat, spot.lon) <= SAME_SPOT_M
+                })
+        })
+        .map(|(id, _, _)| id.as_str())
+        .collect()
+}
+
+/// Gives `name` to the unnamed places beside `id` that are the same place
+/// (`same_place`), leaving Home and Work alone. Each keeps its old name and
+/// the place it was named with, so Undo can put it back. Returns how many.
+async fn name_neighbors(pool: &PgPool, id: &str, name: &str, category: Option<&str>) -> Result<u64> {
+    let Some((lat, lon)): Option<(f64, f64)> =
+        sqlx::query_as("SELECT latitude, longitude FROM wiki_places WHERE id = $1 AND latitude IS NOT NULL AND longitude IS NOT NULL")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+    else {
+        return Ok(0);
+    };
+    // A degree of latitude is about 111 km; longitude narrows by cos(lat).
+    let deg = NEIGHBOR_M / 111_000.0;
+    let rows: Vec<(String, f64, f64)> = sqlx::query_as(
+        "SELECT id, latitude, longitude FROM wiki_places \
+         WHERE id <> $1 AND NOT COALESCE(is_named, false) AND latitude IS NOT NULL AND longitude IS NOT NULL \
+         AND abs(latitude - $2) < $4 AND abs(longitude - $3) < $4 / greatest(cos(radians($2)), 0.01) \
+         AND NOT COALESCE(metadata ? 'is_work', false) \
+         AND id IS DISTINCT FROM (SELECT home_place_id FROM app_user_profile LIMIT 1)",
+    )
+    .bind(id)
+    .bind(lat)
+    .bind(lon)
+    .bind(deg)
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let mut tiles = Tiles::default();
+    let here = tiles.name(lat, lon).await;
+    let mut near = Vec::new();
+    for (other, la, lo) in rows {
+        let m = crate::geo::haversine_distance(lat, lon, la, lo);
+        if m <= NEIGHBOR_M {
+            near.push((other, m, tiles.name(la, lo).await));
+        }
+    }
+    let ids: Vec<&str> = same_place(name, &here, &near);
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let done = sqlx::query(
+        "UPDATE wiki_places SET name = $2, category = COALESCE($3, category), is_named = true, \
+         metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('named_with', $4::text, 'name_before', name, 'source', 'user'), \
+         updated_at = NOW() WHERE id = ANY($1) AND NOT COALESCE(is_named, false)",
+    )
+    .bind(&ids)
+    .bind(name)
+    .bind(category)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Takes a name back from the places named with `id` (`name_neighbors`),
+/// each back to its old name. A place renamed since keeps its new name.
+async fn unname_neighbors(pool: &PgPool, id: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE wiki_places n SET name = COALESCE(n.metadata->>'name_before', n.name), is_named = false, \
+         metadata = n.metadata - 'named_with' - 'name_before' - 'source', updated_at = NOW() \
+         FROM wiki_places p WHERE p.id = $1 AND n.metadata->>'named_with' = $1 AND n.name = p.name",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1814,5 +2080,125 @@ mod tests {
         assert_eq!(calendar_match(&naming, &events), Some(("Corner Cup".to_string(), late)), "the latest matching event");
         assert_eq!(calendar_match(&naming, &events[1..2]), None, "a room the map does not know suggests nothing");
         assert_eq!(calendar_match(&Naming::default(), &events), None);
+    }
+
+    #[test]
+    fn a_visit_is_the_day_that_made_the_question_else_the_latest_real_stay() {
+        // Jul 1 for two hours, Jul 3 for ten minutes, Jul 5 for an hour.
+        let p = stayed("p", &[(7, 1, 14, 2), (7, 5, 9, 1)]);
+        let mut short = p.clone();
+        short.stays.push((at(7, 6, 9), at(7, 6, 9) + chrono::Duration::minutes(10)));
+        let now = at(7, 7, 12);
+        let night = Reason { test: "night", day: local(at(7, 1, 14), p.tz).date(), days: 0 };
+        assert_eq!(visit_stay(&p, Some(&night), now).map(|s| s.0), Some(at(7, 1, 14)), "the night's own stay");
+        let back = Reason { test: "returns", day: local(at(7, 1, 14), p.tz).date(), days: 3 };
+        assert_eq!(visit_stay(&p, Some(&back), now).map(|s| s.0), Some(at(7, 5, 9)), "the latest stay");
+        assert_eq!(visit_stay(&short, None, now).map(|s| s.0), Some(at(7, 5, 9)), "not a ten-minute stop");
+        assert_eq!(visit_stay(&place("none", 0, 0, 0), None, now), None);
+    }
+
+    #[sqlx::test]
+    async fn a_visit_brings_what_else_happened_in_order_of_time(pool: PgPool) {
+        let id = sea_place(&pool).await;
+        let visit_row = "FROM data_location_visit v WHERE v.id = 'visit_sea'";
+        sqlx::query(
+            "INSERT INTO data_financial_account (id, account_name, account_type, source_stream_id, source_table, source_provider) \
+             VALUES ('acct', 'Card', 'credit', 's_acct', 'accounts', 'test')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for q in [
+            format!(
+                "INSERT INTO data_financial_transaction (id, account_id, transaction_id, amount, currency, merchant_name, occurred_at, source_stream_id, source_table, source_provider) \
+                 SELECT 't_coffee', 'acct', 't_coffee', 640, 'USD', 'Corner Bakery', v.started_at + interval '30 minutes', 's_t', 'transactions', 'test' {visit_row}"
+            ),
+            format!(
+                "INSERT INTO data_communication_message (id, message_id, conversation_id, channel, body, from_identifier, from_name, occurred_at, metadata, source_stream_id, source_table, source_provider) \
+                 SELECT 'm_nick', 'g_nick', 'c_nick', 'imessage', 'Where are you?', '+15125550100', 'Nick', v.started_at + interval '55 minutes', '{{}}'::jsonb, 's_m1', 'test', 'test' {visit_row}"
+            ),
+            format!(
+                "INSERT INTO data_communication_message (id, message_id, conversation_id, channel, body, from_identifier, from_name, occurred_at, metadata, source_stream_id, source_table, source_provider) \
+                 SELECT 'm_me', 'g_me', 'c_nick', 'imessage', 'At the bakery by the ferry, come find us', 'me', 'Me', v.started_at + interval '60 minutes', \
+                 '{{\"is_from_me\": true}}'::jsonb, 's_m2', 'test', 'test' {visit_row}"
+            ),
+            format!(
+                "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, title, source_table, source_provider) \
+                 SELECT 'a_talk', v.started_at + interval '90 minutes', v.started_at + interval '110 minutes', 0, 1, '', 'Plans for the weekend', 'data_audio_session', 'test' {visit_row}"
+            ),
+            format!(
+                "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
+                 SELECT 'ev_lunch', 'Lunch with Nick', v.started_at + interval '120 minutes', v.started_at + interval '180 minutes', 's_ev', 'data_calendar_event', 'test' {visit_row}"
+            ),
+        ] {
+            sqlx::query(&q).execute(&pool).await.unwrap();
+        }
+        let r = review(&pool, false).await.unwrap();
+        let visit = r.questions.iter().find(|q| q.id == id).and_then(|q| q.visit.clone()).expect("a visit");
+        let kinds: Vec<&str> = visit.clues.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, vec!["paid", "sent", "talked", "event"], "four at most, the photos left out, in order of time");
+        assert_eq!((visit.clues[0].name.as_deref(), visit.clues[0].cents), (Some("Corner Bakery"), Some(640)));
+        assert_eq!(visit.clues[1].name.as_deref(), Some("Nick"), "who the message went to");
+        assert_eq!(visit.clues[1].words.as_deref(), Some("At the bakery by the ferry, come find us"));
+        assert_eq!(visit.clues[2].name.as_deref(), Some("Plans for the weekend"));
+        assert_eq!(visit.clues[3].name.as_deref(), Some("Lunch with Nick"));
+    }
+
+    #[sqlx::test]
+    async fn photos_are_a_clue_with_their_count_and_favorites(pool: PgPool) {
+        let id = sea_place(&pool).await;
+        sqlx::query(
+            "INSERT INTO data_content_photo (id, occurred_at, kind, is_favorite, latitude, longitude, source_stream_id, source_table, source_provider) \
+             SELECT 'photo_second', v.started_at + interval '20 minutes', 'photo', false, v.latitude, v.longitude, 'photo_second', 'photos', 'test' \
+             FROM data_location_visit v WHERE v.id = 'visit_sea'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let r = review(&pool, false).await.unwrap();
+        let visit = r.questions.iter().find(|q| q.id == id).and_then(|q| q.visit.clone()).expect("a visit");
+        assert_eq!(visit.clues.len(), 1);
+        assert_eq!((visit.clues[0].kind, visit.clues[0].count, visit.clues[0].favorites), ("photos", Some(2), Some(1)));
+    }
+
+    #[test]
+    fn a_neighbor_is_the_same_place_only_where_the_map_puts_that_place() {
+        let at_spot = |name: &str, lat: f64| Candidate { meters: 30.0, kind: "bakery".into(), category: "dining", name: name.into(), lat, lon: 0.0 };
+        let here = Naming { candidates: vec![at_spot("Corner Bakery", 0.0)], ..Default::default() };
+        let near = |id: &str, m: f64, c: Candidate| (id.to_string(), m, Naming { candidates: vec![c], ..Default::default() });
+        // 0.002 degrees of latitude is about 220 m: another branch.
+        let all = vec![
+            near("same", 120.0, at_spot("Corner Bakery", 0.0001)),
+            near("branch", 120.0, at_spot("Corner Bakery", 0.002)),
+            near("far", 200.0, at_spot("Corner Bakery", 0.0)),
+            near("other", 60.0, at_spot("Reed Hardware", 0.0)),
+        ];
+        assert_eq!(same_place("corner bakery", &here, &all), vec!["same"]);
+        assert!(same_place("Grandma's house", &here, &all).is_empty(), "a name the map does not have names nothing else");
+    }
+
+    #[sqlx::test]
+    async fn undoing_a_name_takes_it_back_from_the_places_named_with_it(pool: PgPool) {
+        let id = sea_place(&pool).await;
+        answer(&pool, &id, &named("Corner Bakery")).await.unwrap();
+        for (n, name) in [("place_n1", "Corner Bakery"), ("place_n2", "Renamed Since")] {
+            sqlx::query(
+                "INSERT INTO wiki_places (id, name, latitude, longitude, radius_m, is_named, metadata) \
+                 VALUES ($1, $2, 0.5005, -30.5, 100, true, jsonb_build_object('named_with', $3::text, 'name_before', 'Location 0.5005, -30.5000', 'source', 'user'))",
+            )
+            .bind(n)
+            .bind(name)
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        answer(&pool, &id, &undo("name")).await.unwrap();
+        let (name, is_named, ..) = row(&pool, "place_n1").await;
+        assert_eq!((name.as_str(), is_named), ("Location 0.5005, -30.5000", false));
+        let (name, is_named, ..) = row(&pool, "place_n2").await;
+        assert_eq!((name.as_str(), is_named), ("Renamed Since", true), "a place renamed since keeps its name");
+        let (name, is_named, ..) = row(&pool, &id).await;
+        assert!(!is_named && name.starts_with("Location"));
     }
 }

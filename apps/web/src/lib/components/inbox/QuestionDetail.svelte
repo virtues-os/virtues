@@ -1,22 +1,41 @@
 <script lang="ts">
 	/**
-	 * One question from your server, asked on a map that fills the right
-	 * side. The map shows where your phone was during the place's stays and
-	 * the named places nearby. The callout on the place holds everything: the
-	 * place, the question, why your server asks, and the answers. Pressing a
-	 * nearby pin moves the callout there to ask about that place instead.
+	 * One question from your server about a place. A strip of map on top
+	 * shows where your phone was and the named places nearby, lettered as the
+	 * rows below it. Under the map: when you were there, the question, why
+	 * your server asks, the places to pick from, a line for your own words,
+	 * and what else happened on that visit ("That afternoon"), so you can tell
+	 * where you were.
 	 *
-	 * An answer shows what was saved in the callout for a moment before the
-	 * map moves on, so you see it land. Y and N answer a yes or no question.
+	 * Your own words are checked against the places near it (`typedMatch`):
+	 * "the bagel place" offers "Corner Bakery & Bagels" to use with one tap,
+	 * and Save keeps your words when you would rather.
 	 *
-	 * A tap on an answer saves it. Where the answer can be a name, one line
-	 * takes it. The answers all look alike, so the callout does not lean
-	 * toward one. "Not now" sets the question aside for a week.
+	 * An answer shows what it saved, with Undo, for a few seconds before it
+	 * is sent and the Inbox moves on. Moving to something else sooner sends
+	 * it then. Y and N answer a yes or no question.
 	 */
+	import { onDestroy, untrack } from 'svelte';
 	import { Button, Input, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
 	import PlaceMap from '$lib/components/inbox/PlaceMap.svelte';
-	import { reasonLine, type PlaceAnswer, type Question } from '$lib/inbox/questions';
+	import {
+		clueLine,
+		clueTime,
+		distance,
+		placesNear,
+		reasonLine,
+		sameWords,
+		typedMatch,
+		visitDay,
+		visitPart,
+		visitWhen,
+		type PlaceAnswer,
+		type PlaceCandidate,
+		type PlacePick,
+		type Question,
+	} from '$lib/inbox/questions';
+	import { questionsStore } from '$lib/stores/questions.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 
 	let {
@@ -25,195 +44,386 @@
 		onAnswer,
 	}: {
 		question: Question;
-		/** Under the question's own row, in a narrow pane: a shorter map. */
+		/** Under the question's own row, in a narrow pane: a shorter map, one column. */
 		compact?: boolean;
 		onAnswer: (answer: PlaceAnswer) => void;
 	} = $props();
 
-	let name = $state('');
-	/** The nearby place the callout is on, when you chose one. */
-	let chosen = $state<string | null>(null);
-	/** What was just saved, shown before the map moves on. */
-	let saved = $state<string | null>(null);
-	$effect(() => {
-		void question.key;
-		chosen = null;
-		name = '';
-		saved = null;
-	});
+	/** How long an answer can be undone before it is sent, in ms. */
+	const UNDO_MS = 4000;
+	/** How long "Not now" shows before the Inbox moves on, in ms. */
+	const LATER_MS = 700;
+	const LETTERS = 'ABCD';
 
-	/** How long the saved line shows before the next place, in ms. */
-	const SAVED_MS = 700;
-	/** What an answer saved, in a few words. */
-	function savedWords(a: PlaceAnswer): string {
+	let name = $state('');
+	/** The pick chosen, by name. */
+	let chosen = $state<string | null>(null);
+	/** A place your own words found, used in place of them. */
+	let found = $state<PlacePick | null>(null);
+	/** What an answer saved, shown before it is sent. */
+	let saved = $state<{ answer: PlaceAnswer; line: string; detail: string | null; undo: boolean } | null>(null);
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	/** The question an answer not yet sent belongs to. */
+	let pendingFor: Question | null = null;
+
+	/** Send an answer still waiting, without moving the Inbox on. */
+	function sendWaiting() {
+		if (timer) clearTimeout(timer);
+		timer = null;
+		const q = pendingFor;
+		const a = saved?.answer;
+		pendingFor = null;
+		if (q && a) void questionsStore.answer(q, a);
+	}
+
+	let shownKey = '';
+	$effect(() => {
+		const key = question.key;
+		untrack(() => {
+			if (key === shownKey) return;
+			sendWaiting();
+			shownKey = key;
+			chosen = question.preselect;
+			name = '';
+			found = null;
+			saved = null;
+		});
+	});
+	onDestroy(sendWaiting);
+
+	/** What an answer saved, in a few words, and a line on what follows from it. */
+	function savedWords(a: PlaceAnswer): { line: string; detail: string | null } {
 		switch (a.kind) {
 			case 'home':
-				return 'Saved as home.';
+				return { line: 'Saved as home.', detail: null };
 			case 'work':
-				return 'Saved as where you work.';
+				return { line: 'Saved as where you work.', detail: null };
 			case 'name':
-				return `Saved as ${a.name}.`;
+				return { line: `Saved as ${a.name}.`, detail: `From now on your server calls it ${a.name}.` };
 			case 'passing':
-				return 'Saved as passing through.';
+				return { line: 'Saved as not important.', detail: 'Your server will not ask about it again.' };
 			case 'later':
-				return 'Set aside for a week.';
+				return { line: 'Set aside for a week.', detail: null };
 			default:
-				return 'Noted.';
+				return { line: 'Noted.', detail: null };
 		}
 	}
-	/** Show what an answer saved, then hand it on. */
+
+	/** Show what an answer saved, then send it and move on. */
 	function answer(a: PlaceAnswer) {
 		if (saved) return;
-		saved = savedWords(a);
-		setTimeout(() => onAnswer(a), SAVED_MS);
+		const undo = a.kind !== 'later';
+		saved = { answer: a, ...savedWords(a), undo };
+		pendingFor = question;
+		timer = setTimeout(
+			() => {
+				timer = null;
+				if (!pendingFor) return;
+				pendingFor = null;
+				onAnswer(a);
+			},
+			undo ? UNDO_MS : LATER_MS,
+		);
 	}
+	function undo() {
+		if (timer) clearTimeout(timer);
+		timer = null;
+		pendingFor = null;
+		saved = null;
+	}
+
 	// Y and N answer a yes-or-no question, when no field has the keys.
 	function onKey(e: KeyboardEvent) {
 		if (saved || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 		if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
 		const label = e.key === 'y' ? 'Yes' : e.key === 'n' ? 'No' : null;
 		const r = label ? question.replies.find((x) => x.label === label) : null;
-		if (!r || choice) return;
+		if (!r) return;
 		e.preventDefault();
 		answer(r.answer);
 	}
 
 	const place = $derived(question.place);
-	const pins = $derived(place.naming.candidates.filter((c) => c.name !== place.rejected_match).map((c) => ({ name: c.name, lat: c.lat, lon: c.lon })));
-	const choice = $derived(chosen ? place.naming.candidates.find((c) => c.name === chosen) ?? null : null);
-	/** Only a question about what a place was can be answered with a nearby pin. */
-	const canChoose = $derived(place.ask === 'place');
-	const why = $derived(reasonLine(place.reason));
+	const visit = $derived(place.visit ?? null);
+	const why = $derived(reasonLine(place.reason) ?? `${question.context}.`);
+	/** The picks, and a place your words found after them. */
+	const rows = $derived<PlacePick[]>(found && !question.picks.some((p) => p.name === found?.name) ? [...question.picks, found] : question.picks);
+	const pins = $derived(rows.map((p, i) => ({ name: p.name, lat: p.lat, lon: p.lon, letter: LETTERS[i] })));
+	const pick = $derived(chosen ? (rows.find((p) => p.name === chosen) ?? null) : null);
+	const near = $derived(placesNear(place));
+	/** The place your words most likely mean. */
+	const match = $derived<PlaceCandidate | null>(name.trim() ? typedMatch(name, near) : null);
+	/** Your words are that place's whole name. */
+	const exact = $derived(!!match && sameWords(match.name, name));
+	const typed = $derived(name.trim());
+	const saveLabel = $derived(pick ? `Save ${pick.name}` : 'Save');
 
+	function choose(n: string | null) {
+		chosen = chosen === n ? null : n;
+		if (chosen) name = '';
+	}
+	function useFound() {
+		if (!match) return;
+		found = { ...match, note: distance(match.meters) };
+		chosen = match.name;
+		name = '';
+	}
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
-		const typed = name.trim();
-		if (typed) answer({ kind: 'name', name: typed });
+		if (pick) answer({ kind: 'name', name: pick.name, category: pick.category });
+		else if (match && exact) answer({ kind: 'name', name: match.name, category: match.category });
+		else if (typed) answer({ kind: 'name', name: typed });
 	}
 	function openDay() {
-		if (place.best_day) windowShellStore.open(`/day/${place.best_day}`, { focusExisting: true });
+		const day = visit ? visitDay(visit).date : place.best_day;
+		if (day) windowShellStore.open(`/day/${day}`, { focusExisting: true });
 	}
 </script>
 
-{#snippet callout()}
-	<div class="ask">
-		{#if saved}
-			<p class="saved" role="status"><Icon icon="mynaui:check" width="18" /> {saved}</p>
-		{:else if choice}
-			<p class="place">{choice.name}</p>
-			<p class="text">Were you here?</p>
-			<div class="replies">
-				<Button variant="secondary" onclick={() => answer({ kind: 'name', name: choice.name, category: choice.category })}>Yes</Button>
-				<Button variant="secondary" onclick={() => (chosen = null)}>Back</Button>
-			</div>
-		{:else}
-			<div class="head">
-				<p class="place">{question.about}</p>
-				{#if !compact}<p class="text">{question.text}</p>{/if}
-				<p class="why">
-					{#if why}{why}{/if}
-					{question.context}.
-					{#if place.best_day}<TextAction inline onclick={openDay}>See that day</TextAction>{/if}
-				</p>
-			</div>
-			<div class="replies">
-				{#each question.replies as r (r.label)}
-					{@const key = r.label === 'Yes' ? 'y' : r.label === 'No' ? 'n' : undefined}
-					<Button variant="secondary" tip={key ? r.label : undefined} tipKey={key} onclick={() => answer(r.answer)}>{r.label}</Button>
-				{/each}
-				<span class="later"><TextAction quiet onclick={() => answer({ kind: 'later' })}>Not now</TextAction></span>
-			</div>
-			{#if question.typed}
-				<form class="typed" onsubmit={submit}>
-					<Input bind:value={name} label={question.typed.label} />
-					<span><Button type="submit" variant="secondary" disabled={!name.trim()}>Save</Button></span>
-				</form>
-			{/if}
-			{#if canChoose && pins.length > 0}
-				<p class="hint">Or press a place on the map.</p>
-			{/if}
-		{/if}
-	</div>
-{/snippet}
-
 <svelte:window onkeydown={onKey} />
 
-<!-- One map for every question: it flies from place to place. -->
 <div class="question" class:compact>
-	<PlaceMap
-		center={{ lat: place.latitude, lon: place.longitude }}
-		points={place.points ?? []}
-		{pins}
-		{chosen}
-		onChoose={canChoose ? (n) => (chosen = n) : undefined}
-		height={compact ? 320 : undefined}
-		{callout}
-	/>
+	<!-- One map for every question: it flies from place to place. -->
+	<div class="strip">
+		<PlaceMap
+			center={{ lat: place.latitude, lon: place.longitude }}
+			points={place.points ?? []}
+			{pins}
+			{chosen}
+			onChoose={saved ? undefined : choose}
+			height={compact ? 200 : undefined}
+		/>
+	</div>
+
+	<div class="body">
+		<div class="ask">
+			<div class="head">
+				<p class="when">{visit ? `${visitWhen(visit)} · ${place.title}` : place.title}</p>
+				<h2 class="text">{question.text}</h2>
+				<p class="why">{why}</p>
+			</div>
+
+			{#if saved}
+				<div class="saved" role="status">
+					<p class="saved-line"><Icon icon="mynaui:check" width="18" /> {saved.line}</p>
+					{#if saved.detail}<p class="note">{saved.detail}</p>{/if}
+					{#if saved.undo}<span><TextAction onclick={undo}>Undo</TextAction></span>{/if}
+				</div>
+			{:else if question.replies.length}
+				<div class="actions">
+					{#each question.replies as r (r.label)}
+						{@const key = r.label === 'Yes' ? 'y' : r.label === 'No' ? 'n' : undefined}
+						<Button variant="secondary" tip={key ? r.label : undefined} tipKey={key} onclick={() => answer(r.answer)}>{r.label}</Button>
+					{/each}
+					<TextAction onclick={() => answer({ kind: 'later' })}>Not now</TextAction>
+				</div>
+			{:else}
+				<form class="form" onsubmit={submit}>
+					{#if rows.length}
+						<div class="picks" role="radiogroup" aria-label="Places nearby">
+							{#each rows as p, i (p.name)}
+								<button type="button" role="radio" aria-checked={chosen === p.name} class="pick" class:on={chosen === p.name} onclick={() => choose(p.name)}>
+									<span class="letter" aria-hidden="true">{LETTERS[i]}</span>
+									<span class="pick-name">{p.name}</span>
+									<span class="note">{p.note}</span>
+								</button>
+							{/each}
+						</div>
+					{/if}
+					{#if question.typed}
+						<div class="own">
+							<Input
+								bind:value={name}
+								label={question.typed.label}
+								oninput={() => {
+									chosen = null;
+								}}
+							/>
+							{#if match && !exact}
+								<p class="note">
+									{match.name}, {distance(match.meters)} from here?
+									<TextAction inline onclick={useFound}>Use it</TextAction>
+								</p>
+							{/if}
+						</div>
+					{/if}
+					<div class="actions">
+						<Button type="submit" variant="primary" disabled={!pick && !typed}>{saveLabel}</Button>
+						<TextAction onclick={() => answer({ kind: 'later' })}>Not now</TextAction>
+						{#if question.passing}<TextAction onclick={() => answer({ kind: 'passing' })}>Not important</TextAction>{/if}
+					</div>
+				</form>
+			{/if}
+		</div>
+
+		{#if visit}
+			<section class="visit" aria-label="What else happened on that visit">
+				<div class="visit-head">
+					<span class="note">{visitPart(visit)}</span>
+					<TextAction inline onclick={openDay}>See {visitDay(visit).name}</TextAction>
+				</div>
+				<ol class="lines">
+					<li><span class="at">{clueTime(visit.started_at, visit.tz)}</span><span class="line">You arrived.</span></li>
+					{#each visit.clues as c, i (i)}
+						<li><span class="at">{clueTime(c.at, visit.tz)}</span><span class="line">{clueLine(c)}</span></li>
+					{/each}
+					<li><span class="at">{clueTime(visit.ended_at, visit.tz)}</span><span class="line">You left.</span></li>
+				</ol>
+			</section>
+		{/if}
+	</div>
 </div>
 
 <style>
 	.question {
+		display: flex;
+		flex-direction: column;
 		height: 100%;
 	}
 	.question.compact {
 		height: auto;
 	}
+	.strip {
+		flex: none;
+		height: clamp(200px, 36%, 340px);
+	}
+	.compact .strip {
+		height: auto;
+	}
+	.body {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-wrap: wrap;
+		align-content: flex-start;
+		gap: 48px;
+		padding: 28px 32px 32px;
+	}
+	.compact .body {
+		overflow: visible;
+		gap: 28px;
+		padding: 16px 0 8px;
+	}
 	.ask {
+		flex: 0 1 360px;
+		min-width: 260px;
 		display: flex;
 		flex-direction: column;
-		gap: 14px;
+		gap: 20px;
 	}
 	.head {
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
 	}
-	.place {
+	.when,
+	.note {
 		margin: 0;
-		font-family: var(--font-serif);
-		font-size: var(--text-heading);
-		font-weight: 400;
-		line-height: 28px;
-		color: var(--color-foreground);
-		overflow-wrap: anywhere;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
 	}
 	.text {
 		margin: 0;
-		font-size: var(--text-body);
-		line-height: 22px;
+		font-family: var(--font-serif);
+		font-size: var(--text-title);
+		font-weight: 400;
+		line-height: 38px;
 		color: var(--color-foreground);
 	}
+	.compact .text {
+		font-size: var(--text-heading);
+		line-height: 28px;
+	}
 	.why {
-		margin: 2px 0 0;
+		margin: 0;
 		font-size: var(--text-small);
-		line-height: 19px;
-		color: var(--color-foreground-muted);
+		line-height: 20px;
+		color: var(--color-foreground);
 	}
-	.replies {
+	.form {
 		display: flex;
-		flex-wrap: wrap;
+		flex-direction: column;
+		gap: 20px;
+	}
+	.picks {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.pick {
+		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 12px;
+		margin: 0;
+		padding: 8px 12px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		font: inherit;
+		font-size: var(--text-label);
+		line-height: 20px;
+		color: var(--color-foreground);
+		text-align: left;
+		cursor: pointer;
 	}
-	.later {
-		margin-left: 4px;
+	.pick:hover {
+		background: var(--hover-bg);
 	}
-	.typed {
+	.pick.on {
+		background: var(--active-bg);
+	}
+	.letter {
+		display: grid;
+		place-items: center;
+		flex: none;
+		box-sizing: border-box;
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		border: 1.5px solid var(--color-primary);
+		color: var(--color-primary);
+		font-size: var(--text-caption);
+		line-height: 1;
+	}
+	.pick.on .letter {
+		border-color: var(--color-foreground);
+		background: var(--color-foreground);
+		color: var(--color-page);
+	}
+	.pick-name {
+		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.own {
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
 	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 20px;
+	}
 	.saved {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		animation: rise var(--motion-enter) var(--ease-premium) both;
+	}
+	.saved-line {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		margin: 0;
 		font-size: var(--text-body);
-		line-height: 22px;
+		line-height: 24px;
 		color: var(--color-foreground);
-		animation: rise var(--motion-enter) var(--ease-premium) both;
 	}
-	.saved :global(svg) {
+	.saved-line :global(svg) {
 		color: var(--color-primary);
 	}
 	@keyframes rise {
@@ -227,10 +437,45 @@
 			animation: none;
 		}
 	}
-	.hint {
+	.visit {
+		flex: 1 1 280px;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.visit-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.lines {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
 		margin: 0;
-		font-size: var(--text-caption);
-		line-height: 16px;
+		padding: 0;
+		list-style: none;
+	}
+	.lines li {
+		display: flex;
+		gap: 16px;
+	}
+	.at {
+		flex: none;
+		width: 40px;
+		font-size: var(--text-small);
+		line-height: 24px;
+		font-variant-numeric: tabular-nums;
 		color: var(--color-foreground-muted);
+	}
+	.line {
+		min-width: 0;
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
+		color: var(--color-foreground);
+		overflow-wrap: anywhere;
 	}
 </style>
