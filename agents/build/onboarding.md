@@ -386,7 +386,8 @@ screens use the same frame. The rules:
     Welcome's answer's page (`answerPage.ts`): **days** opens the lead day's
     own page; **numbers**, **insights**, **threads** and **ownership** open
     `/welcome` (`WelcomeView`, drawing `MeetHome`). An answer with nothing to
-    show falls to the next that has something, in that order. The app
+    show falls to the next that has something, in that order. Your server
+    suggests no projects, so **threads** always falls through. The app
     covers that page once with "Welcome home", the person's name and a line
     that names the page (`WelcomeHome.svelte`), which a click, a key or
     about two seconds takes away. If the person left early, `MeetReadyNotice` says "Your week is
@@ -507,23 +508,21 @@ onboarding_status:   new | onboarding | active   (app_user_profile)
 with 400 while AI is not connected. Meet yourself and `MeetReadyNotice` are
 the only callers. The pass:
 
-1. waits up to `SETTLE_LIMIT` for the last 30 days to stop arriving, because
+1. waits up to `SETTLE_LIMIT` for the last 7 days to stop arriving, because
    devices paired a moment ago are still sending them;
 2. matches people across contacts, calendar and mail from 90 days back to 30
    ahead;
-3. asks once for project suggestions over the last 30 days
-   (`api/project_suggestions.rs`, table `app_project_suggestions`);
-4. writes each of the last 7 finished days, oldest first, through the
+3. writes each of the last 7 finished days, oldest first, through the
    nightly chain. A day with too little in it gets no page, and a day that
    already has a page keeps it;
-5. composes Meet yourself (`api/setup_meet.rs`): one Standard call for the
-   two sentences, the first read, the quote and first tasks, then one run of
+4. composes Meet yourself (`api/setup_meet.rs`): one Standard call for the
+   two sentences, the first read and the quote, then one run of
    the `meet-yourself` skill when at least five days are written.
 
 Rules:
 
-- **Progress lives in rows** (`app_user_profile.setup_pass_started_at`,
-  `setup_pass_suggested_at`, one `app_setup_pass_days` row per day), and
+- **Progress lives in rows** (`app_user_profile.setup_pass_started_at`, one
+  `app_setup_pass_days` row per day), and
   every step can run twice without doing its work twice, so a pass stopped
   by a restart carries on at the next start.
 - **The pass has a spend limit and a call limit** (`SPEND_LIMIT_MICROS`,

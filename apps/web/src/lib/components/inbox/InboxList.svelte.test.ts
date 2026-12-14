@@ -77,8 +77,8 @@ describe('the Inbox list', () => {
 	it('reads a message as its sender, then what they said', () => {
 		const row = show().querySelector('[data-inbox-key="waiting:message:c_run:m2"]')!;
 		const title = row.querySelector('.title')!;
-		expect(title.classList.contains('from')).toBe(true);
 		expect(title.querySelector('.who')?.textContent).toBe('Maya');
+		expect(title.getAttribute('data-tip')).toBe('Maya: Does Sunday still work?');
 		expect(title.textContent?.replace(/\s+/g, ' ').trim()).toBe('Maya Does Sunday still work?');
 	});
 

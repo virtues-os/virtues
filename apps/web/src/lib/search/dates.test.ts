@@ -42,7 +42,7 @@ describe('namedDays', () => {
 	});
 
 	it('titles a day, with the year only when it is not this one', () => {
-		expect(namedDays('oct 5', NOW)[0].title).toBe('Monday, 5 October');
-		expect(namedDays('dec 24', NOW)[0].title).toBe('Wednesday, 24 December 2025');
+		expect(namedDays('oct 5', NOW)[0].title).toBe('Monday, October 5');
+		expect(namedDays('dec 24', NOW)[0].title).toBe('Wednesday, December 24, 2025');
 	});
 });

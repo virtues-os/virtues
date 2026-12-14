@@ -32,7 +32,7 @@
 	import SiteSwitch from '$lib/components/skills/SiteSwitch.svelte';
 	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
 	import { readAddress } from '$lib/skills/routes';
-	import { isPlainSite, neverRuns, optionsOf, pageOf } from '$lib/skills/kind';
+	import { hasView, isServerTask, neverRuns, onlyShows, optionsOf, pageOf } from '$lib/skills/kind';
 	import { mayTurnOff } from '$lib/skills/turnOff';
 	import { skills as slashMenu } from '$lib/stores/skillMenu.svelte';
 	import { isLate, problemOf, sentence } from '$lib/skills/standing';
@@ -50,7 +50,7 @@
 
 	/**
 	 * A skill's home opens on its results: its newest page with every page
-	 * beside it, its dashboard live, or what its last runs did. The frame
+	 * beside it, its view live, or what its last runs did. The frame
 	 * around them is the same for every skill: name, schedule and where the
 	 * work goes, the switch, Conversation, Info and More.
 	 *
@@ -60,8 +60,8 @@
 	 */
 	let { tab }: { tab: Tab; active: boolean } = $props();
 
-	// On the desktop the skill's name is in the tab's action toolbar and its
-	// controls sit at the toolbar's end; the phone keeps both in the header.
+	// On the desktop the skill's controls sit at the end of the tab's action
+	// toolbar; the phone keeps them in the header, beside the name.
 	const toolbar = usePageActions(() => headActions);
 
 	// A skill with a prompt runs it on a model slot (skill_runner.rs),
@@ -110,10 +110,10 @@
 	// technical details. A second side would list the same runs again.
 	// A skill nothing starts is one page too: its text.
 	const textOnly = $derived(action ? neverRuns(action) : false);
-	const onePage = $derived(action?.kind === 'server_task' || textOnly);
-	// A site that only shows something has nothing to run, so no switch and
+	const onePage = $derived((action ? isServerTask(action) : false) || textOnly);
+	// A skill that only shows something has nothing to run, so no switch and
 	// no Options side in its toolbar. Its More menu still reaches Options.
-	const plain = $derived(action ? isPlainSite(action) : false);
+	const plain = $derived(action ? onlyShows(action) : false);
 	const inInfo = $derived(address?.side === 'options' || onePage);
 
 	function showInfo(open: boolean) {
@@ -122,8 +122,8 @@
 	}
 
 	// A tab saved under an earlier address keeps working, and takes today's.
-	// Once the skill has loaded, the address also starts with the word for
-	// what it is: a site that came with the server opens under /site.
+	// Once the skill has loaded, the address also says what it is: /skill for
+	// a skill, which is what /site becomes, and /server-task for a task.
 	$effect(() => {
 		if (!address) return;
 		const now = !loaded ? address.route : address.side === 'options' ? optionsOf(loaded, address.open ?? undefined) : pageOf(loaded);
@@ -273,9 +273,9 @@
 		Boolean(action?.triggers?.includes('manual')) && Boolean(action?.enabled) && !action?.archived_at
 	);
 
-	/** Whether the More menu has anything in it; a system site with no face and no manual run has nothing. */
+	/** Whether the More menu has anything in it. A skill that came with the server, with no view and no manual run, has nothing. */
 	const hasMore = $derived(
-		!!action && (canRunNow || (plain && !inInfo) || action.has_face || action.owner !== 'system')
+		!!action && (canRunNow || (plain && !inInfo) || hasView(action) || action.owner !== 'system')
 	);
 
 	// The collector's current self-report, for pinning a failed run's bare
@@ -471,8 +471,8 @@
 		return describeTriggers(action);
 	});
 
-	// A new page that starts with this site, opened in a tab beside this one.
-	// A page that already exists takes a site from its own Site block.
+	// A new page that starts with this skill's view, opened in a tab beside
+	// this one. A page that already exists takes one from its insert menu.
 	let addingToPage = false;
 	async function addToNewPage() {
 		if (!action || addingToPage) return;
@@ -498,7 +498,7 @@
 		if (plain && !inInfo) {
 			items.push({ id: 'options', label: 'Options', icon: 'mynaui:cog', action: () => showInfo(true) });
 		}
-		if (a.has_face) {
+		if (hasView(a)) {
 			items.push({
 				id: 'add-to-page',
 				label: 'Add to a new page',
@@ -540,7 +540,7 @@
 			<Button variant="ghost" icon="mynaui:message" onclick={openConversation}>Chat</Button>
 		{/if}
 		{#if !onePage && !plain}
-			<SiteSwitch tabId={tab.id} skill={action} showing={inInfo ? 'options' : 'site'} />
+			<SiteSwitch tabId={tab.id} skill={action} showing={inInfo ? 'options' : 'home'} />
 		{/if}
 		{#if hasMore}
 			<IconButton icon="mynaui:dots" label="More" haspopup="menu" onclick={openMore} />
@@ -579,13 +579,13 @@
 	</li>
 {/snippet}
 
-<div class="skill-home" class:bleed={!!action?.has_face && !inInfo}>
+<div class="skill-home" class:bleed={!!action && hasView(action) && !inInfo}>
 	{#if loading && !action}
 		<p class="state">Loading…</p>
 	{:else if err && !action}
 		<p class="state error-msg">{err}</p>
-	{:else if action?.has_face && !inInfo}
-		<!-- A site with a view: the view fills the page, and what it needs
+	{:else if action && hasView(action) && !inInfo}
+		<!-- A skill with a view: the view fills the page, and what it needs
 		     from you is one sentence above it. -->
 		{#if !toolbar.inToolbar}
 			<div class="head-actions bar">{@render headActions()}</div>
@@ -612,11 +612,11 @@
 						<p class="error-msg">{err}</p>
 					{/if}
 					<header class="head sub">
-						<!-- The desktop's toolbar holds the Site / Options switch. A
-						     phone has no toolbar, and a plain site has no switch, so
+						<!-- The desktop's toolbar holds the switch to Options. A phone
+						     has no toolbar, and a skill that only shows something has no switch, so
 						     each gets a way back here. A server task has one page and
 						     nothing to go back to. -->
-						{#if !onePage && ((!toolbar.inToolbar && !action.has_face) || plain)}
+						{#if !onePage && ((!toolbar.inToolbar && !hasView(action)) || plain)}
 							<button type="button" class="backlink" onclick={() => showInfo(false)}>
 								<Icon icon="mynaui:arrow-left" width="14" />
 								{action.name}
@@ -626,7 +626,7 @@
 						{/if}
 						{#if !onePage}
 							<h1 class="title" data-page-heading>Options</h1>
-						{:else if !toolbar.inToolbar}
+						{:else}
 							<h1 class="title" data-page-heading>{action.name}</h1>
 						{/if}
 						{#if action.description}<p class="status">{action.description}</p>{/if}
@@ -677,7 +677,7 @@
 				<header class="head">
 					<span class="glyph" aria-hidden="true"><AtlasIcon name={skillGlyph(action)} size={20} bare /></span>
 					<div class="title-block">
-						{#if !toolbar.inToolbar}<h1 class="title" data-page-heading>{action.name}</h1>{/if}
+						<h1 class="title" data-page-heading>{action.name}</h1>
 						<p class="status">{status}</p>
 					</div>
 					<!-- One title block, the icons centred on it, the switch last. -->
@@ -717,7 +717,7 @@
 								<ul class="result-list" role="list">{@render problemRow()}</ul>
 							{/if}
 							{#if made === 'dashboard'}
-								<p class="empty">No dashboard yet. It's set to make one and hasn't yet.</p>
+								<p class="empty">No view yet. It's set to make one and hasn't yet.</p>
 							{:else if results.length > 0}
 								<section>
 									<h2 class="list-head">{made === 'chat' ? 'Results' : 'Recent runs'}</h2>
@@ -788,11 +788,11 @@
 			{/if}
 		</div>
 	{/if}
-	<!-- Outside the branches above: the More menu opens these from a site's
+	<!-- Outside the branches above: the More menu opens these from a skill's
 	     view as well as from its options. -->
 	{#if action}
 		<DeleteSkillModal {action} bind:open={deleting} onDeleted={() => windowShellStore.closeTab(tab.id)} />
-		{#if action.has_face}
+		{#if hasView(action)}
 			<ShareSheet open={sharing} producer={{ kind: 'skill', id: action.id }} onClose={() => (sharing = false)} />
 		{/if}
 	{/if}
@@ -809,7 +809,7 @@
 			padding: 24px 16px 48px;
 		}
 	}
-	/* A site's view fills the pane, so the frame drops its own border. */
+	/* A skill's view fills the pane, so the frame drops its own border. */
 	.skill-home.bleed {
 		display: flex;
 		flex-direction: column;

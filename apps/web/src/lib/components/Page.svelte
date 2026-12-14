@@ -64,13 +64,12 @@
         none: "",
     }[padding]);
 
-    // On the desktop the page's title is the last segment of its tab's
-    // action toolbar, and its controls sit at the toolbar's end. The phone
-    // has no toolbar, so there both stay at the top of the page.
+    // The page names itself at its top, on every screen. On the desktop its
+    // controls sit at the end of the tab's action toolbar; the phone has no
+    // toolbar, so there they stay beside the title.
     const toolbar = usePageActions(() => actions);
-    const headingTitle = $derived(toolbar.inToolbar ? undefined : title);
     const headingActions = $derived(toolbar.inToolbar ? undefined : actions);
-    const showHeading = $derived(!!headingTitle || !!description);
+    const showHeading = $derived(!!title || !!description);
 
     const width = usePageWidth(() => (maxWidth === "none" ? null : maxWidth));
 </script>
@@ -81,7 +80,7 @@
             {#if heading}
                 {@render heading()}
             {:else if title && showHeading}
-                <PageHeading title={headingTitle} {description} actions={headingActions} />
+                <PageHeading {title} {description} actions={headingActions} />
             {/if}
             {@render children()}
         </div>
@@ -91,10 +90,10 @@
         {:else if title && showHeading && padding === "none"}
             <!-- An edge-to-edge page still gives its title the phone's gutter. -->
             <div class="bare-heading">
-                <PageHeading title={headingTitle} {description} actions={headingActions} />
+                <PageHeading {title} {description} actions={headingActions} />
             </div>
         {:else if title && showHeading}
-            <PageHeading title={headingTitle} {description} actions={headingActions} />
+            <PageHeading {title} {description} actions={headingActions} />
         {/if}
         {@render children()}
     {/if}

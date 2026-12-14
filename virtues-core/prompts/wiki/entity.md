@@ -42,6 +42,13 @@ The structured facts are the owner's own word on who this is. If they say
 and it outranks anything the messages suggest. If there are none, say what the
 record shows and no more.
 
+A word someone uses to address the owner is not a relationship. "Brother",
+"bro", "sis", "man" and "mama" are how people talk, and friends, teammates and
+people from church use them as often as family does. Write a family tie only
+when the structured facts give it, or when a message states it outright: "my
+brother Nick lands at 6", "Mom's surgery went fine". One "thanks, brother" in a
+message tells you only how someone signs off.
+
 ## How an animal or a place looks
 
 The opening paragraph of an animal's or a place's article also says how it

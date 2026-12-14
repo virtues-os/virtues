@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The list of every tab, under the top strip's ⌄ (TabStrip) and on ⇧⌘A:
-	 * the doors and pins first, then the tabs, with "Find a tab" filtering
+	 * the doors first, then the tabs, with "Find a tab" filtering
 	 * them by title, and Recently closed under them with when each closed.
 	 * Picking a row selects the tab or reopens it where it was.
 	 */

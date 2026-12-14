@@ -70,7 +70,7 @@ describe('the reason under a task', () => {
 	it('says a task left Now after a week, and that it asks after three times back', () => {
 		expect(reason({ due_on: '2026-03-02', updated_at: '2026-03-01T15:00:00' })).toBe('Set aside after a week');
 		const back = (day: number) => ({ id: `r${day}`, remind_at: `2026-03-${String(day).padStart(2, '0')}T09:00:00`, created_at: `2026-03-${String(day - 1).padStart(2, '0')}T09:00:00` });
-		expect(reason({ reminders: [back(6), back(8), back(10)] })).toBe('Set aside three times');
+		expect(reason({ reminders: [back(6), back(8), back(10)] })).toBe('Keep it in your list?');
 	});
 
 	it('names a day gone by by its date, never by a count of days', () => {

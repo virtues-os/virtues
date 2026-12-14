@@ -49,12 +49,6 @@ function composed(over: Partial<SetupMeetCompose> = {}): SetupMeetCompose {
 			lede: 'You walked most mornings and spent the evenings packing.',
 		},
 		quote: { text: 'The light on the river path was the best part of the day.', route: '/day/day_2026-11-20', label: 'From your Friday page' },
-		tasks: {
-			s1: [
-				{ id: 'k1', title: 'Sign the lease', from_route: '/mail/m1', from_label: 'Mail · Nov 18' },
-				{ id: 'k2', title: 'Confirm the movers', from_route: '/record/calendar_event/c1', from_label: 'Calendar · Dec 2' },
-			],
-		},
 		discoveries: [],
 		...over,
 	};
@@ -89,17 +83,6 @@ function base(): SetupMeet {
 				},
 			},
 		],
-		suggestions: {
-			ordinary: [
-				{
-					id: 's1',
-					name: 'Moving to Austin',
-					brief: 'Leases, movers and a new commute, across mail and your calendar.',
-					evidence: [{ text: 'Lease draft from the landlord', route: '/mail/m1' }],
-				},
-				{ id: 's2', name: 'The garden', brief: 'Seed orders and weekend planting.', evidence: [] },
-			],
-		},
 		wall: {
 			coming_up: [{ title: 'Dinner with Maya', starts_at: '2026-11-26T19:30:00Z', all_day: false, route: '/record/calendar_event/c9' }],
 			places: [
@@ -117,7 +100,7 @@ function base(): SetupMeet {
 				{ id: 'health', label: 'Health', state: 'reading', progress: null },
 			],
 		},
-		compose: composed({ state: 'running', first_read: null, quote: null, tasks: {} }),
+		compose: composed({ state: 'running', first_read: null, quote: null }),
 	};
 }
 
@@ -229,7 +212,7 @@ describe('StepMeet, with little to read', () => {
 	});
 
 	it('asks again about a pass that ended with nothing, and lets it run again', async () => {
-		const empty = { ...base(), pass: { state: 'done' as const, started_at: '2026-11-23T09:00:00Z' }, days: [], compose: composed({ state: 'skipped', first_read: null, quote: null, tasks: {} }) };
+		const empty = { ...base(), pass: { state: 'done' as const, started_at: '2026-11-23T09:00:00Z' }, days: [], compose: composed({ state: 'skipped', first_read: null, quote: null }) };
 		api.getSetupMeet.mockResolvedValue(empty);
 		api.getSetupReadiness.mockResolvedValue({ enough_days: false, sources: ['messages'] });
 		open();
@@ -326,7 +309,7 @@ describe('StepMeet, into the app', () => {
 
 	it('goes to the next page that has something when the answer has nothing to show', async () => {
 		fakeSetup.startWith = 'threads';
-		api.getSetupMeet.mockResolvedValue(wallReady({ suggestions: { ordinary: [] }, findings: [] }));
+		api.getSetupMeet.mockResolvedValue(wallReady({ findings: [] }));
 		const onenter = open();
 		await settle();
 		expect(onenter).toHaveBeenCalledWith('/page/page_first');

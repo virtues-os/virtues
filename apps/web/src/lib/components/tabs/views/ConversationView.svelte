@@ -27,11 +27,9 @@
 	import IconButton from '$lib/components/IconButton.svelte';
 	import TableOfContents, { type TocHeading } from '$lib/components/TableOfContents.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { identityOf } from '$lib/refs/identity.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import type { Tab } from '$lib/tabs/types';
-	import type { Crumb } from '$lib/tabs/crumbs';
 	import { toast } from 'svelte-sonner';
 	import { projectMenuItems } from '$lib/utils/projectActions';
 	import {
@@ -82,21 +80,6 @@
 		conversation ? identityOf(tab.route, { title: conversation.label }).title || conversation.label : 'Conversation',
 	);
 	const untitled = $derived(!!conversation && !conversation.title && label === conversation.label);
-
-	/** Who the path files it under: the person, or the group by its name. */
-	const withWhom = $derived.by((): Crumb | null => {
-		const c = conversation;
-		if (!c) return null;
-		if (!c.is_group && c.with.length === 1) {
-			const p = c.with[0];
-			return p.id ? { label: p.name, route: `/person/${p.id}` } : { label: p.name };
-		}
-		return { label: c.group_title ?? names(c.with.map((p) => p.name)) };
-	});
-
-	usePageCrumbs(() =>
-		conversation && withWhom ? { glyph: 'wiki', crumbs: [withWhom, { label }] } : null,
-	);
 
 	/** "David Okafor, Nick and Priya Nair". */
 	function names(list: string[]): string {
@@ -216,7 +199,7 @@
 {/snippet}
 
 <div class="host" bind:this={host}>
-	<Page title={label} maxWidth="reading" actions={conversation ? moreButton : undefined}>
+	<Page maxWidth="reading" actions={conversation ? moreButton : undefined}>
 		{#if loading && !conversation}
 			<p class="state">Opening…</p>
 		{:else if error}

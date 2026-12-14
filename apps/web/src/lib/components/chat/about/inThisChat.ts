@@ -7,17 +7,13 @@
 
 import { buildCitationContextFromParts, getToolName, isToolCallPart, webKey } from '$lib/citations/builder';
 import { getEntityTypeFromRoute, isRecordRoute, linkTarget, refIcon } from '$lib/utils/refRoutes';
-import { wordForMade } from '$lib/skills/words';
-
-/** What the chat made with the skill tool, as the row's label says it. */
-const WORD = { site: 'Site', skill: 'Skill' } as const;
 
 export interface AsideItem {
 	/** Route or URL; one row per thing however often it appears. */
 	key: string;
 	label: string;
 	icon: string;
-	/** A short second line: a kind, a site, what was done. */
+	/** A short second line: a kind, a website, what was done. */
 	detail?: string;
 	/** An app route, opened in the app. */
 	route?: string;
@@ -317,7 +313,7 @@ export function inThisChat(messages: readonly unknown[]): InThisChat {
 					if (input.action !== 'setup') break;
 					const skillId = str(out.skill_id);
 					if (skillId && out.status !== 'check_failed') {
-						made.add({ key: `skill:${skillId}`, label: str(out.name) ?? WORD[wordForMade(out)], icon: 'mynaui:sparkles', detail: out.status === 'updated' ? `${WORD[wordForMade(out)]} changed` : WORD[wordForMade(out)] }, id);
+						made.add({ key: `skill:${skillId}`, label: str(out.name) ?? 'Skill', icon: 'mynaui:sparkles', detail: out.status === 'updated' ? 'Skill changed' : 'Skill' }, id);
 					}
 					break;
 				}

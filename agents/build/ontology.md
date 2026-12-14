@@ -290,8 +290,7 @@ Rust and web names say project since 2026-12-02. These keep the old word
 on purpose: the request field `threadId` and the response field `threads`,
 which older apps send and read; the stored values `start_with = 'threads'`,
 the sidebar door id `threads`, the Inbox arrangement `threads`, three
-browser storage keys and the AI call name `setup_thread_suggestions`; and
-the chat sky's `Thread`, a strand that is a
+browser storage keys; and the chat sky's `Thread`, a strand that is a
 project, a page or a chat.
 TODO(2026-12-02): migrate what still says thing, and the note tool's
 `thread` argument, which the model sees. Slice 29 of

@@ -150,6 +150,11 @@ fn cors_headers(headers: &mut HeaderMap) {
     );
 }
 
+/// The origin of the app's own copy of the web app in the Mac and phone apps:
+/// the `virtues` scheme the shell registers (`apps/web/src-tauri`), always on
+/// host `localhost`.
+const APP_ORIGIN: &str = "virtues://localhost";
+
 /// Strict CSP for a face's files: same-URL-origin subresources only, no
 /// external hosts, and the document sandboxed as `FaceFrame`'s
 /// `<iframe sandbox="allow-scripts">` sandboxes it. The route is public, so
@@ -168,6 +173,13 @@ fn cors_headers(headers: &mut HeaderMap) {
 /// it stays right on whichever hostname the box is reached by (`localhost`,
 /// `.local`, Tailscale, LAN). Still no external hosts; CORS (absent
 /// everywhere but this module) blocks reading anything else.
+///
+/// `frame-ancestors` names who may frame it: the box's own origin, and the
+/// Mac and phone apps, which carry the app at [`APP_ORIGIN`] and load the
+/// face from the box's address, so the two never share an origin. The
+/// security layer's `X-Frame-Options: SAMEORIGIN` alone refuses that frame
+/// in WebKit and leaves it empty; a browser that reads `frame-ancestors`
+/// follows it in place of `X-Frame-Options`.
 fn face_csp(req_headers: &HeaderMap) -> String {
     let host = req_headers
         .get(header::HOST)
@@ -185,7 +197,8 @@ fn face_csp(req_headers: &HeaderMap) -> String {
          style-src 'self' {origin} 'unsafe-inline'; \
          img-src 'self' {origin} data: blob:; \
          font-src 'self' {origin} data:; \
-         connect-src 'self' {origin}"
+         connect-src 'self' {origin}; \
+         frame-ancestors {origin} {APP_ORIGIN}"
     )
 }
 
@@ -701,6 +714,22 @@ mod tests {
             assert!(!csp.contains("allow-same-origin"), "{mime}: {csp}");
             assert!(csp.contains("script-src 'self' http://127.0.0.1:7117"), "{mime}: {csp}");
         }
+    }
+
+    /// The Mac and phone apps frame a face from `virtues://localhost`, a
+    /// different origin from the box's, so the face names both as the only
+    /// pages that may frame it. Any other site still may not.
+    #[test]
+    fn a_face_may_be_framed_by_the_box_and_the_app_only() {
+        let mut req = HeaderMap::new();
+        req.insert(header::HOST, HeaderValue::from_static("127.0.0.1:7117"));
+        let csp = face_csp(&req);
+        let ancestors = csp
+            .split(';')
+            .map(str::trim)
+            .find_map(|d| d.strip_prefix("frame-ancestors "))
+            .expect("a frame-ancestors directive");
+        assert_eq!(ancestors, "http://127.0.0.1:7117 virtues://localhost");
     }
 
     /// The assistant reads the record as `virtues_view_reader`. Every

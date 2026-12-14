@@ -2,8 +2,8 @@
 	/**
 	 * One task's page: the task whole (TaskDetail) in the page frame. The tab
 	 * wears the task's title, and the path names its project: Projects / Its
-	 * project / The task. The line above the title and the toolbar's name
-	 * both open it as a menu.
+	 * project / The task. The line above the title opens it as a menu, and
+	 * Recents reads the project from it.
 	 */
 	import type { Tab } from '$lib/tabs/types';
 	import type { Task } from '$lib/api/client';

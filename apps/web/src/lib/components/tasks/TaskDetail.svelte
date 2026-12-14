@@ -30,7 +30,7 @@
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import TaskHome from '$lib/components/tasks/TaskHome.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
-	import { homeOf, subjectName } from '$lib/tasks/homes';
+	import { homeOf, subjectIcon, subjectName } from '$lib/tasks/homes';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { identityOf } from '$lib/refs/identity.svelte';
@@ -395,6 +395,11 @@
 				if (e.key === 'Enter') {
 					e.preventDefault();
 					e.currentTarget.blur();
+				} else if (e.key === 'Escape') {
+					// Escape puts the title back and lets go of it, so the page's keys work again.
+					e.preventDefault();
+					e.currentTarget.value = task.title;
+					e.currentTarget.blur();
 				}
 			}}
 		></textarea>
@@ -434,7 +439,8 @@
 
 			<!-- Where it is filed: a project, a person or a place. A closed task only says it. -->
 			{#if closed}
-				{#if homeOf(task)}<span class="fact set still">{subjectName(homeOf(task)!)}</span>{/if}
+				{@const h = homeOf(task)}
+				{#if h}<span class="fact set still"><Icon icon={subjectIcon(h.kind)} width="14" />{subjectName(h)}</span>{/if}
 			{:else}
 				<span class="fact-home" class:set={!!homeOf(task)}>
 					<TaskHome {task} bind:open={projectOpen} onSave={(p) => save(p, "Your server couldn't move that")} showIcon label={homeOf(task) ? undefined : 'Project'} />
@@ -650,7 +656,9 @@
 	.fact-home {
 		display: inline-flex;
 	}
+	/* The same gap as the other facts between the mark and the name. */
 	.fact-home :global(.fact) {
+		gap: 6px;
 		height: 28px;
 		box-sizing: border-box;
 		margin: 0;

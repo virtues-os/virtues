@@ -14,7 +14,6 @@
 	import { pageFor, welcomeLine, type AnswerPage } from "$lib/components/setup/meet/answerPage";
 	import { isStartWith, type StartWith } from "$lib/settings/startWith";
 	import { assistantName } from "$lib/stores/assistantName.svelte";
-	import { projectStore } from "$lib/stores/project.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import type { Tab } from "$lib/tabs/types";
 
@@ -98,7 +97,7 @@
 
 <Page title={heading.title} description={heading.line} maxWidth="medium">
 	{#if meet && page}
-		<MeetHome {meet} {page} {name} onopen={(route) => void goto(route)} onkept={() => void projectStore.load()} />
+		<MeetHome {meet} {page} {name} onopen={(route) => void goto(route)} />
 		{#if note}<p class="welcome-quiet welcome-note">{note}</p>{/if}
 	{:else if failed}
 		<p class="welcome-quiet">Your server didn't answer. Reload to read your week again.</p>

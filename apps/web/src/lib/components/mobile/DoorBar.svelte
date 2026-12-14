@@ -50,7 +50,7 @@
 			},
 			holds: (r) => /^\/(wiki|day)([/?]|$)/.test(r),
 		},
-		// The Skills page, and a skill's or a site's own page.
+		// The Skills page, and a skill's own page at either of its addresses.
 		skills: { route: SKILLS_ROUTE, holds: (r) => /^\/(skills?|site)([/?]|$)/.test(r) },
 	};
 

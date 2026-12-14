@@ -10,7 +10,7 @@
 	 * fill the box and do not send, so each one is a starting point you can
 	 * change before you ask.
 	 *
-	 * Every example is a site: a page you look at, which shows what the
+	 * Every example has a view: something you look at, which shows what the
 	 * conversation can build.
 	 */
 	let {

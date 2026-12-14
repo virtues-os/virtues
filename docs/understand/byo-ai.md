@@ -57,7 +57,7 @@ open Settings, then **Billing**, and choose **Connect your Virtues account**.
 A new email address creates an account, and you don't have to subscribe.
 
 - **With an account,** you can connect Google, Notion, Strava and X.
-- **With a subscription,** you also get web search, bank data and Outlook.
+- **With a subscription,** you also get web search and bank data.
 
 Google, Notion, Strava and X let an app read your data only after the app
 is registered with them, and Virtues holds those registrations. So you sign

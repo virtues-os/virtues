@@ -10,8 +10,14 @@
 //!
 //! **Email** text is read for people: quoted replies and signatures are split
 //! off ([`split_quoted`]), so a thread's text is each email's own words once.
-//! A thread that only automated senders wrote to (receipts, newsletters) is
-//! marked `is_automated` and gets no title or summary.
+//! A thread you never wrote in, where every email came from an automated
+//! address or is bulk mail, is marked `is_automated` and gets no title,
+//! summary, task or project. Bulk mail sits in one of Gmail's bulk tabs
+//! (Promotions, Updates, Forums, Social, and not Personal) and is neither a
+//! forward nor from someone you have written to ([`is_automated`]): Gmail
+//! files a booking a relative forwards you under Updates too. Receipts and newsletters come from
+//! addresses like hello@ or team@ as often as from noreply@, and Gmail's own
+//! tabs sort them far better than an address list can ([`BULK_TABS`]).
 //!
 //! **AI chats** are cut into exchanges: each question you asked and the
 //! answers to it are one exchange, so a question is read and searched with
@@ -21,7 +27,7 @@
 //! after that it is closed and can be titled. A new member opens it again.
 //! See `agents/plan/sessions-plan.md`, slice 6.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
@@ -49,6 +55,11 @@ pub struct Member {
     pub who: String,
     /// An email's sender address; `None` for a chat turn.
     pub address: Option<String>,
+    /// An email Gmail sorted into a bulk tab and not into Personal
+    /// ([`BULK_TABS`]), which is not a forward ([`FORWARD`]). `false` for a
+    /// chat turn. Whether you have written to its sender is asked once per
+    /// thread ([`is_automated`]), because it reads all your sent mail.
+    pub is_bulk: bool,
     pub subject: Option<String>,
     /// The member's own words: an email without its quoted replies and
     /// signature.
@@ -105,17 +116,31 @@ pub fn assistant_name(provider: &str) -> &'static str {
     }
 }
 
+/// Gmail's tabs for mail nobody wrote to you in person. An email with one of
+/// these labels and without `CATEGORY_PERSONAL` is bulk mail. Outlook mail
+/// carries none of them, so only its sender address can mark it.
+const BULK_TABS: [&str; 4] = ["CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS", "CATEGORY_SOCIAL"];
+
+/// A subject that forwards mail, as a Postgres regular expression read
+/// case-insensitively: "Fwd:", "FW:", "Re: Fwd:" or "[Fwd: ...]". A person
+/// forwards; a mailing does not.
+const FORWARD: &str = r"^\s*(re\s*:\s*)*\[?\s*fwd?\s*:";
+
 /// One conversation's members, oldest first.
 pub async fn load_members<'e>(db: impl sqlx::PgExecutor<'e>, kind: Kind, conversation_id: &str) -> Result<Vec<Member>> {
     let mut out = Vec::new();
     match kind {
         Kind::Email => {
             for r in sqlx::query(
-                "SELECT id, occurred_at, direction, from_name, from_email, subject, body, source_provider \
+                "SELECT id, occurred_at, direction, from_name, from_email, subject, body, source_provider, \
+                        COALESCE(labels ?| $2 AND NOT labels ? 'CATEGORY_PERSONAL', false) \
+                        AND COALESCE(subject, '') !~* $3 AS is_bulk \
                  FROM data_communication_email \
                  WHERE conversation_id = $1 AND deleted_at_source IS NULL ORDER BY occurred_at, id",
             )
             .bind(conversation_id)
+            .bind(&BULK_TABS[..])
+            .bind(FORWARD)
             .fetch_all(db)
             .await?
             {
@@ -134,6 +159,7 @@ pub async fn load_members<'e>(db: impl sqlx::PgExecutor<'e>, kind: Kind, convers
                         name.filter(|n| !n.trim().is_empty()).or(address.clone()).unwrap_or_else(|| "Someone".into())
                     },
                     address,
+                    is_bulk: r.try_get("is_bulk")?,
                     subject: r.try_get::<Option<String>, _>("subject")?.map(|s| clean_subject(&s)).filter(|s| !s.is_empty()),
                     text: own,
                     quoted,
@@ -159,6 +185,7 @@ pub async fn load_members<'e>(db: impl sqlx::PgExecutor<'e>, kind: Kind, convers
                     from_me,
                     who: if from_me { "You".into() } else { assistant_name(provider.as_deref().unwrap_or("")).into() },
                     address: None,
+                    is_bulk: false,
                     subject: None,
                     text: r.try_get::<Option<String>, _>("content")?.unwrap_or_default().trim().to_string(),
                     quoted: None,
@@ -204,12 +231,93 @@ pub fn exchanges(members: &[Member]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-/// Whether only automated senders wrote to this thread, and you never did.
+/// Whether you never wrote in this thread and every email in it is bulk mail
+/// or came from an automated address.
 fn only_automated(members: &[Member]) -> bool {
     !members.is_empty()
         && members.iter().all(|m| {
-            !m.from_me && m.address.as_deref().is_some_and(virtues_helpers::handles::is_automated_address)
+            !m.from_me && (m.is_bulk || m.address.as_deref().is_some_and(virtues_helpers::handles::is_automated_address))
         })
+}
+
+/// Whether a thread is automated: [`only_automated`], and you have never
+/// written to anyone whose bulk mail is in it. Gmail files a booking a
+/// relative sends you under Updates too.
+async fn is_automated(conn: &mut sqlx::PgConnection, members: &[Member], written: &mut WrittenTo) -> Result<bool> {
+    if !only_automated(members) {
+        return Ok(false);
+    }
+    let senders: Vec<String> = members
+        .iter()
+        .filter(|m| m.is_bulk)
+        .filter_map(|m| m.address.as_deref())
+        .filter(|a| !virtues_helpers::handles::is_automated_address(a))
+        .map(str::to_lowercase)
+        .collect();
+    Ok(!written.any(conn, &senders).await?)
+}
+
+/// Every address on mail you sent (To, Cc and Bcc), lowercase, one row each,
+/// as `a` from `e`. A caller narrows it with `AND`.
+const SENT_TO: &str = "SELECT lower(t.a) AS a FROM data_communication_email e \
+     CROSS JOIN LATERAL jsonb_array_elements_text( \
+         CASE WHEN jsonb_typeof(e.to_emails || e.cc_emails || e.bcc_emails) = 'array' \
+              THEN e.to_emails || e.cc_emails || e.bcc_emails ELSE '[]'::jsonb END) AS t(a) \
+     WHERE e.direction = 'sent'";
+
+/// Whether you have ever sent mail to one of `addrs`. `addrs` are lowercase.
+pub(crate) async fn owner_wrote_to_any<'e>(db: impl sqlx::PgExecutor<'e>, addrs: &[String]) -> Result<bool> {
+    if addrs.is_empty() {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(&format!("SELECT EXISTS ({SENT_TO} AND lower(t.a) = ANY($1))"))
+        .bind(addrs)
+        .fetch_one(db)
+        .await?)
+}
+
+/// The addresses you have sent mail to, read on first need and kept for the
+/// rest of a pass. Reading them covers all your sent mail, so a pass over a
+/// mailbox's first sync reads them once and not once per thread.
+#[derive(Default)]
+pub struct WrittenTo(Option<HashSet<String>>);
+
+impl WrittenTo {
+    /// Whether you have sent mail to one of `addrs`, which are lowercase.
+    async fn any(&mut self, conn: &mut sqlx::PgConnection, addrs: &[String]) -> Result<bool> {
+        if addrs.is_empty() {
+            return Ok(false);
+        }
+        if self.0.is_none() {
+            let all: Vec<String> = sqlx::query_scalar(&format!("SELECT DISTINCT a FROM ({SENT_TO}) sent"))
+                .fetch_all(&mut *conn)
+                .await?;
+            self.0 = Some(all.into_iter().collect());
+        }
+        Ok(self.0.as_ref().is_some_and(|all| addrs.iter().any(|a| all.contains(a))))
+    }
+}
+
+/// The automated threads with mail from someone you sent mail to after
+/// `since`. Whether a thread is automated depends on mail outside it, so a
+/// thread cut before your mail to its sender synced, or before you first
+/// wrote to them, is cut again.
+async fn written_to_since(pool: &PgPool, since: DateTime<Utc>) -> Result<Vec<String>> {
+    let addrs: Vec<String> = sqlx::query_scalar(&format!("SELECT DISTINCT a FROM ({SENT_TO} AND e.updated_at > $1) sent"))
+        .bind(since)
+        .fetch_all(pool)
+        .await?;
+    if addrs.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT s.conversation_id FROM data_email_session s \
+         JOIN data_communication_email m ON m.conversation_id = s.conversation_id \
+         WHERE s.is_automated AND m.direction = 'received' AND lower(m.from_email) = ANY($1)",
+    )
+    .bind(&addrs)
+    .fetch_all(pool)
+    .await?)
 }
 
 struct OldSession {
@@ -231,6 +339,11 @@ struct OldSession {
 /// Rebuild one conversation from its members. A conversation with no members
 /// left is removed.
 pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<()> {
+    resessionize_with(pool, kind, conversation_id, &mut WrittenTo::default()).await
+}
+
+/// [`resessionize`] with the pass's [`WrittenTo`].
+async fn resessionize_with(pool: &PgPool, kind: Kind, conversation_id: &str, written: &mut WrittenTo) -> Result<()> {
     // Read under the lock a rename and the opened mark take too.
     let mut tx = pool.begin().await?;
     super::carry::lock(&mut tx, kind.record_type(), conversation_id).await?;
@@ -344,6 +457,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
         participants.sort();
         participants.dedup();
         let is_open = now - last.at < OPEN_FOR;
+        let automated = kind == Kind::Email && is_automated(&mut tx, ms, written).await?;
 
         let (extra_cols, extra_vals) = match kind {
             Kind::Email => (", subject, is_automated", ", $19, $20"),
@@ -377,7 +491,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             // A failed title call waits its day across a re-cut.
             .bind(if retitle { None } else { kept.and_then(|o| o.summary_tried_at) });
         if kind == Kind::Email {
-            q = q.bind(ms.iter().find_map(|m| m.subject.clone())).bind(only_automated(ms));
+            q = q.bind(ms.iter().find_map(|m| m.subject.clone())).bind(automated);
         }
         q.execute(&mut *tx).await?;
 
@@ -430,7 +544,9 @@ pub struct PassOutcome {
 
 /// Rebuild every conversation of `kind` with a member written or changed
 /// after `since` (every conversation when `None`), every open one, which may
-/// now close, and the ones in `retry` that an earlier pass failed. One that
+/// now close, every automated mail thread from someone you have written to
+/// since ([`written_to_since`]), and the ones in `retry` that an earlier pass
+/// failed. One that
 /// fails is returned in [`PassOutcome::retry`] until it has failed
 /// [`super::MAX_TRIES`] passes in a row.
 pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, retry: Vec<super::Retry>) -> Result<PassOutcome> {
@@ -443,6 +559,9 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, r
     .bind(since)
     .fetch_all(pool)
     .await?;
+    if let (Kind::Email, Some(since)) = (kind, since) {
+        targets.extend(written_to_since(pool, since).await?);
+    }
     let open: Vec<String> =
         sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE is_open", kind.table())).fetch_all(pool).await?;
     targets.extend(open);
@@ -452,8 +571,9 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, r
     targets.dedup();
 
     let mut outcome = PassOutcome::default();
+    let mut written = WrittenTo::default();
     for c in targets {
-        match resessionize(pool, kind, &c).await {
+        match resessionize_with(pool, kind, &c, &mut written).await {
             Ok(()) => outcome.conversations += 1,
             Err(e) => {
                 outcome.failed += 1;
@@ -490,8 +610,9 @@ pub async fn rebuild_span(pool: &PgPool, kind: Kind, from: DateTime<Utc>, to: Da
     .fetch_all(pool)
     .await?;
     let mut first_error = None;
+    let mut written = WrittenTo::default();
     for c in conversations {
-        if let Err(e) = resessionize(pool, kind, &c).await {
+        if let Err(e) = resessionize_with(pool, kind, &c, &mut written).await {
             // Opened again and out of search, it is cut again by the next pass.
             let ids: Vec<String> = sqlx::query_scalar(&format!("SELECT id FROM {} WHERE conversation_id = $1", kind.table()))
                 .bind(&c)
@@ -540,6 +661,7 @@ mod tests {
             from_me,
             who: if from_me { "You".into() } else { "Claude".into() },
             address: None,
+            is_bulk: false,
             subject: None,
             text: "invented".into(),
             quoted: None,
@@ -616,6 +738,164 @@ mod tests {
         resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
         let automated: bool = sqlx::query_scalar("SELECT is_automated FROM data_email_session").fetch_one(&pool).await.unwrap();
         assert!(automated);
+    }
+
+    /// A newsletter from a person-shaped address is bulk mail when Gmail put
+    /// it in a bulk tab, unless Gmail also called it Personal, you wrote in
+    /// the thread, it is a forward, or you have written to its sender.
+    #[sqlx::test]
+    async fn mail_in_a_gmail_bulk_tab_is_automated(pool: PgPool) {
+        #[derive(Default)]
+        struct Case {
+            subject: Option<&'static str>,
+            reply: bool,
+            written_to: bool,
+        }
+        let automated = |labels: &'static str, case: Case| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("DELETE FROM data_email_session").execute(&pool).await.unwrap();
+                sqlx::query("DELETE FROM data_communication_email").execute(&pool).await.unwrap();
+                email(&pool, "e1", "2026-03-03T09:00:00Z", "received", "hello@shop.example.com", "Our winter sale starts now.").await;
+                sqlx::query("UPDATE data_communication_email SET labels = $1::jsonb, subject = COALESCE($2, subject)")
+                    .bind(labels)
+                    .bind(case.subject)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                if case.reply {
+                    email(&pool, "e2", "2026-03-03T10:00:00Z", "sent", "me@example.com", "Please take me off this list.").await;
+                }
+                if case.written_to {
+                    sqlx::query(
+                        "INSERT INTO data_communication_email \
+                           (id, message_id, conversation_id, subject, body, from_email, to_emails, direction, occurred_at, \
+                            source_stream_id, source_table, source_provider) \
+                         VALUES ('e3', 'e3', 'thread-2', 'A question', 'Do you ship overseas?', 'me@example.com', \
+                                 '[\"Hello@Shop.example.com\"]', 'sent', '2026-02-01T09:00:00Z', 'test:e3', 'test', 'gmail')",
+                    )
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+                resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
+                sqlx::query_scalar::<_, bool>("SELECT is_automated FROM data_email_session WHERE conversation_id = 'thread-1'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let plain = Case::default;
+        assert!(automated(r#"["INBOX", "CATEGORY_PROMOTIONS"]"#, plain()).await, "a promotion");
+        assert!(automated(r#"["CATEGORY_UPDATES", "UNREAD"]"#, plain()).await, "an update");
+        assert!(!automated(r#"["CATEGORY_UPDATES", "CATEGORY_PERSONAL"]"#, plain()).await, "Gmail also called it personal");
+        assert!(!automated(r#"["INBOX", "IMPORTANT"]"#, plain()).await, "no bulk tab");
+        assert!(!automated(r#"["CATEGORY_PROMOTIONS"]"#, Case { reply: true, ..plain() }).await, "you wrote in the thread");
+        assert!(
+            !automated(r#"["CATEGORY_UPDATES"]"#, Case { subject: Some("Fwd: Your flight is confirmed"), ..plain() }).await,
+            "a forward"
+        );
+        assert!(!automated(r#"["CATEGORY_UPDATES"]"#, Case { subject: Some("FW: Your order"), ..plain() }).await, "a forward");
+        assert!(!automated(r#"["CATEGORY_UPDATES"]"#, Case { written_to: true, ..plain() }).await, "you have written to them");
+    }
+
+    /// Migration 0183 marks the stored threads the cut marks: bulk mail in
+    /// any of Gmail's bulk tabs, and not a forward or mail from someone you
+    /// have written to.
+    #[sqlx::test]
+    async fn the_bulk_mail_migration_marks_what_the_cut_marks(pool: PgPool) {
+        let cases = [
+            ("t-promo", "hello@shop.example.com", r#"["CATEGORY_PROMOTIONS"]"#, "Our winter sale", true),
+            ("t-social", "hello@shop.example.com", r#"["CATEGORY_SOCIAL"]"#, "You have a new follower", true),
+            ("t-forums", "hello@shop.example.com", r#"["CATEGORY_FORUMS"]"#, "This week in the forum", true),
+            ("t-fwd", "maya@example.com", r#"["CATEGORY_UPDATES"]"#, "Re: Fwd: Your flight is confirmed", false),
+            ("t-inbox", "maya@example.com", r#"["INBOX"]"#, "Lunch on Friday?", false),
+            ("t-known", "orders@tiles.example.com", r#"["CATEGORY_UPDATES"]"#, "Your order has shipped", false),
+        ];
+        for (n, (conv, from, labels, subject, _)) in cases.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO data_communication_email \
+                   (id, message_id, conversation_id, subject, body, from_email, direction, labels, occurred_at, \
+                    source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $1, $2, $3, 'Invented words.', $4, 'received', $5::jsonb, '2026-03-03T09:00:00Z', \
+                         'test:' || $1, 'test', 'gmail')",
+            )
+            .bind(format!("m{n}"))
+            .bind(conv)
+            .bind(subject)
+            .bind(from)
+            .bind(labels)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // You once asked the tile shop a question, in a thread of its own.
+        sqlx::query(
+            "INSERT INTO data_communication_email \
+               (id, message_id, conversation_id, subject, body, from_email, cc_emails, direction, occurred_at, \
+                source_stream_id, source_table, source_provider) \
+             VALUES ('sent1', 'sent1', 't-asked', 'Grout colors', 'Which grays do you stock?', 'me@example.com', \
+                     '[\"Orders@Tiles.example.com\"]', 'sent', '2026-02-01T09:00:00Z', 'test:sent1', 'test', 'gmail')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let marked = || async {
+            sqlx::query_as::<_, (String, bool)>("SELECT conversation_id, is_automated FROM data_email_session ORDER BY 1")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+        for (conv, ..) in &cases {
+            resessionize(&pool, Kind::Email, conv).await.unwrap();
+        }
+        let cut = marked().await;
+        for (conv, .., want) in &cases {
+            assert!(cut.contains(&(conv.to_string(), *want)), "{conv} by the cut: {cut:?}");
+        }
+
+        sqlx::query("UPDATE data_email_session SET is_automated = false").execute(&pool).await.unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0183_mark_bulk_mail_automated.sql")).execute(&pool).await.unwrap();
+        assert_eq!(marked().await, cut);
+    }
+
+    /// A thread marked automated is cut again when you first write to its
+    /// sender, or when your older mail to them syncs, and is then read like
+    /// any other.
+    #[sqlx::test]
+    async fn writing_to_a_sender_unmarks_their_thread(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_email \
+               (id, message_id, conversation_id, subject, body, from_email, direction, labels, occurred_at, \
+                source_stream_id, source_table, source_provider) \
+             VALUES ('o1', 'o1', 't-order', 'Your order has shipped', 'Invented words.', 'orders@tiles.example.com', \
+                     'received', '[\"CATEGORY_UPDATES\"]', '2026-03-03T09:00:00Z', 'test:o1', 'test', 'gmail')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        resessionize(&pool, Kind::Email, "t-order").await.unwrap();
+        let automated = || async {
+            sqlx::query_scalar::<_, bool>("SELECT is_automated FROM data_email_session WHERE conversation_id = 't-order'")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        assert!(automated().await);
+
+        let since: DateTime<Utc> = sqlx::query_scalar("SELECT now()").fetch_one(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO data_communication_email \
+               (id, message_id, conversation_id, subject, body, from_email, to_emails, direction, occurred_at, \
+                source_stream_id, source_table, source_provider) \
+             VALUES ('s1', 's1', 't-asked', 'Grout colors', 'Which grays do you stock?', 'me@example.com', \
+                     '[\"orders@tiles.example.com\"]', 'sent', '2026-03-04T09:00:00Z', 'test:s1', 'test', 'gmail')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run_pass(&pool, Kind::Email, Some(since), Vec::new()).await.unwrap();
+        assert!(!automated().await);
     }
 
     #[sqlx::test]

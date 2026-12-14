@@ -110,7 +110,6 @@ pub mod findings;
 pub mod record_refs;
 pub mod project_week;
 pub mod projects;
-pub mod project_suggestions;
 pub mod records;
 pub mod refs;
 pub mod related;

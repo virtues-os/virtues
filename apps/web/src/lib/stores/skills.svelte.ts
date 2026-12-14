@@ -5,8 +5,8 @@
  * something is broken.
  */
 import { listSkills, type Skill } from '$lib/api/client';
-import { needsYou } from '$lib/skills/standing';
-import { cameWithServer, inYours } from '$lib/skills/kind';
+import { cameWithServer, hasView, inYours } from '$lib/skills/kind';
+import { shippedInOrder, yoursInOrder } from '$lib/skills/order';
 
 class SkillsStore {
 	list = $state<Skill[]>([]);
@@ -14,18 +14,14 @@ class SkillsStore {
 	error = $state<string | null>(null);
 	private inflight: Promise<void> | null = null;
 
-	/** What you set up (`inYours`), the ones that need you first, then by name. */
-	mine = $derived(
-		this.list
-			.filter(inYours)
-			.sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || a.name.localeCompare(b.name))
-	);
+	/** What you set up (`inYours`), in the Skills page's order (`yoursInOrder`). */
+	mine = $derived(yoursInOrder(this.list.filter(inYours)));
 
-	/** The sites among them, which Recents lists. */
-	sites = $derived(this.mine.filter((a) => a.kind === 'site'));
+	/** The ones among them that have a view, which the search list's recents hold. */
+	withView = $derived(this.mine.filter(hasView));
 
-	/** The skills that came with your server (`cameWithServer`), by name. */
-	shipped = $derived(this.list.filter(cameWithServer).sort((a, b) => a.name.localeCompare(b.name)));
+	/** The skills that came with your server (`cameWithServer`), in the Skills page's order. */
+	shipped = $derived(shippedInOrder(this.list.filter(cameWithServer)));
 
 	/** Load, or join the load already in flight. */
 	load(): Promise<void> {

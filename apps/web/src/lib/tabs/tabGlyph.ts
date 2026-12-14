@@ -1,6 +1,5 @@
 /**
- * The icon an item shows: on its side tab, and on the pill that follows the
- * pointer when the main header's name is dragged.
+ * The icon an item shows on its side tab.
  */
 import type { Tab } from '$lib/tabs/types';
 import { identityOf, ownedRef } from '$lib/refs/identity.svelte';

@@ -10,10 +10,11 @@ import { apiGet } from "$lib/api/client";
 import type { TimelineDayPoint } from "$lib/wiki/api";
 
 /** A place's title (`api::place_review`): the name the person gave, Home or
- *  Work from where the time went, the map's clear match, else its city. */
+ *  Work from where the time went, a place there you paid at, the map's clear
+ *  match, else its city. */
 export interface PlaceTitle {
 	title: string;
-	source: "named" | "home" | "work" | "map" | "city" | "none";
+	source: "named" | "home" | "work" | "purchase" | "map" | "city" | "none";
 }
 
 /** One local day, as `/api/timeline/days/:date` serves it. */

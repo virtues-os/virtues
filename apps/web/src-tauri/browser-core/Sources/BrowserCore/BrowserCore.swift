@@ -23,6 +23,14 @@ func emit(_ obj: [String: Any]) {
     s.withCString { cb($0) }
 }
 
+/// A color as `#rrggbb` in sRGB, or "" for none. A color mostly see-through
+/// counts as none: the bar under it would show the window, not the color.
+func hexColor(_ color: NSColor?) -> String {
+    guard let c = color?.usingColorSpace(.sRGB), c.alphaComponent >= 0.5 else { return "" }
+    func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+    return String(format: "#%02x%02x%02x", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+}
+
 /// Called once, on the main thread, with the app's window, the app's own web
 /// view, and the port of the app's loopback to the server.
 @_cdecl("vb_init")
@@ -198,6 +206,10 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
                     if v.isLoading { emit(["type": "progress", "id": id, "p": v.estimatedProgress]) }
                 }
             },
+            // The color the page names for itself, for its tab and the header above it.
+            wv.observe(\.themeColor) { _, _ in
+                MainActor.assumeIsolated { Core.shared.color(id) }
+            },
         ]
         return wv
     }
@@ -209,6 +221,15 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
             "title": wv.title ?? "", "url": wv.url?.absoluteString ?? "",
             "loading": wv.isLoading, "back": wv.canGoBack, "forward": wv.canGoForward,
         ])
+    }
+
+    /// The color the page names for itself (`<meta name="theme-color">`, the
+    /// one whose `media` matches the window's appearance), as `#rrggbb`, or ""
+    /// when it names none. Sent when it changes and after every load, since
+    /// two sites with the same color change nothing the observer sees.
+    func color(_ id: String) {
+        guard let wv = pages[id] else { return }
+        emit(["type": "color", "id": id, "url": wv.url?.absoluteString ?? "", "color": hexColor(wv.themeColor)])
     }
 
     func load(_ wv: WKWebView, _ s: String) {
@@ -401,6 +422,8 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         state(id)
         emit(["type": "visit", "id": id, "url": webView.url?.absoluteString ?? "",
               "title": webView.title ?? "", "at": Date().timeIntervalSince1970 * 1000])
+        Icons.shared.find(id, webView)
+        color(id)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

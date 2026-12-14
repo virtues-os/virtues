@@ -35,8 +35,9 @@
 //! The look back covers the record types in [`RECORD_GROUPS`]: conversations,
 //! calendar events, transactions, saved links, documents and photo
 //! favorites. A single message, email or transcript line is covered by its
-//! conversation. A chat with your assistant belongs to one project by its own
-//! binding, and pages and files are yours to place.
+//! conversation, and an automated mail thread is left out. A chat with your
+//! assistant belongs to one project by its own binding, and pages and files
+//! are yours to place.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -500,8 +501,12 @@ async fn shortlist(
     let embedder = crate::search::embedder::searchable_embedder(pool).await.map_err(search_failed)?;
     let vectors = embedder.embed_query_batch(&queries).await.map_err(search_failed)?;
 
-    let mut groups = Vec::with_capacity(RECORD_GROUPS.len());
+    let mut groups: Vec<Vec<SearchResult>> = Vec::with_capacity(RECORD_GROUPS.len());
     for types in RECORD_GROUPS {
+        // Automated mail threads are dropped from the group with mail, so it
+        // looks twice as deep to keep as many of the rest.
+        let has_mail = types.contains(&"email_session");
+        let depth = if has_mail { PER_SEARCH * 2 } else { PER_SEARCH };
         let filters = SearchFilters {
             record_types: types.iter().map(|t| (*t).to_string()).collect(),
             date_after: since.map(|t| t.to_rfc3339()),
@@ -511,16 +516,39 @@ async fn shortlist(
         let mut lists = Vec::with_capacity(queries.len());
         for (query, vector) in queries.iter().zip(&vectors) {
             let hits = engine
-                .recall_and_fuse(&Vector::from(vector.clone()), &crate::search::bm25::tokens(query), &filters, PER_SEARCH)
+                .recall_and_fuse(&Vector::from(vector.clone()), &crate::search::bm25::tokens(query), &filters, depth)
                 .await
                 .map_err(search_failed)?;
             lists.push(hits);
         }
-        let merged = if lists.len() == 1 { lists.remove(0) } else { rrf_merge(lists, RRF_K, PER_SEARCH as usize) };
-        groups.push(merged.into_iter().filter(|hit| !skip.contains(&Source::of_record(&hit.record_type, &hit.record_id))).collect());
+        let merged = if lists.len() == 1 { lists.remove(0) } else { rrf_merge(lists, RRF_K, depth as usize) };
+        let mut hits: Vec<SearchResult> =
+            merged.into_iter().filter(|hit| !skip.contains(&Source::of_record(&hit.record_type, &hit.record_id))).collect();
+        if has_mail {
+            let automated = automated_mail(pool, hits.iter()).await?;
+            hits.retain(|hit| !automated.contains(&hit.record_id));
+            hits.truncate(PER_SEARCH as usize);
+        }
+        groups.push(hits);
     }
     let candidates = describe(pool, interleave(groups, max)).await?;
     one_per_series(pool, candidates, skip).await
+}
+
+/// The mail threads among `hits` that are automated (`sessionize::threads`):
+/// receipts, newsletters and notices, which belong in no project. The
+/// conversation read skips them the same way.
+async fn automated_mail<'a>(pool: &PgPool, hits: impl Iterator<Item = &'a SearchResult>) -> Result<HashSet<String>> {
+    let ids: Vec<&str> = hits.filter(|h| h.record_type == "email_session").map(|h| h.record_id.as_str()).collect();
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(sqlx::query_scalar("SELECT id FROM data_email_session WHERE id = ANY($1) AND is_automated")
+        .bind(&ids)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 /// The table of calendar events, whose rows may be instances of a series.
@@ -674,7 +702,10 @@ transactions, saved links, documents, photos and recordings. The description say
 project, and the app uses it to decide which of the person's records to add.
 
 Write two or three plain sentences to the person, as \"you\". Say what the project is about, then which \
-records belong: the people, places, shops, events or subjects that mark a record as part of it.
+records belong: the ones about doing it, such as planning it, buying or making what it needs, meeting or \
+paying for it, and the steps toward its goal. A person, place, company or subject is never enough on its \
+own: a message from someone in the project about something else does not belong, and neither does news, \
+an ad or a lesson on the project's general subject. Say so when the name could pull those in.
 
 State only what the name, the goal and the main link show. Refer to a person by name, or as \
 \"they\". Answer with the sentences alone.";
@@ -775,8 +806,10 @@ For each record choose one:
 
 The project is the person's own. A record about someone else's version of the same thing, such as a \
 friend's trip to the same city or another person's remodel, is related at most. So is a record about the \
-wider subject that does not bear on this project. When you are unsure between close and related, choose \
-related.
+wider subject that does not bear on this project, a record that only names a person or place the note \
+names, and one that only shares a word with the project's name, such as an app or company called the \
+same. An ad, a newsletter or a receipt you did not act on for the project is no. When you are unsure \
+between close and related, choose related.
 
 For a close or related record, give the reason as a plain phrase of at most twelve words, such as \"The \
 tile shop's quote\". Call the person whose records these are \"you\", and anyone else by name, or \"they\".
@@ -1027,7 +1060,8 @@ You file a person's new records into their projects. You are given the projects,
 name and what belongs in it, and numbered records.
 
 Name a project for a record only when the record is clearly about that project. A record that only \
-touches a project's subject belongs to none, and most records belong to none. The projects are the \
+touches a project's subject belongs to none, and so does one that only names a person or place the \
+project names, or only shares a word with its name. Most records belong to none. The projects are the \
 person's own: a record about someone else's version of the same thing, such as a friend's trip to the same \
 city or another person's remodel, belongs to none. A record may belong to more than one project.
 

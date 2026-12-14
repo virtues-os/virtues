@@ -18,8 +18,8 @@
 
 	let { tab }: { tab: Tab; active?: boolean } = $props();
 
-	// On the desktop the file's name is in the tab's action toolbar, with its
-	// size and Download at the end; the header row is the phone's.
+	// The header row names the file. On the desktop its size and Download
+	// sit at the end of the tab's action toolbar; the phone keeps them here.
 	const toolbar = usePageActions(() => assetActions);
 
 	// /drive/file_xxx[?page=N] → file_xxx (+ optional page deep link)
@@ -146,17 +146,17 @@
 {/snippet}
 
 <div class="asset-view">
-	{#if !toolbar.inToolbar}
-		<header class="asset-header">
-			<Icon
-				icon={refIcon("file", { mimeType: file?.mime_type, filename: file?.filename })}
-				width="16"
-			/>
-			<span class="asset-name">{file?.filename ?? tab.label}</span>
-			<div class="asset-spacer"></div>
+	<header class="asset-header">
+		<Icon
+			icon={refIcon("file", { mimeType: file?.mime_type, filename: file?.filename })}
+			width="16"
+		/>
+		<span class="asset-name">{file?.filename ?? tab.label}</span>
+		<div class="asset-spacer"></div>
+		{#if !toolbar.inToolbar}
 			{@render assetActions()}
-		</header>
-	{/if}
+		{/if}
+	</header>
 
 	<div
 		class="asset-body"

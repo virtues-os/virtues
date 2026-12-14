@@ -3,7 +3,11 @@ name = "virtues-skills"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+# The skills that bring data in (each `-sync`, `-import` and `-ingest` folder) and
+# the code they share in `src/` are MIT, each with a LICENSE file in its folder.
+# The rest of the crate is under the repository's BUSL-1.1. A new skill that
+# brings data in from a source gets a copy of that LICENSE file too.
+license = "BUSL-1.1 AND MIT"
 description = "Virtues skill programs: one subprocess per data source stream"
 
 # Shared boilerplate for the binaries below (tracing init, http client,

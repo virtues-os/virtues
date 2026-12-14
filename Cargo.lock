@@ -8292,6 +8292,7 @@ dependencies = [
  "virtues-iroh",
  "virtues-reach-client",
  "virtues-registry",
+ "virtues-web-bundle",
  "yaml-rust2",
  "yrs",
  "zip",
@@ -8539,6 +8540,18 @@ dependencies = [
  "virtues-registry",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "virtues-web-bundle"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "flate2",
+ "serde_json",
+ "tar",
+ "tracing",
 ]
 
 [[package]]

@@ -709,7 +709,7 @@ The window's top row is the main header (`ActionToolbar`), the first row of
 the main card. It is `--main-header-h` tall (`MAIN_HEADER_PX`, 48px), and
 the cards stand `--window-air` down from the window's top edge. The
 sidebar's first row and the side pane's strip stand on the main header's
-line, so the ∴, the page's name and the side tabs read as one row across
+line, so the ∴, Back and Forward, and the side tabs read as one row across
 the window. That line is 37px down: the air, the card's 1px edge and half
 the row. In the Mac app the traffic lights sit on it (`CENTRE_Y` in
 `src-tauri/src/traffic_lights.rs`), so a change to the row's height or to
@@ -775,15 +775,15 @@ step asks "Sidebar or Tabs on top" on a desktop layout.
 The third hidden style is a strip of tabs across the window's top row. It
 stands on the desk on the main header's line, so the window's buttons
 never move, and the main card starts under it. From the left: Show the
-sidebar, Search and Go to, the doors as icon tabs (the Inbox with its dot), your
-pins as 124px tabs, a thin rule, then the tabs, which share the room down
+sidebar, Search and Go to, the doors as icon tabs (the Inbox with its dot),
+a thin rule, then the tabs, 172px wide, which share the room down
 to 112px and then scroll with the edge they scroll toward faded. After
 them, + opens the sidebar's Create menu, each thing in a new tab, and ⌘T
 opens a new tab at once. Go to and + open their menus on hover, as the
 sidebar's rows do. ⌄ at the right end lists every tab with Find a tab and
 Recently closed (⇧⌘A). A tab is any main item and keeps its own Back and
 Forward. Opening something that is already a tab selects that tab, and a
-door or pin picked again goes back to its front page. Closing a tab
+door picked again goes back to its front page. Closing a tab
 changes nothing else. Recently closed keeps the last ten, main and side,
 across restarts, and ⇧⌘T reopens the newest where it was. A closed web
 tab's page is suspended at once, so it comes back with its Back list.
@@ -793,6 +793,32 @@ above. In tabs on top, ⌘W, ⌘1 to ⌘9, Ctrl-Tab and ⇧⌘[ ] are a browser'
 keys (`when` on the shortcut), ⌘-click opens a new tab and ⌥⌘-click opens
 beside (`lib/tabs/opening.ts`). The side pane's strip draws its tabs with
 the same `TabRow`.
+
+**The tab you are on joins the main card** (`joined` on `TabRow`). The
+strip stands on the card's top edge and reaches 1px into it. The tab you
+are on is 34px tall, in the card's paper, with the card's edge along its
+top and sides, and its feet curve out into the card's edge on both sides.
+It reads as the top of the card under it, so it has no glass. The other
+tabs keep their pill on hover, level with its middle, with a short line
+between two of them. **A web page lends its color** (`tabs/pageTint.ts`).
+In the Mac app a web page that names a color (`<meta name="theme-color">`)
+gives it to its tab, the main header and the pins bar, as Safari and Dia
+do. The ink turns near black where black reads better on the color, and
+white elsewhere. A color near black or white keeps the card's edge on the
+tab, as the card does. A page that names no color, and every Virtues page,
+keeps the card's paper. On the same tab the color fades in, out and from
+one site's to the next on `--motion-layout`, the tab's feet with it
+(`--tab-paper` is a registered color). The old color stays 400ms after the
+site changes, so two colored sites never flash the paper between them.
+Switching tabs changes it at once. A dragged tab keeps its page's color in
+the air. **Your pins are a bar under the main header** (`PinBar`), where a
+browser keeps its bookmarks, in the same order as the sidebar's Pinned
+group. A pin opens as a tab, or goes to the tab already showing it, ⌥⌘-click
+opens it beside, and a pin to a site opens as a web page with the site's
+icon. Pins that don't fit go under » at the bar's end. A pin you just made
+grows in and shows the drop tint once, as its sidebar row does. The list is
+kept on this device, so the bar is there on the first frame and the page
+under it does not jump.
 Every row stands 4px in from the column's sides with 8px of padding, so
 the icons and the ∴ stand on one column.
 
@@ -861,8 +887,8 @@ The sidebar is one list (`HomePanel`):
    - **Projects are pins.** The sidebar has no Projects group. Your server
      pins a new project as it is made (`pin_new_project`), you unpin it
      like any pin, and Go to lists every project. A pinned project's menu
-     is the project's menu. It takes a dropped row, tab or the main
-     header's name, which files it there: a row that can also be pinned
+     is the project's menu. It takes a dropped row or tab, which files it
+     there: a row that can also be pinned
      is filed from the middle half of the project's row, and placed among
      the pins from its top or bottom quarter. When something is filed
      into a pinned project, or your server pins a new one, the pin shows
@@ -995,6 +1021,17 @@ them, or on a new chat when the set is empty (`toggleSidePane`).
   makes the tab the main item, as dragging it onto the main view does.
   Pointing at a tab opens its hover card (`TabHoverCard`) with the full
   title and its actions: Rename, Open here, Compact and Close.
+- **A drag opens a thing where you let it go** (`SplitContainer`). A side
+  tab dropped on the main view becomes the main item, and on the top strip
+  it becomes a tab there (`moveToStrip`). A strip tab dropped on the side
+  pane, or on the right of the main view while the pane is closed, opens
+  beside and leaves the strip (`moveBeside`). The tab you are on gives way
+  to its neighbor first, and the last tab you are on stays. A row dragged
+  from the sidebar opens on the main view or beside by the same two zones.
+  The zone under the pointer shows `--drop-tint` in its card's shape,
+  square at the seam, and with the pane closed the side zone is as wide as
+  the pane will be. A chat composer under the pointer mentions the thing
+  instead, and a project page files a row into its project.
 - **Keys**: ⌘⇧[ and ⌘⇧] step through the side tabs, and ⌘⇧T reopens a
   closed one.
 - **The phone has no side pane.** It shows one view, and what would open
@@ -1002,7 +1039,9 @@ them, or on a new chat when the set is empty (`toggleSidePane`).
 
 Every tab is the same width whatever its title, 28px tall at
 `--radius-md`, so the strip reads as a row of equal slots and a tab does not
-jump when its chat names itself. The selected tab is on glass (`.lq`).
+jump when its chat names itself. The selected side tab is on glass (`.lq`).
+In tabs on top the tab you are on joins the main card instead (see
+[Sidebar](#sidebar)).
 Tabs you are not on have no fill until you point at them. While the
 main view has focus, the selected side tab dims its ink.
 
@@ -1035,31 +1074,29 @@ The main header, from left to right:
   strip holds Show the sidebar, Search and Go to, and this block is gone. This New opens the
   same menu under itself, at its own width, and shows pressed as the
   sidebar's does. Then Back and Forward for the window.
-- **Middle**: the project and the page's name, all the time: "Half
-  marathon › Shoes for the long runs". The project is the path's project
-  segment, or else the first project holding the page
-  (`projectStore.holding`), and it opens the project. The name is the last
-  segment of where the page is (`tabs/crumbs.ts`, or a path a view
-  publishes with `paneActions.setCrumbs`), or the tab's name when that
-  leaves the page out. Click the name to see where the page lives: its
-  parents top down, each opening its page, then the page itself, checked,
-  then Rename (`pathMenuItems`). Double-click the name to rename it in
-  place, right-click for its actions. A view that gives its page choices
-  (the Inbox's views) makes the name their menu instead. Drag the name, as
-  a side tab drags, onto a project row to file the page there or onto a
-  composer to mention it (`dndManager.liftName`). It dims while it is in
-  the air and a small pill with the page's icon and name follows the
-  pointer. A press that moves less than 4px is a click. Escape cancels.
-- **Above the heading**: the line above a page's heading (`PageParent`)
-  names the nearest parent and opens the same menu. Wiki pages draw it
-  through `WikiCrumbs`, and a task's own page draws it above its title.
-  Other pages don't draw it; their name in the header opens the menu.
+- **Middle**: nothing. The empty row moves the window in the Mac app.
 - **Right**: the page's status (`usePageStatus`), such as "Saving",
   "Offline" or "Couldn't save" (a saved page shows nothing), then what the
   page lets you do: controls handed over with `usePageActions`, then
   buttons from `paneActions.set`, two inline and the rest behind a `···`,
   then the page's width on a page that declares one (`usePageWidth`), and
   last the side pane's toggle (⌘\).
+
+The header names no page, as a chat app's header does not. The page names
+itself at its top: `Page` draws its title on every screen, and a view with
+a heading of its own (a chat, a wiki page, a task, a skill) draws that. The
+Inbox draws none, because its lit door says where you are. Its row is lit
+in Recents too, and that row renames the page (double-click or F2) and
+drags onto a project to file it or onto a composer to mention it. A wiki
+page and a task's own page also draw the line above their heading
+(`PageParent`), which names the nearest parent and opens the whole path as
+a menu (`pathMenuItems`). Other pages draw no path: Back and the sidebar
+take you up. The path a view publishes (`paneActions.setCrumbs`) still
+tells Recents the item's project (`tabs/itemProject.ts`).
+
+The Projects page switches between its List and its Graph beside its
+title, and both views open on the same heading, so the switch stays where
+it is.
 
 On a new chat the main header keeps only Back and Forward and draws no rule,
 so the new chat's card is one surface under its picture.
@@ -1070,8 +1107,7 @@ card's own (`WebPageView`):
 
 - **Middle**: Reload, which turns into Stop while the page loads (the two
   cross-fade), then the address (`WebBar`), at most 760px wide and centered
-  so the header keeps room to move the window by. The page's name leaves
-  the header, since its tab names it. At rest the address is the site,
+  so the header keeps room to move the window by. At rest the address is the site,
   centered; pointing at it brings up a fill with ⌘L at its end. A click or
   ⌘L slides the site to the left end on the controls' spring while the
   rest of the address fades in, the site in full ink and the path muted,
@@ -1100,8 +1136,8 @@ until you point at it.
 The status says the page's state, and for a skill which model slot runs
 it. It never marks work as on or off your server.
 
-The phone has no toolbar. There a page keeps its title and controls at its
-top, and the chat keeps its corner button.
+The phone has no toolbar. There a page keeps its controls at its top too,
+beside its title, and the chat keeps its corner button.
 
 ### Search
 
@@ -1330,8 +1366,8 @@ Every drag uses the same marks, from `themes.css`:
   the source after.
 - **Only a place that will take the drop lights up.** Elsewhere the cursor
   says no.
-- **A composer names what a drop will mention.** While a row, a side tab or
-  the main header's name is over an empty composer, its placeholder reads
+- **A composer names what a drop will mention.** While a row or a side tab is
+  over an empty composer, its placeholder reads
   "Drop to mention" and the item's name, cut at a word after 24 characters
   (`ChatInput`). A drag from another window shows "Drop to mention" alone:
   its data can be read only when it lands.
@@ -1427,13 +1463,25 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   toolbar under each tab the same day. The main header is one row again
   since 2026-12-11, with no tabs over the main view: the row belongs to the
   one page under it, so the tools stay above the page they act on.
+- **Pins as tabs in the strip** (2026-12-12 to 2026-12-14). In tabs on top
+  your pins were 124px tabs after the doors, each keeping its own tab. They
+  took room from the tabs you had open, and a pin looked like an open tab.
+  They are the bar under the main header now, where a browser keeps its
+  bookmarks.
 - **The tab row over the main view** (2026-12-11). Tabs on top beside a
   sidebar gave two lists of where you are, and the tabs repeated Recents.
-  The main view shows what the sidebar picks, the main header names it,
-  and tabs are only in the side pane, where they belong to the main item.
+  The main view shows what the sidebar picks, and tabs are only in the
+  side pane, where they belong to the main item.
   Its toolbar row under the tabs went with it into the main header. Tabs
   on top came back on 2026-12-12 as a style of the hidden sidebar only
   (Sidebar, above), never beside the open sidebar.
+- **The page's name in the main header** (2026-12-14). The header named
+  the project and the page all the time ("Half marathon › Shoes for the
+  long runs"), opened the page's parents as a menu, renamed in place and
+  dragged to file. Chat apps name nothing there, and beside the page's own
+  title, its Project chip and its lit row in Recents, the name was said
+  three or four times. The page names itself at its top, and its row in
+  Recents renames and drags.
 - **The floating glass sidebar, and the picture behind the whole window**
   (2026-12-11). The sidebar was a panel of glass over a picture that
   filled the window, and a new chat had no paper, so its words stood on the

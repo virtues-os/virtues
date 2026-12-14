@@ -81,7 +81,7 @@
 
 	$effect(() => {
 		const id = skillId;
-		// Read so that a rebuild of this site, or a renewal, loads it again.
+		// Read so that a rebuild of this view, or a renewal, loads it again.
 		void siteBuilds.counts[id];
 		void renewals;
 		err = null;
@@ -151,9 +151,9 @@
 
 {#if err}
 	{#if fill}
-		<div class="face-error fill">Your server couldn't load your background site: {err}. Choose a background in Settings › Appearance.</div>
+		<div class="face-error fill">Your server couldn't load the view behind your background: {err}. Choose a background in Settings › Appearance.</div>
 	{:else}
-		<div class="face-error">Your server couldn't load this site: {err}. Close it and open it again.</div>
+		<div class="face-error">Your server couldn't load this view: {err}. Close it and open it again.</div>
 	{/if}
 {:else if src}
 	<!-- A new frame for each address. Changing the address of a frame that
@@ -165,7 +165,7 @@
 			bind:this={frame}
 			{src}
 			sandbox="allow-scripts"
-			title={fill ? 'Background site' : 'Site'}
+			title={fill ? 'Background skill view' : 'Skill view'}
 			class="face-frame"
 			class:fill
 			style:height={fill ? undefined : height}

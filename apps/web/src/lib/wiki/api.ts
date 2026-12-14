@@ -755,6 +755,20 @@ export function listDays(startDate?: string, endDate?: string): Promise<WikiDayA
 	return listOrEmpty<WikiDayApi>('/wiki/days', { start_date: startDate, end_date: endDate });
 }
 
+/**
+ * The days whose page mentions `q`, case ignored, newest first and at most
+ * 50. Null from a server older than the search (API 27), which answers 404:
+ * the days list then searches the days it has loaded.
+ */
+export async function searchDays(q: string): Promise<WikiDayApi[] | null> {
+	try {
+		return (await apiSend<WikiDayApi[]>('POST', '/wiki/days/search', { q })) ?? [];
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 404) return null;
+		throw e;
+	}
+}
+
 /** One heatmap cell: how much recorded life a day holds. */
 export interface DayActivityApi {
 	date: string;

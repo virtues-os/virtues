@@ -238,6 +238,41 @@ pub async fn list_days(
         .collect()
 }
 
+/// The days whose page mentions `text`, newest first, at most `limit`: the
+/// days list's search. A plain substring match over the page's prose, case
+/// ignored. A day whose page you removed is left out.
+pub async fn search_days(pool: &PgPool, text: &str, limit: i64) -> Result<Vec<WikiDay>> {
+    use sqlx::Row;
+
+    let pattern = format!("%{}%", crate::database::like_escaped(text));
+    let rows: Vec<sqlx::postgres::PgRow> = sqlx::query(
+        r#"
+        SELECT d.id, d.date, d.start_timezone, dp.prose AS article,
+               d.created_at, d.updated_at
+        FROM wiki_days d
+        JOIN wiki_day_prose dp ON dp.day_id = d.id
+        WHERE d.page_removed_at IS NULL
+          AND dp.prose ILIKE $1 ESCAPE '\'
+        ORDER BY d.date DESC
+        LIMIT $2
+        "#,
+    )
+    .bind(&pattern)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to search days: {}", e)))?;
+
+    rows.iter()
+        .map(|row| {
+            let date: NaiveDate = row
+                .try_get("date")
+                .map_err(|e| Error::Database(format!("Failed to decode day date: {}", e)))?;
+            wiki_day_from_row(row, date)
+        })
+        .collect()
+}
+
 /// One day of the wiki activity calendar: how much recorded life the day
 /// holds. Event count is the honest signal — it exists as soon as the day is
 /// segmented, independent of whether the nightly narration has run yet.

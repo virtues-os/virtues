@@ -49,7 +49,7 @@ export const RECENT_KIND_LABEL: Record<RecentKind, string> = {
 	chat: 'Chat',
 	page: 'Page',
 	project: 'Project',
-	skill: 'Site',
+	skill: 'Skill',
 	web: 'Web page',
 };
 
@@ -119,9 +119,9 @@ export function recentRows({ sidebar = false, project = null }: { sidebar?: bool
 		});
 	}
 
-	// Your sites. A skill's page and a task's options are tools,
-	// not places you go back to, and the filter that holds these is Sites.
-	for (const skill of skillsStore.sites) {
+	// Your skills that have a view. A skill without one and a task's options
+	// are tools, not places you go back to.
+	for (const skill of skillsStore.withView) {
 		if (sidebar) continue;
 		const ts = visits.lastVisit('skill', skill.id);
 		if (!ts) continue;

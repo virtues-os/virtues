@@ -7,19 +7,48 @@
  * sidebar draws it without a fetch per render. A pin is a URL; your server
  * resolves its name and icon from the thing each time the list loads, and
  * leaves out a pin whose thing is in Recently deleted.
+ *
+ * The last list is kept on this device too, so the sidebar's Pinned group
+ * and the pins bar (PinBar) draw on the first frame, and the page under the
+ * bar does not jump down when the list arrives.
  */
 import { sameData } from '$lib/utils/sameData';
 import { listPins, createPin, deletePin, reorderPins, type Pin } from '$lib/api/client';
 
 /** How long a pin shows that something just happened to it. The sidebar's `pin-flash` animations run as long. */
 const FLASH_MS = 900;
+/** The last list your server sent, drawn until the next one arrives. */
+const STORAGE_KEY = 'virtues-pins';
+
+function kept(): Pin[] {
+	try {
+		const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as unknown;
+		return Array.isArray(raw) ? raw.filter((p): p is Pin => !!p && typeof p.id === 'string' && typeof p.url === 'string') : [];
+	} catch {
+		return [];
+	}
+}
 
 class PinsStore {
-	pins = $state<Pin[]>([]);
+	#pins = $state<Pin[]>(typeof localStorage === 'undefined' ? [] : kept());
+
+	get pins(): Pin[] {
+		return this.#pins;
+	}
+
+	set pins(next: Pin[]) {
+		this.#pins = next;
+		try {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+		} catch {
+			// Full or blocked storage: the list waits for your server on the next start.
+		}
+	}
+
 	loaded = $state(false);
 	/**
-	 * The url of the pin something just happened to: a row or tab was filed
-	 * into its project, or your server just made it. Its row and its icon in
+	 * The url of the pin something just happened to: you just pinned it, a
+	 * row or tab was filed into its project, or your server just made it. Its row and its icon in
 	 * the hidden sidebar show the drop tint once, then let it go.
 	 */
 	flashed = $state<string | null>(null);
@@ -45,8 +74,7 @@ class PinsStore {
 	async add(url: string, label?: string | null, icon?: string | null): Promise<Pin> {
 		const pin = await createPin({ url, label, icon });
 		const at = this.pins.findIndex((p) => p.url === pin.url);
-		if (at >= 0) this.pins[at] = pin;
-		else this.pins = [...this.pins, pin];
+		this.pins = at >= 0 ? this.pins.map((p, i) => (i === at ? pin : p)) : [...this.pins, pin];
 		return pin;
 	}
 

@@ -57,10 +57,16 @@ describe('what the map shows for a range', () => {
 });
 
 describe('a calendar entry\'s place', () => {
-	const places = [{ name: 'Gym' }, { name: 'Gymnastics Center' }, { name: 'Ab' }];
+	const places = [{ name: 'Gym' }, { name: 'Gymnastics Center' }, { name: 'Ab' }, { name: 'Park' }, { name: 'Café Rosa' }];
 	it('takes the longest of your place names that the location holds', () => {
 		expect(namedPlace('Gymnastics Center, north door', places)?.name).toBe('Gymnastics Center');
 		expect(namedPlace('The gym on Oak Street', places)?.name).toBe('Gym');
 		expect(namedPlace('Lab meeting', places)).toBeNull();
+	});
+	it('matches a name only as whole words', () => {
+		expect(namedPlace('City Parking, level 2', places)).toBeNull();
+		expect(namedPlace('Gymnastics tryouts', places)).toBeNull();
+		expect(namedPlace('Picnic at the park', places)?.name).toBe('Park');
+		expect(namedPlace('Coffee at café rosa', places)?.name).toBe('Café Rosa');
 	});
 });

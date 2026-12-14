@@ -8,6 +8,7 @@ members = [
     "crates/virtues-iroh-ffi",
     "crates/virtues-reach-client",
     "crates/virtues-registry",
+    "crates/virtues-web-bundle",
     "crates/virtues-document",
     "crates/virtues-document-wasm",
     "skills",

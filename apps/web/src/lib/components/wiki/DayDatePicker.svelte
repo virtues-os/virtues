@@ -3,10 +3,12 @@
 
 	The day page's date is its own way to another day: click it and a month
 	opens under it. This and the days named at the foot of the page are how
-	you move between days.
+	you move between days. The days list's calendar button opens the same
+	month (`button`), and ⌘G opens it from the keyboard (`open`).
 -->
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import type { Placement } from "$lib/floating";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import { Popover } from "$lib/floating";
@@ -18,14 +20,26 @@
 		todaySlug: string;
 		onNavigateDay: (date: Date) => void;
 		/** What the trigger shows: the page's title. */
-		label: Snippet;
+		label?: Snippet;
+		/** A trigger of its own in place of the title, such as the days list's calendar button. */
+		button?: Snippet<[{ toggle: () => void; open: boolean }]>;
 		/** Hover text for the trigger. */
 		title?: string;
+		open?: boolean;
+		placement?: Placement;
 	}
 
-	let { pageDate, currentDateSlug, todaySlug, onNavigateDay, label, title }: Props = $props();
-
-	let open = $state(false);
+	let {
+		pageDate,
+		currentDateSlug,
+		todaySlug,
+		onNavigateDay,
+		label,
+		button,
+		title,
+		open = $bindable(false),
+		placement = "bottom-start",
+	}: Props = $props();
 	let month = $state(pageDate.getMonth());
 	let year = $state(pageDate.getFullYear());
 
@@ -59,11 +73,15 @@
 	}
 </script>
 
-<Popover bind:open placement="bottom-start" offset={6}>
+<Popover bind:open {placement} offset={6}>
 	{#snippet trigger({ toggle })}
-		<button type="button" class="trigger" {title} aria-haspopup="dialog" aria-expanded={open} onclick={toggle}>
-			{@render label()}
-		</button>
+		{#if button}
+			{@render button({ toggle, open })}
+		{:else}
+			<button type="button" class="trigger" {title} aria-haspopup="dialog" aria-expanded={open} onclick={toggle}>
+				{@render label?.()}
+			</button>
+		{/if}
 	{/snippet}
 	{#snippet children()}
 		<div class="calendar" role="dialog" aria-label="Go to a day">

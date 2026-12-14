@@ -6,6 +6,8 @@
 	import { reloadApp } from "$lib/reload";
 	import Button from "$lib/components/Button.svelte";
 	import ActionToolbar from "./ActionToolbar.svelte";
+	import PinBar from "./PinBar.svelte";
+	import { pinBarShown } from "$lib/pins/pinView";
 	import { provideTabId } from "$lib/stores/paneActions.svelte";
 	import { providePageKind, kindOf, pageWidth } from "$lib/stores/pageWidth.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
@@ -96,6 +98,7 @@
 >
 	{#if !mobileLayout.isMobile}
 		<ActionToolbar {tab} />
+		{#if pinBarShown(tab.id)}<PinBar {tab} />{/if}
 	{/if}
 	<div class="tab-body">
 		{#if ViewComponent}
@@ -103,7 +106,7 @@
 		{:else if loadFailed}
 			<div class="placeholder" role="alert">
 				<Icon icon="mynaui:refresh" />
-				<span class="title">This view didn't load</span>
+				<span class="title">This page didn't load</span>
 				<span class="subtitle">Your server may have just updated. Reload the app to get its latest version.</span>
 				<div class="actions">
 					<Button variant="secondary" onclick={() => (attempt += 1)}>Try again</Button>
@@ -114,7 +117,7 @@
 			<!-- Placeholder for unknown tab types -->
 			<div class="placeholder">
 				<Icon icon="mynaui:file" />
-				<span class="title">Unknown View</span>
+				<span class="title">Unknown page</span>
 				<span class="subtitle">Tab type: {tab.type}</span>
 			</div>
 		{/if}

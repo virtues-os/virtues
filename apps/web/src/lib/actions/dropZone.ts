@@ -116,6 +116,16 @@ function unregister(zone: Zone) {
 	}
 }
 
+/**
+ * Whether a zone around `node` takes this drag. A wider place that would
+ * also take it, the window's own drop for a dragged row (SplitContainer),
+ * asks first and leaves the drag to the zone.
+ */
+export function zoneTakes(node: Node, data: DataTransfer): boolean {
+	for (const zone of zones) if (zone.node.contains(node) && zone.params.accepts(data)) return true;
+	return false;
+}
+
 export const dropZone: Action<HTMLElement, DropZoneParams> = (node, params) => {
 	const zone: Zone = { node, params, active: false };
 

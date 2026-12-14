@@ -117,7 +117,7 @@ re-cut (`sessionize/carry.rs`).
   ids are carried the same way and have no redirects.
 - **After a re-cut** (`carry::settle`), a session that lost members leaves
   search at once, and what a model wrote from its words goes: link reasons, a
-  filed item's reason, and open `file` and story-arc suggestions. Lost members
+  filed item's reason, and open `file` suggestions. Lost members
   means fewer of the old ones, or any line of the old `content` missing.
 - **One writer at a time.** A re-cut and a title write take one advisory lock
   (`carry::lock`). The server has few database connections, so a page never
@@ -167,9 +167,9 @@ automated email get no call, and a message conversation needs three turns.
   written over, and clearing it asks for a new one at once. A session that
   grew is titled again only while you have not opened it.
 
-**Story arcs** (`sessionize/arcs.rs`). Three or more conversations linked by
-`continues`, none of them in a thread, become one thread suggestion, at most
-one a day. Accepting it files them into the new thread.
+A chain of conversations linked by `continues` is not suggested as a
+project. Such a chain is most often someone you talk to every few days, and
+suggestions built from them were almost all wrong.
 
 ## The conversation page
 
@@ -212,8 +212,8 @@ provider saw before a deletion is governed by that call's retention terms
 
 ## What leaves the server and what each persona gets
 
-Only the Lite call's input leaves. Cutting, ids, labels, story arcs and
-browsing stay on the server, and the manual says so in "Conversations and
+Only the Lite call's input leaves. Cutting, ids, labels and browsing stay on
+the server, and the manual says so in "Conversations and
 browsing" (`docs/setup/sources.md`).
 
 - **Narrative seeker:** a conversation read whole, with a title, a summary and
@@ -223,7 +223,6 @@ browsing" (`docs/setup/sources.md`).
 - **Tech prosumer:** rename in place, arriving at the exact message, and
   filing that is undone in one tap.
 - **Recovery:** what was said, in order, with no counts, scores or streaks.
-  Story arcs are only suggestions.
 - **Data sovereign:** browsing never leaves the server, and the manual says
   what the summaries send.
 
@@ -238,7 +237,7 @@ browsing" (`docs/setup/sources.md`).
 | 4 | Search: sessions indexed, hits with their conversation | `tools/semantic_search.rs` |
 | 5 | Audio on the shared shape, the day article by audio session | `sessionize/audio.rs`, `carry.rs` |
 | 6 | Email and AI chat conversations | `sessionize/threads.rs` |
-| 7 | Filing into threads, story arcs | `sessionize/arcs.rs`, `api/suggestions.rs` |
+| 7 | Filing into threads | `sessionize/summaries.rs`, `api/suggestions.rs` |
 | 8 | Browsing | `sessionize/browsing.rs`, `api/browsing.rs` |
 | Later | `is_conversation`; the speech-pause audio rule, which removed `changepoint.rs` and `virtues audio-check`; three audits' fixes; indexes for the passes (0138) | the same files |
 

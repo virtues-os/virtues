@@ -126,9 +126,9 @@
 	.title {
 		margin: 8px 0 0;
 		font-family: var(--font-serif);
-		font-size: 28px;
+		font-size: var(--text-title);
 		font-weight: 400;
-		line-height: 36px;
+		line-height: 40px;
 		color: var(--color-foreground);
 	}
 	.from {

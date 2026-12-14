@@ -144,8 +144,8 @@
 	{/if}
 
 	{#if background.sites?.length}
-		<h3 class="step">Your sites</h3>
-		<div class="cards" role="radiogroup" aria-label="Site" use:radioKeys>
+		<h3 class="step">From your skills</h3>
+		<div class="cards" role="radiogroup" aria-label="Skill" use:radioKeys>
 			{#each background.sites as s (s.id)}
 				{@render card(s.name, setting.kind === 'site' && setting.id === s.id, () => background.set(siteSetting(s.id)), [], 'site')}
 			{/each}

@@ -63,8 +63,10 @@ pub async fn headers_layer(req: Request, next: Next) -> Response {
     }
 
     if is_face {
-        // Framable by the box's own origin only; cross-origin framing still
-        // denied. Leave the handler's Content-Security-Policy in place.
+        // Leave the handler's Content-Security-Policy in place. Its
+        // `frame-ancestors` names the box's origin and the Mac and phone
+        // apps' (`faces::face_csp`), and a browser that reads it ignores
+        // this header. `SAMEORIGIN` is for a browser that does not.
         h.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
     } else {
         // Clickjacking — the box's UI must never render inside someone else's frame.

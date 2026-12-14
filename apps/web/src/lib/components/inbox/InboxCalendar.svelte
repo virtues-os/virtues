@@ -245,7 +245,7 @@
 	const isPast = (b: Block) => b.day < today || (b.day === today && b.end >= 0 && b.end <= nowHour);
 	const weekday = (day: string) => WEEKDAYS[(fromIsoDay(day).getDay() + 6) % 7];
 	const dateNum = (day: string) => Number(day.slice(8));
-	const spoken = (day: string) => fromIsoDay(day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+	const spoken = (day: string) => fromIsoDay(day).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 	const inMonth = (day: string) => Number(day.slice(5, 7)) === anchor.getMonth() + 1;
 	const hidden = (day: string) => range === 'day' && day !== anchorDay;
 	/**
@@ -387,7 +387,7 @@
 		return hour == null ? { ...base, start: -1, end: -1 } : { ...base, start: hour, end: Math.min(24, hour + lengthOf(it)) };
 	}
 
-	const landed = (l: Block) => `${fromIsoDay(l.day).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}${l.start >= 0 ? `, ${clock(l.start)}` : ''}`;
+	const landed = (l: Block) => `${fromIsoDay(l.day).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}${l.start >= 0 ? `, ${clock(l.start)}` : ''}`;
 
 	/**
 	 * Dropped on an hour, a task is planned for it and its due day stays.
@@ -508,7 +508,7 @@
 		if (!landing) pointer = null;
 	});
 	/** What the time beside the pointer says. */
-	const landingWords = (l: Block) => (l.start >= 0 ? span(l.start, l.end) : `${fromIsoDay(l.day).toLocaleDateString('en-US', { weekday: 'long' })}, no time`);
+	const landingWords = (l: Block) => (l.start >= 0 ? span(l.start, l.end) : `${fromIsoDay(l.day).toLocaleDateString(undefined, { weekday: 'long' })}, no time`);
 	/**
 	 * In a week, a Saturday or Sunday with nothing on it takes half a column,
 	 * so the weekdays beside the List have room for their titles.
@@ -563,7 +563,8 @@
 		</span>
 		<Segmented label="Range" value={range} options={RANGES} onchange={setRange} />
 		<span class="planbtn">
-			<Button onclick={planDefault}>{planLabel}</Button>
+			<!-- Secondary: the page's one primary is the empty week's, or Keep this plan. -->
+			<Button variant="secondary" onclick={planDefault}>{planLabel}</Button>
 			<IconButton icon="mynaui:chevron-down" label="More ways to plan" size="nested" onclick={planMenu} />
 		</span>
 	</div>
@@ -1188,6 +1189,11 @@
 		margin-top: -40px;
 		background: var(--color-page);
 		pointer-events: auto;
+	}
+	/* While a task is carried the card lets it through to the days under it:
+	   an open week is where you would drop one. */
+	.carrying .card {
+		pointer-events: none;
 	}
 	.headline {
 		margin: 0;

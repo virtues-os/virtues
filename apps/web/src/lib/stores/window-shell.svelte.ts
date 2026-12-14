@@ -28,8 +28,9 @@
  * top"), the main view has a strip of tabs across the window's top row.
  * Each tab (`MainTab`) holds its own stack and index. The selected tab's
  * are the window's `stack` and `index`, so everything above works on it
- * unchanged, and switching tabs swaps them. The doors and the pins stand at
- * the strip's start as tabs of their own (`homes`). With the sidebar shown
+ * unchanged, and switching tabs swaps them. The doors stand at the strip's
+ * start as tabs of their own (`homes`). Your pins are a bar under the main
+ * header (PinBar), and a pin opens as a plain tab. With the sidebar shown
  * the tabs wait, and the window's one stack goes on as before.
  */
 
@@ -70,11 +71,11 @@ export interface MainTab {
 	id: string;
 	stack: Tab[];
 	index: number;
-	/** The route of the door or pin this tab stands for. */
+	/** The route of the door this tab stands for. */
 	home?: string;
 }
 
-/** One tab as the strip draws it. `front` is null for a door or pin not opened yet. */
+/** One tab as the strip draws it. `front` is null for a door not opened yet. */
 export interface StripTab {
 	id: string;
 	home: string | null;
@@ -127,7 +128,7 @@ const HISTORY_CAP = 50;
 const SIDE_SETS_CAP = 50;
 /** How many closed tabs, main and side, Recently closed keeps. */
 const CLOSED_TABS_CAP = 10;
-/** The id the strip gives a door or pin that has no tab yet. */
+/** The id the strip gives a door that has no tab yet. */
 const HOME_ID_PREFIX = 'home:';
 
 /** The side pane's width until you drag it. */
@@ -159,7 +160,7 @@ function makeTab(input: TabInput): Tab {
 
 /**
  * The item a route would open, not stored anywhere: what the top strip draws
- * for a door or pin that has no tab yet.
+ * for a door that has no tab yet.
  */
 export function previewTab(route: string, label?: string): Tab {
 	const parsed = parseRoute(route);
@@ -203,13 +204,13 @@ class WindowShellStore {
 	 *  then follows the pointer instead of easing after it. */
 	sideResizing = $state(false);
 
-	/** The strip's tabs (tabs on top), the doors' and pins' among them. */
+	/** The strip's tabs (tabs on top), the doors' among them. */
 	tabs = $state<MainTab[]>([]);
 	/** The tab the main view shows, while the strip shows. */
 	selectedTabId = $state<string | null>(null);
 	/** Whether the strip shows: the hidden sidebar's tabs style, on a desktop. */
 	tabsOn = $state(false);
-	/** The doors' and pins' routes, in the strip's order (TabStrip sets them). */
+	/** The doors' routes, in the strip's order (TabStrip sets them). */
 	homes = $state<string[]>([]);
 	/** Tabs closed from the strip and the side pane, newest last. */
 	closed = $state<ClosedTab[]>([]);
@@ -313,7 +314,7 @@ class WindowShellStore {
 	}
 
 	/**
-	 * The strip, in its order: the doors and pins (`homes`), then the other
+	 * The strip, in its order: the doors (`homes`), then the other
 	 * tabs as you arranged them.
 	 */
 	get stripTabs(): StripTab[] {
@@ -341,7 +342,7 @@ class WindowShellStore {
 		return this.tabsOn && tab.id === this.selectedTabId;
 	}
 
-	/** The tabs that are neither a door nor a pin, in the strip's order. */
+	/** The tabs that are not a door, in the strip's order. */
 	private get plainTabs(): MainTab[] {
 		const homes = new Set(this.homes);
 		return this.tabs.filter((t) => !(t.home && homes.has(t.home)));
@@ -1086,11 +1087,13 @@ class WindowShellStore {
 		return this.pushMain(makeTab({ ...fields, route: effectiveRoute }));
 	}
 
-	/** Navigate one tab in place, pushing onto its own history. */
-	private walk(tabId: string, route: string, fields: TabFields): string {
+	/** Navigate one tab in place, pushing onto its own history, or with
+	 *  `replace`, taking the place of the entry it is on. */
+	private walk(tabId: string, route: string, fields: TabFields, replace = false): string {
 		const next = this.patchTab(tabId, (t) => {
 			const base = t.history.slice(0, t.historyIndex + 1);
-			base.push(route);
+			if (replace && base.length > 0) base[base.length - 1] = route;
+			else base.push(route);
 			const { history, index } = this.capHistory(base, base.length - 1);
 			return { ...t, ...fields, route, history, historyIndex: index, scrollPosition: 0 };
 		});
@@ -1224,6 +1227,25 @@ class WindowShellStore {
 		return this.wantsSide(options?.surface)
 			? this.openSideHere(route, options?.label)
 			: this.openMain(route, options?.label);
+	}
+
+	/**
+	 * Open a route in the item in front, in place: its view stays mounted and
+	 * Back walks that item's own history. Moving from one day to another uses
+	 * it, so the days list beside the page keeps its place and its scroll.
+	 * With `replace` the route takes the place of the entry the item is on,
+	 * so stepping through a list with the arrow keys leaves one Back entry.
+	 */
+	openInPlace(route: string, { surface, replace = false }: { surface?: Surface; replace?: boolean } = {}): string {
+		if (this.wantsSide(surface)) return this.openSideHere(route);
+		const main = this.main;
+		const { effectiveRoute, fields } = this.identityFromRoute(route);
+		if (!main || main.type === 'browser' || fields.type === 'browser') return this.open(route, { surface });
+		if (main.route === effectiveRoute) {
+			this.focus = 'main';
+			return main.id;
+		}
+		return this.walk(main.id, effectiveRoute, fields, replace);
 	}
 
 	/** The new chat on a surface that has no message yet, if there is one. */
@@ -1893,9 +1915,9 @@ class WindowShellStore {
 	}
 
 	/**
-	 * The doors' and pins' routes, in the order the strip shows them. A tab
-	 * whose door or pin went becomes a plain tab, first among them; a plain
-	 * tab showing a route just pinned stands with the pins.
+	 * The doors' routes, in the order the strip shows them. A tab whose door
+	 * went becomes a plain tab, first among them; a plain tab showing a new
+	 * door's route becomes that door's tab.
 	 */
 	setHomes(routes: string[]): void {
 		if (routes.length === this.homes.length && routes.every((r, i) => r === this.homes[i])) return;
@@ -1958,7 +1980,7 @@ class WindowShellStore {
 	}
 
 	/**
-	 * Select a strip tab. A door or pin with no tab yet (`home:` id) gets one.
+	 * Select a strip tab. A door with no tab yet (`home:` id) gets one.
 	 */
 	selectTab(id: string): void {
 		if (!this.tabsOn) return;
@@ -1981,7 +2003,7 @@ class WindowShellStore {
 	}
 
 	/**
-	 * Select the tab of a door or pin, making it on first use. Picked again
+	 * Select the tab of a door, making it on first use. Picked again
 	 * while it is selected, it goes back to its front page, a step Back can
 	 * undo.
 	 */
@@ -2009,7 +2031,7 @@ class WindowShellStore {
 	/**
 	 * Open a route in a tab of its own, after the selected one: ⌘-click, a
 	 * search result, a new thing. A tab that shows it already, or the door
-	 * or pin it names, is selected instead. Without the strip it opens in
+	 * it names, is selected instead. Without the strip it opens in
 	 * the main view. Returns the item's id.
 	 */
 	openTab(route: string, options: { label?: string } = {}): string {
@@ -2032,7 +2054,7 @@ class WindowShellStore {
 		return item.id;
 	}
 
-	/** Close a strip tab. A door or pin is not closed. */
+	/** Close a strip tab. A door is not closed. */
 	closeMainTab(id: string): void {
 		const tab = this.tabs.find((t) => t.id === id);
 		const plain = this.plainTabs;
@@ -2061,7 +2083,7 @@ class WindowShellStore {
 		this.persistTabState();
 	}
 
-	/** ⌘W with the strip: close the selected tab, unless it is a door or pin. */
+	/** ⌘W with the strip: close the selected tab, unless it is a door. */
 	closeSelectedTab(): void {
 		if (this.selectedTabId) this.closeMainTab(this.selectedTabId);
 	}
@@ -2081,7 +2103,7 @@ class WindowShellStore {
 		this.selectTab(strip[next].id);
 	}
 
-	/** ⌘1 to ⌘8 pick that tab, doors and pins counted; ⌘9 the last. */
+	/** ⌘1 to ⌘8 pick that tab, doors counted; ⌘9 the last. */
 	selectTabAt(n: number): void {
 		const strip = this.stripTabs;
 		const tab = n >= 9 ? strip[strip.length - 1] : strip[n - 1];
@@ -2123,6 +2145,65 @@ class WindowShellStore {
 			before ? this.tabs.indexOf(before) : this.tabs.length
 		);
 		this.showMainTab(tab);
+	}
+
+	/**
+	 * Whether a strip tab can open beside (`moveBeside`): a plain tab, and
+	 * not the last one while you are on it, which would leave the main view
+	 * with nothing to show.
+	 */
+	canMoveBeside(id: string): boolean {
+		if (!this.tabsOn || this.singleWindow) return false;
+		const plain = this.plainTabs;
+		const tab = plain.find((t) => t.id === id);
+		return !!tab && (plain.length > 1 || !this.isLive(tab));
+	}
+
+	/**
+	 * A strip tab dropped on the side pane, or on the right of the main view
+	 * while the pane is closed: what it shows opens beside the main item and
+	 * the tab leaves the strip, the reverse of `moveToStrip`. The item keeps
+	 * its id and its own Back, so its view moves across instead of loading
+	 * again. Dropping the tab you are on selects the tab on its right, else
+	 * its left, first, so it opens beside the tab you land on.
+	 */
+	moveBeside(id: string): void {
+		if (!this.canMoveBeside(id)) return;
+		const plain = this.plainTabs;
+		const tab = plain.find((t) => t.id === id)!;
+		const live = this.isLive(tab);
+		const stack = live ? [...this.stack] : tab.stack;
+		const item = stack[live ? this.index : tab.index];
+		if (!item) return;
+		this.tabs = this.tabs.filter((t) => t.id !== id);
+		if (live) {
+			const at = plain.indexOf(tab);
+			const rest = plain.filter((t) => t.id !== id);
+			this.showMainTab(rest[at] ?? rest[at - 1]);
+		}
+		// The side sets of the tab's items go with it, as on close: the item
+		// it showed is a side tab now, and a side tab has no set of its own.
+		for (const other of stack) {
+			const key = setKeyOf(other);
+			if (!this.anyItemKeyed(key)) delete this.sides[key];
+		}
+		const key = this.mainKey;
+		if (!key) return;
+		const set = this.setFor(key);
+		const there = set.tabs.find((t) => t.route === item.route);
+		if (there) {
+			// Already beside: the dropped tab's copy comes to the front instead.
+			set.activeTabId = there.id;
+		} else {
+			const at = set.tabs.findIndex((t) => t.id === set.activeTabId);
+			const tabs = [...set.tabs];
+			tabs.splice(at === -1 ? tabs.length : at + 1, 0, { ...item });
+			set.tabs = tabs;
+			set.activeTabId = item.id;
+		}
+		set.open = true;
+		this.persistTabState();
+		this.syncActiveToUrl(false);
 	}
 
 	/** Size the side pane, in px. SplitContainer keeps it inside the window. */

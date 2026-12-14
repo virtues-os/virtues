@@ -3,7 +3,8 @@
 **Status:** Decided 2026-12-13, nothing built. The owner chose to fold
 server tasks into skills that day, as decision 5 of
 [skill-views-plan.md](skill-views-plan.md). This plan says how, and he
-answered its four questions the same day ("Decided").
+answered its four questions the same day ("Decided"). The plan was checked
+against the code again on 2026-12-14.
 
 A folder with a `SKILL.md` is a skill. Today the app calls one a task when
 it runs a program, lists those on their own page in Settings and opens them
@@ -74,8 +75,11 @@ Earlier words of his that this plan has to respect:
 - **Its own page** opens at `/server-task/<name>`, or
   `/server-task/google-gmail-sync.<account id>` for one account's sync. It
   is one page with no switch: when it runs, how its runs went and its
-  technical details (`onePage` in `SkillDetailView.svelte`). Its trail
-  leads back to Settings and not to Skills (`tabs/crumbs.ts`).
+  technical details (`onePage` in `SkillDetailView.svelte`). Its path in
+  the code is under Settings and not under Skills (`tabs/crumbs.ts`). No
+  screen draws that path for a skill, since the window's header no longer
+  names the page. A feedback note sent from the page says it came from
+  Settings (`currentPageName` in `stores/feedback.svelte.ts`).
 - **The word Task** is printed for a program in three places: "Open task"
   on a right-click under Yours, "Delete task" in the delete dialog, and
   "Server task" as a tab's label before the page loads (`KIND_WORD`,
@@ -113,10 +117,10 @@ The right-hand column is this plan's wording. None of it is the owner's.
 | A tab's label before the page loads | "Server task" | "Skill" | `tabs/registry.ts` |
 | Keys | "What your sites and tasks sign in with, such as an API key.", "No keys yet. Add one when a site or a task asks for it.", "Capitals, digits and underscores, as the site or task names it." | "What your skills sign in with, such as an API key.", "No keys yet. Add one when a skill asks for it.", "Capitals, digits and underscores, as the skill names it." | `DataSettings.svelte`, `KeysView.svelte` |
 | An agent key's page | "Sites, skills and tasks" | "Skills" | `DeviceView.svelte` |
-| The model for background work | "Titles, summaries and scheduled tasks." in two places | "Titles, summaries and skills that run on a schedule." | `ByoPage.svelte`, `stores/modelSlots.svelte.ts` |
+| The model for background work | "Titles, summaries and scheduled tasks.", and the caption "Titles, summaries, and scheduled tasks" | "Titles, summaries and skills that run on a schedule.", and the caption without its period | `ByoPage.svelte`, `stores/modelSlots.svelte.ts` |
 | The Tools setting | "Turn a tool off and your assistant won't use it, in a chat or in a task." | checked in slice 3: "task" here may mean a skill's run or a task you gave your assistant | `CapabilitiesSettings.svelte` |
 | The address | `/server-task/<name>`, `/virtues/server-tasks` | `/skill/<name>`, `/skills` | `lib/skills/routes.ts` |
-| The trail above a program's page | leads to Settings | leads to Skills | `tabs/crumbs.ts` |
+| Where a feedback note says it came from, on a program's page | Settings | Skills | `tabs/crumbs.ts` |
 | The manual | the glossary's Task entry says your server "has tasks of its own" and sends you to Server tasks | reworded after the release (slice 5) | `docs/understand/glossary.md` |
 
 [skill-views-plan.md](skill-views-plan.md) rewords some of the same
@@ -192,7 +196,8 @@ that open in place, and then the fold "Runs only when asked".
 - It stays one page with no switch, for the reason the code gives today: a
   second side would list the same runs again. The rule reads "runs a
   program and has no view" in place of the kind.
-- Its trail leads to Skills.
+- Its path in the code is under Skills, which is what a feedback note sent
+  from the page names.
 
 ### Turning one off
 
@@ -258,10 +263,12 @@ own commit and names what proves it.
    that failed.
 3. **The words.** Every string in the table, the address word
    (`lib/skills/routes.ts`, `utils/iconHelpers.ts`, `tabs/registry.ts`),
-   the trail (`tabs/crumbs.ts`), and the `skill` tool's description, which
+   the path (`tabs/crumbs.ts`), and the `skill` tool's description, which
    has a size limit that a test checks
-   (`tool_definitions_stay_inside_their_budgets`). Proof: `routes.test.ts`
-   and `crumbs.test.ts`.
+   (`tool_definitions_stay_inside_their_budgets`). The icon for an address
+   (`kindGlyph` in `utils/iconHelpers.ts`) keeps reading `/site/` and
+   `/server-task/`, since both keep opening. Proof: `routes.test.ts`,
+   `crumbs.test.ts` and `iconHelpers.test.ts`.
 4. **The server's side.** The pin rewrite and its test in
    `former_ids.rs`. `kind_of` and its test stay, since the API still sends
    the value.

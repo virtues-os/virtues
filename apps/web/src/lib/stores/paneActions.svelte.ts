@@ -247,24 +247,25 @@ export function usePageStatus(mark: () => StatusMark | null | undefined): { read
 
 /**
  * Set where the page of the tab a component is drawn in is, from anywhere
- * under its view (see `usePageActions`). The toolbar names the page from
- * the path's last segment. While `inToolbar` is false the component draws
- * its own breadcrumb.
+ * under its view (see `usePageActions`). Recents reads the open item's
+ * project from it, in the sidebar and in the phone's menu (itemProject.ts),
+ * and the toolbar reads `overCover`.
  *
- * The phone has no toolbar, but the path is set there too: its menu reads
- * the open item's project from it (itemProject.ts).
+ * `desktop` is true in a tab on the desktop, where a page draws only the
+ * line above its heading (`PageParent`). Elsewhere the component draws its
+ * whole breadcrumb.
  */
-export function usePageCrumbs(path: () => CrumbPath | null | undefined): { readonly inToolbar: boolean } {
+export function usePageCrumbs(path: () => CrumbPath | null | undefined): { readonly desktop: boolean } {
 	const tabId = getContext<(() => string) | undefined>(TAB_ID);
-	const inToolbar = $derived(!!tabId && !mobileLayout.isMobile);
+	const desktop = $derived(!!tabId && !mobileLayout.isMobile);
 	$effect(() => {
 		const p = path();
 		if (!p || !tabId) return;
 		return paneActions.setCrumbs(tabId(), p);
 	});
 	return {
-		get inToolbar() {
-			return inToolbar;
+		get desktop() {
+			return desktop;
 		},
 	};
 }

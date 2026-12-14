@@ -3,39 +3,36 @@
 //!
 //! The wall has two sides. "This week" is the pass's window: the day
 //! pages, each night's sleep beside your usual range, the named places you
-//! went, what's coming up on the calendar, the suggested projects. "Over the
+//! went, what's coming up on the calendar. "Over the
 //! years" is your longer history: favorite photos from any year, the people
 //! you have messaged for years, the places your calendar goes back to, and
 //! the findings, which compare years of nights.
 //!
 //! Most of it is read from existing tables when the page asks ([`wall`]).
 //! The people and places over the years read years of rows, so the compose
-//! step reads them once and keeps them ([`read_years`]). The day pages, the
-//! findings and the suggested projects come from `setup_pass` itself. None
+//! step reads them once and keeps them ([`read_years`]). The day pages and
+//! the findings come from `setup_pass` itself. None
 //! of it needs a model, so the wall stands even when the compose step is
 //! skipped.
 //!
 //! The compose step ([`compose`]) is the pass's last step. It makes one
 //! model call, with no tools and no loop, on the Standard slot, over a
-//! capped digest of what the pass made: the written day pages, the
-//! findings, and the suggested projects with their evidence. Each digest
-//! line carries a handle (`d3`, `f1`, `s2`, `s2.e1`, `y1`), and the reply
-//! cites handles only. It asks for these:
+//! capped digest of what the pass made: the written day pages and the
+//! findings, with a little of the longer history. Each digest line carries
+//! a handle (`d3`, `f1`, `y1`), and the reply cites handles only. It asks
+//! for these:
 //!
 //! - two sentences for the middle of the wall: what your life is about right
-//!   now, citing the days, findings or projects, and what has run through it
+//!   now, citing the days or findings, and what has run through it
 //!   for years, citing the longer history (`y1`);
 //! - the first read: a short piece about the week, two or three
 //!   paragraphs, each citing the days or findings it rests on, saved as a
 //!   page;
-//! - a pull quote, one sentence copied from a day page;
-//! - first tasks for each suggested project, each resting on one evidence
-//!   line of that project, with no dates.
+//! - a pull quote, one sentence copied from a day page.
 //!
 //! Code checks every part before it is stored ([`check`]): a cited handle
 //! must be in the digest, the quote must appear word for word in its day,
-//! a task's evidence must be its own project's, and nothing may count or
-//! rank what the person did. A part that fails is dropped.
+//! and nothing may count or rank what the person did. A part that fails is dropped.
 //!
 //! The step runs once. It starts nothing when the pass is at its spend
 //! limit (`setup_pass::at_limit`), and its call is billed under [`FEATURE`],
@@ -52,7 +49,7 @@
 //! that exists. The run is marked ended however it ends, so the pass can
 //! finish.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -75,8 +72,6 @@ const MAX_COMING_UP: usize = 3;
 const MAX_PLACES: usize = 8;
 const MAX_PEOPLE: usize = 6;
 const MAX_PHOTOS: usize = 4;
-/// How many first tasks one project may get.
-const MAX_TASKS: usize = 3;
 /// The first read's length, in words, all paragraphs together.
 const MAX_READ_WORDS: usize = 260;
 /// How much of the first read's opening paragraph its card shows.
@@ -227,8 +222,6 @@ pub struct Compose {
     pub always_line: Option<String>,
     pub first_read: Option<FirstRead>,
     pub quote: Option<Quote>,
-    /// First tasks by suggestion id, for open suggestions only.
-    pub tasks: BTreeMap<String, Vec<TaskProposal>>,
     pub discoveries: Vec<Discovery>,
     pub years: Years,
 }
@@ -245,14 +238,6 @@ pub struct Quote {
     pub text: String,
     pub route: String,
     pub label: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TaskProposal {
-    pub id: String,
-    pub title: String,
-    pub from_route: String,
-    pub from_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -613,7 +598,6 @@ pub async fn composed(pool: &PgPool) -> Result<Compose> {
             always_line: None,
             first_read: None,
             quote: None,
-            tasks: BTreeMap::new(),
             discoveries: Vec::new(),
             years: Years::default(),
         });
@@ -636,17 +620,6 @@ pub async fn composed(pool: &PgPool) -> Result<Compose> {
         }),
         _ => None,
     };
-    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT p.suggestion_id, p.id, p.title, p.from_route, p.from_label FROM app_setup_task_proposals p \
-         JOIN app_project_suggestions s ON s.id = p.suggestion_id \
-         WHERE s.status = 'open' ORDER BY p.suggestion_id, p.position",
-    )
-    .fetch_all(pool)
-    .await?;
-    let mut tasks: BTreeMap<String, Vec<TaskProposal>> = BTreeMap::new();
-    for (suggestion, id, title, from_route, from_label) in rows {
-        tasks.entry(suggestion).or_default().push(TaskProposal { id, title, from_route, from_label });
-    }
     let discoveries = sqlx::query_as::<_, (String, String, String, Vec<String>)>(
         "SELECT id, title, line, routes FROM app_setup_discoveries ORDER BY position",
     )
@@ -655,7 +628,7 @@ pub async fn composed(pool: &PgPool) -> Result<Compose> {
     .into_iter()
     .map(|(id, title, line, routes)| Discovery { id, title, line, routes })
     .collect();
-    Ok(Compose { state, now_line, now_receipts: now_receipts.0, always_line, first_read, quote, tasks, discoveries, years: years.0 })
+    Ok(Compose { state, now_line, now_receipts: now_receipts.0, always_line, first_read, quote, discoveries, years: years.0 })
 }
 
 /// A page's first paragraph as plain text, for the card under the title,
@@ -692,7 +665,6 @@ impl WeekdayName for NaiveDate {
 
 /// A new pass starts this step over: waiting, with nothing stored.
 pub async fn reset(tx: &mut sqlx::PgConnection) -> Result<()> {
-    sqlx::query("DELETE FROM app_setup_task_proposals").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM app_setup_discoveries").execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO app_setup_meet (id, state) VALUES ('meet', 'waiting') \
@@ -745,18 +717,9 @@ async fn day_pages(pool: &PgPool) -> Result<Vec<DayPage>> {
 struct Input {
     days: Vec<DayPage>,
     findings: Vec<String>,
-    projects: Vec<Project>,
     years: Years,
     /// Favorite photos from any year: the year and its caption.
     photos: Vec<(i32, String)>,
-}
-
-struct Project {
-    id: String,
-    name: String,
-    brief: String,
-    /// Evidence lines with a route: (text, route).
-    evidence: Vec<(String, String)>,
 }
 
 impl Input {
@@ -770,14 +733,7 @@ impl Input {
         for (i, f) in self.findings.iter().enumerate() {
             out.push_str(&format!("[f{}] {}\n", i + 1, f));
         }
-        out.push_str("</findings>\n<projects>\n");
-        for (i, t) in self.projects.iter().enumerate() {
-            out.push_str(&format!("[s{}] {}: {}\n", i + 1, t.name, t.brief));
-            for (j, (text, _)) in t.evidence.iter().enumerate() {
-                out.push_str(&format!("  [s{}.e{}] {}\n", i + 1, j + 1, text));
-            }
-        }
-        out.push_str("</projects>\n<years>\n");
+        out.push_str("</findings>\n<years>\n");
         for (i, line) in self.year_lines().iter().enumerate() {
             out.push_str(&format!("[y{}] {}\n", i + 1, line));
         }
@@ -797,22 +753,12 @@ impl Input {
 async fn gather(pool: &PgPool, tz: Tz, years: Years) -> Result<Input> {
     let days = day_pages(pool).await?;
     let findings = crate::api::findings::setup_findings(pool, tz).await?.into_iter().map(|f| f.sentence).collect();
-    let projects = crate::api::project_suggestions::list_open(pool)
-        .await?
-        .into_iter()
-        .map(|s| Project {
-            id: s.id,
-            name: s.name,
-            brief: s.brief,
-            evidence: s.evidence.into_iter().filter_map(|e| Some((e.text, e.route?))).collect(),
-        })
-        .collect();
     let photos = year_photos(pool).await?;
-    Ok(Input { days, findings, projects, years, photos })
+    Ok(Input { days, findings, years, photos })
 }
 
 /// The pass's last step: read the longer history, then write the two
-/// sentences, the first read, the quote and the first tasks, once. A pass
+/// sentences, the first read and the quote, once. A pass
 /// from before this step has no row, and nothing runs.
 pub async fn compose(pool: &PgPool, tz: Tz) -> Result<()> {
     match state(pool).await?.as_deref() {
@@ -832,7 +778,7 @@ pub async fn compose(pool: &PgPool, tz: Tz) -> Result<()> {
     sqlx::query("UPDATE app_setup_meet SET state = 'running' WHERE id = 'meet'").execute(pool).await?;
 
     let input = gather(pool, tz, years).await?;
-    if input.days.len() < MIN_DAYS_FOR_READ && input.projects.is_empty() {
+    if input.days.len() < MIN_DAYS_FOR_READ {
         tracing::info!(days = input.days.len(), "setup meet: too little to compose from - no model call");
         return end(pool, "skipped", Some("thin")).await;
     }
@@ -871,18 +817,17 @@ pub async fn compose(pool: &PgPool, tz: Tz) -> Result<()> {
 
 const SYSTEM_PROMPT: &str = r#"You read what one person's server made in its first pass over their last week, with a little of their longer history, and write a few small things for the page that closes their setup, called Meet yourself.
 
-Each line in the digest starts with a handle in brackets: days [d1], findings [f1], suggested projects [s1], each project's evidence [s1.e1], and the longer history [y1]. Cite by handle only, and only handles that are in the digest. Never describe anything the cited lines do not show.
+Each line in the digest starts with a handle in brackets: days [d1], findings [f1], and the longer history [y1]. Cite by handle only, and only handles that are in the digest. Never describe anything the cited lines do not show.
 
-1. now: one sentence that starts "Right now you're" and says what this person's life is about this week, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite what it rests on, preferring a project's evidence lines ([s1.e2]) over whole days, since the page shows each cited record beside the sentence.
+1. now: one sentence that starts "Right now you're" and says what this person's life is about this week, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite the days or findings it rests on. The page shows each cited day beside the sentence.
 2. always: one sentence that starts "For years:" and names the people, places or habits that run through the [y] lines. 25 words at most. Cite the [y] lines it rests on. Return null if there are no [y] lines or nothing clear runs through them.
 3. first_read: what this week was like, written to the person as "you". A title of four to ten words, sentence case, with no period. Then two or three short paragraphs, 220 words at most in all. Each paragraph cites the days or findings it rests on. Be plain, warm and specific, and do not flatter. If the digest has fewer than three days, return null for first_read.
 4. quote: one sentence copied exactly, character for character, from one day's text: a vivid, ordinary moment, never a judgment of the person. Give the day's handle and the sentence. Return null if none fits.
-5. tasks: for each project, up to three first steps the person could take next, each resting on one evidence line of that same project. A title of two to eight words that starts with a verb, sentence case, with no period. No dates, deadlines or reminders. Leave a project without tasks when nothing is clear.
 
 Never count or rank anything the person did: no "three times", "most days", "every night" or "more than ever". Leave out health conditions, intimacy, grief, family conflict, money trouble and habits someone might be trying to change, even if a day mentions them. No em dashes and no emoji.
 
 Reply with JSON only, in this shape:
-{"now":{"text":"Right now you're ...","cite":["d2","s1"]},"always":{"text":"For years: ...","cite":["y1","y3"]},"first_read":{"title":"...","paragraphs":[{"text":"...","cite":["d2","f1"]}]},"quote":{"day":"d3","text":"..."},"tasks":[{"project":"s1","title":"...","from":"s1.e2"}]}"#;
+{"now":{"text":"Right now you're ...","cite":["d2","f1"]},"always":{"text":"For years: ...","cite":["y1","y3"]},"first_read":{"title":"...","paragraphs":[{"text":"...","cite":["d2","f1"]}]},"quote":{"day":"d3","text":"..."}}"#;
 
 #[derive(Debug, Default, Deserialize)]
 struct Reply {
@@ -894,8 +839,6 @@ struct Reply {
     first_read: Option<ReadReply>,
     #[serde(default)]
     quote: Option<QuoteReply>,
-    #[serde(default)]
-    tasks: Vec<TaskReply>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -930,16 +873,6 @@ struct QuoteReply {
     text: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct TaskReply {
-    #[serde(default)]
-    project: String,
-    #[serde(default)]
-    title: String,
-    #[serde(default)]
-    from: String,
-}
-
 /// The JSON object in a reply, fences and all around it.
 fn parse_reply(raw: &str) -> Option<Reply> {
     let s = raw.find('{')?;
@@ -959,8 +892,6 @@ struct Checked {
     read: Option<(String, Vec<(String, Vec<usize>)>)>,
     /// The day index and the sentence.
     quote: Option<(usize, String)>,
-    /// Project index, title, evidence index.
-    tasks: Vec<(usize, String, usize)>,
 }
 
 /// A handle's text without its brackets: `[d3]` and `d3` alike.
@@ -990,29 +921,21 @@ fn word_count(s: &str) -> usize {
 }
 
 /// Keep each part of the reply every check passes. A cited handle must be
-/// one the digest showed; the quote must be in its day's text word for
-/// word; a task must rest on its own project's evidence.
+/// one the digest showed, and the quote must be in its day's text word for
+/// word.
 fn check(reply: Reply, input: &Input) -> Checked {
     let day_of = |h: &str| h.strip_prefix('d').and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=input.days.len()).contains(n)).map(|n| n - 1);
     let finding_ok = |h: &str| h.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=input.findings.len()).contains(&n));
 
     let mut out = Checked::default();
 
-    let project_ok = |h: &str| h.strip_prefix('s').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=input.projects.len()).contains(&n));
     let year_count = input.year_lines().len();
     let year_ok = |h: &str| h.strip_prefix('y').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=year_count).contains(&n));
-    let evidence_of = |h: &str| -> Option<(usize, usize)> {
-        let (t, e) = h.strip_prefix('s')?.split_once(".e")?;
-        let (t, e) = (t.parse::<usize>().ok()?.checked_sub(1)?, e.parse::<usize>().ok()?.checked_sub(1)?);
-        (t < input.projects.len() && e < input.projects[t].evidence.len()).then_some((t, e))
-    };
     if let Some(line) = reply.now {
         let cited: Vec<String> = line.cite.iter().filter_map(handle).collect();
-        out.now_line = checked_line(line, "Right now", 30, &|h| {
-            day_of(h).is_some() || finding_ok(h) || project_ok(h) || evidence_of(h).is_some()
-        });
+        out.now_line = checked_line(line, "Right now", 30, &|h| day_of(h).is_some() || finding_ok(h));
         if out.now_line.is_some() {
-            out.now_receipts = now_receipts(&cited, input, &day_of, &evidence_of);
+            out.now_receipts = now_receipts(&cited, input, &day_of);
         }
     }
     out.always_line = reply.always.and_then(|l| checked_line(l, "For years", 25, &year_ok));
@@ -1058,40 +981,6 @@ fn check(reply: Reply, input: &Input) -> Checked {
         }
     }
 
-    let mut per_project: HashMap<usize, Vec<String>> = HashMap::new();
-    for t in reply.tasks {
-        let Some(project) = t
-            .project
-            .trim()
-            .trim_matches(['[', ']'])
-            .strip_prefix('s')
-            .and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| (1..=input.projects.len()).contains(n))
-            .map(|n| n - 1)
-        else {
-            continue;
-        };
-        let from = t.from.trim().trim_matches(['[', ']']);
-        let Some(evidence) = from
-            .strip_prefix(&format!("s{}.e", project + 1))
-            .and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| (1..=input.projects[project].evidence.len()).contains(n))
-            .map(|n| n - 1)
-        else {
-            continue;
-        };
-        let title = tidy(&t.title).trim_end_matches('.').to_string();
-        let words = word_count(&title);
-        let kept = per_project.entry(project).or_default();
-        if !(2..=8).contains(&words) || title.chars().count() > 70 || counts(&title) || kept.len() >= MAX_TASKS {
-            continue;
-        }
-        if kept.iter().any(|k| k.eq_ignore_ascii_case(&title)) {
-            continue;
-        }
-        kept.push(title.clone());
-        out.tasks.push((project, title, evidence));
-    }
     out
 }
 
@@ -1131,57 +1020,25 @@ fn page_content(paragraphs: &[(String, Vec<usize>)], days: &[DayPage]) -> String
         .join("\n\n")
 }
 
-/// The records a sentence's citations name, at most [`MAX_RECEIPTS`], each
-/// once: a day page for a day, a project's evidence for a project (its first
-/// line) or for one of its lines. A finding has no record of its own and
-/// shows as its own card.
-fn now_receipts(
-    cited: &[String],
-    input: &Input,
-    day_of: &dyn Fn(&str) -> Option<usize>,
-    evidence_of: &dyn Fn(&str) -> Option<(usize, usize)>,
-) -> Vec<crate::api::setup_wall::Receipt> {
+/// The day pages a sentence's citations name, at most [`MAX_RECEIPTS`],
+/// each once. A finding has no record of its own and shows as its own card.
+fn now_receipts(cited: &[String], input: &Input, day_of: &dyn Fn(&str) -> Option<usize>) -> Vec<crate::api::setup_wall::Receipt> {
     let mut out: Vec<crate::api::setup_wall::Receipt> = Vec::new();
-    for h in cited {
-        let receipt = if let Some(d) = day_of(h) {
-            let day = &input.days[d];
-            Some(crate::api::setup_wall::Receipt {
-                label: format!("Day page · {}", day.date.weekday_name()),
-                text: String::new(),
-                route: format!("/day/day_{}", day.date.format("%Y-%m-%d")),
-            })
-        } else {
-            evidence_of(h)
-                .or_else(|| {
-                    let t = h.strip_prefix('s')?.parse::<usize>().ok()?.checked_sub(1)?;
-                    (t < input.projects.len() && !input.projects[t].evidence.is_empty()).then_some((t, 0))
-                })
-                .map(|(t, e)| {
-                    let (text, route) = &input.projects[t].evidence[e];
-                    crate::api::setup_wall::receipt_for(route, text)
-                })
+    for d in cited.iter().filter_map(|h| day_of(h)) {
+        let day = &input.days[d];
+        let r = crate::api::setup_wall::Receipt {
+            label: format!("Day page · {}", day.date.weekday_name()),
+            text: String::new(),
+            route: format!("/day/day_{}", day.date.format("%Y-%m-%d")),
         };
-        if let Some(r) = receipt {
-            if !out.iter().any(|o| o.route == r.route) {
-                out.push(r);
-            }
+        if !out.iter().any(|o| o.route == r.route) {
+            out.push(r);
         }
         if out.len() == MAX_RECEIPTS {
             break;
         }
     }
     out
-}
-
-/// An evidence line as a task's "from" label, cut at a word near 60
-/// characters.
-fn from_label(text: &str) -> String {
-    let text = text.trim();
-    if text.chars().count() <= 60 {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(60).collect();
-    cut.rsplit_once(' ').map(|(head, _)| head).unwrap_or(&cut).to_string()
 }
 
 async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
@@ -1209,24 +1066,6 @@ async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
         Some((d, text)) => (Some(text.clone()), Some(input.days[*d].date)),
         None => (None, None),
     };
-    let mut tx = pool.begin().await?;
-    for (position, (project, title, evidence)) in checked.tasks.iter().enumerate() {
-        let t = &input.projects[*project];
-        let (text, route) = &t.evidence[*evidence];
-        let id = crate::ids::generate_id("stask", &[&t.id, title, &position.to_string()]);
-        sqlx::query(
-            "INSERT INTO app_setup_task_proposals (id, suggestion_id, title, from_route, from_label, position) \
-             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(&id)
-        .bind(&t.id)
-        .bind(title)
-        .bind(route)
-        .bind(from_label(text))
-        .bind(position as i32)
-        .execute(&mut *tx)
-        .await?;
-    }
     sqlx::query(
         "UPDATE app_setup_meet SET state = 'done', outcome = NULL, first_read_page_id = $1, quote_text = $2, \
            quote_day = $3, now_line = $4, always_line = $5, now_receipts = $6, ended_at = now() WHERE id = 'meet'",
@@ -1237,51 +1076,9 @@ async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
     .bind(&checked.now_line)
     .bind(&checked.always_line)
     .bind(sqlx::types::Json(&checked.now_receipts))
-    .execute(&mut *tx)
+    .execute(pool)
     .await?;
-    tx.commit().await?;
     Ok(())
-}
-
-/// Saying yes to a suggestion from Meet yourself: make the first tasks the
-/// person kept, in the new project. The proposals are used up, so a second
-/// yes makes no second set.
-pub async fn accept_tasks(pool: &PgPool, suggestion_id: &str, project_id: &str, task_ids: &[String]) -> Result<usize> {
-    if task_ids.is_empty() {
-        return Ok(0);
-    }
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT title, from_route FROM app_setup_task_proposals \
-         WHERE suggestion_id = $1 AND id = ANY($2) ORDER BY position",
-    )
-    .bind(suggestion_id)
-    .bind(task_ids)
-    .fetch_all(pool)
-    .await?;
-    if rows.is_empty() {
-        return Ok(0);
-    }
-    let tasks = rows
-        .into_iter()
-        .map(|(title, from_route)| crate::api::tasks::NewTask {
-            title,
-            project_id: Some(project_id.to_string()),
-            source_url: Some(from_route),
-            ..Default::default()
-        })
-        .collect();
-    let made = crate::api::tasks::create_tasks(
-        pool,
-        tasks,
-        crate::api::tasks::Origin::Owner,
-        &crate::api::tasks::Writer::owner(),
-    )
-    .await?;
-    sqlx::query("DELETE FROM app_setup_task_proposals WHERE suggestion_id = $1")
-        .bind(suggestion_id)
-        .execute(pool)
-        .await?;
-    Ok(made.len())
 }
 
 // ── The skill's discoveries ─────────────────────────────────────────────────
@@ -1377,8 +1174,7 @@ async fn run_skill(pool: &PgPool, input: &Input) -> Result<Vec<Card>> {
         tracing::warn!("setup meet: the skill's last message was not the JSON asked for");
         return Ok(Vec::new());
     };
-    let mut taken: HashSet<String> = input.projects.iter().map(|t| t.name.to_lowercase()).collect();
-    taken.extend(input.days.iter().map(|d| d.title.to_lowercase()));
+    let mut taken: HashSet<String> = input.days.iter().map(|d| d.title.to_lowercase()).collect();
     taken.extend(first_read.iter().map(|t| t.to_lowercase()));
     let cards = shape_cards(reply, &taken);
     keep_real_routes(pool, cards).await
@@ -1398,11 +1194,7 @@ fn skill_brief(input: &Input, first_read: Option<&str>) -> String {
     for f in &input.findings {
         out.push_str(&format!("- {f}\n"));
     }
-    out.push_str("</findings>\n<projects>\n");
-    for t in &input.projects {
-        out.push_str(&format!("- {}: {}\n", t.name, t.brief));
-    }
-    out.push_str("</projects>\n");
+    out.push_str("</findings>\n");
     if let Some(title) = first_read {
         out.push_str(&format!("<first_read>{title}</first_read>\n"));
     }
@@ -1510,15 +1302,6 @@ mod tests {
                 day("2030-03-03", "Packing", "Boxes all afternoon, then pizza with David Okafor."),
             ],
             findings: vec!["You sleep longer after an early walk.".into()],
-            projects: vec![Project {
-                id: "tsug_move".into(),
-                name: "Moving house".into(),
-                brief: "Boxes and a lease.".into(),
-                evidence: vec![
-                    ("Mar 1, to Nick: can you help with the couch?".into(), "/record/communication_message/m1".into()),
-                    ("Lease draft from the landlord".into(), "/record/communication_email/e1".into()),
-                ],
-            }],
             years: Years {
                 people: vec![LongPerson { name: "Nick".into(), route: "/person/person_n".into(), since: 2014 }],
                 places: vec![ReturnPlace { name: "Café Rosa".into(), when: "since 2021".into() }],
@@ -1536,8 +1319,6 @@ mod tests {
         let d = input().digest();
         assert!(d.contains("[d1] 2030-03-01 (Friday). A slow Friday"));
         assert!(d.contains("[f1] You sleep longer after an early walk."));
-        assert!(d.contains("[s1] Moving house: Boxes and a lease."));
-        assert!(d.contains("  [s1.e2] Lease draft from the landlord"));
     }
 
     #[test]
@@ -1550,14 +1331,7 @@ mod tests {
   {"text":"You texted Nick five times about the couch.","cite":["d2"]},
   {"text":"The weekend went to the market and to packing.","cite":["[d2]","d3"]}
 ]},
-"quote":{"day":"d1","text":"The light on the water was the best part of the day."},
-"tasks":[
-  {"project":"s1","title":"Ask Nick about the couch","from":"s1.e1"},
-  {"project":"s1","title":"Sign the lease","from":"s1.e2"},
-  {"project":"s1","title":"Rent a van","from":"s2.e1"},
-  {"project":"s9","title":"Do something","from":"s9.e1"},
-  {"project":"s1","title":"Go","from":"s1.e1"}
-]}
+"quote":{"day":"d1","text":"The light on the water was the best part of the day."}}
 ```"#,
         );
         let c = check(r, &input());
@@ -1567,8 +1341,6 @@ mod tests {
         assert_eq!(texts, ["You started your days on the river path.", "The weekend went to the market and to packing."]);
         assert_eq!(paragraphs[1].1, [1, 2]);
         assert_eq!(c.quote, Some((0, "The light on the water was the best part of the day.".into())));
-        let tasks: Vec<&str> = c.tasks.iter().map(|(_, t, _)| t.as_str()).collect();
-        assert_eq!(tasks, ["Ask Nick about the couch", "Sign the lease"], "other projects' evidence, unknown projects and one-word titles are dropped");
     }
 
     #[test]
@@ -1602,12 +1374,9 @@ mod tests {
     }
 
     #[test]
-    fn captions_and_labels_are_cut_at_a_word() {
+    fn captions_are_cut_at_a_word() {
         assert_eq!(short_caption("Friends at a long table by candlelight. A second sentence.").as_deref(), Some("Friends at a long table by candlelight"));
         assert_eq!(short_caption("   "), None);
-        let long = "A very long evidence line that goes on and on past the sixty character mark for sure";
-        let label = from_label(long);
-        assert!(label.chars().count() <= 60 && long.starts_with(&label) && !label.ends_with(' '));
     }
 
     #[test]
@@ -1637,9 +1406,7 @@ mod tests {
         assert!(brief.starts_with("The week: 2030-03-01 to 2030-03-03."));
         assert!(brief.contains("- 2030-03-01 (Friday): A slow Friday"));
         assert!(brief.contains("- You sleep longer after an early walk."));
-        assert!(brief.contains("- Moving house: Boxes and a lease."));
         assert!(brief.contains("<first_read>A week of walks and boxes</first_read>"));
-        assert!(!brief.contains("Lease draft"), "evidence lines stay out");
     }
 
     async fn meet_row(pool: &PgPool, state: &str, started: bool) {
@@ -1672,7 +1439,7 @@ mod tests {
     #[test]
     fn the_two_sentences_start_as_asked_and_cite_their_own_side() {
         let r = reply(
-            r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["d1","s1"]},
+            r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["d1","f1"]},
                 "always":{"text":"For years: messages with Nick and dinners at Café Rosa.","cite":["y1","y2"]}}"#,
         );
         let c = check(r, &input());
@@ -1694,21 +1461,16 @@ mod tests {
     #[test]
     fn the_sentence_about_now_carries_the_records_it_cites() {
         let r = reply(
-            r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["s1.e2","d1","s1.e2","s1"]}}"#,
+            r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["d3","f1","d1","d3"]}}"#,
         );
         let c = check(r, &input());
         let routes: Vec<&str> = c.now_receipts.iter().map(|r| r.route.as_str()).collect();
-        assert_eq!(
-            routes,
-            ["/record/communication_email/e1", "/day/day_2030-03-01", "/record/communication_message/m1"],
-            "evidence, then the day, each once, then the project's first line"
-        );
-        assert_eq!(c.now_receipts[0].label, "Mail");
+        assert_eq!(routes, ["/day/day_2030-03-03", "/day/day_2030-03-01"], "each cited day once, in order; a finding has no record");
         assert_eq!(c.now_receipts[1].label, "Day page · Friday");
 
-        let unknown = reply(r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["s1.e9"]}}"#);
+        let unknown = reply(r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["s1.e2"]}}"#);
         let c = check(unknown, &input());
-        assert_eq!(c.now_line, None, "an evidence line the digest did not show is not a citation");
+        assert_eq!(c.now_line, None, "a handle the digest did not show is not a citation");
         assert!(c.now_receipts.is_empty());
     }
 
