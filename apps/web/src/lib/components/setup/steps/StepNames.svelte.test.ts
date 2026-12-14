@@ -53,6 +53,16 @@ async function submit() {
 	target.querySelector<HTMLFormElement>('form#names')!.requestSubmit();
 	await settle();
 }
+/** Sets the time zone this device's clock reports, so a test does not depend
+ *  on the machine it runs on. CI runs in UTC. */
+function clockZone(timeZone: string) {
+	const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+	return vi
+		.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+		.mockImplementation(function (this: Intl.DateTimeFormat) {
+			return { ...real.call(this), timeZone };
+		});
+}
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -200,10 +210,29 @@ describe('What your server guessed', () => {
 
 	it('fills nothing it was not given on an older server', async () => {
 		api.getSetupGuesses.mockRejectedValue(new Error('Not found'));
-		await open();
+		const clock = clockZone('America/Chicago');
+		try {
+			await open();
 
-		expect(you().value).toBe('');
-		expect(text()).toContain('Guessed from');
+			expect(you().value).toBe('');
+			expect(city().value).toBe('Chicago');
+			expect(text()).toContain("'s clock.");
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('says nothing about the clock when the clock is UTC', async () => {
+		api.getSetupGuesses.mockRejectedValue(new Error('Not found'));
+		const clock = clockZone('UTC');
+		try {
+			await open();
+
+			expect(text()).not.toContain('Guessed from');
+			expect(text()).toContain('A city from the list brings its own time zone.');
+		} finally {
+			clock.mockRestore();
+		}
 	});
 
 	it('shows what the assistant says first, to the name typed', async () => {
