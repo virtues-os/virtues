@@ -97,6 +97,37 @@ jobs:
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
+      # A stable release needs its What's new page in the manual, committed at
+      # the tag. Publishing the manual is automatic, but the page itself is
+      # written by hand, and nothing else notices when it is missing: three
+      # releases once shipped while the section still showed an older line.
+      # Checked here, before any build runs, so a missing page costs seconds.
+      # A prerelease or `edge` needs no page.
+      - name: Check out the manual at the tag
+        if: ${{ !contains(steps.tag.outputs.version, '-') && steps.tag.outputs.version != 'edge' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.tag.outputs.version }}
+          sparse-checkout: docs
+          persist-credentials: false
+
+      - name: Require the What's new page
+        if: ${{ !contains(steps.tag.outputs.version, '-') && steps.tag.outputs.version != 'edge' }}
+        env:
+          V: ${{ steps.tag.outputs.version }}
+        run: |
+          SLUG="whats-new/$(echo "$V" | tr . -)"
+          if [[ ! -f "docs/$SLUG.md" ]]; then
+            echo "::error::docs/$SLUG.md is missing. Write the release notes for $V (docs/README.md says how), list the page first under What's new in docs/manifest.json, merge it to main, and tag again."
+            exit 1
+          fi
+          FIRST=$(python3 -c 'import json; m=json.load(open("docs/manifest.json")); print(next(s["pages"][0]["slug"] for s in m["sections"] if s["title"] == "What'"'"'s new"))')
+          if [[ "$FIRST" != "$SLUG" ]]; then
+            echo "::error::docs/manifest.json lists $FIRST first under What's new, so the site would not show $SLUG as the newest release. Put $SLUG first, merge it to main, and tag again."
+            exit 1
+          fi
+          echo "docs/$SLUG.md is present and listed first."
+
       # A row is a runner. The build reads its target off the machine it
       # runs on, so a row says only what the workflow needs to know.
       - name: Choose the rows
