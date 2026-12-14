@@ -212,9 +212,10 @@ fields. A built-in skill's override cannot change its `settings`.
 
 `gate:` holds the SQL and `run:` holds only a program. A program after a gate
 gets the gate's rows in its input as `gate`. A gate with nothing after it is
-valid and records the row count. A skill saved with `run: sql …` is still
-read as a gate, under a dated `TODO` in `skill_templates/skill.rs`, and a save
-through setup moves it to `gate:`.
+valid and records the row count. The reader refuses SQL in `run`. A skill
+file saved before `gate` existed, with `run: sql …` or a `.sql` file in
+`run`, has it moved to `gate:` when the server starts
+(`skill_templates/skill_rename.rs`).
 
 ## Rule 2: a program that calls a model says which
 

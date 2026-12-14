@@ -1,6 +1,6 @@
 <!--
 	DrawerAdd.svelte
-	New, at the top of the phone's menu, as New is in the sidebar's top row.
+	New, at the top of the phone's menu, as Create is in the sidebar.
 	It opens the phone's menu sheet (MenuSheet, through the context menu)
 	with the four things you can make, as the sidebar's New menu lists them
 	(`createMenuItems`), and then the three things you can put into the

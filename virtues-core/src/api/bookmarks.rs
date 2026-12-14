@@ -207,6 +207,9 @@ fn drive_route(id_sql: &str) -> String {
 /// - `link_preview`: the page a post links to (`url`, `title`, `site_name`,
 ///   `picture_url`).
 ///
+/// - `piece`: what a kept piece holds, `{kind: passage, text}` or
+///   `{kind: moment, start_ms, end_ms}`.
+///
 /// Every picture is a Drive route; the remote addresses in `metadata` are
 /// never returned.
 fn details_sql() -> String {
@@ -221,6 +224,7 @@ fn details_sql() -> String {
            'reading_minutes', {m}->'reading_minutes', \
            'links', {m}->'links', \
            'media_short_url', {m}->'media_short_url', \
+           'piece', {m}->'piece', \
            'link_preview', CASE WHEN jsonb_typeof({m}->'link_preview') = 'object' THEN \
              jsonb_strip_nulls(jsonb_build_object( \
                'url', {m}->'link_preview'->'url', \

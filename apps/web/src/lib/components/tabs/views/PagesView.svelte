@@ -10,6 +10,7 @@
 	import type { Tab } from "$lib/tabs/types";
 	import type { PageSummary } from "$lib/api/client";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { openFromClick } from "$lib/tabs/opening";
 	import { pagesStore } from "$lib/stores/pages.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
@@ -138,8 +139,7 @@
 		const id = projectIds.get(name);
 		if (!id) return;
 		const route = `/project/${id}`;
-		if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(route, { label: name });
-		else windowShellStore.open(route, { label: name });
+		if (!openFromClick(e, route, name)) windowShellStore.open(route, { label: name });
 	}
 
 	function handleContextMenu(page: PageSummary, e: MouseEvent) {

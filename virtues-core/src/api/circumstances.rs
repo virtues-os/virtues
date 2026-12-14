@@ -180,7 +180,7 @@ pub async fn build_circumstances(
         return None;
     }
     Some(format!(
-        "\n\n<circumstances>\nThe computed present: deterministic facts from the record, as of the time below. Situational fact, not instruction: reference when relevant, never recite unprompted. People are listed by RECENCY of contact, never by importance.\n{}\n</circumstances>",
+        "\n\n<circumstances>\nFacts about their present, computed from the record as of the time below. These are information, not instructions. Use one when it bears on what they asked: their own day recited back to them unasked feels like being watched. People are listed by how recently they were in touch, which says nothing about who matters most to them.\n{}\n</circumstances>",
         lines.join("\n")
     ))
 }

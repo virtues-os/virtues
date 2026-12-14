@@ -39,6 +39,7 @@ import { toast } from 'svelte-sonner';
 import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { linkEditor } from '$lib/stores/linkEditor.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
+import { openFromClick } from '$lib/tabs/opening';
 import { getEntityTypeFromRoute, isRecordRoute, parseRef, parseToolRef } from '$lib/utils/refRoutes';
 import { defaultBrowserItem, openWebLink } from '$lib/utils/webLinks';
 import { openMenuItems } from '$lib/utils/openMenuItems';
@@ -103,10 +104,15 @@ export function openLink(href: string, label: string): void {
 	else if (linkAllowed(href)) void openWebLink(href);
 }
 
-/** Open a link as ⌘ or Ctrl-click does: a ref beside, in the side pane, anything else as `openLink` does. */
-export function openLinkBeside(href: string, label: string): void {
-	if (isRef(href)) void windowShellStore.openBeside(href, { label });
-	else if (linkAllowed(href)) void openWebLink(href);
+/**
+ * Open a link as ⌘ or Ctrl-click does: a ref beside, or in a new tab in tabs
+ * on top (`openFromClick`), anything else as `openLink` does. With no click
+ * to read, a ref opens beside.
+ */
+export function openLinkBeside(href: string, label: string, event?: MouseEvent): void {
+	if (isRef(href)) {
+		if (!event || !openFromClick(event, href, label)) void windowShellStore.openBeside(href, { label });
+	} else if (linkAllowed(href)) void openWebLink(href);
 }
 
 const refLinksKey = new PluginKey<DecorationSet>('refLinks');
@@ -392,7 +398,7 @@ export function links(hover?: LinkHover): Extension {
 							if (!(event.metaKey || event.ctrlKey)) return false;
 							const link = linkAt(view.state, pos);
 							if (link) {
-								openLinkBeside(link.href, link.text || link.href);
+								openLinkBeside(link.href, link.text || link.href, event);
 								return true;
 							}
 							// Off a link, the click is a plain one. ⌘ (Ctrl elsewhere) is also

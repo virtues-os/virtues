@@ -22,7 +22,13 @@
 	/** What is typed in the open submenu's search field, when it has one. */
 	let query = $state("");
 	const open = $derived(trail.at(-1));
-	const current = $derived(open ? searchRows(open, query) : contextMenu.items);
+	/** A place with places in it (Wiki, then People): its own row comes first in its list. */
+	const openItself = $derived<ContextMenuItem[]>(
+		open?.action && !query.trim()
+			? [{ id: `${open.id}-itself`, label: `Open ${open.label}`, icon: open.icon, action: open.action, dividerAfter: true }]
+			: [],
+	);
+	const current = $derived(open ? [...openItself, ...searchRows(open, query)] : contextMenu.items);
 
 	/** Cards: a divider starts a new one, and a destructive row gets its own. */
 	const groups = $derived.by(() => {

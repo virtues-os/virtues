@@ -15,6 +15,7 @@
 //! next run. Failed transcriptions are retried on every cron tick — there's
 //! no per-row retry cap yet (deliberately simple; we'll add it if needed).
 
+mod repair;
 mod transform;
 mod vad;
 

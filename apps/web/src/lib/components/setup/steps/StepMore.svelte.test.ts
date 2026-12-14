@@ -1,9 +1,8 @@
 /**
- * Connections, against an invented source catalog: each row connects the
- * way its source does, a failure is said in the step's words, and leaving
- * starts the server's setup pass and records how the step was left. A
- * server that refuses the pass (no AI yet) or the acknowledgement does not
- * hold anyone on the step.
+ * Your accounts, against an invented source catalog: pill tabs split the
+ * sources by kind, each row connects the way its source does, a failure is
+ * said in the step's words, and Continue records how the step was left. A
+ * server that refuses the acknowledgement does not hold anyone on the step.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -100,11 +99,11 @@ afterEach(() => {
 	target.remove();
 });
 
-describe('leaving Connections', () => {
-	it('goes on by Skip without starting the setup pass, which Meet yourself starts', async () => {
+describe('leaving Your accounts', () => {
+	it('goes on by Continue with nothing connected, recorded as skipped, without starting the setup pass', async () => {
 		const onnext = await open();
 
-		button('Skip for now')!.click();
+		button('Continue')!.click();
 		await vi.waitFor(() => expect(onnext).toHaveBeenCalledTimes(1));
 
 		expect(api.startSetupPass).not.toHaveBeenCalled();
@@ -125,7 +124,7 @@ describe('leaving Connections', () => {
 		const info = vi.spyOn(console, 'info').mockImplementation(() => {});
 		const onnext = await open();
 
-		button('Skip for now')!.click();
+		button('Continue')!.click();
 		await vi.waitFor(() => expect(onnext).toHaveBeenCalledTimes(1));
 		expect(fakeSetup.pass).toHaveBeenCalledWith('more', 'skipped');
 		expect(target.querySelector('[role="alert"]')).toBeNull();
@@ -260,32 +259,37 @@ describe('the marks', () => {
 	});
 });
 
-describe('the kinds of connection', () => {
-	it('shows one kind at a time, and what connected sources give the server', async () => {
+describe('the list', () => {
+	const rows = () => [...target.querySelectorAll('.more-name')].map((n) => n.textContent);
+	const tabs = () => [...target.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]')];
+
+	it('splits the sources into tabs by kind, showing only the tabs with a source behind them', async () => {
 		await open([
 			source('mac', 'Mac'),
-			source('google', 'Google', { credential_count: 1, provides: ['Emails', 'Calendar events'] }),
-			source('fathom', 'Fathom', { auth_kind: 'api_key' }),
 			source('amazon', 'Amazon', { auth_kind: 'api_key' }),
+			source('google', 'Google', { credential_count: 1 }),
+			source('fathom', 'Fathom', { auth_kind: 'api_key' }),
+			source('notion', 'Notion'),
 		]);
 
-		const radios = [...target.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-		expect(radios.map((r) => r.textContent?.trim())).toEqual(['Accounts', 'Meetings', 'Data downloads']);
-		const rows = () => [...target.querySelectorAll('.more-name')].map((n) => n.textContent);
-		expect(rows()).toEqual(['Google']);
+		expect(tabs().map((t) => t.textContent?.trim())).toEqual(['Accounts', 'Meetings', 'Data downloads']);
+		expect(rows()).toEqual(['Google', 'Notion']);
 		expect(text()).toContain('Connected');
-		expect(target.querySelector('[aria-label="What your server reads"]')?.textContent).toContain('Emails, Calendar events');
 
-		radios[1].click();
+		tabs()[1].click();
 		flushSync();
 		expect(rows()).toEqual(['Fathom']);
 		expect(button('Connect Fathom')).toBeTruthy();
-		expect(button('Continue')).toBeTruthy();
+
+		tabs()[2].click();
+		flushSync();
+		expect(rows()).toEqual(['Amazon']);
 	});
 
-	it('leaves the second column out before anything is connected', async () => {
-		await open([source('notion', 'Notion')]);
-		expect(target.querySelector('[role="radiogroup"]')).toBeNull();
-		expect(target.querySelector('[aria-label="What your server reads"]')).toBeNull();
+	it('shows no tabs when every source is one kind', async () => {
+		await open([source('google', 'Google'), source('notion', 'Notion')]);
+
+		expect(target.querySelector('[role="tablist"]')).toBeNull();
+		expect(rows()).toEqual(['Google', 'Notion']);
 	});
 });

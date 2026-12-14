@@ -9,8 +9,8 @@
 	mounts) and your own AI. The ChatGPT plan is hidden while
 	`chatgptPlanOffer.shown` is false (`$lib/api/chatgptPlan`). The way forward follows the choice. Signing in
 	to an account that already pays is a link under the subscription,
-	because it is not another kind of AI. The prices are written here and in
-	BillingSettings: the app has no price source to read them from.
+	because it is not another kind of AI. The price comes from
+	`$lib/settings/plan`, the one place it is written.
 
 	YOUR OWN AI, WITHOUT A COMMAND LINE. Saving the key carries the app's
 	owner proof (api/owner_proof.rs), which the app signs with this device's
@@ -33,16 +33,19 @@
 	and the raw text goes to the console. ChatGptPlan does the same for its
 	sign-in: it shows only sentences written for the person.
 
-	THE LAYOUT. Wide, the choices are one framed list on the left with what
-	the chosen one needs under it (the email, the ChatGPT sign-in, the
-	address and key), and the right column says what the choice means: who
-	answers and what it can't do. The page shows no sample answer, because
-	any answer it showed would be an invented day. The main way on is in the
-	sheet's bottom right, the ChatGPT sign-in's too: ChatGptPlan hands its
-	button over (`onbutton`). Narrow, the right column goes under the left.
+	THE LAYOUT. The choices are one framed list, and under it what the chosen
+	one means (who answers and what it can't do) and what it needs (the
+	email, the ChatGPT sign-in, the address and key), which changes as the
+	choice does. The page shows no sample answer, because any answer it
+	showed would be an invented day. The main way on is in the page's bottom
+	right, the ChatGPT sign-in's too: ChatGptPlan hands its button over
+	(`onbutton`). While the step is partway through the subscription (the
+	email, the link, checkout), its own Back returns to the choices, and
+	the page's Back to the step before stands aside (`ownBack`).
 -->
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
+	import { PLAN_PRICE } from "$lib/settings/plan";
 	import { openExternal } from "$lib/tauri/bridge";
 	import { ApiError, setupLinkPoll, setupLoginStart, setByoKey } from "$lib/api/client";
 	import { startCheckout } from "$lib/api/checkout";
@@ -52,9 +55,8 @@
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import SetupChoices, { type Choice } from "../SetupChoices.svelte";
-	import SetupSplit from "../SetupSplit.svelte";
 	import StepFrame from "../StepFrame.svelte";
-	import { nextStepLine, setup } from "../setup.svelte";
+	import { setup } from "../setup.svelte";
 
 	let { onnext }: { onnext: () => void } = $props();
 
@@ -71,7 +73,7 @@
 	const locked = $derived(starting || mode === "checkout" || mode === "saving" || mode === "sending");
 	/** The choices, as SetupChoices lists them. */
 	const AI_CHOICES = $derived<Choice[]>([
-		{ id: "sub", title: "A Virtues subscription", tag: "Recommended", line: "$30 a month." },
+		{ id: "sub", title: "A Virtues subscription", tag: "Recommended", line: `${PLAN_PRICE}.` },
 		...(chatgptPlanOffer.shown ? [{ id: "chatgpt", title: "Your ChatGPT plan", line: "Uses the models your plan includes." }] : []),
 		{ id: "byo", title: "Your own AI", line: "Your API key or model. You pay your provider." },
 	]);
@@ -124,7 +126,8 @@
 	/** The server couldn't ask Virtues whether the account pays. It says so
 	 *  in the step's own words (getting_started.rs `UNCHECKED_DETAIL`). */
 	const unchecked = $derived(via === "unchecked" ? (gettingStarted.step("connect_ai")?.detail ?? null) : null);
-	/** Named on You, the step before. */
+	/** The server's assistant name. Meet the assistant, near the end of
+	 *  Setup, is where it changes. */
 	const name = $derived(setup.assistantName);
 
 	onMount(() => {
@@ -429,28 +432,25 @@
 				: via === "chatgpt_plan"
 					? "Your server is using your ChatGPT plan"
 					: "Your AI is connected"
-		: "Connect your AI"}
-	subtitle={done ? `${name} can answer now.` : undefined}
-	next={nextStepLine("ai")}
+		: `How should ${name} think?`}
+	subtitle={done ? `${name} can answer now.` : `${name} writes your days and answers you. Pick the AI it runs on.`}
+	ownBack={loaded && !done && (mode === "checkout" || mode === "signin" || mode === "sending" || mode === "mailed")}
 >
 	{#if !loaded}
 		<p>Checking your server…</p>
 	{:else if done}
 		{#if byoWarning}<p class="ai-note">{byoWarning}</p>{/if}
 	{:else}
-		<SetupSplit>
-			{#snippet choices()}
-				<SetupChoices
-					label="How {name} thinks"
-					name="how"
-					choices={AI_CHOICES}
-					value={pick}
-					onchange={(id) => choose(id as Pick)}
-					disabled={locked}
-				/>
-			{/snippet}
-			{#snippet detail()}
-			<div class="ai-choose">
+		<div class="ai">
+			<SetupChoices
+				label="How {name} thinks"
+				name="how"
+				choices={AI_CHOICES}
+				value={pick}
+				onchange={(id) => choose(id as Pick)}
+				disabled={locked}
+			/>
+			<div class="ai-choose" aria-live="polite">
 				{#if pick === "sub"}
 					<p class="ai-what">Includes AI on models we tune and test, or any model you choose. Top-ups carry no markup.</p>
 					<p class="ai-what">Bank data, places and maps come with it.</p>
@@ -558,8 +558,7 @@
 					<p class="ai-follow" role="alert">{error}</p>
 				{/if}
 			</div>
-			{/snippet}
-		</SetupSplit>
+		</div>
 	{/if}
 
 	{#snippet actions()}
@@ -589,6 +588,15 @@
 </StepFrame>
 
 <style>
+	/* The list as wide as the design's, and what goes with the choice under
+	   it. */
+	.ai {
+		container-type: inline-size;
+		max-width: 640px;
+	}
+	.ai-choose {
+		margin-top: 28px;
+	}
 	.ai-choose > :last-child {
 		margin-bottom: 0;
 	}

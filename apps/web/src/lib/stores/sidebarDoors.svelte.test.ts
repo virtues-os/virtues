@@ -16,8 +16,8 @@ const ids = (doors: { id: string }[]) => doors.map((d) => d.id);
 describe('arranging the doors', () => {
 	it('keeps the saved order, skips ids this build does not know, and puts a missing door at its shipped place', () => {
 		// 'tasks', 'projects' and 'pages' are ids this build does not know, so
-		// they are skipped, and so are 'search' and 'new-chat', doors that
-		// became icons in the top row. Inbox and Skills are missing from that
+		// they are skipped, and so are 'search' and 'new-chat', which are
+		// not doors either. Inbox and Skills are missing from that
 		// save, so each lands after the door before it in the shipped order:
 		// Inbox first, since no door comes before it, and Skills after Wiki.
 		expect(ids(arrange(['wiki', 'tasks', 'search', 'new-chat', 'pages', 'wiki']))).toEqual(['threads', 'wiki', 'skills']);
@@ -27,8 +27,19 @@ describe('arranging the doors', () => {
 		expect(ids(arrange([]))).toEqual(ids([...DOORS]));
 	});
 
+	it('shows only the Inbox until the doors are arranged', async () => {
+		await sidebarDoors.reset();
+		expect(ids(sidebarDoors.visible)).toEqual(['threads']);
+		expect(sidebarDoors.customized).toBe(false);
+		await sidebarDoors.setHidden('wiki', false);
+		expect(ids(sidebarDoors.visible)).toEqual(['threads', 'wiki']);
+		expect(sidebarDoors.customized).toBe(true);
+	});
+
 	it('moves among the shown doors and leaves a hidden door where it was', async () => {
 		await sidebarDoors.reset();
+		await sidebarDoors.setHidden('wiki', false);
+		await sidebarDoors.setHidden('skills', false);
 		await sidebarDoors.setHidden('threads', true);
 		// Shown: wiki, skills. Skills to the top.
 		await sidebarDoors.move(1, 0);

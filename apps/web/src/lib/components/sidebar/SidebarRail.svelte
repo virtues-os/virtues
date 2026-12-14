@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * The hidden sidebar's icons: the doors and your projects, standing on
-	 * the window's background with no panel of their own. The first icon
-	 * stands where the open sidebar's first door does, so the rail lines up
-	 * with the page's header beside it. Search and New stay in that header.
+	 * The hidden sidebar's icons: the doors, Create, Go to and your pins,
+	 * standing on the window's background with no panel of their own. The
+	 * first icon stands where the open sidebar's first door does, so the rail
+	 * lines up with the page's header beside it. Search stays in that header.
 	 * Each icon is the same one the open sidebar shows (`data-rail-key`), and
 	 * moves between the two places as the sidebar opens and closes
 	 * (lib/sidebar/railMove).
@@ -11,13 +11,18 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { sidebarDoors, type DoorId } from '$lib/stores/sidebarDoors.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { SIDEBAR_PROJECTS } from '$lib/sidebar/projects';
+	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { openProject } from '$lib/utils/projectActions';
+	import { KEYED_PINS, openPin, pinIcon, pinTitle } from '$lib/pins/pinView';
+	import { dndManager, PROJECT_DROP_ATTR } from '$lib/stores/dndManager.svelte';
+	import { parseRef } from '$lib/utils/refRoutes';
 	import { SKILLS_ROUTE } from '$lib/skills/routes';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from './AtlasIcon.svelte';
 	import { showHiddenSidebarMenu } from '$lib/sidebar/hiddenMenu';
+	import { VERBS, verbMenus } from '$lib/sidebar/verbMenus.svelte';
+	import { isNewChat, isTemporaryRoute } from '$lib/components/chat/state/chatRoute';
 
 	const DOORS: Record<DoorId, { route: string; label: string }> = {
 		threads: { route: '/inbox', label: 'Inbox' },
@@ -26,7 +31,12 @@
 	};
 
 	const route = $derived(windowShellStore.main?.route?.split('?')[0] ?? null);
-	const projects = $derived(projectStore.projects.filter((p) => !p.archived_at).slice(0, SIDEBAR_PROJECTS));
+	/** The main view is a new chat, empty and not temporary. Create stands for it. */
+	const onNewChat = $derived.by(() => {
+		const r = windowShellStore.main?.route;
+		return !!r && isNewChat(r) && !isTemporaryRoute(r);
+	});
+	const pins = $derived(pinsStore.pins);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -46,20 +56,54 @@
 		</button>
 	{/each}
 
-	{#if projects.length}
+	<!-- Create and Go to open their menu beside the icon, on hover and on a
+	     press, as their rows do in the open sidebar. The menu names the icon,
+	     so it has no tip. -->
+	{#each VERBS as verb (verb.id)}
+		<button
+			type="button"
+			class="rail-icon"
+			class:active={verbMenus.shown === verb.id || (verb.id === 'create' && onNewChat)}
+			aria-label={verb.label}
+			aria-haspopup="menu"
+			aria-expanded={verbMenus.shown === verb.id}
+			onpointerenter={(e) => verbMenus.rest(e, verb.id)}
+			onpointerleave={() => verbMenus.leave()}
+			onclick={(e) => verbMenus.show(e.currentTarget, verb.id, false)}
+		>
+			<span class="rail-glyph" data-rail-key={`verb:${verb.id}`}><AtlasIcon name={verb.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare /></span>
+		</button>
+	{/each}
+
+	{#if pins.length}
 		<hr class="rail-rule" />
-		{#each projects as p (p.id)}
+		{#each pins as pin, index (pin.id)}
+			{@const title = pinTitle(pin)}
+			{@const ref = parseRef(pin.url)}
+			{@const project = ref?.kind === 'project' ? projectStore.byId(ref.id) : undefined}
+			<!-- A pinned project takes a dragged tab here too, and its tip
+			     carries the pin's shortcut, since the rail has no labels. -->
 			<button
 				type="button"
 				class="rail-icon"
-				class:active={route === `/project/${p.id}`}
-				aria-label={p.name}
-				data-tip={p.name}
+				class:active={route === pin.url}
+				class:drop-target={!!project && dndManager.projectTarget === project.id}
+				class:flashed={pinsStore.flashed === pin.url}
+				{...project ? { [PROJECT_DROP_ATTR]: project.id } : {}}
+				aria-label={title}
+				data-tip={title}
+				data-tip-key={index < KEYED_PINS ? `mod+${index + 1}` : undefined}
 				data-tip-side="right"
-				style={`--project-color: ${projectColor(p)}`}
-				onclick={() => openProject(p)}
+				onclick={() => openPin(pin)}
 			>
-				<span class="rail-glyph rail-project" data-rail-key={`project:${p.id}`}><ProjectGlyph project={p} size={14} inherit /></span>
+				{#if project}
+					<span class="rail-glyph" data-rail-key={`pin:${pin.id}`} style={`color: ${projectColor(project)}`}><ProjectGlyph {project} size={14} inherit /></span>
+				{:else}
+					<span class="rail-glyph" data-rail-key={`pin:${pin.id}`}><Icon icon={pinIcon(pin)} width="16" style="color: inherit" /></span>
+				{/if}
+				{#if project?.has_unseen}
+					<span class="rail-dot" role="img" aria-label="Something new"></span>
+				{/if}
 			</button>
 		{/each}
 	{/if}
@@ -78,6 +122,7 @@
 	}
 
 	.rail-icon {
+		position: relative;
 		display: grid;
 		place-items: center;
 		width: 32px;
@@ -114,8 +159,43 @@
 		display: grid;
 	}
 
-	.rail-project {
-		color: var(--project-color);
+	/* A pinned project with a tab held over it, as its row shows in the open sidebar. */
+	.rail-icon.drop-target,
+	.rail-icon.drop-target:hover {
+		background: var(--drop-tint);
+	}
+
+	/* A pin something just happened to (`pinsStore.flashed`): the drop tint
+	   once, as on its row. As long as the store's FLASH_MS. */
+	.rail-icon.flashed {
+		animation: pin-flash 900ms var(--ease-premium);
+	}
+
+	@keyframes pin-flash {
+		0%,
+		35% {
+			background: var(--drop-tint);
+		}
+	}
+
+	/* Your server filed something new into this pinned project. The accent,
+	   as on its row's dot, at the icon's corner. */
+	.rail-dot {
+		position: absolute;
+		top: 4px;
+		right: 4px;
+		width: 6px;
+		height: 6px;
+		border-radius: var(--radius-full);
+		background: var(--color-primary);
+		pointer-events: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		/* The tint still shows, and goes without a fade. */
+		.rail-icon.flashed {
+			animation-timing-function: step-end;
+		}
 	}
 
 	.rail-rule {

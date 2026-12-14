@@ -137,10 +137,12 @@
 	/**
 	 * Open what you picked where search was opened to open it (`search.into`):
 	 * in the main view from ⌘K, as a tab in the side pane from its +. A thing
-	 * already on screen comes to the front.
+	 * already on screen comes to the front. In tabs on top it opens in a new
+	 * tab after this one, or selects the tab that already has it.
 	 */
 	function show(route: string, label?: string) {
 		if (search.into === "side") windowShellStore.openBeside(route, { label });
+		else if (windowShellStore.tabsOn) windowShellStore.openTab(route, { label });
 		else windowShellStore.open(route, { label, focusExisting: true, surface: "main" });
 	}
 
@@ -150,7 +152,7 @@
 	const commands = $derived<Command[]>([
 		...commandsFromMenu(newTabMenuItems(search.into, { browser: browserAvailable, temporary: true })),
 		{ id: "go-sources", label: "Go to Sources", icon: "atlas:sources", run: () => show("/sources") },
-		{ id: "go-settings", label: "Go to Settings", icon: "atlas:settings", shortcut: shortcuts.format("mod+,"), run: () => show("/virtues", "Settings") },
+		{ id: "go-settings", label: "Go to Settings", icon: "atlas:settings", shortcut: shortcuts.hint("mod+,"), run: () => show("/virtues", "Settings") },
 		// The terminal left Settings' list; this is its door.
 		{ id: "open-terminal", label: "Open a terminal on your server", icon: "atlas:terminal", run: () => show("/virtues/developer/terminal", "Terminal") },
 		{ id: "change-theme", label: "Change theme", icon: "mynaui:swatches", run: enterThemeMode, keepOpen: true },

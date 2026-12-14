@@ -2,7 +2,8 @@
  * Welcome: the five answers are one list of radios, Begin goes on, the
  * opening plays only until Welcome is passed, an answer is handed to Setup,
  * the sheet takes no focus while the opening hides it, and the invented week
- * stays labelled as an example after a pick.
+ * stays labelled as an example after a pick. On a computer with no server,
+ * the step opens on the two ways to start.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +15,8 @@ const fakeSetup = vi.hoisted(() => ({
 	setStartWith: vi.fn(),
 }));
 vi.mock('../setup.svelte', async (orig) => ({ ...(await orig<Record<string, unknown>>()), setup: fakeSetup }));
+const prePair = vi.hoisted(() => ({ active: false }));
+vi.mock('../prepair.svelte', () => ({ prePair }));
 
 const { default: StepWelcome } = await import('./StepWelcome.svelte');
 const { START_WITH } = await import('$lib/settings/startWith');
@@ -36,6 +39,7 @@ beforeEach(() => {
 	fakeSetup.passed.mockImplementation(() => true);
 	fakeSetup.startWith = null;
 	fakeSetup.setStartWith.mockClear();
+	prePair.active = false;
 	window.matchMedia = vi.fn((q: string) => ({ matches: false, media: q }) as MediaQueryList);
 });
 
@@ -114,9 +118,52 @@ describe('StepWelcome', () => {
 		};
 		const line = () => target.querySelector('.go-time')?.textContent?.trim();
 		pick('days');
-		expect(line()).toBe('About ten minutes. You start with your days.');
+		expect(line()).toBe('About 10 minutes. You start with your days.');
 		pick('ownership');
-		expect(line()).toBe('About ten minutes');
+		expect(line()).toBe('About 10 minutes');
 	});
 
+});
+
+describe('the two ways to start', () => {
+	const h1 = () => target.querySelector('h1')?.textContent;
+	const button = (name: string) =>
+		[...target.querySelectorAll('button')].find((b) => b.textContent?.replace(/\s+/g, ' ').includes(name));
+
+	function open(active: boolean) {
+		prePair.active = active;
+		const onbegin = vi.fn();
+		const onconnect = vi.fn();
+		mounted = mount(StepWelcome, { target, props: { onbegin, onconnect } });
+		flushSync();
+		return { onbegin, onconnect };
+	}
+
+	it('opens on them on a computer with no server, and Connect goes to pairing', () => {
+		const { onconnect } = open(true);
+		expect(h1()).toBe('How do you want to start?');
+		expect([...target.querySelectorAll('.start-title')].map((t) => t.textContent)).toEqual([
+			'Connect to my serverRecommended',
+			'Install Virtues',
+		]);
+		button('Connect to my server')!.click();
+		expect(onconnect).toHaveBeenCalledOnce();
+	});
+
+	it('goes on to the question by Install, whose Back returns to them', () => {
+		const { onbegin } = open(true);
+		button('Install Virtues')!.click();
+		flushSync();
+		expect(h1()).toBe('What brings you here?');
+		button('Back')!.click();
+		flushSync();
+		expect(h1()).toBe('How do you want to start?');
+		expect(onbegin).not.toHaveBeenCalled();
+	});
+
+	it('leaves them out once this device has a server', () => {
+		open(false);
+		expect(h1()).toBe('What brings you here?');
+		expect(button('Back')).toBeUndefined();
+	});
 });

@@ -25,7 +25,7 @@ A program that calls a model inside its own code lists the slots in `metadata.mo
 
 `trigger: never` is for a prompt that part of your server reads and nothing runs, such as `skills/voice`, which sets how the assistant talks in a voice conversation. It needs a prompt and `invoke: none`, and takes no `run`, `gate` or other trigger. The skill has no Run now, no schedule and no message box; its page shows the text to read and change.
 
-A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total"}`, the first rows only) and the prompt as a table. A skill saved before `gate` existed may still say `run: sql …`; the reader reads it as a gate, and a save through setup moves it to `gate`.
+A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total"}`, the first rows only) and the prompt as a table. SQL goes only in `gate`; the reader refuses it in `run`.
 
 `SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/skill_templates/skill.rs`) refuses a file with a sentence for each problem. A `metadata` key or a tool name it does not know is left out and logged, so a skill written for another runner still loads.
 

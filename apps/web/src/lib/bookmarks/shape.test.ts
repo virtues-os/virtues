@@ -162,6 +162,16 @@ describe('rowOf', () => {
 			meta: 'iPhone',
 		});
 	});
+
+	it('shows a kept piece under its page: the words in quotes, or the minutes', () => {
+		const passage = { kind: 'passage' as const, text: 'The moon pulls the sea.' };
+		expect(rowOf(bookmark({ title: 'On tides', bookmark_type: 'piece', details: { site_name: 'Half Step', piece: passage } }))).toEqual({
+			title: 'On tides',
+			meta: 'Half Step · “The moon pulls the sea.”',
+		});
+		const moment = { kind: 'moment' as const, start_ms: 250_000, end_ms: 3_725_000 };
+		expect(shapeOf(bookmark({ title: 'A talk', bookmark_type: 'piece', details: { piece: moment } })).kept).toBe('4:10 to 1:02:05');
+	});
 });
 
 describe('groups', () => {

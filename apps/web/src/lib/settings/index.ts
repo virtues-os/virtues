@@ -130,6 +130,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'text-size', title: 'Text size', section: 'appearance', kind: 'control', words: ['font size', 'bigger text', 'smaller text', 'larger', 'zoom', 'readable'], route: '/virtues/appearance' },
 	{ id: 'reduce-motion', title: 'Reduce motion', section: 'appearance', kind: 'control', words: ['animation', 'motion', 'movement', 'still', 'accessibility', 'dizzy'], route: '/virtues/appearance' },
 	{ id: 'sounds', title: 'Sounds', section: 'appearance', kind: 'control', words: ['sound', 'audio', 'chime', 'click', 'mute', 'quiet', 'silent', 'noise', 'volume'], route: '/virtues/appearance' },
+	{ id: 'hidden-sidebar', title: 'When the sidebar is hidden', section: 'appearance', kind: 'control', words: ['tabs', 'tabs on top', 'sidebar', 'layout', 'icons', 'rail', 'hide'], route: '/virtues/appearance' },
 
 	// Billing
 	{ id: 'subscription', title: 'Subscription', section: 'billing', kind: 'action', words: ['plan', 'stripe', 'payment', 'card', 'cancel', 'renew'], route: '/virtues/billing' },

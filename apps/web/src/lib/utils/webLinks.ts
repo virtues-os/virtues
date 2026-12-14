@@ -12,7 +12,8 @@
  *   default browser. So does a click while the assistant is using the Browser: there
  *   is one Browser, and the click would take the page out from under it.
  * - ⌘ or Ctrl-click, a middle click, and the link menu's "Open in default
- *   browser" open it in the default browser (`openExternal`). The Browser tab
+ *   browser" open it in the default browser (`openExternal`). In tabs on
+ *   top, ⌘-click opens it as a new tab instead (`openWebFromClick`). The Browser tab
  *   keeps its own sign-ins, so a site you are signed in to elsewhere opens
  *   signed out in it.
  * - `mailto:` and `tel:` open in their own app.
@@ -153,17 +154,34 @@ function linkOf(e: MouseEvent): string | null {
 }
 
 /**
- * Open every link to the web in the page as the header says. Listens on the
- * document, so a view's own handler runs first, and one that handled the
- * event (`preventDefault`) keeps it.
+ * What takes a ⌘-clicked web link before the default browser does: in tabs
+ * on top, a new tab (`openWebFromClick`, which the app's layout passes in).
+ * It answers whether it took the link. Passed in, so this module carries
+ * none of the window's stores.
  */
-export function listenForWebLinks(): () => void {
+let commandClick: ((e: MouseEvent, url: string) => boolean) | null = null;
+
+/**
+ * Open every link to the web in the page as the header says.
+ * `onCommandClick` comes first for a ⌘-click without Shift.
+ */
+export function listenForWebLinks(onCommandClick?: (e: MouseEvent, url: string) => boolean): () => void {
+	commandClick = onCommandClick ?? null;
+	return listen();
+}
+
+/**
+ * The listeners, on the document, so a view's own handler runs first, and
+ * one that handled the event (`preventDefault`) keeps it.
+ */
+function listen(): () => void {
 	if (!inDesktopApp) return () => {};
 	const onClick = (e: MouseEvent) => {
 		if (e.button !== 0) return;
 		const url = linkOf(e);
 		if (!url) return;
 		e.preventDefault();
+		if ((e.metaKey || e.ctrlKey) && !e.shiftKey && commandClick?.(e, url)) return;
 		if (e.metaKey || e.ctrlKey || e.shiftKey) void openExternal(url);
 		else void openWebLink(url);
 	};

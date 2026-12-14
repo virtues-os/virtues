@@ -119,8 +119,8 @@
 						id: "pair",
 						title: "2. Pair it",
 						line: session.scanQr
-							? "In the app, tap Begin Setup, then Open the camera, and scan this."
-							: "In the app, tap Begin Setup, then Type the address and code.",
+							? "In the app, tap Connect to my server, then Open the camera, and scan this."
+							: "In the app, tap Connect to my server, then Type the address and code.",
 					},
 				]}
 				value={step}

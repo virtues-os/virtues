@@ -192,6 +192,35 @@
 		color: var(--color-foreground-muted);
 	}
 
+	/* On a phone the model and its cost go under the role, as a setting's
+	   answer goes under its name (SettingRow): side by side, a long cost line
+	   squeezed the role to a word a line. */
+	@media (max-width: 560px) {
+		.row {
+			grid-template-columns: minmax(0, 1fr) 15px;
+			row-gap: 2px;
+		}
+
+		.row.still {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.model {
+			grid-row: 2;
+			align-items: flex-start;
+			text-align: left;
+		}
+
+		.chev {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+		}
+
+		.row.still :global(.v-btn) {
+			justify-self: start;
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.row {
 			transition: none;

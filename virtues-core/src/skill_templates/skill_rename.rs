@@ -1,4 +1,4 @@
-//! Rewriting saved skill files for the rename from "skill" to "skill".
+//! Rewriting skill files saved before the rename to skills.
 //!
 //! Migration 0128 renamed the tables (`app_applets` to `app_skills` and the
 //! rest) and each skill's own schema (`applet_<name>` to `skill_<name>`), and
@@ -11,6 +11,11 @@
 //! `update_applet_memory`). This pass rewrites those names once in the
 //! state root, keeping a copy of each file it changes under
 //! [`COPIES_DIR`], so a person can see what changed and put a file back.
+//!
+//! A `SKILL.md` saved before `gate` existed may hold its gate in `run`, as
+//! `run: sql …` or as a `.sql` file under `scripts/`. The reader takes SQL
+//! only from `gate`, so the pass moves it there ([`gate_from_run`]) and
+//! leaves the `.sql` file in the folder.
 //!
 //! A schema is matched only where SQL uses it as one: qualifying a table
 //! (`applet_x.meals`), after `SCHEMA`, as a `search_path`, or compared with
@@ -135,7 +140,7 @@ pub fn rewrite_state_root(root: &Path) -> usize {
         }
     }
     if changed > 0 {
-        tracing::info!(changed, copies = %root.join(COPIES_DIR).display(), "rewrote skill files for the rename to skills");
+        tracing::info!(changed, copies = %root.join(COPIES_DIR).display(), "rewrote skill files saved before the rename to skills");
     }
     changed
 }
@@ -190,6 +195,26 @@ fn text_files(folder: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// A `SKILL.md`'s text with a gate written in `run` moved to `gate`: the SQL
+/// after `run: sql`, or the text of the `.sql` file `run` names in `folder`.
+/// `None` when `run` holds no SQL or its file cannot be read, and when the
+/// file already has a `gate`, since only its author can say which to keep.
+fn gate_from_run(text: &str, folder: &Path) -> Option<String> {
+    let run = super::key_value(text, "run")?;
+    let run = run.trim();
+    let sql = match run.strip_prefix("sql ") {
+        Some(sql) => sql.to_string(),
+        None if run.starts_with("scripts/") && run.ends_with(".sql") && !run.contains("..") => {
+            std::fs::read_to_string(folder.join(run)).ok()?
+        }
+        None => return None,
+    };
+    if super::key_value(text, "gate").is_some() {
+        return None;
+    }
+    super::with_keys(text, &[("run", None), ("gate", Some(sql.trim().to_string()))]).ok()
+}
+
 /// Rewrite one file when the rename changes it, keeping the first copy of it
 /// under [`COPIES_DIR`]. Whether it changed.
 fn rewrite_file(root: &Path, file: &Path, ids: &[(String, String)]) -> std::io::Result<bool> {
@@ -197,7 +222,13 @@ fn rewrite_file(root: &Path, file: &Path, ids: &[(String, String)]) -> std::io::
         // Not UTF-8: not text this pass knows how to read.
         return Ok(false);
     };
-    let renamed = rename_in_text(&text, ids);
+    // The gate moves first, so the rename below also reaches SQL that came
+    // from a `.sql` file the pass has not rewritten yet.
+    let moved = match (file.file_name(), file.parent()) {
+        (Some(name), Some(folder)) if name == "SKILL.md" => gate_from_run(&text, folder),
+        _ => None,
+    };
+    let renamed = rename_in_text(moved.as_deref().unwrap_or(&text), ids);
     if renamed == text {
         return Ok(false);
     }
@@ -281,5 +312,44 @@ mod tests {
         assert!(!root.path().join(COPIES_DIR).join("user/tea-log/view.html").exists(), "an unchanged file has no copy");
         assert_eq!(rewrite_state_root(root.path()), 0, "a second pass changes nothing");
         assert!(skill_folders(root.path()).iter().all(|d| !d.starts_with('.')), "the copies are not read as skills");
+    }
+
+    /// A gate written in `run`, inline or as a `.sql` file, moves to `gate`
+    /// and the reader takes the result. A file that already has a `gate` is
+    /// left for its author.
+    #[test]
+    fn a_gate_written_in_run_moves_to_gate() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |dir: &str, skill: &str| {
+            let folder = root.path().join(dir);
+            std::fs::create_dir_all(folder.join("scripts")).unwrap();
+            std::fs::write(folder.join("SKILL.md"), skill).unwrap();
+            folder
+        };
+        let inline = write(
+            "user/tea-reminder",
+            "---\nname: tea-reminder\ndescription: Reminds you to drink tea.\nmetadata:\n  trigger: every day at 15:00\n  run: sql select 1 where not exists (select 1 from applet_tea_log.cups)\n---\nRemind me.\n",
+        );
+        let in_file = write(
+            "user/high-readings",
+            "---\nname: high-readings\ndescription: Names high heart rate readings.\nmetadata:\n  trigger: every hour\n  run: scripts/high.sql\n---\nSay which.\n",
+        );
+        std::fs::write(in_file.join("scripts/high.sql"), "select bpm from data_health_heart_rate\nwhere bpm > 100;\n").unwrap();
+        let both = "---\nname: both\ndescription: Has both.\nmetadata:\n  trigger: every hour\n  gate: select 1\n  run: sql select 2\n---\nDo it.\n";
+        let both_folder = write("user/both", both);
+
+        assert_eq!(rewrite_state_root(root.path()), 2);
+        let gate_of = |folder: &Path| {
+            let text = std::fs::read_to_string(folder.join("SKILL.md")).unwrap();
+            assert_eq!(crate::skill_templates::key_value(&text, "run"), None, "{text}");
+            let dir = format!("user/{}", folder.file_name().unwrap().to_str().unwrap());
+            assert!(crate::skill_templates::read_skill_md(&text, folder, &dir, false).is_ok(), "the reader takes {text}");
+            crate::skill_templates::key_value(&text, "gate")
+        };
+        assert_eq!(gate_of(&inline).as_deref(), Some("select 1 where not exists (select 1 from skill_tea_log.cups)"));
+        assert_eq!(gate_of(&in_file).as_deref(), Some("select bpm from data_health_heart_rate\nwhere bpm > 100;"));
+        assert!(in_file.join("scripts/high.sql").is_file(), "the .sql file stays");
+        assert_eq!(std::fs::read_to_string(both_folder.join("SKILL.md")).unwrap(), both);
+        assert_eq!(rewrite_state_root(root.path()), 0, "a second pass changes nothing");
     }
 }

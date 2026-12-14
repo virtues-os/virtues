@@ -970,9 +970,10 @@ async fn build_rules(pool: &PgPool) -> String {
 /// Build system prompt with dynamic context and personalization.
 ///
 /// Assembles the block registry in `build_system_prompt_blocks`: base
-/// (identity + character + style notes + narrative identity + tools + mode) → precedence →
-/// circumstances → coverage → active_project → active_context →
-/// rules; the cache split falls before the first per-turn block..
+/// (identity, why Virtues, capabilities, purpose, character and style notes,
+/// replies, narrative identity, tools) → circumstances → coverage →
+/// active_project → skill → active_context → rules; the cache split falls
+/// before the first per-turn block.
 /// Loads user name, assistant name, style notes, and narrative identity from profiles.
 async fn build_system_prompt(
     pool: &PgPool,
@@ -1295,13 +1296,13 @@ async fn build_system_prompt_blocks(
                     }
                 };
                 let narrative_identity = build_narrative_identity(pool).await;
-                // The owner's units (Settings · Profile). A failed read is
-                // logged and the head goes out without the sentence.
+                // The owner's units (Settings · Profile), a line in <replies>. A
+                // failed read is logged and the line is left out.
                 let units = match crate::api::profile::get_units(pool).await {
-                    Ok(units) => format!("\n\n{}", units.instruction()),
+                    Ok(units) => Some(units.instruction()),
                     Err(e) => {
                         tracing::warn!(error = %e, "units unavailable; prompt carries no units sentence");
-                        String::new()
+                        None
                     }
                 };
                 let head = build_personalized_prompt(
@@ -1310,18 +1311,9 @@ async fn build_system_prompt_blocks(
                     style_notes.as_deref(),
                     mode,
                     &narrative_identity,
+                    units,
                 );
-                Some(format!("{head}{units}"))
-            }),
-        },
-        // The precedence ladder, stated once. GPT-5-era guidance and our own
-        // formula doc agree: unresolved hierarchy ambiguity measurably
-        // degrades compliance, so the ranking is text the model can cite,
-        // not an emergent property of ordering.
-        Block {
-            meta: BlockMeta { tag: "precedence", author: Author::System, mood: Mood::Declarative, rung: 40, cadence: Cadence::Static },
-            body: Box::pin(async move {
-                Some(crate::agent::prompt_blocks::precedence_line().to_string())
+                Some(head)
             }),
         },
         // The computed present — as-of time, place, today's spine, calendar,
@@ -2832,7 +2824,7 @@ mod tests {
     #[sqlx::test]
     async fn empty_rules_leave_no_block(pool: PgPool) {
         let prompt = build_system_prompt_for_audit(&pool).await;
-        // The <precedence> block legitimately NAMES <rules>; what must be
+        // <purpose> in the head legitimately NAMES <rules>; what must be
         // absent is the rules block's own body.
         assert!(
             !prompt.contains("has written these rules"),
@@ -2951,7 +2943,7 @@ mod tests {
         .await;
         assert!(!rendered.iter().any(|r| r.tag == "skill"));
         assert!(!format!("{stable}{volatile}").contains("<skill"));
-        assert!(stable.contains("<tool_guidance>"));
+        assert!(stable.contains("Four searches is the most a turn gets"), "plain chat carries its own lines in <tools>");
     }
 
     #[sqlx::test]
@@ -2973,7 +2965,7 @@ mod tests {
         assert_eq!(tags.last(), Some(&"rules"), "rules must render last — nearest the conversation");
         assert!(tags.contains(&"rules"), "seeded rule missing from the assembly");
         assert!(tags.contains(&"circumstances"));
-        let expected = ["base", "precedence", "circumstances", "coverage", "active_project", "skill", "active_context", "rules"];
+        let expected = ["base", "circumstances", "coverage", "active_project", "skill", "active_context", "rules"];
         let mut last = 0usize;
         for t in &tags {
             let pos = expected.iter().position(|e| e == t).expect("unknown block tag");
@@ -2994,8 +2986,8 @@ mod tests {
             stable.contains("<circumstances>"),
             "the quantized clock belongs to the stable prefix"
         );
-        // As the audit above notes, <precedence> legitimately NAMES <rules>,
-        // and <precedence> is stable. What must not be in the cached half is
+        // As the audit above notes, <purpose> legitimately NAMES <rules>,
+        // and <purpose> is stable. What must not be in the cached half is
         // the rules block's own BODY.
         assert!(
             !stable.contains("has written these rules"),

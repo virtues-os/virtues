@@ -325,17 +325,6 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
 /// has none (a shipped skill keeps its own).
 fn write_keys(before: &str, draft: &Draft, existed: bool, shipped: bool) -> Result<String, String> {
     let mut keys = draft.keys.clone();
-    // A skill saved before `gate` keeps its SQL in `run: sql …`. A save
-    // through setup moves it to `gate`, unless this save sets one.
-    // TODO(2026-11-29): remove with the reader's `run: sql` (skill.rs).
-    if !shipped {
-        if let Some(sql) = crate::skill_templates::key_value(before, "run").and_then(|r| r.strip_prefix("sql ").map(str::to_string)) {
-            keys.push(("run", None));
-            if draft.sent("gate").is_none() {
-                keys.push(("gate", Some(sql.trim().to_string())));
-            }
-        }
-    }
     if !existed {
         if draft.sent("invoke").is_none() {
             keys.push(("invoke", Some("assistant".into())));
@@ -831,17 +820,6 @@ mod tests {
 
         let values = Draft::parse(&serde_json::json!({ "name": "Trip notes", "settings": { "items": 4 } }));
         assert!(matches!(values, Err(ToolError::InvalidParameters(m)) if m.contains("`edit`")));
-    }
-
-    /// A skill saved with `run: sql …` before `gate` existed has it moved to
-    /// `gate` on its next save through setup.
-    #[test]
-    fn a_save_moves_run_sql_to_gate() {
-        let before = "---\nname: water\ndescription: Reminds you to drink water.\nmetadata:\n  trigger: every day at 12:00\n  run: sql select 1\n---\nRemind me.\n";
-        let draft = Draft::parse(&serde_json::json!({ "name": "water", "limit": "$1 per day" })).unwrap();
-        let after = write_keys(before, &draft, true, false).unwrap();
-        assert_eq!(crate::skill_templates::key_value(&after, "gate").as_deref(), Some("select 1"));
-        assert_eq!(crate::skill_templates::key_value(&after, "run"), None);
     }
 
     /// A built-in skill's name with `tools` is refused for `tools`, by the

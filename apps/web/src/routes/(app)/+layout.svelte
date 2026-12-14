@@ -1,11 +1,14 @@
 <script lang="ts">
-	import { SIDEBAR_PROJECTS } from "$lib/sidebar/projects";
+	import { KEYED_PINS, openPin } from "$lib/pins/pinView";
 	import "../../app.css";
 	import { Toaster, toast } from "svelte-sonner";
 	import "$lib/icons"; // Pre-load all icons
 	import { UnifiedSidebar } from "$lib/components/sidebar";
 	import { SplitContainer } from "$lib/components/tabs";
 	import WindowHeader from "$lib/components/tabs/WindowHeader.svelte";
+	import TabStrip from "$lib/components/tabs/TabStrip.svelte";
+	import { tabList } from "$lib/tabs/tabList.svelte";
+	import { closeStripTab, openNewTab, openWebFromClick } from "$lib/tabs/opening";
 	import MobileShell from "$lib/components/mobile/MobileShell.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { ContextMenuProvider } from "$lib/components/contextMenu";
@@ -33,11 +36,11 @@
 	import { setupStateStore } from "$lib/stores/setupState.svelte";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { appOpening } from "$lib/stores/appOpening";
-	import { DESK_GAP_PX, MAIN_HEADER_PX } from "$lib/stores/sidebarState.svelte";
+	import { DESK_GAP_PX, MAIN_HEADER_PX, sidebarState } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import { startProjectTime } from "$lib/projects/timeTracker.svelte";
-	import { onMount, onDestroy } from "svelte";
+	import { onMount, onDestroy, untrack } from "svelte";
 	import { markStartup } from "$lib/perf/startup";
 	import { createAIContext } from "@ai-sdk/svelte";
 	import { initTheme } from "$lib/utils/theme";
@@ -62,7 +65,6 @@
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
 	import { reloadApp } from "$lib/reload";
-	import { openProject } from "$lib/utils/projectActions";
 
 	// @ts-ignore — Vite compile-time constant (see vite.config.ts + app.d.ts)
 	const BUILD_COMMIT: string = __BUILD_COMMIT__;
@@ -156,6 +158,19 @@
 	// Track initialization state
 	let initialized = $state(false);
 
+	/**
+	 * Tabs on top: while the sidebar is hidden with the tabs style, the main
+	 * view's items are the strip's tabs (TabStrip). Never on the phone.
+	 */
+	const tabsShown = $derived(initialized && sidebarState.tabsShown && !mobileLayout.isMobile);
+	$effect(() => {
+		const on = tabsShown;
+		// Only the mode drives this; the window state it moves doesn't.
+		if (initialized) untrack(() => windowShellStore.setTabsMode(on));
+	});
+	/** The strip comes down as the sidebar goes, but is simply there when the window opens. */
+	let stripMotion = $state(false);
+
 	// Whether the New task, New project or Feedback dialog has opened yet: each loads
 	// on its first open (see the markup below).
 	let taskDialogUsed = $state(false);
@@ -194,7 +209,7 @@
 
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
-	onMount(() => listenForWebLinks());
+	onMount(() => listenForWebLinks(openWebFromClick));
 	// "Hey Virtues" is the iPhone app's, so its listener loads after the first paint.
 	onMount(() => {
 		let stop: (() => void) | undefined;
@@ -298,24 +313,61 @@
 
 		// Mark as initialized
 		initialized = true;
+		requestAnimationFrame(() => (stripMotion = true));
 		markStartup("shell-ready");
 
 		// Window-level shortcuts. These live here rather than in the sidebar
 		// because they're about panes and tabs, and the sidebar isn't mounted on
 		// the phone shell.
 		//
-		// ⌘1-⌘7 open the projects in the sidebar, top to bottom: the first
-		// active project is 1. Holding ⌘ shows each project's number there.
-		// Tab cycling takes ⌘⇧[ / ⌘⇧], the browser convention.
+		// ⌘1-⌘7 open your pins in the sidebar, top to bottom. Holding ⌘
+		// shows each pin's number there.
+		// Tab cycling takes ⌘⇧[ / ⌘⇧], the browser convention: the side tabs,
+		// or in tabs on top the strip's tabs unless you are in the side pane.
+		const stepTabs = (direction: 1 | -1) => {
+			if (windowShellStore.tabsOn && windowShellStore.focus !== "side") windowShellStore.cycleMainTab(direction);
+			else windowShellStore.cycleSideTab(direction);
+		};
+		// In tabs on top the strip takes a browser's keys; a binding with
+		// `when` wins over the sidebar's meaning of the same key.
+		const tabsOn = () => windowShellStore.tabsOn;
 		shortcuts.register(
-			...Array.from({ length: SIDEBAR_PROJECTS }, (_, i) => ({
-				id: `project.open-${i + 1}`,
+			...Array.from({ length: 8 }, (_, i) => ({
+				id: `tab.select-${i + 1}`,
 				keys: `mod+${i + 1}`,
-				label: `Open project ${i + 1}`,
+				label: `Tab ${i + 1}`,
+				group: "Tabs",
+				when: tabsOn,
+				run: () => windowShellStore.selectTabAt(i + 1),
+			})),
+			{ id: "tab.select-last", keys: "mod+9", label: "Last tab", group: "Tabs", when: tabsOn, run: () => windowShellStore.selectTabAt(9) },
+			{ id: "tab.close", keys: "mod+w", label: "Close tab", group: "Tabs", when: tabsOn, run: () => closeStripTab() },
+			{ id: "tab.new", keys: "mod+t", label: "New tab", group: "Tabs", when: tabsOn, run: () => openNewTab() },
+			{
+				id: "tab.list",
+				keys: "mod+shift+a",
+				label: "Every tab",
+				group: "Tabs",
+				when: tabsOn,
+				run: () => (tabList.open = !tabList.open),
+			},
+			// Ctrl-Tab is `ctrl+tab` on an Apple keyboard and `mod+tab`
+			// elsewhere, where Ctrl is the accelerator. Each chord matches
+			// only on its own keyboards.
+			...(["ctrl", "mod"] as const).flatMap((key) => [
+				{ id: `tab.strip-next-${key}`, keys: `${key}+tab`, label: "Next tab", group: "Tabs", when: tabsOn, run: () => windowShellStore.cycleMainTab(1) },
+				{ id: `tab.strip-previous-${key}`, keys: `${key}+shift+tab`, label: "Previous tab", group: "Tabs", when: tabsOn, run: () => windowShellStore.cycleMainTab(-1) },
+			]),
+		);
+		shortcuts.register(
+			...Array.from({ length: KEYED_PINS }, (_, i) => ({
+				id: `pin.open-${i + 1}`,
+				keys: `mod+${i + 1}`,
+				label: `Open pin ${i + 1}`,
 				group: "Window",
 				run: () => {
-					const project = projectStore.projects.filter((p) => !p.archived_at)[i];
-					if (project) openProject(project);
+					const pin = pinsStore.pins[i];
+					if (pin) openPin(pin);
 				},
 			})),
 			{
@@ -323,14 +375,14 @@
 				keys: "mod+shift+]",
 				label: "Next tab",
 				group: "Window",
-				run: () => windowShellStore.cycleSideTab(1),
+				run: () => stepTabs(1),
 			},
 			{
 				id: "tab.previous",
 				keys: "mod+shift+[",
 				label: "Previous tab",
 				group: "Window",
-				run: () => windowShellStore.cycleSideTab(-1),
+				run: () => stepTabs(-1),
 			},
 			// The side pane's toggle at the main header's end: a closed
 			// pane opens again on its tabs, and an empty one on a new chat.
@@ -636,7 +688,7 @@
 	     (SplitContainer), so one card can divide into two and merge back.
 	     On the phone `main` is the page itself. -->
 	<main
-		class="flex-1 flex flex-col z-0 min-w-0 text-foreground overflow-hidden bg-page"
+		class="relative flex-1 flex flex-col z-0 min-w-0 text-foreground overflow-hidden bg-page"
 		class:split-desk={!mobileLayout.isMobile}
 		class:is-mobile={mobileLayout.isMobile}
 	>
@@ -646,9 +698,17 @@
 				     is mounted. -->
 				<MobileShell />
 			{:else}
+				{#if tabsShown}
+					<TabStrip animate={stripMotion} />
+				{/if}
 				<!-- SplitContainer handles both split and mono modes -->
 				<SplitContainer />
 			{/if}
+			<!-- The page Setup opens on is covered once with Welcome home.
+			     Loaded after the first paint, which does not need it. -->
+			{#await import("$lib/components/setup/meet/WelcomeHome.svelte") then welcome}
+				<welcome.default />
+			{/await}
 		{/if}
 	</main>
 	</div>

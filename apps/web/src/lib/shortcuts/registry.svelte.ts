@@ -22,7 +22,7 @@
  * way to take it over.
  */
 
-import { isAppleKeyboard } from '$lib/utils/platform';
+import { isAppleKeyboard, isTauri } from '$lib/utils/platform';
 import { inComposition } from '$lib/utils/ime';
 
 /** Canonical chord: lowercase parts, `mod` for ⌘/Ctrl, `+`-joined. */
@@ -46,6 +46,12 @@ export interface Shortcut {
 	allowInInput?: boolean;
 	/** Skip preventDefault — rare; only when the browser default is wanted too. */
 	passive?: boolean;
+	/**
+	 * Only while this holds, as tabs on top's keys (⌘W closes the tab while
+	 * the strip shows, and opens the Wiki otherwise). A binding whose `when`
+	 * holds wins over one on the same chord with no `when`.
+	 */
+	when?: () => boolean;
 }
 
 const MODIFIERS = ['mod', 'meta', 'ctrl', 'alt', 'shift'] as const;
@@ -82,6 +88,49 @@ function normalize(keys: Chord): Chord {
 	return [...mods, ...rest].join('+');
 }
 
+/**
+ * Chords a desktop browser keeps for its own tabs and windows: the page never
+ * sees them. Measured in Chrome and Safari on a Mac on 2026-12-13. Firefox
+ * was not measured and gets the same list as Chrome. Ctrl-Tab is `mod+tab`
+ * off an Apple keyboard, and ⌘Tab is the Mac's app switcher, so both
+ * spellings are here. Off a Mac the same chords are left off, which can only
+ * hide a key that works, never offer one that doesn't.
+ */
+const BROWSERS_KEEP: readonly Chord[] = [
+	'mod+t',
+	'mod+shift+t',
+	'mod+w',
+	'mod+n',
+	'mod+shift+n',
+	'mod+shift+[',
+	'mod+shift+]',
+	'ctrl+tab',
+	'ctrl+shift+tab',
+	'mod+tab',
+	'mod+shift+tab',
+].map(normalize);
+
+/** Safari also keeps ⌘, (its Settings), ⇧⌘H (its Home page) and ⌘9 (its last tab). */
+const SAFARI_ALSO_KEEPS: readonly Chord[] = ['mod+,', 'mod+shift+h', 'mod+9'].map(normalize);
+
+/** Where the page runs: the Mac or iPhone app, which no browser wraps, Safari, or another browser. */
+export type Host = 'app' | 'safari' | 'browser';
+
+/** Whether pressing `keys` reaches the page in `host`. */
+export function reachesPage(keys: Chord, host: Host): boolean {
+	if (host === 'app') return true;
+	const chord = normalize(keys);
+	return !BROWSERS_KEEP.includes(chord) && !(host === 'safari' && SAFARI_ALSO_KEEPS.includes(chord));
+}
+
+function currentHost(): Host {
+	if (isTauri) return 'app';
+	const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+	return /Safari\//.test(ua) && !/Chrome|Chromium|CriOS|Edg|Firefox|FxiOS/.test(ua) ? 'safari' : 'browser';
+}
+
+const HOST = currentHost();
+
 /** The chord an event represents, in the same normal form. */
 function chordOf(event: KeyboardEvent): Chord {
 	const parts: string[] = [];
@@ -109,7 +158,8 @@ function chordOf(event: KeyboardEvent): Chord {
 	return parts.join('+');
 }
 
-function isTextEntry(target: EventTarget | null): boolean {
+/** Whether a key's target is somewhere you type: a field, or editable text. */
+export function isTextEntry(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
 	if (target.isContentEditable) return true;
 	const tag = target.tagName;
@@ -140,6 +190,8 @@ class ShortcutRegistry {
 		if (import.meta.env.DEV) {
 			const seen = new Map<Chord, string>();
 			for (const s of this.#shortcuts) {
+				// A binding with `when` shares its chord on purpose.
+				if (s.when) continue;
 				const chord = normalize(s.keys);
 				const prior = seen.get(chord);
 				if (prior && prior !== s.id) {
@@ -169,6 +221,15 @@ class ShortcutRegistry {
 		return isAppleKeyboard ? rendered.join('') : rendered.join('+');
 	}
 
+	/**
+	 * A key offered beside a control, as a tooltip or a menu row shows it:
+	 * `format`, or nothing where the browser keeps the chord for itself
+	 * (`reachesPage`). A sentence that names a key uses `format`.
+	 */
+	hint(keys: Chord): string | undefined {
+		return reachesPage(keys, HOST) ? this.format(keys) : undefined;
+	}
+
 	#listen() {
 		if (this.#listening || typeof window === 'undefined') return;
 		this.#listening = true;
@@ -182,17 +243,17 @@ class ShortcutRegistry {
 		const chord = chordOf(event);
 		const inText = isTextEntry(event.target);
 
-		for (const s of this.#shortcuts) {
-			if (normalize(s.keys) !== chord) continue;
-
+		const fits = (s: Shortcut) => {
+			if (normalize(s.keys) !== chord) return false;
 			const hasMod = normalize(s.keys).startsWith('mod');
-			const allowed = s.allowInInput ?? hasMod;
-			if (inText && !allowed) continue;
-
-			if (!s.passive) event.preventDefault();
-			s.run(event);
-			return;
-		}
+			return !inText || (s.allowInInput ?? hasMod);
+		};
+		const match =
+			this.#shortcuts.find((s) => s.when && fits(s) && s.when()) ??
+			this.#shortcuts.find((s) => !s.when && fits(s));
+		if (!match) return;
+		if (!match.passive) event.preventDefault();
+		match.run(event);
 	};
 }
 

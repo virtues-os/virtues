@@ -164,8 +164,10 @@ history beyond a local file.
    names, camera and microphone prompts allowed and refused, `target=_blank`
    links as new pages in front, sized `window.open` popups as small windows,
    alerts, a page that closes itself returning to its opener, and pages
-   coming back after a restart. A web page uses the pane row every item has:
-   its own row in the main view, the side toolbar beside it. App menus draw
+   coming back after a restart. In the main view the header is the
+   browser's one row, address and all, and the page fills the card under
+   it (design.md, "Action toolbar"); beside it, the side toolbar holds the
+   address. App menus draw
    over a page by snapshot and hide (`freeze`). The camera and microphone
    need the usage strings and entitlements added with the slice, which only
    a signed build exercises.
@@ -193,8 +195,10 @@ history beyond a local file.
    a sign-in window's in its opener's. A sign-in that asks for the email on
    one page and the password on the next is handled: the first page offers
    the username alone, with no Touch ID, and the password page offers only
-   that account and saves the password under it. Forms in frames are not
-   handled.
+   that account and saves the password under it. A form inside a frame
+   belongs to the frame's own site: it is offered, saved and filled for
+   that site, the popover names the site when it differs from the page's,
+   and the fill goes only into that frame while it is still on that site.
 4. **Clips.** ⌘D over any page: the piece, an optional sentence, a
    proposed project (decision 2), kept as a bookmark (decision 5).
 
@@ -202,8 +206,10 @@ history beyond a local file.
    words, else the last minute of the video or audio playing, else the page.
    Each piece is a bookmark of its own (`bookmark_type` `piece`,
    `metadata.piece`) whose URL opens at it. The row proposes the project
-   you last kept into. How a piece shows on the day page and in Bookmarks is
-   not designed; today it shows as any bookmark does.
+   you last kept into. The owner picked how it shows (2026-12-12): its own
+   words in quotes, or the page and the minutes kept, on the day page and in
+   a project, where the words are in the reading serif over the page and your
+   reason; in Bookmarks the page's row carries them in its muted line.
 5. **Suspending quiet pages** as they move to Earlier.
 
    Built on `wave` 2026-12-11, not tried in the app. A page is suspended
@@ -218,15 +224,29 @@ history beyond a local file.
    which would have been a large remote dependency. Settings → This Mac has
    the switch, which starts off, and a field for a store address. A native
    dialog shows what an extension asks for before it is added, and later
-   requests are refused. The row's Extensions button lists them; a popup is
-   a native popover.
+   requests are refused. A popup is a native popover.
+
+   Added 2026-12-12, not tried in the app: each extension has a button of
+   its own in the row with its icon and badge for the page on screen (up to
+   four; past that the rest share a menu), sent again whenever they change.
+   A Chrome Web Store page offers Add to Virtues in the row, which turns
+   extensions on if they are off, and Settings links to the store. Updates
+   are checked at start and once a day: one that asks for nothing new is put
+   in place quietly, and one that asks for more waits in Settings as
+   "Update to X" until you agree in the same dialog.
 7. **Default browser and passkeys.** Web links can open in the app as the
    default browser; passkeys switch on after Apple grants the browser
    entitlement (decision 3).
 
    Default browser built on `wave` 2026-12-11, not tried: the Info.plist
-   declares web links, a link opened that way becomes a web page,
-   and Settings → This Mac asks macOS to make Virtues the default. Passkeys
+   declares web links and HTML documents, which macOS needs before it
+   lists an app as a browser; a link or an HTML file opened that way becomes a web page,
+   and Settings → This Mac asks macOS to make Virtues the default.
+   Launched as the default browser with no link to open, the app starts on
+   a new web page with the cursor in its address, as Apple's criteria for
+   the entitlement ask; a reload does not open another. Apple's request was
+   sent 2026-12-11 (App ID `com.virtues.desktop`, registered that day).
+   Passkeys
    need no code: WebKit offers them once the signed app carries
    `com.apple.developer.web-browser.public-key-credential`, which goes into
    `entitlements.plist` only after Apple grants it, since a signed app

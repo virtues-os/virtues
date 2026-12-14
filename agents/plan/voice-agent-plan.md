@@ -231,7 +231,7 @@ ready.
 ### False wakes
 
 The wake model false-wakes now and then while listening all day
-(`train-wake-word/findings.md` in virtues-skills has the measured rate).
+(`experiments/train-wake-word/findings.md` in virtues-labs has the measured rate).
 Today that costs a buzz. With talk back on, a false wake followed by a
 pause would make the phone speak to nobody. Before greeting, the phone
 checks the two seconds around the wake with Apple's on-device recognizer
@@ -240,6 +240,16 @@ three words or more with nothing like the name among them, the phone
 buzzes as today and says nothing. Requiring it to hear "Virtues" dropped
 too many real wakes from a locked phone (see the changes on 2026-12-10). The measured rate of spoken false greetings decides whether
 this is enough (gap 9).
+
+A false wake that passes this check opens a session, and a session sends
+the room's sound to the voice model. So a session a wake opened ends early
+when nobody says a word in it (`session.ts`): after 8 quiet seconds, with
+no check-in and no goodbye, and the phone plays its close sound. A sound
+that may be speech gets 20 seconds to become words, and the session ends
+30 seconds after it opened in any case. Your first words, or a request the
+model heard, give the session the usual limits. Two cases this does not
+cover: a room where someone else is talking, whose words count as yours,
+and a noise the voice model's transcription turns into a word.
 
 ## In the chat
 
@@ -602,6 +612,11 @@ Built and compiled for the simulator:
   while hidden to take up a new UI (`quietReload.ts`). A locked phone is
   hidden for a whole conversation, so an open session now counts as
   something a reload would lose.
+- **A wake nobody follows ends in 8 seconds.** Before this, a false wake
+  kept the microphone going to the voice model for about 50 seconds: 30
+  quiet, the check-in, 15 more, and the goodbye. The rule and its limits
+  are under "False wakes". The page keeps this clock, so it holds only
+  while the page runs (gap 10).
 
 Not changed: after the assistant speaks during a session, the microphone
 still stays shut for 0.3 seconds on the speaker. A live conversation from
@@ -667,7 +682,8 @@ Each has a proposed answer.
    assistant asks whether you are still there, and after 15 more it says
    goodbye and the session ends (8 seconds was too short once a session
    followed you between pages and kept running with the phone locked). It
-   ends at 10 minutes in any case.
+   ends at 10 minutes in any case. A session a wake opened has shorter
+   limits until you say a word in it ("False wakes").
 8. **Billing.** The gateway charges by session length and by client
    message. Proposed: `api.virtues.com` charges a fixed block of seconds per
    token, as dictation does, and the phone fetches a new token for each

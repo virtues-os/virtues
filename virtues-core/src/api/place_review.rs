@@ -292,6 +292,25 @@ fn to_ask(places: &[Place], home: Option<&str>, now: DateTime<Utc>) -> (Option<(
     (ask_home, ask_work)
 }
 
+/// The city home most likely is, and its zone, for Setup to offer before
+/// anyone has said: the place set as Home, else the place with the most
+/// nights the person hasn't said isn't home. `None` without such a place, or
+/// when the box's map names no city there.
+pub async fn home_city(pool: &PgPool) -> Result<Option<(String, Tz)>> {
+    let all = places(pool).await?;
+    let home = set_home(pool).await?;
+    let pick = match home.as_deref().and_then(|h| all.iter().find(|p| p.id == h)) {
+        Some(p) => Some(p),
+        None => all
+            .iter()
+            .filter(|p| p.night_ms > 0 && !p.not_home)
+            .max_by_key(|p| (p.night_ms, std::cmp::Reverse(p.id.as_str()))),
+    };
+    let Some(p) = pick else { return Ok(None) };
+    let naming = Tiles::default().name(p.latitude, p.longitude).await;
+    Ok(naming.city.map(|c| (c, p.tz)))
+}
+
 async fn set_home(pool: &PgPool) -> Result<Option<String>> {
     Ok(sqlx::query_scalar::<_, Option<String>>("SELECT home_place_id FROM app_user_profile LIMIT 1")
         .fetch_optional(pool)

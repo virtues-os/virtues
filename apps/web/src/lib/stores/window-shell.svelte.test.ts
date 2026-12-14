@@ -21,9 +21,9 @@ vi.mock('$lib/tabs/registry', () => ({
 import { windowShellStore as shell } from './window-shell.svelte';
 
 const internals = shell as unknown as {
-	closedTabs: unknown[];
 	restoreTabState(): void;
 	getTabStorageKey(): string;
+	flushTabState(): void;
 };
 
 /** The routes on the window's Back and Forward, oldest first. */
@@ -52,7 +52,11 @@ beforeEach(() => {
 	shell.sides = {};
 	shell.browser = null;
 	shell.focus = 'main';
-	internals.closedTabs = [];
+	shell.closed = [];
+	shell.tabs = [];
+	shell.selectedTabId = null;
+	shell.tabsOn = false;
+	shell.homes = [];
 	shell.open('/chat/chat_a');
 });
 
@@ -468,5 +472,256 @@ describe('migrating the tabs from before the side pane', () => {
 	it('opens a new chat when there is nothing to migrate', () => {
 		internals.restoreTabState();
 		expect(items()).toEqual(['/']);
+	});
+});
+
+describe('tabs on top', () => {
+	/** The strip's tabs, by the route each shows. */
+	function strip(): (string | null)[] {
+		return shell.stripTabs.map((t) => t.front?.route ?? null);
+	}
+
+	function selected(): string | undefined {
+		return shell.stripTabs.find((t) => t.id === shell.selectedTabId)?.front?.route;
+	}
+
+	it('starts with the main item as the one tab, keeping its Back', () => {
+		shell.open('/page/page_1');
+		shell.setTabsMode(true);
+		expect(strip()).toEqual(['/page/page_1']);
+		shell.goBack();
+		expect(main()).toBe('/chat/chat_a');
+	});
+
+	it('gives each tab its own Back and Forward', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.open('/page/page_2');
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_2']);
+		shell.selectTab(shell.stripTabs[0].id);
+		expect(main()).toBe('/chat/chat_a');
+		expect(shell.canGoBack()).toBe(false);
+		shell.selectTab(shell.stripTabs[1].id);
+		shell.goBack();
+		expect(main()).toBe('/page/page_1');
+	});
+
+	it('opens a new tab right after the selected one, and selects a tab that shows the route already', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.selectTab(shell.stripTabs[0].id);
+		shell.openTab('/page/page_2');
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_2', '/page/page_1']);
+		shell.openTab('/page/page_1');
+		expect(selected()).toBe('/page/page_1');
+		expect(shell.stripTabs).toHaveLength(3);
+	});
+
+	it('closes the selected tab to the one on its right, else its left', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.openTab('/page/page_2');
+		shell.selectTab(shell.stripTabs[1].id);
+		shell.closeSelectedTab();
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_2']);
+		expect(selected()).toBe('/page/page_2');
+		shell.closeSelectedTab();
+		expect(selected()).toBe('/chat/chat_a');
+	});
+
+	it('leaves a new chat when the last plain tab closes', () => {
+		shell.setTabsMode(true);
+		shell.closeSelectedTab();
+		expect(strip()).toEqual(['/']);
+	});
+
+	it('reopens the tab closed last where it was, with its Back', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.open('/page/page_2');
+		shell.openTab('/page/page_3');
+		shell.selectTab(shell.stripTabs[1].id);
+		shell.closeSelectedTab();
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_3']);
+		shell.reopenClosedTab();
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_2', '/page/page_3']);
+		expect(selected()).toBe('/page/page_2');
+		shell.goBack();
+		expect(main()).toBe('/page/page_1');
+	});
+
+	it('keeps Recently closed across a restart', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.closeSelectedTab();
+		internals.flushTabState();
+		shell.closed = [];
+		internals.restoreTabState();
+		expect(shell.closed.map((e) => e.tab && ('stack' in e.tab ? e.tab.stack[0].route : e.tab.route))).toEqual([
+			'/page/page_1',
+		]);
+	});
+
+	it('restores the tabs and the selected one after a restart', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.open('/page/page_2');
+		internals.flushTabState();
+		shell.tabs = [];
+		internals.restoreTabState();
+		expect(shell.tabsOn).toBe(true);
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_2']);
+		expect(main()).toBe('/page/page_2');
+		shell.goBack();
+		expect(main()).toBe('/page/page_1');
+	});
+
+	it('loads a shell saved before the tabs with none', () => {
+		localStorage.setItem(
+			internals.getTabStorageKey(),
+			JSON.stringify({ version: 11, index: 0, stack: [{ id: 't1', type: 'page', label: 'P', route: '/page/page_1' }] }),
+		);
+		internals.restoreTabState();
+		expect(main()).toBe('/page/page_1');
+		expect(shell.tabs).toEqual([]);
+		expect(shell.tabsOn).toBe(false);
+	});
+
+	it('leaves the tabs as they were when the sidebar shows, and adds the item you moved to', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.setTabsMode(false);
+		shell.open('/page/page_2');
+		shell.setTabsMode(true);
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_1', '/page/page_2']);
+		expect(selected()).toBe('/page/page_2');
+		shell.goBack();
+		expect(main()).toBe('/page/page_1');
+	});
+
+	it('selects the tab you left when nothing moved while the sidebar showed', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.setTabsMode(false);
+		shell.setTabsMode(true);
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_1']);
+		expect(selected()).toBe('/page/page_1');
+	});
+
+	it('never names two views with one id after the sidebar comes and goes', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.setTabsMode(false);
+		shell.open('/page/page_2');
+		shell.setTabsMode(true);
+		const ids = shell.getAllTabs().map((t) => t.id);
+		expect(new Set(ids).size).toBe(ids.length);
+	});
+
+	it('puts the doors and pins first, each opening its tab on first use', () => {
+		shell.setTabsMode(true);
+		shell.setHomes(['/inbox', '/page/page_9']);
+		expect(strip()).toEqual([null, null, '/chat/chat_a']);
+		shell.selectTab(shell.stripTabs[0].id);
+		expect(main()).toBe('/inbox');
+		expect(strip()).toEqual(['/inbox', null, '/chat/chat_a']);
+	});
+
+	it('keeps a link inside a door in its tab, and picking the door again goes to its front page', () => {
+		shell.setTabsMode(true);
+		shell.setHomes(['/inbox']);
+		shell.selectTab(shell.stripTabs[0].id);
+		shell.open('/page/page_1');
+		expect(strip()).toEqual(['/page/page_1', '/chat/chat_a']);
+		shell.selectTab(shell.stripTabs[0].id);
+		expect(main()).toBe('/inbox');
+		shell.goBack();
+		expect(main()).toBe('/page/page_1');
+	});
+
+	it('never closes a door or pin', () => {
+		shell.setTabsMode(true);
+		shell.setHomes(['/inbox']);
+		shell.selectTab(shell.stripTabs[0].id);
+		shell.closeSelectedTab();
+		expect(strip()).toEqual(['/inbox', '/chat/chat_a']);
+	});
+
+	it('moves a tab to the pins when its route is pinned, and back as the first plain tab when unpinned', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.openTab('/page/page_2');
+		shell.setHomes(['/page/page_2']);
+		expect(strip()).toEqual(['/page/page_2', '/chat/chat_a', '/page/page_1']);
+		shell.setHomes([]);
+		expect(strip()).toEqual(['/page/page_2', '/chat/chat_a', '/page/page_1']);
+		expect(shell.stripTabs[0].home).toBeNull();
+	});
+
+	it('starts a new chat in a new tab, or selects the empty one', () => {
+		shell.setTabsMode(true);
+		shell.newChat();
+		expect(strip()).toEqual(['/chat/chat_a', '/']);
+		shell.selectTab(shell.stripTabs[0].id);
+		shell.newChat();
+		expect(selected()).toBe('/');
+		expect(shell.stripTabs).toHaveLength(2);
+	});
+
+	it('steps through the tabs with the keys, doors and pins counted', () => {
+		shell.setTabsMode(true);
+		shell.setHomes(['/inbox']);
+		shell.openTab('/page/page_1');
+		shell.selectTabAt(1);
+		expect(main()).toBe('/inbox');
+		shell.selectTabAt(9);
+		expect(main()).toBe('/page/page_1');
+		shell.cycleMainTab(1);
+		expect(main()).toBe('/inbox');
+		shell.cycleMainTab(-1);
+		expect(main()).toBe('/page/page_1');
+	});
+
+	it('updates an item on another tab, as a chat naming itself in the background', () => {
+		shell.setTabsMode(true);
+		const id = shell.newChat();
+		shell.selectTab(shell.stripTabs[0].id);
+		shell.updateTab(id, { route: '/chat/chat_new' });
+		expect(strip()).toEqual(['/chat/chat_a', '/chat/chat_new']);
+	});
+
+	it('brings each item\'s side set with its tab', () => {
+		shell.setTabsMode(true);
+		shell.openBeside('/page/page_1');
+		shell.openTab('/page/page_2');
+		expect(beside()).toBeNull();
+		shell.selectTab(shell.stripTabs[0].id);
+		expect(beside()).toBe('/page/page_1');
+	});
+
+	it('makes a side tab dropped on the strip a tab of its own', () => {
+		shell.setTabsMode(true);
+		const id = shell.openBeside('/page/page_1');
+		shell.moveToStrip(id, 1);
+		expect(strip()).toEqual(['/chat/chat_a', '/page/page_1']);
+		expect(shell.main?.id).toBe(id);
+		expect(side()).toEqual([]);
+	});
+
+	it('orders the plain tabs as dragged, the doors and pins staying first', () => {
+		shell.setTabsMode(true);
+		shell.setHomes(['/inbox']);
+		shell.openTab('/page/page_1');
+		const [, a, b] = shell.stripTabs;
+		shell.setStripOrder([b.id, a.id]);
+		expect(strip()).toEqual([null, '/page/page_1', '/chat/chat_a']);
+	});
+
+	it('closes a deleted thing on every tab', () => {
+		shell.setTabsMode(true);
+		shell.openTab('/page/page_1');
+		shell.selectTab(shell.stripTabs[0].id);
+		shell.closeTabsByRoute('/page/page_1');
+		expect(strip()).toEqual(['/chat/chat_a']);
 	});
 });

@@ -136,11 +136,11 @@
 						<p class="text-sm leading-relaxed text-foreground-muted">
 							{#if session.scanQr}
 								<span class="step-n">2</span> Open it, tap
-								<strong class="text-foreground">Begin Setup</strong>, then
+								<strong class="text-foreground">Connect to my server</strong>, then
 								<strong class="text-foreground">Open the camera</strong>, and point it here
 							{:else}
 								<span class="step-n">2</span> Open it, tap
-								<strong class="text-foreground">Begin Setup</strong>, then
+								<strong class="text-foreground">Connect to my server</strong>, then
 								<strong class="text-foreground">Type the address and code</strong>
 							{/if}
 						</p>

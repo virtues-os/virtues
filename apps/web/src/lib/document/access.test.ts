@@ -627,7 +627,7 @@ describe('the selection toolbar', () => {
 		const source = read('../components/SelectionToolbar.svelte');
 		expect(source).toMatch(/pressed=\{!!activeMarks\[btn\.mark\]\}/);
 		expect(source).toMatch(/label=\{btn\.label\}/);
-		expect(source).toMatch(/shortcut=\{btn\.shortcut \? shortcuts\.format\(btn\.shortcut\) : undefined\}/);
+		expect(source).toMatch(/shortcut=\{btn\.shortcut \? shortcuts\.hint\(btn\.shortcut\) : undefined\}/);
 		expect(source).not.toMatch(/Cmd\+/);
 		// IconButton says the state and the key, and keeps the name the verb alone.
 		const button = read('../components/IconButton.svelte');
@@ -990,8 +990,13 @@ describe('keyboard paths', () => {
 			focusNext: vi.fn(),
 			focusPrevious: vi.fn(),
 			focusAt: vi.fn(),
-			openSubmenu: vi.fn(),
 			activateFocused: vi.fn(),
+			submenuFocusedIndex: -1,
+			enterSubmenu: vi.fn(),
+			focusSubmenuBy: vi.fn(),
+			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
+			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
 		window.dispatchEvent(key({ key: 'Enter', keyCode: 229 }));
@@ -1016,8 +1021,13 @@ describe('keyboard paths', () => {
 			focusNext: vi.fn(),
 			focusPrevious: vi.fn(),
 			focusAt: vi.fn(),
-			openSubmenu: vi.fn(),
 			activateFocused: vi.fn(),
+			submenuFocusedIndex: -1,
+			enterSubmenu: vi.fn(),
+			focusSubmenuBy: vi.fn(),
+			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
+			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
 		editor.commands.setTextSelection(posIn(editor, 'Two'));
@@ -1053,8 +1063,13 @@ describe('keyboard paths', () => {
 			focusNext: vi.fn(),
 			focusPrevious: vi.fn(),
 			focusAt: vi.fn(),
-			openSubmenu: vi.fn(),
 			activateFocused: vi.fn(),
+			submenuFocusedIndex: -1,
+			enterSubmenu: vi.fn(),
+			focusSubmenuBy: vi.fn(),
+			focusSubmenuEdge: vi.fn(),
+			focusSubmenuStarting: vi.fn(() => false),
+			activateSubmenuFocused: vi.fn(),
 		};
 		cleanups.push(listenForMenuKeys(menu));
 		press(editor, 'ArrowDown');

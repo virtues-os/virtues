@@ -9,8 +9,8 @@ import type { Placement, Strategy } from '@floating-ui/dom';
 export type { Placement, Strategy };
 
 export interface FloatingOptions {
-	/** Where to place the floating element relative to anchor */
-	placement?: Placement;
+	/** Where to place the floating element relative to anchor. A getter is read again when the anchor changes. */
+	placement?: Placement | (() => Placement);
 	/** Positioning strategy */
 	strategy?: Strategy;
 	/** Offset from anchor in pixels */

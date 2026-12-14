@@ -62,7 +62,7 @@ export async function serverMenuItems(): Promise<ContextMenuItem[]> {
 			description: version ? `Version ${version}` : undefined,
 			action: () => open('/virtues/updates', 'Updates'),
 		},
-		{ id: 'settings', label: 'Settings', icon: 'mynaui:cog', shortcut: shortcuts.format('mod+,'), dividerBefore: true, action: () => open('/virtues', 'Settings') },
+		{ id: 'settings', label: 'Settings', icon: 'mynaui:cog', shortcut: shortcuts.hint('mod+,'), dividerBefore: true, action: () => open('/virtues', 'Settings') },
 		{ id: 'sources', label: 'Sources', icon: 'mynaui:database', action: () => open('/sources', 'Sources') },
 		{ id: 'devices', label: 'Devices', icon: 'mynaui:desktop', action: () => open('/virtues/devices', 'Devices') },
 		{ id: 'help', label: 'Help', icon: 'mynaui:question-circle', dividerBefore: true, action: () => void openExternal(HELP) },

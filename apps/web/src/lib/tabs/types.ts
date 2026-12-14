@@ -47,6 +47,7 @@ export type TabType =
 	// The Timeline: one day on a map
 	// The design system: agents/build/design.md with live specimens
 	| 'design' // /design
+	| 'welcome' // Where Setup opens the app, by Welcome's answer: /welcome
 	// System namespace
 	| 'browser' // The in-app browser, beside the current view (Mac): /browser?url=…
 	| 'web' // One open web page as a main item (Mac): /web/<id>

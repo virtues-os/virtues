@@ -33,6 +33,7 @@
 		forward: 'mynaui:arrow-right',
 		sidebar: 'mynaui:sidebar',
 		plus: 'mynaui:plus',
+		'go-to': 'mynaui:compass',
 		// New, in the sidebar's top row: a pen over a line, for making something.
 		new: 'mynaui:edit',
 		close: 'mynaui:x',

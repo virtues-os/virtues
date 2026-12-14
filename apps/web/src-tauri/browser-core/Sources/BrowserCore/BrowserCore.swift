@@ -60,6 +60,8 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
     /// The page each unanswered question came from, by its request id.
     var asking: [String: String] = [:]
     var downloads: [ObjectIdentifier: URL] = [:]
+    /// Each download's progress observer, and when it last reported.
+    var downloadWatch: [ObjectIdentifier: (NSKeyValueObservation, Date)] = [:]
     var keyMonitor: Any?
 
     /// The pages' cookies and storage, kept apart from the app's own page and
@@ -100,7 +102,8 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
               pages.values.contains(where: { responder.isDescendant(of: $0) }),
               let key = ev.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return false }
         let shift = ev.modifierFlags.contains(.shift)
-        if ["c", "v", "x", "a", "z"].contains(key) { return false }
+        // Editing keys stay with the page; ⇧⌘C, Copy Link, goes to the app.
+        if ["c", "v", "x", "a", "z"].contains(key) && !(key == "c" && shift) { return false }
         if menuOwns(key: key, flags: ev.modifierFlags) { return false }
         emit(["type": "shortcut", "key": key, "shift": shift,
               "alt": ev.modifierFlags.contains(.option), "ctrl": ev.modifierFlags.contains(.control)])
@@ -162,6 +165,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.preferences.isElementFullscreenEnabled = true
         Logins.shared.install(c)
+        LinkPill.shared.install(c)
         extensionsConfigure(c)
         return c
     }
@@ -188,6 +192,12 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
             wv.observe(\.isLoading) { v, _ in changed(v) },
             wv.observe(\.canGoBack) { v, _ in changed(v) },
             wv.observe(\.canGoForward) { v, _ in changed(v) },
+            // How far the load has come, for the line on the header's rule.
+            wv.observe(\.estimatedProgress) { v, _ in
+                MainActor.assumeIsolated {
+                    if v.isLoading { emit(["type": "progress", "id": id, "p": v.estimatedProgress]) }
+                }
+            },
         ]
         return wv
     }
@@ -203,8 +213,14 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
 
     func load(_ wv: WKWebView, _ s: String) {
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased(),
-              ["http", "https", "about"].contains(scheme) else {
+              ["http", "https", "about", "file"].contains(scheme) else {
             emit(["type": "nav_error", "id": id(of: wv) ?? "", "url": s, "error": "This address cannot be opened here."])
+            return
+        }
+        // A file on this Mac, such as an HTML file opened with Virtues as your
+        // browser, may read the files beside it: its pictures and styles.
+        if u.isFileURL {
+            wv.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent())
             return
         }
         wv.load(URLRequest(url: u))
@@ -224,18 +240,45 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         extensionsPage(id, event: "shown")
         wv.frame = frame(x: m["x"] as? Double ?? 0, y: m["y"] as? Double ?? 0,
                          w: m["w"] as? Double ?? 0, h: m["h"] as? Double ?? 0)
-        // Rounded like the space the app left for it.
+        // Rounded like the space the app left for it: the corners it names
+        // (tl, tr, br, bl), or all four.
         wv.wantsLayer = true
-        wv.layer?.cornerRadius = m["r"] as? Double ?? 0
-        wv.layer?.masksToBounds = true
+        if let layer = wv.layer {
+            layer.cornerRadius = m["r"] as? Double ?? 0
+            layer.maskedCorners = corners(m["corners"] as? [String], layer)
+            layer.masksToBounds = true
+        }
+        LinkPill.shared.place(id)
         let first = wv.isHidden
         wv.isHidden = false
         if first { state(id) }
         if first, m["focus"] as? Bool ?? false { window?.makeFirstResponder(wv) }
     }
 
+    /// The layer corners for the corners the app names. A layer's minY edge
+    /// is its top on screen when its geometry is flipped an odd number of
+    /// times up to the window (`contentsAreFlipped`).
+    func corners(_ names: [String]?, _ layer: CALayer) -> CACornerMask {
+        guard let names else {
+            return [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        }
+        let topIsMin = layer.contentsAreFlipped()
+        var mask: CACornerMask = []
+        for n in names {
+            switch n {
+            case "tl": mask.insert(topIsMin ? .layerMinXMinYCorner : .layerMinXMaxYCorner)
+            case "tr": mask.insert(topIsMin ? .layerMaxXMinYCorner : .layerMaxXMaxYCorner)
+            case "bl": mask.insert(topIsMin ? .layerMinXMaxYCorner : .layerMinXMinYCorner)
+            case "br": mask.insert(topIsMin ? .layerMaxXMaxYCorner : .layerMaxXMinYCorner)
+            default: break
+            }
+        }
+        return mask
+    }
+
     /// Hide one page, or every page when no id is given.
     func hide(_ id: String?) {
+        LinkPill.shared.hide(id, now: true)
         let ids = id.map { pages[$0] == nil ? [] : [$0] } ?? Array(pages.keys)
         let hiding = ids.compactMap { pages[$0] }
         for v in hiding { v.isHidden = true }
@@ -249,6 +292,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
     /// picture in the page's place, and `show` brings the page back.
     func freeze(_ id: String) {
         guard let wv = pages[id], !wv.isHidden else { return }
+        LinkPill.shared.hide(id, now: true)
         wv.takeSnapshot(with: nil) { [weak self] image, _ in
             if let image, let tiff = image.tiffRepresentation,
                let rep = NSBitmapImageRep(data: tiff),
@@ -264,6 +308,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         Suspender.shared.forget(id)
         guard let wv = pages.removeValue(forKey: id) else { return }
         observers.removeValue(forKey: id)
+        LinkPill.shared.hide(id, now: true)
         Logins.shared.forget(id)
         extensionsPage(id, event: "closed")
         wv.stopLoading()
@@ -282,12 +327,26 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         case "hide": hide(m["id"] as? String)
         case "freeze": freeze(id)
         case "close": close(id)
+        // Closing a tab in tabs on top: the page goes as a quiet one does,
+        // keeping its state, so reopening the tab makes it where it was.
+        case "suspend": hide(id); Suspender.shared.suspend(id)
         case "go": if let wv, let s = m["url"] as? String { load(wv, s) }
         case "back": wv?.goBack()
         case "forward": wv?.goForward()
         case "reload": wv?.reload()
         case "stop": wv?.stopLoading()
         case "focus": if let wv { window?.makeFirstResponder(wv) }
+        // The page's own Back and Forward lists, nearest first, for the menu
+        // that holding or right-clicking Back opens.
+        case "history":
+            if let list = wv?.backForwardList {
+                let item = { (i: WKBackForwardListItem) in ["url": i.url.absoluteString, "title": i.title ?? ""] }
+                emit(["type": "history", "id": id,
+                      "back": list.backList.reversed().map(item), "forward": list.forwardList.map(item)])
+            }
+        // A step through those lists: -1 is one back, 1 one forward.
+        case "go_index":
+            if let wv, let i = m["index"] as? Int, let item = wv.backForwardList.item(at: i) { wv.go(to: item) }
         case "find": find(wv, id: id, m)
         case "capture": capture(wv, id: id)
         case "extensions_on", "extensions_list", "extension_add", "extension_remove", "extension_press":
@@ -419,20 +478,40 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
             dest = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
             n += 1
         }
-        downloads[ObjectIdentifier(download)] = dest
+        let key = ObjectIdentifier(download)
+        downloads[key] = dest
         emit(["type": "download", "state": "started", "name": dest.lastPathComponent, "path": dest.path,
-              "url": response.url?.absoluteString ?? ""])
+              "url": response.url?.absoluteString ?? "", "total": max(response.expectedContentLength, 0)])
+        // Bytes so far, about ten times a second, for the ring on the header's button.
+        let watch = download.progress.observe(\.fractionCompleted) { progress, _ in
+            let done = progress.completedUnitCount
+            let total = progress.totalUnitCount
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { Core.shared.downloadMoved(key, done: done, total: total) }
+            }
+        }
+        downloadWatch[key] = (watch, .distantPast)
         return dest
     }
 
+    func downloadMoved(_ key: ObjectIdentifier, done: Int64, total: Int64) {
+        guard let dest = downloads[key], let (watch, last) = downloadWatch[key],
+              Date().timeIntervalSince(last) >= 0.1 else { return }
+        downloadWatch[key] = (watch, Date())
+        emit(["type": "download", "state": "progress", "name": dest.lastPathComponent, "path": dest.path,
+              "received": max(done, 0), "total": max(total, 0)])
+    }
+
     func downloadDidFinish(_ download: WKDownload) {
+        downloadWatch.removeValue(forKey: ObjectIdentifier(download))
         guard let dest = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         emit(["type": "download", "state": "done", "name": dest.lastPathComponent, "path": dest.path])
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadWatch.removeValue(forKey: ObjectIdentifier(download))
         let dest = downloads.removeValue(forKey: ObjectIdentifier(download))
-        emit(["type": "download", "state": "failed", "name": dest?.lastPathComponent ?? "",
+        emit(["type": "download", "state": "failed", "name": dest?.lastPathComponent ?? "", "path": dest?.path ?? "",
               "error": error.localizedDescription])
     }
 

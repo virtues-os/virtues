@@ -5,6 +5,9 @@
 	On the right, what you can do with the reply itself: copy it, keep it as
 	a page, or ask for it again.
 
+	⌘↵ (Ctrl+Enter off a Mac) takes the main step while the box is empty
+	(ChatView calls `takeFirst`), and its pill shows the key then.
+
 	Only the newest reply has the row. Your next message moves it down to the
 	reply that follows, so an older turn draws nothing here.
 
@@ -15,6 +18,7 @@
 	import Chip from "$lib/components/Chip.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import { copyText } from "$lib/utils/clipboard";
+	import { isAppleKeyboard } from "$lib/utils/platform";
 
 	interface Props {
 		/** The next steps, the main one first. Empty when the reply offered none. */
@@ -29,8 +33,12 @@
 		onSavePage?: () => Promise<void>;
 		/** Ask for the reply again. Left out when that would repeat something the reply did. */
 		onTryAgain?: () => void;
+		/** Whether ⌘↵ takes the main step now, which its pill then shows. */
+		keyed?: boolean;
 	}
-	let { steps = [], question = null, text, onStep, onSavePage, onTryAgain }: Props = $props();
+	let { steps = [], question = null, text, onStep, onSavePage, onTryAgain, keyed = false }: Props = $props();
+
+	const key = isAppleKeyboard ? "⌘↵" : "Ctrl ↵";
 
 	let sending = $state(false);
 	let copied = $state(false);
@@ -42,6 +50,13 @@
 		// the chat could not take it.
 		sending = true;
 		if (!(await onStep(step))) sending = false;
+	}
+
+	/** Take the main step, as pressing its pill does. False when there is none to take now. */
+	export function takeFirst(): boolean {
+		if (sending || !onStep || steps.length === 0) return false;
+		void take(steps[0]);
+		return true;
 	}
 
 	async function copy() {
@@ -73,7 +88,9 @@
 		{#if steps.length > 0}
 			<div class="steps" role="group" aria-label="Next steps">
 				{#each steps as step, i (i)}
-					<Chip variant={i === 0 ? "primary" : "secondary"} disabled={sending} onclick={() => take(step)}>{step}</Chip>
+					<Chip variant={i === 0 ? "primary" : "secondary"} disabled={sending} onclick={() => take(step)}>
+						{step}{#if i === 0 && keyed}<span class="key" aria-hidden="true">{key}</span>{/if}
+					</Chip>
 				{/each}
 			</div>
 		{/if}
@@ -114,6 +131,17 @@
 		flex-wrap: wrap;
 		gap: 8px;
 		min-width: 0;
+	}
+	/* The key on the filled pill, quieter than its words. A phone has no
+	   keys to press. */
+	.key {
+		margin-left: 8px;
+		color: color-mix(in srgb, var(--color-surface) 55%, var(--color-foreground));
+	}
+	@media (hover: none) {
+		.key {
+			display: none;
+		}
 	}
 	/* Pushed to the right edge of the column, and to the right of a second
 	   line when the pills take the first. */

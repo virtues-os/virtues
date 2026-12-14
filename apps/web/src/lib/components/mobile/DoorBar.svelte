@@ -4,7 +4,9 @@
 	 * the screen where the thumb is.
 	 *
 	 * Chat and Pages come first. After them come the sidebar's doors (Inbox,
-	 * Wiki and Skills) in the owner's order, without the ones the owner hid.
+	 * Wiki and Skills) in the owner's order. A door hidden in the desktop
+	 * sidebar is still here: there it is in the Go to menu, and the phone has
+	 * no Go to, so the bar is the only way to the place.
 	 * Each door is its icon alone, named for screen readers, so five fit on
 	 * a small phone. The bar is a pill the composer's height, like the
 	 * composer above it.
@@ -57,7 +59,7 @@
 	const doors = $derived([
 		{ key: "chat", label: "Chat", glyph: "chats", place: CHAT },
 		{ key: "pages", label: "Pages", glyph: "pages", place: PAGES },
-		...sidebarDoors.visible.map((d) => ({ key: d.id, label: d.label, glyph: d.glyph, place: PLACES[d.id] })),
+		...sidebarDoors.all.map((d) => ({ key: d.id, label: d.label, glyph: d.glyph, place: PLACES[d.id] })),
 	]);
 
 	function open(label: string, place: Place) {

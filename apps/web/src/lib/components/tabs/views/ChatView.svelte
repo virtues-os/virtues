@@ -134,6 +134,9 @@
 	import Show from "$lib/components/chat/show/Show.svelte";
 	import ReplyFoot from "$lib/components/chat/ReplyFoot.svelte";
 	import { canTryAgain, nextSteps, replyMarkdown } from "$lib/components/chat/state/replyFoot";
+	import { isAppleKeyboard } from "$lib/utils/platform";
+	import { inComposition } from "$lib/utils/ime";
+	import { isTextEntry } from "$lib/shortcuts/registry.svelte";
 	import SkillProposalCard from '$lib/components/chat/SkillProposalCard.svelte';
 	import CompactionCheckpoint from "$lib/components/chat/CompactionCheckpoint.svelte";
 	import MessageFile from "$lib/components/chat/MessageFile.svelte";
@@ -1209,6 +1212,8 @@
 	// tool or regenerating answers the same turn, so they keep it.
 	let composerSkill = $state<SkillSummary | null>(null);
 	let turnSkill = $state<string | null>(null);
+	/** Nothing in the box to send, so ⌘↵ takes the reply's first next step. */
+	const boxEmpty = $derived(!input.trim() && !composerSkill && attachments.count === 0);
 
 	async function skillOf(text: string): Promise<string | null> {
 		const m = /^\/([a-z][a-z0-9-]{1,39})(?=\s|$)/.exec(text);
@@ -1894,6 +1899,31 @@
 		}
 	}
 
+	// The row under the newest finished reply, while it shows.
+	let replyFoot = $state<ReturnType<typeof ReplyFoot> | null>(null);
+	let chatRoot = $state<HTMLDivElement | null>(null);
+
+	/**
+	 * ⌘↵ (Ctrl+Enter off a Mac) with nothing in the box takes the newest
+	 * reply's first next step, as pressing its pill does. It counts from the
+	 * box, from anywhere else in this chat but another text field, and from
+	 * nowhere, where the focus is left after a pill is pressed, when this is
+	 * the chat in front. With a message in the box, ⌘↵ sends the message.
+	 */
+	function takeStepKey(e: KeyboardEvent) {
+		if (e.key !== "Enter" || e.repeat || inComposition(e)) return;
+		if (!(isAppleKeyboard ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey) return;
+		if (!replyFoot || !boxEmpty) return;
+		const t = e.target;
+		const here =
+			t instanceof Node && chatRoot?.contains(t)
+				? !isTextEntry(t) || !!composerEl?.contains(t)
+				: (t === document.body || t === document.documentElement) &&
+					active &&
+					(windowShellStore.focusedTab?.id ?? tab.id) === tab.id;
+		if (here && replyFoot.takeFirst()) e.preventDefault();
+	}
+
 	/**
 	 * Keep a reply as a page of its own, named after the chat, and open it
 	 * as a page the assistant made opens: in the chat's side pane.
@@ -1988,6 +2018,8 @@
 	<button type="button" class="suggestion-button" onclick={openAddToProject}>Other project</button>
 {/snippet}
 
+<svelte:window onkeydown={takeStepKey} />
+
 {#if conversationId && canManageChat}
 	<ShareSheet
 		open={sharing}
@@ -2013,6 +2045,7 @@
 	{/await}
 {:else}
 	<div
+		bind:this={chatRoot}
 		class="chat-root"
 		role="presentation"
 		use:dropZone={{
@@ -2416,6 +2449,8 @@
 												{@const next = nextSteps(message.parts)}
 												{#if replyText || next}
 													<ReplyFoot
+														bind:this={replyFoot}
+														keyed={boxEmpty}
 														steps={next?.options}
 														question={next?.question}
 														text={replyText}

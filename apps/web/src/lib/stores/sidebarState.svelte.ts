@@ -8,8 +8,11 @@ const STORAGE_KEY = "virtues-sidebar-collapsed";
 const WIDTH_KEY = "virtues-sidebar-width";
 const HIDDEN_KEY = "virtues-sidebar-hidden-style";
 
-/** What the sidebar leaves when hidden: its icons (SidebarRail), or nothing. */
-export type HiddenStyle = "icons" | "none";
+/**
+ * What the sidebar leaves when hidden: its icons (SidebarRail), a strip of
+ * tabs across the window's top row (TabStrip), or nothing.
+ */
+export type HiddenStyle = "icons" | "tabs" | "none";
 
 /**
  * The sidebar's width.
@@ -86,7 +89,8 @@ if (typeof localStorage !== "undefined") {
 	if (stored !== null) {
 		collapsed = stored === "true";
 	}
-	if (localStorage.getItem(HIDDEN_KEY) === "none") hiddenStyle = "none";
+	const storedStyle = localStorage.getItem(HIDDEN_KEY);
+	if (storedStyle === "none" || storedStyle === "tabs") hiddenStyle = storedStyle;
 	const storedWidth = localStorage.getItem(WIDTH_KEY);
 	if (storedWidth !== null) {
 		// Clamp on read as well as on write: the bounds can move between
@@ -140,6 +144,10 @@ export const sidebarState = {
 	/** Whether the hidden sidebar shows its icons now. */
 	get railShown() {
 		return collapsed && hiddenStyle === "icons";
+	},
+	/** Whether the strip of tabs shows now, in the window's top row. */
+	get tabsShown() {
+		return collapsed && hiddenStyle === "tabs";
 	},
 	/** The sidebar's width while hidden: the rail, or the window's air. */
 	get hiddenWidth() {

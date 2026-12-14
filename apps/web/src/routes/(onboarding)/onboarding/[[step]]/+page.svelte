@@ -1,26 +1,34 @@
 <!--
   /onboarding: Setup, the one flow (agents/build/onboarding.md, "Setup").
 
-  The steps are `ORDER` in setup.svelte.ts: Welcome, Server, You, Your AI,
-  this Mac, your phone (the phone first on an iPhone), Chats, Connections,
-  then Meet yourself. Server, You and Your AI are required; Meet yourself is
-  the close, and the rest can be skipped. Leaving Connections starts the
-  server's setup pass, so it runs while the person reaches Meet yourself.
-  The founder's letter is not part of Setup: it waits in Pages, as one of
-  the server's default pages.
+  The steps are `ORDER` in setup.svelte.ts: Welcome, Server, Look, Your
+  AI, this Mac, your phone (the phone first on an iPhone), Your accounts,
+  Your AI chats, Meet the assistant, then Meet yourself. Server, Your AI
+  and Meet the assistant are required; the rest can be skipped. Meet
+  yourself starts the server's setup pass, and from it "Open Virtues" goes
+  into the app. The founder's letter is not part of Setup: it waits in
+  Pages, as one of the server's default pages.
 
   A renamed step's old address (`/onboarding/subscription`) is redirected
   by +page.ts before this page draws.
 
-  Every step but Welcome is a sheet on the desk, in the theme's surface, with a watercolor
-  along the bottom of the window (setup.css). Once a background is picked on
-  You, that step and every one after it stand on the background instead,
-  drawn as the app draws it (Background), so the pick shows in the window
-  itself. Along the sheet's top is the
-  page bar (SetupBar): back, forward and "Setup / <step>", whose "Setup"
-  opens the list of every step with what was chosen in each. Welcome and
-  Meet yourself draw their own pages (StepWelcome, StepMeet): each fills the
-  window, without the bar or the sheet.
+  The window is the app's: the desk, and a page standing on it. Server
+  through Meet the assistant have the sidebar on the desk beside the page
+  (SetupSide), listing those steps with what was said in each, and the step
+  on screen marked by one fill that glides from row to row. The screens
+  that are not steps (waiting on another device, the plain close, an
+  unreachable server) are the page alone, with "Setup" and the step named
+  along its top. Welcome and Meet yourself draw their own pages
+  (StepWelcome, StepMeet), each filling the window.
+
+  PAIRING WITH A SERVER THAT RUNS is its own short path, "Pair this Mac":
+  Welcome's "Connect to my server" (or the sidebar's "Connect to my server
+  instead" on Server) opens Server on finding it (`/onboarding/server?connect`,
+  StepServer's `via` "connect"), and a device that joins a Setup goes on to
+  its own step. Both are the page alone, "1 of 2" and "2 of 2".
+  Every framed step but Server offers Back to the step before it, as the
+  first of its ways on (StepFrame's `setBack`); Server's phases draw their
+  own.
 
   THE FIRST HALF (Server: finding it and pairing) runs here only before this
   device has a server: on the iPhone and the Mac, whose shells open
@@ -32,18 +40,18 @@
 
   A DEVICE THAT HAS JUST PAIRED opens on its own step (`OWN_STEP`): the
   connect page sends a phone to `/onboarding?paired` once pairing finishes,
-  and pairing here by address does the same on a server whose You and Your
-  AI steps are already done. While an earlier step is still open the
+  and pairing here by address does the same on a server whose Look and
+  Your AI steps are already done. While an earlier step is still open the
   device's step cannot be entered yet, so it lands on the first step still
-  open (`resumeAt`), which on a new server is Welcome or You.
+  open (`resumeAt`), which on a new server is Welcome or Look.
 
   A DEVICE THAT JOINS a Setup under way on another device (`joinsSetup`:
   another app of yours is already paired to the server) sets up only its
   own step, and closes on a plain "Open Virtues": Meet yourself belongs to
   the device running the owner's Setup. Setup remembers this per
-  pairing, so a relaunch mid-step still knows. While You or Your AI is still
-  open on the other device, a joining device waits on "Setup is open on
-  another device" rather than editing the same names. Its close never
+  pairing, so a relaunch mid-step still knows. While Your AI is still open
+  on the other device, a joining device waits on "Setup is open on another
+  device", since its own step comes after it (`ownStepReady`). Its close never
   releases the server's gate, which would let the other device skip Meet
   yourself; this device alone goes in (`finishJoined`, read by the app's
   gate).
@@ -66,21 +74,32 @@
 <script lang="ts">
 	import { afterNavigate, goto } from "$app/navigation";
 	import { page } from "$app/state";
-	import { onMount, tick } from "svelte";
+	import { onMount, tick, type Component } from "svelte";
+	import { fade } from "svelte/transition";
+	import { loadRenderer, type DrawnProps } from "$lib/backgrounds/renderers";
+	import { reducedMotion } from "$lib/stores/motion.svelte";
 	import "$lib/components/setup/setup.css";
 	import { isIOS, isIPad, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
-	import { setup, isSetupStep, joinsSetup, ORDER, OWN_STEP, type SetupStepId } from "$lib/components/setup/setup.svelte";
-	import Background from "$lib/components/Background.svelte";
+	import {
+		setup,
+		isSetupStep,
+		joinsSetup,
+		ORDER,
+		OWN_STEP,
+		SIDE_GROUPS,
+		SIDE_STEPS,
+		type SetupStepId,
+	} from "$lib/components/setup/setup.svelte";
 	import { background } from "$lib/stores/background.svelte";
-	import { parseSetting } from "$lib/backgrounds/resolve";
 	import { prePair } from "$lib/components/setup/prepair.svelte";
-	import StepFrame from "$lib/components/setup/StepFrame.svelte";
-	import SetupBar from "$lib/components/setup/SetupBar.svelte";
+	import StepFrame, { setBack } from "$lib/components/setup/StepFrame.svelte";
+	import SetupSide from "$lib/components/setup/SetupSide.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import StepWelcome from "$lib/components/setup/steps/StepWelcome.svelte";
 	import StepServer from "$lib/components/setup/steps/StepServer.svelte";
 	import StepNames from "$lib/components/setup/steps/StepNames.svelte";
+	import StepLook from "$lib/components/setup/steps/StepLook.svelte";
 	import StepMac from "$lib/components/setup/steps/StepMac.svelte";
 	import StepPhone from "$lib/components/setup/steps/StepPhone.svelte";
 	import StepChats from "$lib/components/setup/steps/StepChats.svelte";
@@ -108,6 +127,27 @@
 	let holdServer = $state(false);
 	/** "Check again" on the waiting page is reading the server. */
 	let checking = $state(false);
+	/** Which path the Server step is on (StepServer's `via`). */
+	let serverVia = $state<"install" | "connect">("install");
+	let serverStep = $state<ReturnType<typeof StepServer> | null>(null);
+	/** The device in hand, as the pairing path names it. */
+	const thisDevice = isIOS ? (isIPad ? "this iPad" : "this iPhone") : isMacOS ? "this Mac" : "this device";
+	/** What a joining device finds already there, on its last page: the
+	 *  server it paired with, the other apps on it, and the assistant. A
+	 *  loopback address says nothing to the person, so it is left out. */
+	const joinedRows = $derived.by(() => {
+		const rows: { label: string; value: string }[] = [];
+		const at = prePair.pairedAt;
+		if (at && !/^(localhost|127\.|\[::1\])/.test(at)) rows.push({ label: "Server", value: at });
+		const others = setup.devices
+			.filter((d) => !d.is_current && (d.kind === "mobile_app" || d.kind === "desktop_app"))
+			.map((d) => d.label);
+		if (others.length) {
+			rows.push({ label: "Also paired", value: new Intl.ListFormat("en-US", { type: "conjunction" }).format(others) });
+		}
+		rows.push({ label: "Assistant", value: setup.assistantName });
+		return rows;
+	});
 
 	// `/reconnect` runs on the app's own copy: the phone and the Mac.
 	const canDiagnose =
@@ -118,28 +158,67 @@
 	const param = $derived(page.params.step ?? null);
 	const step = $derived<SetupStepId | null>(isSetupStep(param) ? param : null);
 	const current = $derived(setup.steps.find((s) => s.id === step) ?? null);
-	/** Welcome and Meet yourself draw their own pages; every other page sits
-	 *  on the sheet. Until the page knows which, it draws neither, so neither
-	 *  opens on an empty sheet. */
+	/** Welcome and Meet yourself draw their own pages; every other page
+	 *  sits on the sheet. Until the page knows which, it draws neither, so
+	 *  neither opens on an empty sheet. */
 	const bare = $derived(ready && (step === "welcome" || step === "meet") && !closed && !unreachable);
-	/** This device joined a Setup whose You or Your AI is still open on the
-	 *  device running it. */
-	const waiting = $derived(ready && !step && !closed && !unreachable && setup.joining && !setup.requiredDone);
+	/** This device joined a Setup whose Your AI is still open on the device
+	 *  running it. */
+	const waiting = $derived(ready && !step && !closed && !unreachable && setup.joining && !setup.ownStepReady);
 	const framed = $derived((ready || unreachable) && !bare);
-	/** From You on, once a background is picked, the window shows it in place
-	 *  of Setup's watercolor. Before You there is no pick to show. On a phone
-	 *  the sheet fills the screen, so nothing behind it would show, and the
-	 *  picture isn't loaded at all. */
-	const onPhone = (isIOS && !isIPad) || isPhoneBrowser;
-	const ownScene = $derived(
-		!onPhone &&
-			!!step &&
-			ORDER.indexOf(step) >= ORDER.indexOf("names") &&
-			parseSetting(background.setting).kind !== "default",
+	/** Pairing with a server that runs: finding it, then this device's own
+	 *  step when it joined a Setup. */
+	const pairing = $derived(
+		step === "server" ? serverVia === "connect" : setup.joining && step === OWN_STEP,
 	);
+	/** On Look, a gradient picked as the background fills the window
+	 *  behind the page, which turns to glass, so the pick shows at once. */
+	const ground = $derived.by(() => {
+		if (!framed || step !== "look") return null;
+		const s = background.shown;
+		return s.kind === "drawn" && s.renderer === "gradient" ? s : null;
+	});
+	let GroundField = $state<Component<DrawnProps> | null>(null);
+	$effect(() => {
+		if (ground && !GroundField) void loadRenderer("gradient").then((c) => (GroundField = c));
+	});
+	/** A gradient left behind stays whole while the next one fades in over it. */
+	const hold = (_: Element, { duration }: { duration: number }) => ({ duration, css: () => "" });
+	const ms = (n: number) => (reducedMotion() ? 0 : n);
+	/** The sidebar stands beside the steps it lists, off the pairing path. */
+	const sided = $derived(
+		framed && !!step && SIDE_STEPS.includes(step) && !pairing && !closed && !waiting && !unreachable,
+	);
+	/** What the top of the page names: "Setup" and the step, with how far
+	 *  along its group is, which shows on a narrow window, where the sidebar
+	 *  doesn't fit. */
+	const crumb = $derived.by(() => {
+		if (!current) return null;
+		if (pairing) return { root: `Pair ${thisDevice}`, label: "", of: step === "server" ? "1 of 2" : "2 of 2" };
+		if (current.id === "meet") return { root: "Setup", label: "", of: "" };
+		const g = SIDE_GROUPS.find((x) => x.ids.includes(current.id));
+		const at = g ? g.ids.indexOf(current.id) : -1;
+		return { root: "Setup", label: current.label, of: g && g.ids.length > 1 ? `${at + 1} of ${g.ids.length}` : "" };
+	});
+	/** Back from a framed step: the step before it. None on Server, whose
+	 *  phases draw their own, on a device joining another's Setup, which
+	 *  sets up only its own step, or while Setup closes. */
+	const back = $derived.by(() => {
+		if (!step || step === "server" || closing || setup.joining || !ready) return null;
+		const at = setup.steps.findIndex((s) => s.id === step);
+		const prev = at > 0 ? setup.steps[at - 1] : null;
+		if (!prev || prev.id === "welcome") return null;
+		const id = prev.id;
+		return () => go(id);
+	});
+	setBack({
+		get to() {
+			return back;
+		},
+	});
 	// Your AI is where a new server's account starts paying, which is what
 	// lets it download background styles. The first step after it lists the
-	// styles again, so Watercolors picked on You (the app's starter part)
+	// styles again, so Watercolors picked on Look (the app's starter part)
 	// starts downloading whole during Setup (`#completeStarter`).
 	let relistedAfterAi = false;
 	$effect(() => {
@@ -159,10 +238,10 @@
 		const on = [step, closed];
 		if (!ready || !on.some(Boolean)) return;
 		void tick().then(() => {
-			// The bar's back and forward stay on screen from step to step, so
-			// focus left on them moves to the new step's heading too.
+			// The sidebar stays on screen from step to step, so focus left on
+			// one of its rows moves to the new step's heading too.
 			const a = document.activeElement;
-			if (a && a !== document.body && !a.closest(".setup-bar")) return;
+			if (a && a !== document.body && !a.closest(".setup-side")) return;
 			const h = document.querySelector<HTMLElement>("main h1");
 			if (!h) return;
 			if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
@@ -232,13 +311,13 @@
 	 *  the required steps, the waiting page before. Anyone else's own step,
 	 *  which moves on to the first step still open while it can't be entered. */
 	function ownStepOrWait(): string {
-		return setup.joining && !setup.requiredDone ? "/onboarding" : `/onboarding/${OWN_STEP}`;
+		return setup.joining && !setup.ownStepReady ? "/onboarding" : `/onboarding/${OWN_STEP}`;
 	}
 
 	function route() {
 		if (step) return;
 		if (setup.joining) {
-			if (setup.requiredDone) void goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
+			if (setup.ownStepReady) void goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
 			return;
 		}
 		const start = startAt(setup.resumeAt);
@@ -267,7 +346,8 @@
 	}
 
 	/** On to the next step (`nextStep`). Any earlier step can still be
-	 *  opened from the list. A joining device closes after its own step. */
+	 *  opened from the sidebar. A joining device closes after its own step,
+	 *  and Setup closes when nothing is left. */
 	async function advance(from: SetupStepId) {
 		if (setup.joining && from === OWN_STEP) return finish();
 		await setup.refresh();
@@ -289,7 +369,7 @@
 		checking = true;
 		try {
 			await setup.refresh();
-			if (setup.requiredDone) await goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
+			if (setup.ownStepReady) await goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
 		} finally {
 			checking = false;
 		}
@@ -306,7 +386,7 @@
 	/**
 	 * Paired by address and code: wait for the server to answer here (this
 	 * device's connection to it is seconds old), then go on. A new server
-	 * goes to You, and one with no AI yet to Your AI, since every device
+	 * goes to Look, and one with no AI yet to Your AI, since every device
 	 * step comes after it. A server that is already set up still gives this
 	 * device its own step, for its permissions. A server that never answers
 	 * reloads into Setup, which says it can't reach it. Each read is cut off
@@ -316,7 +396,34 @@
 	 * floor goes to "Your server needs an update", as the layout sends a
 	 * device paired before it opened Setup.
 	 */
-	async function pairedByAddress() {
+	/** The ∴ a typed code gathered into, in the window's coordinates, and
+	 *  once the next step is open, where the sidebar draws its own ∴. */
+	let flight = $state<{ x: number; y: number; to: { x: number; y: number; scale: number; color: string } | null } | null>(null);
+	/** How long the ∴ takes to reach the sidebar. */
+	const FLY_MS = 760;
+	/** Fly the ∴ to the sidebar's, which the window opens beside it. With no
+	 *  sidebar (a phone) it fades where it is. */
+	async function land() {
+		await tick();
+		// The sidebar can take a few frames to draw beside the next step.
+		let mark: SVGElement | null = null;
+		for (let i = 0; i < 10 && !mark; i++) {
+			mark = document.querySelector<SVGElement>(".setup-side .side-mark");
+			if (!mark) await new Promise((r) => requestAnimationFrame(r));
+		}
+		if (!flight) return;
+		const r = mark?.getBoundingClientRect();
+		// A narrow window hides the sidebar: no ∴ to fly to.
+		if (!mark || !r || r.width === 0) {
+			flight = null;
+			return;
+		}
+		flight.to = { x: r.left + r.width / 2, y: r.top + r.height / 2, scale: r.width / 40, color: getComputedStyle(mark).color };
+		setTimeout(() => (flight = null), FLY_MS);
+	}
+
+	async function pairedByAddress(at?: { x: number; y: number }) {
+		if (at) flight = { ...at, to: null };
 		const until = Date.now() + 60_000;
 		for (;;) {
 			await Promise.race([setup.refresh(), new Promise((r) => setTimeout(r, 5000))]);
@@ -334,14 +441,15 @@
 		setup.arrive(joinsSetup(setup.devices));
 		if (setup.joining) {
 			await goto(ownStepOrWait());
-		} else if (setup.status("names") === "open") {
-			await goto("/onboarding/names");
+		} else if (setup.status("look") === "open") {
+			await goto("/onboarding/look");
 		} else if (setup.status("ai") === "open") {
 			await goto("/onboarding/ai");
 		} else {
 			await goto(`/onboarding/${OWN_STEP}`);
 		}
 		holdServer = false;
+		if (flight) void land();
 	}
 
 	/** Release the app shell's gate. False, with the reason said, when the
@@ -432,23 +540,57 @@
 
 {#if isMacOS && !isIOS}<div class="setup-drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
 
-<div class="setup" class:setup-bare={!framed} class:setup-framed={framed}>
-	{#if framed}
-		<!-- The watercolor, or the background picked on You, stands behind the
-		     sheet and shows in the frame around it. -->
-		{#if ownScene}
-			<div class="setup-window-scene" aria-hidden="true"><Background position="70% 100%" /></div>
-		{:else}
-			<img class="setup-scene" src="/onboarding/ridgelines.webp" alt="" aria-hidden="true" />
-		{/if}
+{#if flight}
+	<svg
+		class="setup-fly"
+		class:setup-fly-go={!!flight.to}
+		style:left="{flight.x}px"
+		style:top="{flight.y}px"
+		style:fill={flight.to?.color}
+		style:transform={flight.to ? `translate(${flight.to.x - flight.x}px, ${flight.to.y - flight.y}px) scale(${flight.to.scale})` : undefined}
+		style:transition-duration="{FLY_MS}ms"
+		aria-hidden="true"
+		viewBox="0 0 24 24"><circle cx="12" cy="6" r="2.2" /><circle cx="5.5" cy="17.5" r="2.2" /><circle cx="18.5" cy="17.5" r="2.2" /></svg
+	>
+{/if}
+
+<div class="setup" class:setup-bare={!framed} class:setup-framed={framed} class:setup-sided={sided} class:setup-mac={isMacOS && !isIOS} class:setup-lit={!!ground} class:setup-flying={!!flight}>
+	{#if ground && GroundField}
+		<div class="setup-ground" aria-hidden="true" transition:fade={{ duration: ms(900) }}>
+			{#key ground.key}
+				<div class="setup-ground-layer" in:fade={{ duration: ms(600) }} out:hold={{ duration: ms(600) }}>
+					<GroundField params={ground.params} appearance={background.appearance} />
+				</div>
+			{/key}
+		</div>
 	{/if}
-	<div class={framed ? "setup-sheet" : "setup-plain"}>
-	{#if ready && step && !bare && !closed && !unreachable}
+	{#if sided && step}
 		<!-- Out of reach while Setup closes, like the step, so a click can't
 		     read as a bounce back from the app. -->
-		<div class="setup-bar-holder" inert={closing}>
-			<SetupBar steps={setup.steps} current={step} ongo={go} />
+		<div inert={closing}>
+			<SetupSide
+				steps={setup.steps}
+				current={step}
+				ongo={go}
+				foot={step === "server" && prePair.active && !isIOS && !isPhoneBrowser
+					? { label: "Connect to my server instead", icon: "mynaui:link", onclick: () => serverStep?.pairInstead() }
+					: undefined}
+			/>
 		</div>
+	{/if}
+	<div class={framed ? "setup-sheet" : "setup-plain"}>
+	{#if framed}
+		<header class="setup-head" data-tauri-drag-region>
+			<span class="setup-crumb" data-tauri-drag-region>
+				{#if crumb && !closed && !waiting && !unreachable}
+					<span class:setup-crumb-here={!crumb.label}>{crumb.root}</span>
+					{#if crumb.label}<span class="setup-crumb-sep" aria-hidden="true">›</span><span class="setup-crumb-here">{crumb.label}</span>{/if}
+					{#if crumb.of}<span class="setup-crumb-of">{crumb.of}</span>{/if}
+				{:else}
+					<span>Setup</span>
+				{/if}
+			</span>
+		</header>
 	{/if}
 	<div class={framed ? "setup-body" : "setup-plain"}>
 	{#if unreachable}
@@ -459,11 +601,27 @@
 		<main>
 			<StepFrame
 				title="Setup is open on another device"
-				subtitle="Finish You and Your AI on that device. Then this one goes on to its own step."
+				subtitle="Finish Your AI on that device. Then this one goes on to its own step."
 			>
 				{#snippet actions()}
 					<TextAction quiet onclick={setUpHere}>Set up on this device instead</TextAction>
 					<Button onclick={checkAgain} loading={checking}>Check again</Button>
+				{/snippet}
+			</StepFrame>
+		</main>
+	{:else if closed && setup.joining}
+		<main>
+			<StepFrame
+				title={`${thisDevice.charAt(0).toUpperCase()}${thisDevice.slice(1)} is paired`}
+				subtitle="Everything you set up on your other devices is already here."
+			>
+				<dl class="setup-done">
+					{#each joinedRows as r (r.label)}
+						<div><dt>{r.label}</dt><dd>{r.value}</dd></div>
+					{/each}
+				</dl>
+				{#snippet actions()}
+					<Button onclick={() => enter()} disabled={entering}>Open Virtues</Button>
 				{/snippet}
 			</StepFrame>
 		</main>
@@ -483,9 +641,17 @@
 						setup.pass("welcome");
 						void advance("welcome");
 					}}
+					onconnect={() => {
+						setup.pass("welcome");
+						void goto("/onboarding/server?connect");
+					}}
 				/>
 			{:else if step === "server"}
 				<StepServer
+					bind:this={serverStep}
+					bind:via={serverVia}
+					pairFirst={page.url.searchParams.has("connect")}
+					onstart={() => go("welcome")}
 					paired={!prePair.active && !holdServer}
 					oncontinue={() => advance("server")}
 					onpairing={() => (holdServer = true)}
@@ -493,6 +659,8 @@
 				/>
 			{:else if step === "names"}
 				<StepNames onnext={() => advance("names")} />
+			{:else if step === "look"}
+				<StepLook onnext={() => advance("look")} />
 			{:else if step === "mac"}
 				<StepMac onnext={() => advance("mac")} />
 			{:else if step === "phone"}

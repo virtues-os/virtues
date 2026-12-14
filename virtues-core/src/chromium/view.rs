@@ -6,7 +6,7 @@
 //! own transient unit ([`UNIT`]) that joins the browser unit's namespaces
 //! (`JoinsNamespaceOf=`), so it reaches the display socket in the browser's
 //! private `/tmp` and nothing else of it. It grabs the page area only, under
-//! Chrome for Testing's bar, so a point in the picture is a point on the
+//! Chrome's tab strip and toolbar, so a point in the picture is a point on the
 //! page.
 //!
 //! The hardware encoder is used when the server has one (`h264_v4l2m2m`),
@@ -203,7 +203,7 @@ async fn stop_stream() {
     }
 }
 
-/// The page area on the virtual display: Chrome for Testing's bar sits
+/// The page area on the virtual display: Chrome's tab strip and toolbar sit
 /// above it. Its height is cut to a multiple of 16 for the encoder.
 async fn page_area() -> Result<Area, String> {
     let (cdp, session) = super::view_target().await?;
@@ -866,11 +866,15 @@ mod tests {
 
     #[test]
     fn the_page_area_sits_under_the_bar_and_its_height_suits_the_encoder() {
+        let full = Area { top: 0, width: super::super::WIDTH, height: super::super::HEIGHT };
         assert_eq!(Area::from_window(Some(800), Some(1280), Some(800)), Area { top: 0, width: 1280, height: 800 });
         assert_eq!(Area::from_window(Some(800), Some(1280), Some(755)), Area { top: 45, width: 1280, height: 752 });
+        // The ordinary window measured on a server: the tab strip and
+        // toolbar are 87 pixels.
+        assert_eq!(Area::from_window(Some(863), Some(1535), Some(776)), Area { top: 87, width: 1534, height: 768 });
         // Nonsense falls back to the whole display.
-        assert_eq!(Area::from_window(None, None, None), Area { top: 0, width: 1280, height: 800 });
-        assert_eq!(Area::from_window(Some(800), Some(1280), Some(900)), Area { top: 0, width: 1280, height: 800 });
+        assert_eq!(Area::from_window(None, None, None), full);
+        assert_eq!(Area::from_window(Some(800), Some(1280), Some(900)), full);
     }
 
     #[test]

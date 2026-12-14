@@ -18,10 +18,40 @@ import WebKit
 
 @MainActor let autofillWorld = WKContentWorld.world(name: "virtuesAutofill")
 
-/// Runs in every page's main frame, in `autofillWorld`.
+/// Runs in every frame of every page, in `autofillWorld`. A sign-in form
+/// inside a frame belongs to the frame's own site, as in Safari.
 let autofillScript = """
 (() => {
   const post = (m) => webkit.messageHandlers.virtuesForms.postMessage(m);
+  // Where this frame sits in the top page's viewport, so the popover lands
+  // on a field inside a frame. A frame asks its parent, which adds where it
+  // sits itself. A forged answer can only move the popover.
+  const asks = new Map();
+  let asked = 0;
+  function where() {
+    if (window === window.top) return Promise.resolve({ x: 0, y: 0 });
+    return new Promise((done) => {
+      const k = 'virtues-' + (++asked) + '-' + Math.random();
+      asks.set(k, done);
+      window.parent.postMessage({ __virtuesWhere: k }, '*');
+      setTimeout(() => { if (asks.delete(k)) done({ x: 0, y: 0 }); }, 300);
+    });
+  }
+  window.addEventListener('message', async (e) => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (typeof d.__virtuesWhere === 'string') {
+      const el = [...document.querySelectorAll('iframe, frame')].find((f) => f.contentWindow === e.source);
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const me = await where();
+      e.source.postMessage({ __virtuesHere: d.__virtuesWhere,
+        x: me.x + r.left + el.clientLeft, y: me.y + r.top + el.clientTop }, '*');
+    } else if (typeof d.__virtuesHere === 'string' && e.source === window.parent) {
+      const done = asks.get(d.__virtuesHere);
+      if (done) { asks.delete(d.__virtuesHere); done({ x: +d.x || 0, y: +d.y || 0 }); }
+    }
+  });
   const shown = (e) => e && e.offsetParent !== null;
   // A sign-in form, or the first page of one that asks for the email
   // before the password. A first page counts only with a field marked as a
@@ -37,8 +67,8 @@ let autofillScript = """
     const user = [...document.querySelectorAll('input[autocomplete~=username], input[type=email]')].find(shown);
     return user ? { pw: null, user, form: user.form } : null;
   }
-  const rectOf = (el) => { const r = el.getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const rectOf = async (el) => { const r = el.getBoundingClientRect(); const o = await where();
+    return { x: r.left + o.x, y: r.top + o.y, w: r.width, h: r.height }; };
   let seen = null;
   let sent = '';
   function report(f) {
@@ -59,10 +89,11 @@ let autofillScript = """
     seen = key;
     const anchor = f.user || f.pw;
     const fields = [f.user, f.pw].filter(Boolean);
-    post({ kind: 'login_form', step: f.pw ? 'password' : 'username', rect: rectOf(anchor),
-           focused: fields.includes(document.activeElement) });
+    const focused = fields.includes(document.activeElement);
+    rectOf(anchor).then((rect) =>
+      post({ kind: 'login_form', step: f.pw ? 'password' : 'username', rect, focused }));
     for (const el of fields) {
-      el.addEventListener('focus', () => post({ kind: 'field_focus', rect: rectOf(anchor) }));
+      el.addEventListener('focus', () => rectOf(anchor).then((rect) => post({ kind: 'field_focus', rect })));
       el.addEventListener('keydown', (e) => { if (e.key === 'Enter') report(f); }, true);
     }
     if (f.form) f.form.addEventListener('submit', () => report(f), true);
@@ -74,8 +105,10 @@ let autofillScript = """
   }
   scan();
   new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
-  // A null password fills the username alone, on a first page.
-  window.__virtuesFill = (u, p) => {
+  // A null password fills the username alone, on a first page. `o` is the
+  // site the login was saved for; a frame that has moved on fills nothing.
+  window.__virtuesFill = (u, p, o) => {
+    if (location.origin !== o) return false;
     const f = findForm(); if (!f) return false;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     const set = (el, v) => { el.focus(); setter.call(el, v);
@@ -106,11 +139,14 @@ final class Logins: NSObject, WKScriptMessageHandler {
     /// The username sent on a sign-in's first page, for the password page
     /// that follows on the same site.
     var sentUsername: [String: (origin: String, username: String, at: Date)] = [:]
+    /// The frame each page's sign-in form is in, and that frame's site. A
+    /// login is offered, filled and saved for this site, not the page's.
+    var form: [String: (frame: WKFrameInfo, origin: String)] = [:]
     var popover: NSPopover?
 
     func install(_ c: WKWebViewConfiguration) {
         c.userContentController.addUserScript(WKUserScript(
-            source: autofillScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: autofillWorld))
+            source: autofillScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: autofillWorld))
         c.userContentController.add(self, contentWorld: autofillWorld, name: "virtuesForms")
     }
 
@@ -122,6 +158,11 @@ final class Logins: NSObject, WKScriptMessageHandler {
             s += ":\(o.port)"
         }
         return s
+    }
+
+    /// The host of an origin, as a person reads it.
+    static func host(_ origin: String) -> String {
+        origin.components(separatedBy: "://").last ?? origin
     }
 
     static func origin(of url: URL?) -> String {
@@ -136,7 +177,7 @@ final class Logins: NSObject, WKScriptMessageHandler {
     }
 
     func received(_ message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let wv = message.webView,
+        guard let wv = message.webView,
               let id = Core.shared.id(of: wv),
               let body = message.body as? [String: Any] else { return }
         // The origin WebKit vouches for, never one the page could report.
@@ -144,10 +185,13 @@ final class Logins: NSObject, WKScriptMessageHandler {
         guard origin.hasPrefix("https://") || origin.hasPrefix("http://") else { return }
         switch body["kind"] as? String {
         case "login_form":
+            form[id] = (message.frameInfo, origin)
             fields[id] = (rect(body["rect"]), body["focused"] as? Bool ?? false, body["step"] as? String ?? "password")
             offers[id] = nil
             emit(["type": "login_form", "id": id, "origin": origin])
         case "field_focus":
+            guard form[id]?.origin == origin else { return }
+            form[id] = (message.frameInfo, origin)
             if let f = fields[id] { fields[id] = (rect(body["rect"]), true, f.step) }
             showOffer(id)
         case "username_sent":
@@ -180,7 +224,7 @@ final class Logins: NSObject, WKScriptMessageHandler {
 
     /// Rust found saved logins for the page's site.
     func offer(_ id: String, origin: String, logins: [Offer]) {
-        guard let wv = Core.shared.view(id), Logins.origin(of: wv.url) == origin else { return }
+        guard form[id]?.origin == origin else { return }
         offers[id] = (origin, logins)
         if fields[id]?.focused == true { showOffer(id) }
     }
@@ -188,7 +232,7 @@ final class Logins: NSObject, WKScriptMessageHandler {
     func showOffer(_ id: String) {
         guard var (origin, logins) = offers[id], !logins.isEmpty,
               let wv = Core.shared.view(id), !wv.isHidden, wv.window != nil,
-              Logins.origin(of: wv.url) == origin,
+              form[id]?.origin == origin,
               let field = fields[id]?.rect else { return }
         // On a password page after a first page, only the account you named.
         if fields[id]?.step == "password", let sent = recentUsername(id, origin: origin) {
@@ -201,8 +245,12 @@ final class Logins: NSObject, WKScriptMessageHandler {
         stack.alignment = .leading
         stack.spacing = 2
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+        // A form in a frame from another site names that site.
+        let elsewhere = origin != Logins.origin(of: wv.url)
+        let site = Logins.host(origin)
         for login in logins.prefix(6) {
-            let b = PickButton(title: "Sign in as \(login.username.isEmpty ? "your saved login" : login.username)") {
+            let who = login.username.isEmpty ? "your saved login" : login.username
+            let b = PickButton(title: elsewhere ? "Sign in to \(site) as \(who)" : "Sign in as \(who)") {
                 [weak self] in self?.pick(id, login)
             }
             stack.addArrangedSubview(b)
@@ -227,12 +275,13 @@ final class Logins: NSObject, WKScriptMessageHandler {
     func pick(_ id: String, _ login: Offer) {
         popover?.close()
         popover = nil
-        guard let wv = Core.shared.view(id), let origin = offers[id]?.origin else { return }
+        guard let wv = Core.shared.view(id), let origin = offers[id]?.origin,
+              let at = form[id], at.origin == origin else { return }
         // A first page asks only for the username, which is not a secret:
         // it is filled with no Touch ID and no password fetched.
         if fields[id]?.step == "username" {
-            wv.callAsyncJavaScript("return window.__virtuesFill(u, null)", arguments: ["u": login.username],
-                                   in: nil, in: autofillWorld) { _ in }
+            wv.callAsyncJavaScript("return window.__virtuesFill(u, null, o)", arguments: ["u": login.username, "o": origin],
+                                   in: at.frame, in: autofillWorld) { _ in }
             return
         }
         let ctx = LAContext()
@@ -242,7 +291,7 @@ final class Logins: NSObject, WKScriptMessageHandler {
             emit(["type": "fill_failed", "id": id, "message": "Your Mac cannot confirm it's you, so the password was not filled."])
             return
         }
-        let host = wv.url?.host() ?? "this site"
+        let host = Logins.host(origin)
         ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "fill your saved password for \(host)") { ok, _ in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -255,18 +304,19 @@ final class Logins: NSObject, WKScriptMessageHandler {
 
     /// Type a login into the page, if it is still on the site it was saved for.
     func fill(_ id: String, origin: String, username: String, password: String) {
-        guard let wv = Core.shared.view(id), Logins.origin(of: wv.url) == origin else {
+        guard let wv = Core.shared.view(id), let at = form[id], at.origin == origin else {
             emit(["type": "fill_failed", "id": id, "message": "The page moved to another site, so the password was not filled."])
             return
         }
-        wv.callAsyncJavaScript("return window.__virtuesFill(u, p)", arguments: ["u": username, "p": password],
-                               in: nil, in: autofillWorld) { r in
+        wv.callAsyncJavaScript("return window.__virtuesFill(u, p, o)", arguments: ["u": username, "p": password, "o": origin],
+                               in: at.frame, in: autofillWorld) { r in
             if case .success(let v) = r, (v as? Bool) == true { return }
             emit(["type": "fill_failed", "id": id, "message": "The sign-in form changed, so the password was not filled. Try again."])
         }
     }
 
     func forget(_ id: String) {
+        form[id] = nil
         offers[id] = nil
         fields[id] = nil
         sentUsername[id] = nil

@@ -8,6 +8,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import { onScene } from '$lib/backgrounds/onScene.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { openFromClick } from '$lib/tabs/opening';
 	import { dayPageRoute } from '$lib/utils/newActions';
 
 	const places: { label: string; icon: string; route: () => string }[] = [
@@ -22,8 +23,7 @@
 	// open past midnight. ⌘-click opens a second tab, as on any link in the app.
 	function go(e: MouseEvent, label: string, route: () => string) {
 		e.preventDefault();
-		if (e.metaKey || e.ctrlKey) windowShellStore.openBeside(route(), { label });
-		else windowShellStore.open(route(), { label, focusExisting: true });
+		if (!openFromClick(e, route(), label)) windowShellStore.open(route(), { label, focusExisting: true });
 	}
 </script>
 

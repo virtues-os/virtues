@@ -28,6 +28,8 @@
 	/** The row the arrows have reached; -1 for none. */
 	let active = $state(-1);
 	const rows = $derived(searchRows(item, query));
+	/** The lit row: the field's own in a searchable submenu, else the one the menu's keys reached (`keys.ts`). */
+	const reached = $derived(item.search ? active : contextMenu.submenuFocusedIndex);
 	const rowId = (index: number) => `context-submenu-row-${index}`;
 	/** Where the focus was before the field took it. */
 	let focusBefore: HTMLElement | null = null;
@@ -63,7 +65,7 @@
 	});
 
 	$effect(() => {
-		if (active >= 0) document.getElementById(rowId(active))?.scrollIntoView({ block: 'nearest' });
+		if (reached >= 0) document.getElementById(rowId(reached))?.scrollIntoView({ block: 'nearest' });
 	});
 
 	/** The next row that can be chosen from `active`, wrapping; -1 for none. */
@@ -199,7 +201,7 @@
 		<MenuItem
 			id={rowId(index)}
 			tabindex={item.search ? -1 : undefined}
-			focused={index === active}
+			focused={index === reached}
 			icon={subItem.icon}
 			label={subItem.label}
 			description={subItem.description}
@@ -211,6 +213,7 @@
 			onclick={() => handleItemClick(subItem)}
 			onmouseenter={() => {
 				if (item.search) active = index;
+				else contextMenu.focusSubmenuAt(index);
 			}}
 		/>
 

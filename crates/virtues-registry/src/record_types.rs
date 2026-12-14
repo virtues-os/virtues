@@ -1578,8 +1578,19 @@ pub fn registered_record_types() -> Vec<RecordType> {
             day_source: Some(DaySourceConfig {
                 source_type: "bookmark",
                 source_type_sql: None,
-                label_sql: "COALESCE(t.title, t.url, 'Bookmark')",
-                preview_sql: "SUBSTR(COALESCE(t.description, t.url, ''), 1, 80)",
+                // A kept piece shows its own words, or the page and the
+                // minutes kept, and your reason for keeping it.
+                label_sql: "CASE \
+                    WHEN t.bookmark_type = 'piece' AND t.metadata->'piece'->>'kind' = 'passage' \
+                      THEN '“' || LEFT(t.metadata->'piece'->>'text', 240) || '”' \
+                    WHEN t.bookmark_type = 'piece' AND t.metadata->'piece'->>'kind' = 'moment' \
+                      THEN COALESCE(t.title, t.url) || ', ' || \
+                        ((t.metadata->'piece'->>'start_ms')::bigint / 60000)::text || ':' || lpad((((t.metadata->'piece'->>'start_ms')::bigint / 1000) % 60)::text, 2, '0') || ' to ' || \
+                        ((t.metadata->'piece'->>'end_ms')::bigint / 60000)::text || ':' || lpad((((t.metadata->'piece'->>'end_ms')::bigint / 1000) % 60)::text, 2, '0') \
+                    ELSE COALESCE(t.title, t.url, 'Bookmark') END",
+                preview_sql: "CASE WHEN t.bookmark_type = 'piece' \
+                    THEN SUBSTR(COALESCE(NULLIF(btrim(t.note), ''), substring(t.url from '://([^/#?]+)'), ''), 1, 120) \
+                    ELSE SUBSTR(COALESCE(t.description, t.url, ''), 1, 80) END",
                 id_sql: "t.id",
                 extra_where: None,
                 use_date_filter: false,

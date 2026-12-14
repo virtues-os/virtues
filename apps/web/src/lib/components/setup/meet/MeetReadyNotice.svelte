@@ -1,11 +1,13 @@
 <!--
-	Tells you when Meet yourself is ready, after you left its wait screen
-	with "Open Virtues now". While the setup pass runs, the app shell checks
-	every 30 seconds. When the page is composed and this device has not shown
-	the wall for that pass, one toast says so, with Open, and stays until you
-	act on it or close it. It says it once per pass on this device.
+	Tells you when your week is ready, after you left its wait screen with
+	"Open Virtues now". While the setup pass runs, the app shell checks
+	every 30 seconds. When the week is composed and this device has not gone
+	into the app from it for that pass, one toast says so, with Open, and
+	stays until you act on it or close it. It says it once per pass on this
+	device. Open goes to Welcome's answer's page, covered once with Welcome
+	home, as the end of Setup does.
 
-	The wall marks itself seen (`markMeetSeen`) for the pass it shows, so
+	Setup marks the pass seen (`markMeetSeen`) when it opens the app, so
 	someone who waited on the page never gets the toast. A pass that ended
 	without composing says nothing.
 
@@ -54,7 +56,10 @@
 	import { onDestroy, onMount } from "svelte";
 	import { goto } from "$app/navigation";
 	import { toast } from "svelte-sonner";
-	import { getSetupMeet, getSetupReadiness, startSetupPass } from "$lib/api/client";
+	import { getProfile, getSetupMeet, getSetupReadiness, startSetupPass, type SetupMeet } from "$lib/api/client";
+	import { isStartWith, type StartWith } from "$lib/settings/startWith";
+	import { assistantName } from "$lib/stores/assistantName.svelte";
+	import { WELCOME_ROUTE, markWelcomeHome, pageFor, routeFor, welcomeLine } from "./answerPage";
 
 	const CHECK_EVERY_MS = 30_000;
 	const READY_EVERY_MS = 5 * 60_000;
@@ -81,12 +86,17 @@
 		}
 		const composed = meet.compose?.state === "done";
 		if (composed) {
+			// Already on the week's own page: it needs no notice.
+			if (window.location.pathname === WELCOME_ROUTE) {
+				markMeetSeen(started);
+				return;
+			}
 			if (read(SEEN) !== started && read(TOLD) !== started) {
 				write(TOLD, started);
-				toast("Meet yourself is ready", {
+				toast("Your week is ready", {
 					description: "Your server finished reading your last week.",
 					duration: Number.POSITIVE_INFINITY,
-					action: { label: "Open", onClick: () => void goto("/onboarding/meet") },
+					action: { label: "Open", onClick: () => void open(meet) },
 				});
 			}
 			return;
@@ -95,6 +105,23 @@
 		if (meet.pass.state === "running" || meet.compose?.state === "running" || meet.compose?.state === "waiting") {
 			timer = setTimeout(check, CHECK_EVERY_MS);
 		}
+	}
+
+	/** Open the answer's page, covered once with Welcome home, as Setup
+	 *  would have. */
+	async function open(meet: SetupMeet) {
+		let startWith: StartWith | null = null;
+		let who = "";
+		try {
+			const p = await getProfile();
+			startWith = isStartWith(p.start_with) ? p.start_with : null;
+			who = p.preferred_name?.trim() ?? "";
+		} catch {
+			// Without the profile: the days page, and no name in the cover.
+		}
+		markMeetSeen(meet.pass.started_at);
+		markWelcomeHome({ who, line: welcomeLine(meet, pageFor(meet, startWith), assistantName.name) });
+		await goto(routeFor(meet, startWith));
 	}
 
 	/** After a skip: start the pass once there is enough to read, else ask

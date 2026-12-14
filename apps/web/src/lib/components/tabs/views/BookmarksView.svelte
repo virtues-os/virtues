@@ -331,7 +331,7 @@
 									<a class="row" href={routeOf(b)} onclick={(e) => open(b, e)}>
 										<span class="row-main">
 											<span class="row-title" class:serif={s.kind !== 'address'}>{s.headline ?? 'Saved picture'}</span>
-											<span class="row-meta">{s.handle ?? s.site ?? ''}</span>
+											<span class="row-meta">{[s.handle ?? s.site, s.kept].filter(Boolean).join(' · ')}</span>
 										</span>
 										<span class="row-foot">{footerOf(b)}</span>
 									</a>
@@ -498,6 +498,8 @@
 		font-size: var(--text-small);
 		color: var(--color-foreground-subtle);
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	.more {

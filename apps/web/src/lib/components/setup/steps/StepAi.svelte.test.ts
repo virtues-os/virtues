@@ -160,9 +160,9 @@ describe("Connect your AI", () => {
     chatgptPlanOffer.shown = true;
     open();
 
-    expect(target.querySelector("h1")?.textContent).toBe("Connect your AI");
-    // The page leads with the choice: no line under the title.
-    expect(target.querySelector(".setup-lead")).toBeNull();
+    expect(target.querySelector("h1")?.textContent).toBe("How should Sol think?");
+    // One line under the title says what the choice is for.
+    expect(target.querySelector(".setup-lead")?.textContent).toBe("Sol writes your days and answers you. Pick the AI it runs on.");
     const radios = [
       ...target.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
     ];
@@ -243,7 +243,7 @@ describe("A subscription", () => {
         : null;
     open();
 
-    expect(target.querySelector("h1")?.textContent).toBe("Connect your AI");
+    expect(target.querySelector("h1")?.textContent).toBe("How should Sol think?");
     expect(text()).toContain("Your server couldn't check your subscription with Virtues.");
     expect(text()).not.toContain("I already have an account");
   });

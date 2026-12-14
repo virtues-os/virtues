@@ -7,10 +7,12 @@
 
 /* Where the cards' paper starts under the window's top row
    (SplitContainer): registered so it eases with the sidebar when the top
-   strip comes and goes. */
+   strip comes and goes. It does not inherit: SplitContainer sets it on the
+   few elements that draw with it, so easing it never touches the view's
+   own elements. */
 @property --paper-top {
 	syntax: '<length>';
-	inherits: true;
+	inherits: false;
 	initial-value: 0px;
 }
 

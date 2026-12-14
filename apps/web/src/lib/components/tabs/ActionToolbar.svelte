@@ -28,6 +28,13 @@
 	 * the picture meets the window's edge; the side toolbar draws no line
 	 * there either.
 	 *
+	 * A web page's middle is its address (WebBar), with Reload before it,
+	 * since its tab names it; the Downloads button (WebDownloads) stands
+	 * before the side pane's toggle once there is a download. Holding or
+	 * right-clicking Back or Forward lists the page's own history
+	 * (webHistoryMenu), and a line along the header's rule says how far a
+	 * load has come (WebBar's WebProgress).
+	 *
 	 * In the side pane it is a shorter row under the strip, whose tab
 	 * already names the page, so it shows no name: Back and Forward for that
 	 * tab, the status as a line of text, then at the right the view's
@@ -43,6 +50,7 @@
 	import AtlasIcon, { SHELL_GLYPH_PX } from "$lib/components/sidebar/AtlasIcon.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import { showNewMenu } from "$lib/utils/newActions";
+	import HeaderMark from "./HeaderMark.svelte";
 	import { isNewChat, isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
 	import PanelGlyph from "./PanelGlyph.svelte";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
@@ -86,15 +94,52 @@
 	);
 	/** A web page steps through its own site's history before the shell's. */
 	const web = $derived(tab.type === "web" ? webPages.get(webPageId(tab.route)) : undefined);
-	const canGoBack = $derived(!!web?.back || (!!surface && windowShellStore.canGoBack(surface)));
+	/** A failed load over a page that had opened: Back puts its message
+	 *  away and shows that page again. */
+	const backClears = $derived(!!web?.error && !web.loading && web.loaded);
+	const canGoBack = $derived(backClears || !!web?.back || (!!surface && windowShellStore.canGoBack(surface)));
 	const canGoForward = $derived(!!web?.forward || (!!surface && windowShellStore.canGoForward(surface)));
 	function back() {
-		if (web?.back) webPages.step(web.id, "back");
+		if (holdOpened) holdOpened = false;
+		else if (backClears && web) webPages.clearError(web.id);
+		else if (web?.back) webPages.step(web.id, "back");
 		else if (surface) windowShellStore.goBack(surface);
 	}
 	function forward() {
-		if (web?.forward) webPages.step(web.id, "forward");
+		if (holdOpened) holdOpened = false;
+		else if (web?.forward) webPages.step(web.id, "forward");
 		else if (surface) windowShellStore.goForward(surface);
+	}
+
+	/** Holding Back or Forward this long lists the page's history, as a browser does. */
+	const HOLD_MS = 450;
+	/** The list opened on a hold, so letting go is not also a click. */
+	let holdOpened = false;
+
+	function holdHistory(e: PointerEvent, dir: "back" | "forward") {
+		// A hold that ended off the button left no click to reset this.
+		holdOpened = false;
+		if (!web?.url || e.button !== 0) return;
+		const el = e.currentTarget as HTMLElement;
+		const timer = setTimeout(() => {
+			holdOpened = true;
+			void openHistory(el, dir);
+		}, HOLD_MS);
+		const cancel = () => clearTimeout(timer);
+		el.addEventListener("pointerup", cancel, { once: true });
+		el.addEventListener("pointerleave", cancel, { once: true });
+	}
+
+	function historyMenu(e: MouseEvent, dir: "back" | "forward") {
+		if (!web?.url) return;
+		e.preventDefault();
+		void openHistory(e.currentTarget as HTMLElement, dir);
+	}
+
+	async function openHistory(el: HTMLElement, dir: "back" | "forward") {
+		const id = web?.id;
+		const { showWebHistory } = await import("./webHistoryMenu");
+		if (!id || !(await showWebHistory(el, id, dir))) holdOpened = false;
 	}
 
 	// The page's name as its tab shows it (WindowTabBar's `tabLook`).
@@ -182,14 +227,19 @@
 	// ── The left end ──────────────────────────────────────────────────────
 	// With the sidebar hidden the main header starts at the window's air,
 	// under the Mac app's traffic lights, so it leaves them their room
-	// before the icon that shows the sidebar. Search and New, which stand
-	// in the sidebar's top row while it shows, come with that icon.
+	// before the icon that shows the sidebar. Search, which stands in the
+	// sidebar's top row while it shows, comes with that icon. New comes too
+	// when the sidebar is hidden completely: with its icons kept, Create is
+	// among them (SidebarRail).
 
+	/** The ∴ as a square, the size of the icons beside it. */
+	const MARK_PX = 28;
 	/** Between the zoom button and the first icon. */
 	const LIGHTS_GAP_PX = 12;
 	/** The bar's own padding at its left end (`.action-toolbar`). */
 	const BAR_PAD_PX = 12;
-	const sidebarHidden = $derived(!inSide && sidebarState.collapsed);
+	/** In tabs on top the strip holds these icons (TabStrip), so the header has none. */
+	const sidebarHidden = $derived(!inSide && sidebarState.collapsed && !sidebarState.tabsShown);
 	/**
 	 * The show-sidebar, Search and New icons come and go with the sidebar:
 	 * the row opens to their width and they fade in, on the sidebar's
@@ -463,6 +513,7 @@
 <div
 	class="action-toolbar"
 	class:side={inSide}
+	class:web={!!web}
 	class:bare={onPicture}
 	class:idle
 	class:scrolled
@@ -477,6 +528,8 @@
 			<!-- The icon that shows the sidebar again starts the row,
 			     after the Mac app's lights, with Search and New beside it. -->
 			<div class="lead" data-tauri-drag-region style:padding-left="{lightsRoom}px" transition:lead>
+				<!-- The ∴ and its server menu, which the hidden sidebar's first row had. -->
+				<HeaderMark width={MARK_PX} named={false} />
 				<button
 					class="action"
 					onclick={() => sidebarState.toggle()}
@@ -496,17 +549,19 @@
 				>
 					<AtlasIcon name="search" size={SHELL_GLYPH_PX} bare />
 				</button>
-				<button
-					class="action"
-					class:toggled={newMenuOpen || onNewChat}
-					onclick={(e) => openNewMenu(e.currentTarget)}
-					aria-label="New"
-					aria-haspopup="menu"
-					aria-expanded={newMenuOpen}
-					data-tip={newMenuOpen ? undefined : "New"}
-				>
-					<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
-				</button>
+				{#if !sidebarState.railShown}
+					<button
+						class="action"
+						class:toggled={newMenuOpen || onNewChat}
+						onclick={(e) => openNewMenu(e.currentTarget)}
+						aria-label="New"
+						aria-haspopup="menu"
+						aria-expanded={newMenuOpen}
+						data-tip={newMenuOpen ? undefined : "New"}
+					>
+						<AtlasIcon name="new" size={SHELL_GLYPH_PX} bare />
+					</button>
+				{/if}
 			</div>
 		{/if}
 
@@ -514,6 +569,8 @@
 			<button
 				class="action"
 				onclick={back}
+				onpointerdown={(e) => holdHistory(e, "back")}
+				oncontextmenu={(e) => historyMenu(e, "back")}
 				disabled={!canGoBack}
 				aria-label="Back"
 				data-tip="Back"
@@ -523,6 +580,8 @@
 			<button
 				class="action"
 				onclick={forward}
+				onpointerdown={(e) => holdHistory(e, "forward")}
+				oncontextmenu={(e) => historyMenu(e, "forward")}
 				disabled={!canGoForward}
 				aria-label="Forward"
 				data-tip="Forward"
@@ -587,6 +646,22 @@
 					<Icon icon="mynaui:dots" />
 				</button>
 			{/if}
+		</div>
+	{:else if web && !onPicture}
+		<!-- A web page's middle is its address, with Reload before it. -->
+		<div class="page-address">
+			{#await import("./WebBar.svelte") then { default: WebBar }}
+				<WebBar id={web.id} drag />
+			{/await}
+		</div>
+
+		<div class="actions">
+			{#if webPages.downloads.length}
+				{#await import("./WebDownloads.svelte") then { default: WebDownloads }}
+					<WebDownloads />
+				{/await}
+			{/if}
+			{@render paneToggle()}
 		</div>
 	{:else if !onPicture}
 		<div class="page-name" data-tauri-drag-region>
@@ -692,22 +767,26 @@
 				</button>
 			{/if}
 
-			<!-- The side pane's tabs belong to this page: closed, they wait
-			     here, and the toggle opens the pane on them again. -->
-			<button
-				class="action"
-				class:toggled={paneOpen}
-				aria-pressed={paneOpen}
-				onclick={() => windowShellStore.toggleSidePane()}
-				aria-label={paneOpen ? "Close the side pane" : "Open the side pane"}
-				data-tip={paneOpen ? "Close the side pane" : "Open the side pane"}
-				data-tip-key={"mod+\\"}
-			>
-				<PanelGlyph dir={paneOpen ? "hide" : "show"} edge="right" />
-			</button>
+			{@render paneToggle()}
 		</div>
 	{/if}
 </div>
+
+<!-- The side pane's tabs belong to this page: closed, they wait here, and
+     the toggle opens the pane on them again. -->
+{#snippet paneToggle()}
+	<button
+		class="action"
+		class:toggled={paneOpen}
+		aria-pressed={paneOpen}
+		onclick={() => windowShellStore.toggleSidePane()}
+		aria-label={paneOpen ? "Close the side pane" : "Open the side pane"}
+		data-tip={paneOpen ? "Close the side pane" : "Open the side pane"}
+		data-tip-key={"mod+\\"}
+	>
+		<PanelGlyph dir={paneOpen ? "hide" : "show"} edge="right" />
+	</button>
+{/snippet}
 
 <!-- The name in the air: its item's icon and name on a small pill under
      the pointer. -->
@@ -810,6 +889,23 @@
 	   the header's icons and the sidebar's edge finish together. */
 	.lead {
 		transition: padding-left var(--motion-sidebar) var(--ease-sidebar);
+	}
+
+	/* A web page's header: the line of its load runs along the rule
+	   (WebBar's .progress-rail). */
+	.action-toolbar.web {
+		position: relative;
+	}
+
+	/* A web page's address in the bar's middle; Reload sits as close to
+	   Forward as Forward does to Back. */
+	.page-address {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		height: 100%;
+		margin-left: -8px;
 	}
 
 	/* The page's name: the bar's middle, after its project. */
