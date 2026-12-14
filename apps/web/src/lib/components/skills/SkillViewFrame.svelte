@@ -7,6 +7,8 @@
 	import { getTheme, isThemeDark } from '$lib/utils/theme';
 	import { viewBuilds } from '$lib/skills/viewBuilds.svelte';
 	import { tokenForgotten } from '$lib/skills/viewToken';
+	import { copyText } from '$lib/utils/clipboard';
+	import { openWebLink } from '$lib/utils/webLinks';
 
 	/**
 	 * The frame a skill's view runs in: its `view.html`, in a sandboxed
@@ -35,8 +37,9 @@
 
 	// The rooms `virtues.open(route)` may open. A view reads the record, so
 	// anything that carries a URL out of the app would let it send what it
-	// read somewhere: the in-app browser is left out, and the query string is
-	// dropped so no route can prefill a chat.
+	// read somewhere: the in-app browser is left out (a website opens only
+	// through `virtues.browse`, held to the skill's `links`), and the query
+	// string is dropped so no route can prefill a chat.
 	const OPENABLE: ReadonlySet<TabType> = new Set<TabType>([
 		'chat',
 		'page',
@@ -53,9 +56,57 @@
 		'skill'
 	]);
 
+	// The websites the skill lists under `links`, from its view token: the
+	// only places `virtues.browse(url)` may open. A server from before links
+	// sends none, so a view there opens nothing.
+	let links: string[] = [];
+	let lastBrowse = 0;
+
+	/** A host the list covers: the name itself or a subdomain of it (`egress::policy::website_allowed`). */
+	function linked(host: string): boolean {
+		const h = host.replace(/\.$/, '').toLowerCase();
+		return links.some((l) => h === l || h.endsWith('.' + l));
+	}
+
+	// `virtues.browse` and `virtues.copy`, answered only while focus is inside
+	// the frame, which is how the app knows you are using the view: a view
+	// cannot open pages or fill the clipboard on its own.
+	async function answer(data: { type: string; id?: unknown; url?: unknown; text?: unknown }) {
+		const id = typeof data.id === 'number' ? data.id : null;
+		const target = frame?.contentWindow;
+		const reply = (ok: boolean) => target?.postMessage({ type: 'virtues:answer', id, ok }, '*');
+		if (!frame || document.activeElement !== frame) return reply(false);
+		if (data.type === 'virtues:copy') {
+			if (typeof data.text !== 'string' || data.text.length > 40_000) return reply(false);
+			try {
+				await copyText(data.text);
+				reply(true);
+			} catch {
+				reply(false);
+			}
+			return;
+		}
+		let url: URL | null = null;
+		try {
+			url = typeof data.url === 'string' ? new URL(data.url) : null;
+		} catch {
+			url = null;
+		}
+		if (!url || url.protocol !== 'https:' || !linked(url.hostname)) return reply(false);
+		// One page a second, so a view cannot fill the window with tabs.
+		if (Date.now() - lastBrowse < 1000) return reply(false);
+		lastBrowse = Date.now();
+		reply(true);
+		void openWebLink(url.href);
+	}
+
 	function onMessage(e: MessageEvent) {
 		if (!frame || e.source !== frame.contentWindow) return;
-		const data = e.data as { type?: unknown; route?: unknown } | null;
+		const data = e.data as { type?: unknown; route?: unknown; id?: unknown; url?: unknown; text?: unknown } | null;
+		if (data?.type === 'virtues:browse' || data?.type === 'virtues:copy') {
+			void answer({ ...data, type: data.type });
+			return;
+		}
 		if (data?.type !== 'virtues:open' || typeof data.route !== 'string') return;
 		if (!data.route.startsWith('/') || data.route.startsWith('//')) return;
 		const path = new URL(data.route, 'http://localhost').pathname;
@@ -89,9 +140,14 @@
 		let gone = false;
 		void (async () => {
 			try {
-				const { token, expires_in_seconds } = await mintViewToken(id);
+				// A server from API 29 also answers `links`.
+				// TODO(2026-12-14): migrate `links` into mintViewToken's type in client.ts
+				const minted: { token: string; expires_in_seconds: number; links?: string[] } =
+					await mintViewToken(id);
+				const { token, expires_in_seconds } = minted;
 				if (gone) return;
 				held = token;
+				links = minted.links ?? [];
 				renew = setTimeout(
 					() => (renewals += 1),
 					Math.max(60_000, expires_in_seconds * 1000 - RENEW_BEFORE_MS)

@@ -6,8 +6,10 @@
 //! `allow-same-origin`) gives the document an **opaque origin**, so it holds
 //! no cookies/storage and cannot read the parent. The box injects two
 //! runtime files: `virtues.css` (theme variables) and `virtues.js` (a scoped
-//! read-only `virtues.query(sql)` bridge, and `virtues.open(route)`, which
-//! asks the app around the frame to open one of its routes).
+//! read-only `virtues.query(sql)` bridge; `virtues.open(route)`, which asks
+//! the app around the frame to open one of its routes; and `virtues.browse(url)`
+//! and `virtues.copy(text)`, which ask it to open a website the skill lists
+//! under `links` and to copy text, while you are using the view).
 //!
 //! ## Trust model
 //!
@@ -82,7 +84,10 @@ fn validate_token(token: &str) -> Option<String> {
 
 /// `GET /api/skills/:id/view-token`: minted by the authenticated app per
 /// iframe load. (Reaching this route at all required the proven transport.)
+/// It also says the skill's `links`, the websites its view may open with
+/// `virtues.browse`: the app around the frame refuses every other address.
 pub async fn mint_view_token_handler(
+    State(state): State<AppState>,
     crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
 ) -> Response {
     if view_for(&skill_id).is_none() {
@@ -92,10 +97,33 @@ pub async fn mint_view_token_handler(
         )
             .into_response();
     }
+    // A view on disk whose skill has no row yet has no links.
+    let links: Option<serde_json::Value> =
+        match sqlx::query_scalar("SELECT config->'links' FROM app_skills WHERE id = $1")
+            .bind(&skill_id)
+            .fetch_optional(state.db.pool())
+            .await
+        {
+            Ok(row) => row.flatten(),
+            Err(e) => {
+                tracing::error!(skill = %skill_id, error = %e, "reading a view's links failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "Your server couldn't read this skill. Try again." })),
+                )
+                    .into_response();
+            }
+        };
+    let links: Vec<String> = links
+        .as_ref()
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
     let token = mint_token(&skill_id);
     Json(serde_json::json!({
         "token": token,
         "expires_in_seconds": TOKEN_TTL.as_secs(),
+        "links": links,
     }))
     .into_response()
 }
@@ -656,7 +684,34 @@ const VIRTUES_JS: &str = r#"// virtues.js: a view's bridge to the server (read-o
     }
   }
 
-  window.virtues = { query, open, theme, surface };
+  // Requests the app answers: whether it opened the page or copied the
+  // text. Resolves false with no app around the frame, or with an app too
+  // old to know the request, so a view can offer another way.
+  let asked = 0;
+  const waiting = new Map();
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (e.source !== window.parent || !d || d.type !== 'virtues:answer') return;
+    const done = waiting.get(d.id);
+    if (done) { waiting.delete(d.id); done(d.ok === true); }
+  });
+  function ask(type, fields) {
+    if (window.parent === window) return Promise.resolve(false);
+    const id = ++asked;
+    return new Promise((resolve) => {
+      waiting.set(id, resolve);
+      window.parent.postMessage(Object.assign({ type, id }, fields), '*');
+      setTimeout(() => { if (waiting.delete(id)) resolve(false); }, 2000);
+    });
+  }
+
+  // Open a website beside the view: one the skill lists under `links`, and
+  // only while you are using the view.
+  function browse(url) { return ask('virtues:browse', { url: String(url) }); }
+  // Copy text to your clipboard, which the frame cannot reach itself.
+  function copy(text) { return ask('virtues:copy', { text: String(text) }); }
+
+  window.virtues = { query, open, browse, copy, theme, surface };
 })();
 "#;
 
