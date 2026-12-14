@@ -1311,12 +1311,6 @@ mod tests {
         crate::server::skill_views::ensure_skill_db_grants(pool).await.unwrap();
     }
 
-    /// A test that used the reader login ends with this: `#[sqlx::test]`
-    /// cannot drop a database the login's pool still holds a session on.
-    async fn close_reader(pool: &PgPool) {
-        crate::database::restricted::close_pools(pool).await;
-    }
-
     /// The trigger is created by a loop over the tables that existed when the
     /// migration ran. A data table added later must get it in its own
     /// migration, and this is what says so.
@@ -1458,7 +1452,6 @@ mod tests {
         assert_eq!(receipt["records"], 1);
         assert_eq!(count(&pool, "SELECT count(*) FROM data_health_heart_rate").await, 1);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_tombstones").await, 1);
-        close_reader(&pool).await;
     }
 
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
@@ -1468,7 +1461,6 @@ mod tests {
             let target = Target { table: table.to_string(), predicate: Some("true".to_string()), ids: None };
             assert!(propose(&pool, None, "Everything", &[target]).await.is_err(), "{table}");
         }
-        close_reader(&pool).await;
     }
 
     /// A predicate is the assistant's text. Whatever else it names, it can
@@ -1505,7 +1497,6 @@ mod tests {
         run(&pool, &id).await.unwrap();
         assert_eq!(count(&pool, "SELECT count(*) FROM data_health_heart_rate").await, 1);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_chats").await, 1);
-        close_reader(&pool).await;
     }
 
     /// A bank account's transactions go by foreign-key cascade. They are
@@ -1753,7 +1744,6 @@ mod tests {
         .unwrap();
         let receipt = run(&pool, "del_q").await.unwrap();
         assert_eq!(receipt["records"], 1);
-        close_reader(&pool).await;
     }
 
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]

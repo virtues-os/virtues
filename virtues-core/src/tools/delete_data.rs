@@ -134,7 +134,6 @@ mod tests {
         let check = run(&pool, &json!({ "deletion_id": result.data["deletion_id"] }), &ctx).await;
         assert_eq!(check.data["status"], "proposed");
         assert!(check.data.get("awaiting_owner").is_none());
-        crate::database::restricted::close_pools(&pool).await;
     }
 
     /// Nobody is watching a skill's run, so it may not propose a deletion.
