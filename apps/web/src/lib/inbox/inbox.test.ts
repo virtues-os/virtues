@@ -647,6 +647,17 @@ describe('server questions', () => {
 		expect(close.preselect).toBe('Harbor Inn');
 	});
 
+	it('asks once about a name you typed with a note in it', () => {
+		const day = '2026-10-17';
+		const q = placeQuestion(place({ title: 'that bakery / by the ferry', reason: { test: 'name', day, days: 0 }, naming: { candidates: [cafe], lodging: null } }));
+		expect(q.text).toBe('Is this the right name?');
+		expect(q.prefill).toBe('that bakery / by the ferry');
+		expect(q.keep).toBe(true);
+		expect(q.passing).toBe(false);
+		expect(q.picks.map((p) => p.name)).toEqual(['Corner Cup']);
+		expect(reasonLine(q.place.reason)).toBeNull();
+	});
+
 	it('finds the nearby place your own words mean', () => {
 		const bagels = { name: 'Corner Bakery & Bagels', meters: 80, category: 'dining', lat: 0, lon: 0 };
 		const cafes = [

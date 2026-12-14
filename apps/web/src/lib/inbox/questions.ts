@@ -34,7 +34,7 @@ export interface PlaceCandidate {
 
 /** Why your server asks about a place (`place_review::Reason`). */
 export interface PlaceReason {
-	test: 'returns' | 'night' | 'favorite';
+	test: 'returns' | 'night' | 'favorite' | 'name';
 	/** YYYY-MM-DD: for `returns` the first of the days, otherwise the latest. */
 	day: string;
 	/** For `returns`: on how many days. */
@@ -121,6 +121,8 @@ export type PlaceAnswer =
 	| { kind: 'passing' }
 	| { kind: 'not_this'; name: string }
 	| { kind: 'home' | 'not_home' | 'work' | 'not_work' }
+	/** "Keep this name": a name with a note in it stays as you typed it. */
+	| { kind: 'keep_name' }
 	/** "Not now": your server asks again in a week. */
 	| { kind: 'later' };
 
@@ -153,6 +155,10 @@ export interface Question {
 	typed: { label: string } | null;
 	/** "Not important" is offered. Never after a night away. */
 	passing: boolean;
+	/** The words the line for your own starts with: the name you gave, when it is the question. */
+	prefill: string;
+	/** "Keep this name" is offered. */
+	keep: boolean;
 	place: PlaceQuestion;
 }
 
@@ -173,7 +179,7 @@ export function distance(m: number): string {
 
 /** The question your server asks about a place, with what to pick from. */
 export function placeQuestion(q: PlaceQuestion): Question {
-	const base = { key: `place:${q.id}`, about: q.title, place: q, picks: [], preselect: null, passing: false };
+	const base = { key: `place:${q.id}`, about: q.title, place: q, picks: [], preselect: null, passing: false, prefill: '', keep: false };
 	const yesNo = (yes: PlaceAnswer, no: PlaceAnswer): Reply[] => [
 		{ label: 'Yes', answer: yes },
 		{ label: 'No', answer: no },
@@ -202,6 +208,19 @@ export function placeQuestion(q: PlaceQuestion): Question {
 		if (c && ok(c) && picks.length < MAX_PICKS && !picks.some((p) => p.name === c.name)) picks.push({ ...c, note });
 	};
 	let preselect: string | null = null;
+	if (q.reason?.test === 'name') {
+		for (const c of [...q.naming.candidates, ...(q.naming.lodging ? [q.naming.lodging] : [])]) add(c, distance(c.meters));
+		return {
+			...base,
+			text: 'Is this the right name?',
+			context: `You named it “${q.title}”`,
+			replies: [],
+			picks,
+			typed: { label: 'Its name' },
+			prefill: q.title,
+			keep: true,
+		};
+	}
 	if (q.overnight) {
 		const hotel = q.naming.lodging;
 		if (hotel && ok(hotel) && hotel.meters <= GUESS_M) preselect = hotel.name;
@@ -369,6 +388,8 @@ export function reasonLine(r: PlaceReason | null | undefined): string | null {
 			return `You spent the night here on ${dayWords(r.day)}.`;
 		case 'favorite':
 			return `You took a favorite photo here on ${dayWords(r.day)}.`;
+		case 'name':
+			return null;
 	}
 }
 

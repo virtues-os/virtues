@@ -48,9 +48,17 @@
 //! conversation, a message you sent, the photos you took. Those clues are read
 //! from your own records when the question is asked; nothing is stored.
 //!
-//! Naming a place names the unnamed places beside it that are the same place,
-//! split where the phone's position drifted (`name_neighbors`). Undo takes
-//! the name back from them too.
+//! Naming a place joins the unnamed places beside it that the map puts at the
+//! same spot, split where the phone's position drifted (`join_neighbors`),
+//! and any place close by with the same name, or Home or Work when the name
+//! means them (`entity_resolution::place_merge`). Undo of the name leaves
+//! those joined.
+//!
+//! A name you typed that carries more than a name ("that hotel by the
+//! station", "Corner Cup / the one by the park", `place_merge::noted_name`)
+//! is asked about once: "Is this the right name?", with the map's names to
+//! pick from. Any name you give, or "Keep this name", settles it
+//! (`name_checked`).
 
 use std::collections::HashMap;
 
@@ -125,6 +133,8 @@ struct Place {
     later_count: i64,
     /// When its question was first returned, if it has been.
     shown_at: Option<DateTime<Utc>>,
+    /// You gave or kept its name after seeing it as a question.
+    name_checked: bool,
     /// The time-weighted centre of its stays.
     latitude: f64,
     longitude: f64,
@@ -155,6 +165,7 @@ async fn places(pool: &PgPool) -> Result<Vec<Place>> {
                   (p.metadata->>'ask_after')::timestamptz AS ask_after,
                   COALESCE((p.metadata->>'later_count')::bigint, 0) AS later_count,
                   (p.metadata->>'shown_at')::timestamptz AS shown_at,
+                  COALESCE(p.metadata->>'name_checked' = 'true', false) AS name_checked,
                   v.latitude, v.longitude, v.started_at,
                   COALESCE(v.ended_at, v.started_at + make_interval(mins => COALESCE(v.duration_minutes, 0))) AS ended_at
            FROM data_location_visit v
@@ -188,6 +199,7 @@ async fn places(pool: &PgPool) -> Result<Vec<Place>> {
                 ask_after: r.try_get("ask_after")?,
                 later_count: r.try_get("later_count")?,
                 shown_at: r.try_get("shown_at")?,
+                name_checked: r.try_get("name_checked")?,
                 latitude: lat,
                 longitude: lon,
                 tz: chrono_tz::UTC,
@@ -444,8 +456,9 @@ pub struct Question {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Reason {
     /// `returns` (stays on several days), `night` (a night there, away from
-    /// home, at the trip's main place), or `favorite` (a favorite photo taken
-    /// there).
+    /// home, at the trip's main place), `favorite` (a favorite photo taken
+    /// there), or `name` (the name you typed carries a note; `day` is your
+    /// longest stay there).
     pub test: &'static str,
     /// For `returns` the first of those days, otherwise the latest day that
     /// passed the test, in the place's own time.
@@ -954,26 +967,41 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
         _ => ("place", false),
     };
 
-    // Named by the person, or Home or Work: nothing to ask.
+    // Named by the person, or Home or Work: nothing to ask, unless the name
+    // carries a note and you have not seen it as a question.
     let mut open: Vec<&Place> = Vec::new();
+    let mut reasons: HashMap<String, Reason> = HashMap::new();
     for p in &all {
         let (ask, _) = role(p);
         let set = p.is_named || home.as_deref() == Some(p.id.as_str()) || p.is_work;
-        if set && ask == "place" {
+        let noted = p.is_named && !p.name_checked && crate::entity_resolution::place_merge::noted_name(&p.name);
+        if set && ask == "place" && !noted {
             continue;
         }
         let waiting = p.ask_after.is_some_and(|t| t > now);
-        let retired = ask == "place" && (p.passing_through || p.later_count >= LATER_LIMIT || too_brief(p));
-        if !waiting && !retired {
-            open.push(p);
+        let retired = ask == "place" && (p.later_count >= LATER_LIMIT || (!noted && (p.passing_through || too_brief(p))));
+        if waiting || retired {
+            continue;
+        }
+        open.push(p);
+        if noted && ask == "place" {
+            if let Some(&(s, _)) = p.stays.iter().max_by_key(|(s, e)| (*e - *s, *s)) {
+                reasons.insert(p.id.clone(), Reason { test: "name", day: local(s, p.tz).date(), days: 0 });
+            }
         }
     }
 
-    // The three tests. Home and Work are asked whatever they pass.
-    let mut reasons: HashMap<String, Reason> = open.iter().filter_map(|p| reason_for(p, home.as_deref(), now).map(|r| (p.id.clone(), r))).collect();
+    // The three tests, for the places with no name. Home and Work are asked
+    // whatever they pass.
+    let unnamed: Vec<&Place> = open.iter().copied().filter(|p| !reasons.contains_key(&p.id)).collect();
+    for p in &unnamed {
+        if let Some(r) = reason_for(p, home.as_deref(), now) {
+            reasons.insert(p.id.clone(), r);
+        }
+    }
     // Trips are read without the place asked about as Home or Work.
     let home_at = home.as_deref().or(ask_home.as_ref().map(|(h, _)| h.as_str())).and_then(|h| all.iter().find(|p| p.id == h)).map(|p| (p.latitude, p.longitude));
-    let others: Vec<&Place> = open.iter().copied().filter(|p| role(p).0 == "place").collect();
+    let others: Vec<&Place> = unnamed.iter().copied().filter(|p| role(p).0 == "place").collect();
     one_a_trip(&others, &mut reasons, home_at, now);
     let unmarked: Vec<&Place> = open.iter().copied().filter(|p| !reasons.contains_key(&p.id)).collect();
     for (id, r) in favorites(pool, &unmarked, now).await? {
@@ -986,8 +1014,9 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
             ("work", _) => (1, 0),
             (_, Some(r)) if r.test == "returns" => (2, -window_ms(p, now)),
             (_, Some(r)) if r.test == "night" => (3, -r.day.num_days_from_ce() as i64),
+            (_, Some(r)) if r.test == "name" => (5, -r.day.num_days_from_ce() as i64),
             (_, Some(r)) => (4, -r.day.num_days_from_ce() as i64),
-            _ => (5, -p.total_ms),
+            _ => (6, -p.total_ms),
         }
     };
     let mut queue: Vec<&Place> = open.iter().copied().filter(|p| role(p).0 != "place" || reasons.contains_key(&p.id)).collect();
@@ -1232,7 +1261,7 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
     let name = a.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if !matches!(
         a.kind.as_str(),
-        "name" | "passing" | "not_this" | "home" | "not_home" | "work" | "not_work" | "home_here" | "work_here" | "later" | "reopen"
+        "name" | "keep_name" | "passing" | "not_this" | "home" | "not_home" | "work" | "not_work" | "home_here" | "work_here" | "later" | "reopen"
     ) {
         return Err(Error::InvalidInput(format!("unknown answer `{}`", a.kind)));
     }
@@ -1256,12 +1285,17 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
         "name" => sqlx::query(
             "UPDATE wiki_places SET name = $2, category = COALESCE($3, category), is_named = true, \
              metadata = (COALESCE(metadata, '{}'::jsonb) - 'passing_through' - 'rejected_match' - 'named_with' - 'name_before') \
-                 || '{\"source\": \"user\"}'::jsonb, \
+                 || '{\"source\": \"user\", \"name_checked\": true}'::jsonb, \
              updated_at = NOW() WHERE id = $1",
         )
         .bind(id)
         .bind(name)
         .bind(a.category.as_deref().filter(|c| !c.trim().is_empty())),
+        "keep_name" => sqlx::query(
+            "UPDATE wiki_places SET metadata = COALESCE(metadata, '{}'::jsonb) || '{\"name_checked\": true}'::jsonb, \
+             updated_at = NOW() WHERE id = $1",
+        )
+        .bind(id),
         "passing" => sqlx::query(
             "UPDATE wiki_places SET metadata = COALESCE(metadata, '{}'::jsonb) || '{\"passing_through\": true}'::jsonb, \
              updated_at = NOW() WHERE id = $1",
@@ -1335,7 +1369,6 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
                     .fetch_optional(pool)
                     .await?
                     .ok_or_else(|| Error::NotFound(format!("No place {id}")))?;
-                unname_neighbors(pool, id).await?;
                 sqlx::query(
                     "UPDATE wiki_places SET name = $2, is_named = false, \
                      metadata = COALESCE(metadata, '{}'::jsonb) - 'source', updated_at = NOW() WHERE id = $1",
@@ -1357,7 +1390,7 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
                  updated_at = NOW() WHERE id = $1",
             )
             .bind(id),
-            Some(kind @ ("passing" | "not_this" | "work" | "not_work" | "not_home")) => sqlx::query(
+            Some(kind @ ("passing" | "not_this" | "work" | "not_work" | "not_home" | "keep_name")) => sqlx::query(
                 "UPDATE wiki_places SET metadata = COALESCE(metadata, '{}'::jsonb) - $2::text, updated_at = NOW() WHERE id = $1",
             )
             .bind(id)
@@ -1365,6 +1398,7 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
                 "passing" => "passing_through",
                 "not_this" => "rejected_match",
                 "work" => "is_work",
+                "keep_name" => "name_checked",
                 other => other,
             }),
             Some(other) => return Err(Error::InvalidInput(format!("can't undo `{other}`"))),
@@ -1386,7 +1420,17 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
         return Err(Error::NotFound(format!("No place {id}")));
     }
     if let ("name", Some(name)) = (a.kind.as_str(), name) {
-        name_neighbors(pool, id, name, a.category.as_deref().filter(|c| !c.trim().is_empty())).await?;
+        join_neighbors(pool, id, name).await?;
+        // The name may be one you gave a place close by, or mean Home or
+        // Work: then this place joins that one, and the answer says which.
+        let merged = crate::entity_resolution::place_merge::merge_same_places(pool).await?;
+        let mut now_at = id.to_string();
+        while let Some((keep, _)) = merged.iter().find(|(_, absorbed)| *absorbed == now_at) {
+            now_at = keep.clone();
+        }
+        if now_at != id {
+            return Ok(Answered { place_id: Some(now_at) });
+        }
     }
     Ok(Answered { place_id: None })
 }
@@ -1416,7 +1460,7 @@ fn same_place<'a>(name: &str, here: &Naming, near: &'a [(String, f64, Naming)]) 
 /// Gives `name` to the unnamed places beside `id` that are the same place
 /// (`same_place`), leaving Home and Work alone. Each keeps its old name and
 /// the place it was named with, so Undo can put it back. Returns how many.
-async fn name_neighbors(pool: &PgPool, id: &str, name: &str, category: Option<&str>) -> Result<u64> {
+async fn join_neighbors(pool: &PgPool, id: &str, name: &str) -> Result<usize> {
     let Some((lat, lon)): Option<(f64, f64)> =
         sqlx::query_as("SELECT latitude, longitude FROM wiki_places WHERE id = $1 AND latitude IS NOT NULL AND longitude IS NOT NULL")
             .bind(id)
@@ -1431,7 +1475,7 @@ async fn name_neighbors(pool: &PgPool, id: &str, name: &str, category: Option<&s
         "SELECT id, latitude, longitude FROM wiki_places \
          WHERE id <> $1 AND NOT COALESCE(is_named, false) AND latitude IS NOT NULL AND longitude IS NOT NULL \
          AND abs(latitude - $2) < $4 AND abs(longitude - $3) < $4 / greatest(cos(radians($2)), 0.01) \
-         AND NOT COALESCE(metadata ? 'is_work', false) \
+         AND NOT (COALESCE(metadata, '{}'::jsonb) ?| array['is_work', 'passing_through', 'rejected_match', 'not_home', 'not_work']) \
          AND id IS DISTINCT FROM (SELECT home_place_id FROM app_user_profile LIMIT 1)",
     )
     .bind(id)
@@ -1456,32 +1500,10 @@ async fn name_neighbors(pool: &PgPool, id: &str, name: &str, category: Option<&s
     if ids.is_empty() {
         return Ok(0);
     }
-    let done = sqlx::query(
-        "UPDATE wiki_places SET name = $2, category = COALESCE($3, category), is_named = true, \
-         metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('named_with', $4::text, 'name_before', name, 'source', 'user'), \
-         updated_at = NOW() WHERE id = ANY($1) AND NOT COALESCE(is_named, false)",
-    )
-    .bind(&ids)
-    .bind(name)
-    .bind(category)
-    .bind(id)
-    .execute(pool)
-    .await?;
-    Ok(done.rows_affected())
-}
-
-/// Takes a name back from the places named with `id` (`name_neighbors`),
-/// each back to its old name. A place renamed since keeps its new name.
-async fn unname_neighbors(pool: &PgPool, id: &str) -> Result<()> {
-    sqlx::query(
-        "UPDATE wiki_places n SET name = COALESCE(n.metadata->>'name_before', n.name), is_named = false, \
-         metadata = n.metadata - 'named_with' - 'name_before' - 'source', updated_at = NOW() \
-         FROM wiki_places p WHERE p.id = $1 AND n.metadata->>'named_with' = $1 AND n.name = p.name",
-    )
-    .bind(id)
-    .execute(pool)
-    .await?;
-    Ok(())
+    for other in &ids {
+        crate::entity_resolution::place_merge::merge(pool, id, other).await?;
+    }
+    Ok(ids.len())
 }
 
 #[cfg(test)]
@@ -1539,6 +1561,7 @@ mod tests {
             ask_after: None,
             later_count: 0,
             shown_at: None,
+            name_checked: false,
             latitude: 0.0,
             longitude: 0.0,
             tz: chrono_tz::UTC,
@@ -2178,27 +2201,54 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn undoing_a_name_takes_it_back_from_the_places_named_with_it(pool: PgPool) {
+    async fn naming_a_place_as_one_close_by_joins_it(pool: PgPool) {
         let id = sea_place(&pool).await;
-        answer(&pool, &id, &named("Corner Bakery")).await.unwrap();
-        for (n, name) in [("place_n1", "Corner Bakery"), ("place_n2", "Renamed Since")] {
-            sqlx::query(
-                "INSERT INTO wiki_places (id, name, latitude, longitude, radius_m, is_named, metadata) \
-                 VALUES ($1, $2, 0.5005, -30.5, 100, true, jsonb_build_object('named_with', $3::text, 'name_before', 'Location 0.5005, -30.5000', 'source', 'user'))",
-            )
-            .bind(n)
-            .bind(name)
+        for q in [
+            "INSERT INTO wiki_places (id, name, latitude, longitude, radius_m, is_named, metadata) \
+             VALUES ('place_corner', 'Corner Bakery', 0.5005, -30.5, 100, true, '{\"source\": \"user\"}')",
+            "INSERT INTO data_location_visit (id, latitude, longitude, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             VALUES ('visit_corner', 0.5005, -30.5, NOW() - interval '3 days', NOW() - interval '3 days' + interval '1 hour', 's2', 'data_location_visit', 'test')",
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id) \
+             VALUES ('ref_corner', 'place', 'place_corner', 'data_location_visit', 'visit_corner')",
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        let got = answer(&pool, &id, &named("corner bakery / by the ferry")).await.unwrap();
+        assert_eq!(got.place_id.as_deref(), Some("place_corner"), "the answer says which place it joined");
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_places WHERE id = $1").bind(&id).fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0);
+        let stays: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_refs WHERE entity_id = 'place_corner'").fetch_one(&pool).await.unwrap();
+        assert_eq!(stays, 2);
+        let (name, ..) = row(&pool, "place_corner").await;
+        assert_eq!(name, "Corner Bakery");
+    }
+
+    #[sqlx::test]
+    async fn a_name_with_a_note_is_asked_about_once(pool: PgPool) {
+        let id = sea_place(&pool).await;
+        sqlx::query("UPDATE wiki_places SET name = 'that bakery by the ferry', is_named = true, metadata = '{\"source\": \"user\"}' WHERE id = $1")
             .bind(&id)
             .execute(&pool)
             .await
             .unwrap();
-        }
-        answer(&pool, &id, &undo("name")).await.unwrap();
-        let (name, is_named, ..) = row(&pool, "place_n1").await;
-        assert_eq!((name.as_str(), is_named), ("Location 0.5005, -30.5000", false));
-        let (name, is_named, ..) = row(&pool, "place_n2").await;
-        assert_eq!((name.as_str(), is_named), ("Renamed Since", true), "a place renamed since keeps its name");
+        let r = review(&pool, false).await.unwrap();
+        let q = r.questions.iter().find(|q| q.id == id).expect("asked about the name");
+        assert_eq!(q.reason.as_ref().map(|r| r.test), Some("name"));
+        assert_eq!(q.title, "that bakery by the ferry");
+        answer(&pool, &id, &Answer { kind: "keep_name".into(), name: None, category: None, lat: None, lon: None, undoes: None })
+            .await
+            .unwrap();
+        let r = review(&pool, true).await.unwrap();
+        assert!(r.questions.iter().all(|q| q.id != id), "kept, it is not asked again");
         let (name, is_named, ..) = row(&pool, &id).await;
-        assert!(!is_named && name.starts_with("Location"));
+        assert_eq!((name.as_str(), is_named), ("that bakery by the ferry", true));
+    }
+
+    #[sqlx::test]
+    async fn a_name_you_give_is_not_asked_about_again(pool: PgPool) {
+        let id = sea_place(&pool).await;
+        answer(&pool, &id, &named("the bakery / by the ferry")).await.unwrap();
+        let r = review(&pool, true).await.unwrap();
+        assert!(r.questions.iter().all(|q| q.id != id));
     }
 }

@@ -6,6 +6,7 @@
 //! - `places`: location points become visits (`data_location_visit`) and
 //!   places (`wiki_places`), and a transaction's merchant becomes an
 //!   organization (`wiki_orgs`).
+//! - `place_merge`: two places that are one place become one row.
 //! - `people`: calendar attendees, email you sent and received, and messages
 //!   by handle become people (`wiki_people`), for anyone you have had two-way
 //!   contact with.
@@ -28,6 +29,7 @@
 //! ```
 
 pub mod people;
+pub mod place_merge;
 pub mod places;
 
 use crate::database::Database;

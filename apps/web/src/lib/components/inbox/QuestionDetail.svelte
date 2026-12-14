@@ -11,7 +11,11 @@
 	 * "the bagel place" offers "Corner Bakery & Bagels" to use with one tap,
 	 * and Save keeps your words when you would rather.
 	 *
-	 * An answer shows what it saved, with Undo, for a few seconds before it
+	 * A name you typed with a note in it ("that bakery / by the ferry") is
+ * asked about once, with your words in the line to edit and "Keep this
+ * name" beside Not now.
+ *
+ * An answer shows what it saved, with Undo, for a few seconds before it
 	 * is sent and the Inbox moves on. Moving to something else sooner sends
 	 * it then. Y and N answer a yes or no question.
 	 */
@@ -84,7 +88,7 @@
 			sendWaiting();
 			shownKey = key;
 			chosen = question.preselect;
-			name = '';
+			name = question.prefill;
 			found = null;
 			saved = null;
 		});
@@ -104,6 +108,8 @@
 				return { line: 'Saved as not important.', detail: 'Your server will not ask about it again.' };
 			case 'later':
 				return { line: 'Set aside for a week.', detail: null };
+			case 'keep_name':
+				return { line: 'Kept the name.', detail: null };
 			default:
 				return { line: 'Noted.', detail: null };
 		}
@@ -251,6 +257,7 @@
 						<Button type="submit" variant="primary" disabled={!pick && !typed}>{saveLabel}</Button>
 						<TextAction onclick={() => answer({ kind: 'later' })}>Not now</TextAction>
 						{#if question.passing}<TextAction onclick={() => answer({ kind: 'passing' })}>Not important</TextAction>{/if}
+						{#if question.keep}<TextAction onclick={() => answer({ kind: 'keep_name' })}>Keep this name</TextAction>{/if}
 					</div>
 				</form>
 			{/if}
