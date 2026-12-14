@@ -35,23 +35,10 @@ pub async fn execute(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| ToolError::InvalidParameters("sql is required".into()))?;
 
-    if sql.len() > SQL_MAX {
-        return Ok(fail("statement too long (16KB max)"));
-    }
-    // Single statement only. A trailing semicolon is tolerated; interior ones
-    // are rejected up front with a legible error (the extended protocol would
-    // reject them anyway, less helpfully).
-    if sql.trim_end_matches(';').contains(';') {
-        return Ok(fail("one statement per call — split multiple statements into separate calls"));
-    }
-
-    let owned_sql = sql.trim_end_matches(';').to_string();
-    // RETURNING as a whole word (not the substring inside e.g. a string
-    // literal "returning"). Word-boundary check on lowercased tokens.
-    let lower = owned_sql.to_lowercase();
-    let wants_rows = lower
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .any(|w| w == "returning");
+    let owned_sql = match one_statement(sql) {
+        Ok(sql) => sql,
+        Err(why) => return Ok(fail(why)),
+    };
 
     let mut tx = match crate::database::restricted::begin(pool, crate::database::restricted::Login::Writer).await {
         Ok(tx) => tx,
@@ -70,47 +57,71 @@ pub async fn execute(
         return Ok(fail(&format!("setup failed: {e}")));
     }
 
+    let written = match write_one(&mut tx, &owned_sql).await {
+        Ok(written) => written,
+        Err(e) => {
+            tx.rollback().await.ok();
+            return Ok(fail(&e.to_string()));
+        }
+    };
+    if let Err(e) = tx.commit().await {
+        return Ok(fail(&format!("commit failed: {e}")));
+    }
+    record(pool, run_id, schema, &owned_sql, written.affected as i64).await;
+    let Some(rows) = written.rows else {
+        return Ok(ToolResult::success(serde_json::json!({ "rows_affected": written.affected })));
+    };
+    let capped = rows.len().min(RETURN_ROWS_MAX);
+    // The write has committed; a failed zone lookup only leaves the
+    // returned times in UTC, marked `+00:00`.
+    let zone = crate::timezone::resolve_timezone(pool, timezone)
+        .await
+        .inspect_err(|e| tracing::warn!(error = %e, "sql_write: zone lookup failed; times stay UTC"))
+        .ok();
+    let json_rows = super::sql_query::convert_rows_to_json(&rows[..capped], zone.as_deref());
+    Ok(ToolResult::success(serde_json::json!({
+        "rows": json_rows,
+        "row_count": rows.len(),
+    })))
+}
+
+/// `sql`, trimmed and without a trailing semicolon, when it is one statement
+/// of at most 16 KB, or why not. Interior semicolons are refused here with a
+/// sentence; the extended protocol would refuse them anyway, less helpfully.
+/// A view's `virtues.write` checks its SQL the same way.
+pub(crate) fn one_statement(sql: &str) -> Result<String, &'static str> {
+    let sql = sql.trim();
+    if sql.len() > SQL_MAX {
+        return Err("statement too long (16KB max)");
+    }
+    let sql = sql.trim_end_matches(';').trim_end();
+    if sql.contains(';') {
+        return Err("one statement per call — split multiple statements into separate calls");
+    }
+    Ok(sql.to_string())
+}
+
+/// What one write did: the rows it changed, and the rows it returned when it
+/// has a `RETURNING` clause.
+pub(crate) struct Written {
+    pub affected: u64,
+    pub rows: Option<Vec<sqlx::postgres::PgRow>>,
+}
+
+/// Run one checked statement ([`one_statement`]) in `tx`. RETURNING is found
+/// as a whole word, so the word inside a string literal does not count.
+pub(crate) async fn write_one(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    sql: &str,
+) -> Result<Written, sqlx::Error> {
+    let lower = sql.to_lowercase();
+    let wants_rows = lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == "returning");
     if wants_rows {
-        match sqlx::query(&owned_sql).fetch_all(&mut *tx).await {
-            Ok(rows) => {
-                if let Err(e) = tx.commit().await {
-                    return Ok(fail(&format!("commit failed: {e}")));
-                }
-                record(pool, run_id, schema, &owned_sql, rows.len() as i64).await;
-                let capped = rows.len().min(RETURN_ROWS_MAX);
-                // The write has committed; a failed zone lookup only leaves the
-                // returned times in UTC, marked `+00:00`.
-                let zone = crate::timezone::resolve_timezone(pool, timezone)
-                    .await
-                    .inspect_err(|e| tracing::warn!(error = %e, "sql_write: zone lookup failed; times stay UTC"))
-                    .ok();
-                let json_rows = super::sql_query::convert_rows_to_json(&rows[..capped], zone.as_deref());
-                Ok(ToolResult::success(serde_json::json!({
-                    "rows": json_rows,
-                    "row_count": rows.len(),
-                })))
-            }
-            Err(e) => {
-                tx.rollback().await.ok();
-                Ok(fail(&e.to_string()))
-            }
-        }
+        let rows = sqlx::query(sql).fetch_all(&mut **tx).await?;
+        Ok(Written { affected: rows.len() as u64, rows: Some(rows) })
     } else {
-        match sqlx::query(&owned_sql).execute(&mut *tx).await {
-            Ok(done) => {
-                if let Err(e) = tx.commit().await {
-                    return Ok(fail(&format!("commit failed: {e}")));
-                }
-                record(pool, run_id, schema, &owned_sql, done.rows_affected() as i64).await;
-                Ok(ToolResult::success(serde_json::json!({
-                    "rows_affected": done.rows_affected(),
-                })))
-            }
-            Err(e) => {
-                tx.rollback().await.ok();
-                Ok(fail(&e.to_string()))
-            }
-        }
+        let done = sqlx::query(sql).execute(&mut **tx).await?;
+        Ok(Written { affected: done.rows_affected(), rows: None })
     }
 }
 
@@ -130,7 +141,7 @@ async fn record(pool: &PgPool, run_id: Option<&str>, schema: Option<&str>, sql: 
 
 /// The table an INSERT, UPDATE or DELETE writes: the name after `INSERT
 /// INTO`, `UPDATE` or `DELETE FROM`.
-fn target_table(sql: &str) -> Option<String> {
+pub(crate) fn target_table(sql: &str) -> Option<String> {
     let words: Vec<String> = sql.split_whitespace().map(|w| w.to_lowercase()).collect();
     let after = match words.first()?.as_str() {
         "insert" | "delete" => 2,

@@ -107,7 +107,8 @@ fn pg_hba() -> String {
          local virtues virtues_skill_writer scram-sha-256\n\
          local virtues virtues_view_reader scram-sha-256\n\
          local virtues virtues_skill_writer scram-sha-256\n\
-         local virtues virtues_view_reader scram-sha-256\n"
+         local virtues virtues_view_reader scram-sha-256\n\
+         local virtues /^skill_ scram-sha-256\n"
     )
 }
 
@@ -321,19 +322,24 @@ fn count_mismatch(old: &BTreeMap<String, i64>, new: &BTreeMap<String, i64>) -> O
 }
 
 /// The statements that make the old cluster's own roles again: every role
-/// whose name starts with `virtues`, without superuser, then the
-/// memberships among them. Passwords are not copied; the restricted logins
-/// are set from the box key afterwards, and `virtues` logs in by peer auth.
+/// whose name starts with `virtues`, and each skill's own login (`skill_`,
+/// `database::restricted::begin_skill`), without superuser, then the
+/// memberships among them. The restore grants those logins their tables and
+/// stops at the first grant to a role that is missing. The server's admin
+/// option on a skill's login comes across too, so it can set that login's
+/// password again. Passwords are not copied; the restricted logins are set
+/// from the box key afterwards, a skill's own on its next write, and
+/// `virtues` logs in by peer auth.
 const ROLES_SQL: &str = "SELECT format('CREATE ROLE %I %s %s %s %s', rolname, \
        CASE WHEN rolcanlogin THEN 'LOGIN' ELSE 'NOLOGIN' END, \
        CASE WHEN rolcreatedb THEN 'CREATEDB' ELSE 'NOCREATEDB' END, \
        CASE WHEN rolcreaterole THEN 'CREATEROLE' ELSE 'NOCREATEROLE' END, \
        CASE WHEN rolinherit THEN 'INHERIT' ELSE 'NOINHERIT' END) \
-     FROM pg_roles WHERE rolname LIKE 'virtues%' AND NOT rolsuper AND rolname <> 'virtues-postgres' \
+     FROM pg_roles WHERE (rolname LIKE 'virtues%' OR rolname LIKE 'skill\\_%') AND NOT rolsuper AND rolname <> 'virtues-postgres' \
      UNION ALL \
      SELECT format('GRANT %I TO %I%s', r.rolname, m.rolname, CASE WHEN a.admin_option THEN ' WITH ADMIN OPTION' ELSE '' END) \
      FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member \
-     WHERE r.rolname LIKE 'virtues%' AND m.rolname LIKE 'virtues%' AND NOT m.rolsuper";
+     WHERE (r.rolname LIKE 'virtues%' OR r.rolname LIKE 'skill\\_%') AND m.rolname LIKE 'virtues%' AND NOT m.rolsuper";
 
 /// What `--undo` puts back.
 #[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]

@@ -19,7 +19,15 @@
 //! have no OS user. Debian's default `pg_hba.conf` accepts a password on
 //! `127.0.0.1`; where a cluster's does not, the repair adds a line that does.
 //! A bundled Postgres (`database::cluster`) listens on its socket only, so
-//! there the logins use the socket with their passwords ([`options`]).
+//! there the logins use the socket with their passwords ([`options_for`]).
+//!
+//! A skill's view writes with `virtues.write` as the skill's own login
+//! ([`begin_skill`]), named like its schema (`skill_<slug>`) and granted
+//! DML in that schema alone, so a view's SQL reaches no other skill's
+//! tables. The shared writer would reach every skill's. The server makes
+//! that login itself, which needs `CREATEROLE`: the `db-logins` repair grants
+//! it on Postgres 16 and later, where it lets the server manage only the
+//! roles it made.
 //!
 //! When the login does not connect, [`begin`] refuses on a box and returns an
 //! error that says how to set the login. It does not drop the main pool into
@@ -68,9 +76,14 @@ impl Login {
 
 /// The login's password: HMAC-SHA256 of the role name under `secret`, as hex.
 pub fn password(secret: &str, login: Login) -> String {
+    role_password(secret, login.role())
+}
+
+/// [`password`] for any role this module logs in as, a skill's own included.
+fn role_password(secret: &str, role: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
     mac.update(b"virtues-db-login:");
-    mac.update(login.role().as_bytes());
+    mac.update(role.as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }
 
@@ -142,18 +155,6 @@ pub async fn ensure_logins(pool: &PgPool) {
         tracing::debug!("no secret to derive restricted Postgres logins from");
         return;
     };
-    let may_alter = match sqlx::query_scalar::<_, bool>(
-        "SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user",
-    )
-    .fetch_one(pool)
-    .await
-    {
-        Ok(may) => may,
-        Err(e) => {
-            tracing::warn!(error = %e, "cannot read this role's privileges, so the restricted logins are left as they are");
-            false
-        }
-    };
     let fallback = fallback_allowed();
     // The two roles belong to the whole cluster, and Postgres fails all but
     // one of several `ALTER ROLE`s on the same role at once ("tuple
@@ -166,22 +167,47 @@ pub async fn ensure_logins(pool: &PgPool) {
     let _one_at_a_time = SETTING.lock().await;
     for login in Login::ALL {
         let mut connected = pool_for(pool, login, Some(&secret)).await;
-        if connected.is_err() && may_alter {
+        if connected.is_err() && may_alter(pool, login.role()).await {
             if let Err(e) = sqlx::query(&alter_login_sql(&secret, login)).execute(pool).await {
                 tracing::warn!(role = login.role(), error = %e, "could not set the restricted login");
             }
-            forget_failure(pool, login);
+            forget_failure(pool, login.role());
             connected = pool_for(pool, login, Some(&secret)).await;
         }
         if let Err(why) = connected {
-            report(login, &why, fallback);
+            report(login.role(), &why, fallback);
         }
     }
 }
 
-/// One pool per (database, login). Keyed on the database so `#[sqlx::test]`'s
+/// Whether this server's role may set `role`'s password. A superuser may.
+/// On Postgres 16 and later a `CREATEROLE` role may only for a role it holds
+/// with the admin option, which is a role it made: on a box the repair made
+/// the reader and the writer, so an `ALTER` there would only fail, and
+/// Postgres would write it, password included, to its log. Before 16,
+/// `CREATEROLE` reaches every role that is not a superuser.
+async fn may_alter(pool: &PgPool, role: &str) -> bool {
+    let may = sqlx::query_scalar::<_, bool>(
+        "SELECT r.rolsuper OR (r.rolcreaterole AND (current_setting('server_version_num')::int < 160000 \
+             OR COALESCE((SELECT pg_has_role(current_user, t.oid, 'MEMBER WITH ADMIN OPTION') \
+                          FROM pg_roles t WHERE t.rolname = $1), true))) \
+         FROM pg_roles r WHERE r.rolname = current_user",
+    )
+    .bind(role)
+    .fetch_one(pool)
+    .await;
+    match may {
+        Ok(may) => may,
+        Err(e) => {
+            tracing::warn!(role, error = %e, "cannot read this role's privileges, so the login is left as it is");
+            false
+        }
+    }
+}
+
+/// One pool per (database, role). Keyed on the database so `#[sqlx::test]`'s
 /// per-test databases each get their own.
-type Key = (String, Login);
+type Key = (String, String);
 
 struct State {
     pools: HashMap<Key, PgPool>,
@@ -189,8 +215,8 @@ struct State {
     /// [`RETRY_AFTER`], so a box without the login does not pay a failed
     /// connect per query.
     failed: HashMap<Key, (Instant, String)>,
-    /// Logins whose failure this process has already logged.
-    reported: HashSet<Login>,
+    /// Roles whose failure this process has already logged.
+    reported: HashSet<String>,
 }
 
 const RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -200,22 +226,19 @@ fn state() -> &'static Mutex<State> {
     S.get_or_init(|| Mutex::new(State { pools: HashMap::new(), failed: HashMap::new(), reported: HashSet::new() }))
 }
 
-fn key(main: &PgPool, login: Login) -> Key {
-    (main.connect_options().get_database().unwrap_or_default().to_string(), login)
+fn key(main: &PgPool, role: &str) -> Key {
+    (main.connect_options().get_database().unwrap_or_default().to_string(), role.to_string())
 }
 
-fn options(main: &PgConnectOptions, secret: &str, login: Login) -> PgConnectOptions {
-    options_on(main, secret, login, super::cluster::get().bundled)
-}
-
-/// [`options`], for a bundled Postgres or the distro's.
+/// How `role` connects, with its password, to a bundled Postgres or the
+/// distro's.
 ///
 /// With the distro's Postgres a socket path in the main URL means peer auth,
 /// which these roles cannot use, so they go over TCP to the same machine
 /// instead. A bundled Postgres has no TCP listener, so they log in with their
 /// passwords (`scram-sha-256`) on the same socket as the server, which the
-/// installer's `pg_hba.conf` allows for these two roles.
-fn options_on(main: &PgConnectOptions, secret: &str, login: Login, bundled: bool) -> PgConnectOptions {
+/// installer's `pg_hba.conf` allows for these roles.
+fn options_for(main: &PgConnectOptions, role: &str, password: &str, bundled: bool) -> PgConnectOptions {
     let on_socket = main.get_socket().is_some() || main.get_host().starts_with('/');
     let host = if !on_socket {
         main.get_host().to_string()
@@ -229,10 +252,10 @@ fn options_on(main: &PgConnectOptions, secret: &str, login: Login, bundled: bool
     let mut opts = PgConnectOptions::new_without_pgpass()
         .host(&host)
         .port(main.get_port())
-        .username(login.role())
-        .password(&password(secret, login))
+        .username(role)
+        .password(password)
         .ssl_mode(main.get_ssl_mode())
-        .application_name(&format!("virtues-{}", login.role()));
+        .application_name(&format!("virtues-{role}"));
     if let Some(db) = main.get_database() {
         opts = opts.database(db);
     }
@@ -241,7 +264,14 @@ fn options_on(main: &PgConnectOptions, secret: &str, login: Login, bundled: bool
 
 /// The login's pool, or why it does not connect.
 async fn pool_for(main: &PgPool, login: Login, secret: Option<&str>) -> Result<PgPool, String> {
-    let key = key(main, login);
+    let password = secret.map(|s| password(s, login));
+    pool_for_role(main, login.role(), password.as_deref(), 4).await
+}
+
+/// [`pool_for`] for any role, with its password, keeping at most `size`
+/// connections.
+async fn pool_for_role(main: &PgPool, role: &str, password: Option<&str>, size: u32) -> Result<PgPool, String> {
+    let key = key(main, role);
     {
         let st = state().lock().expect("restricted login state poisoned");
         if let Some(p) = st.pools.get(&key) {
@@ -253,11 +283,11 @@ async fn pool_for(main: &PgPool, login: Login, secret: Option<&str>) -> Result<P
             }
         }
     }
-    let Some(secret) = secret else {
+    let Some(password) = password else {
         return Err("there is no VIRTUES_ENCRYPTION_KEY to derive its password from".into());
     };
     let pool_options = PgPoolOptions::new()
-        .max_connections(4)
+        .max_connections(size)
         .acquire_timeout(Duration::from_secs(10))
         .idle_timeout(Duration::from_secs(600));
     // Each `#[sqlx::test]` drops its database when it ends, and Postgres
@@ -266,7 +296,8 @@ async fn pool_for(main: &PgPool, login: Login, secret: Option<&str>) -> Result<P
     // is released, so no session is left open on the database by then.
     #[cfg(test)]
     let pool_options = pool_options.after_release(|_, _| Box::pin(async { Ok(false) }));
-    let pool = pool_options.connect_lazy_with(options(&main.connect_options(), secret, login));
+    let options = options_for(&main.connect_options(), role, password, super::cluster::get().bundled);
+    let pool = pool_options.connect_lazy_with(options);
     // One connection, to know the login connects. Dropping it returns it
     // through `after_release`, which `connect_with` skips for its first one.
     let connected = pool.acquire().await.map(drop);
@@ -285,9 +316,9 @@ async fn pool_for(main: &PgPool, login: Login, secret: Option<&str>) -> Result<P
     }
 }
 
-/// Retry `login` on the next call, after its password was just set.
-fn forget_failure(main: &PgPool, login: Login) {
-    state().lock().expect("restricted login state poisoned").failed.remove(&key(main, login));
+/// Retry `role` on the next call, after its password was just set.
+fn forget_failure(main: &PgPool, role: &str) {
+    state().lock().expect("restricted login state poisoned").failed.remove(&key(main, role));
 }
 
 
@@ -298,28 +329,27 @@ fn fallback_allowed() -> bool {
     cfg!(test) || crate::middleware::auth::is_dev()
 }
 
-/// What a box says when `login` does not connect.
-fn refusal(login: Login, why: &str) -> String {
+/// What a box says when `role` does not connect.
+fn refusal(role: &str, why: &str) -> String {
     format!(
-        "The Postgres login {} does not connect ({why}), so this box does not run SQL that chat or a skill wrote. To fix it, {FIX}.",
-        login.role()
+        "The Postgres login {role} does not connect ({why}), so this box does not run SQL that chat or a skill wrote. To fix it, {FIX}."
     )
 }
 
 /// Log a login that does not connect, once per login per process.
-fn report(login: Login, why: &str, fallback: bool) {
-    if !state().lock().expect("restricted login state poisoned").reported.insert(login) {
+fn report(role: &str, why: &str, fallback: bool) {
+    if !state().lock().expect("restricted login state poisoned").reported.insert(role.to_string()) {
         return;
     }
     if fallback {
         tracing::error!(
-            role = login.role(),
+            role,
             error = %why,
             "restricted Postgres login unavailable; falling back to SET ROLE, which a query can undo. \
              This happens only in dev and tests."
         );
     } else {
-        tracing::error!(role = login.role(), "{}", refusal(login, why));
+        tracing::error!(role, "{}", refusal(role, why));
     }
 }
 
@@ -343,13 +373,141 @@ async fn begin_as(
         Ok(pool) => return pool.begin().await,
         Err(why) => why,
     };
-    report(login, &why, fallback);
+    report(login.role(), &why, fallback);
     if !fallback {
-        return Err(sqlx::Error::Configuration(refusal(login, &why).into()));
+        return Err(sqlx::Error::Configuration(refusal(login.role(), &why).into()));
     }
     let mut tx = main.begin().await?;
     sqlx::query(&format!("SET LOCAL ROLE {}", login.role())).execute(&mut *tx).await?;
     Ok(tx)
+}
+
+// ============================================================================
+// A skill's own login
+// ============================================================================
+
+/// The grants a skill's own login holds, on its schema: DML on its tables
+/// and the sequences their ids come from, and nothing else.
+fn skill_login_grants(schema: &str) -> [String; 3] {
+    [
+        format!("GRANT USAGE ON SCHEMA {schema} TO {schema}"),
+        format!("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO {schema}"),
+        format!("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {schema} TO {schema}"),
+    ]
+}
+
+/// Whether `schema` is a skill's schema, and so a name this module may write
+/// into SQL as a role and a schema: `skill_` and lowercase letters, digits
+/// and underscores, as `scheduler::skills::skill_schema_name` makes them.
+fn is_skill_schema(schema: &str) -> bool {
+    let prefix = crate::scheduler::skills::SKILL_SCHEMA_PREFIX;
+    schema.len() > prefix.len()
+        && schema.len() <= 63
+        && schema.starts_with(prefix)
+        && schema.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Begin a transaction logged in as the skill's own login, the role named
+/// like its schema, making the login first when it does not connect. There
+/// is no fallback to `SET ROLE`, in dev either: the login is the wall. The
+/// error is a sentence to show.
+pub async fn begin_skill(main: &PgPool, schema: &str) -> Result<Transaction<'static, Postgres>, String> {
+    if !is_skill_schema(schema) {
+        return Err(format!("`{schema}` is not a skill's schema."));
+    }
+    let Some(secret) = secret() else {
+        return Err("Your server has no VIRTUES_ENCRYPTION_KEY to make this skill's login from.".into());
+    };
+    let password = role_password(&secret, schema);
+    let pool = match pool_for_role(main, schema, Some(&password), 2).await {
+        Ok(pool) => pool,
+        Err(_) => {
+            make_skill_login(main, schema, &password).await?;
+            forget_failure(main, schema);
+            pool_for_role(main, schema, Some(&password), 2)
+                .await
+                .map_err(|why| format!("This skill's Postgres login does not connect ({why}). To fix it, {FIX}."))?
+        }
+    };
+    pool.begin().await.map_err(|e| format!("Your server could not start the write: {e}"))
+}
+
+/// Make the skill's login, or set its password again, and grant it its
+/// schema. Needs a superuser, or `CREATEROLE` on Postgres 16 or later, which
+/// limits it to the roles it made. A role of that name the server did not
+/// make is left alone.
+async fn make_skill_login(main: &PgPool, schema: &str, password: &str) -> Result<(), String> {
+    // Two writes for one skill at once would both create the role.
+    static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = MAKING.lock().await;
+    let db = |e: sqlx::Error| format!("Your server could not make this skill's login: {e}");
+    let (pg16, superuser, createrole): (bool, bool, bool) = sqlx::query_as(
+        "SELECT current_setting('server_version_num')::int >= 160000, rolsuper, rolcreaterole \
+         FROM pg_roles WHERE rolname = current_user",
+    )
+    .fetch_one(main)
+    .await
+    .map_err(db)?;
+    if !superuser && !pg16 {
+        return Err("Saving from a skill's view needs Postgres 16 or later, and your server runs an older one.".into());
+    }
+    if !superuser && !createrole {
+        return Err(format!("Your server's Postgres role may not make this skill's login. To fix it, {FIX}."));
+    }
+    let made_by_us: Option<bool> = sqlx::query_scalar(
+        "SELECT pg_has_role(current_user, oid, 'MEMBER WITH ADMIN OPTION') FROM pg_roles WHERE rolname = $1",
+    )
+    .bind(schema)
+    .fetch_optional(main)
+    .await
+    .map_err(db)?;
+    // The password is hex, so it needs no quoting.
+    let sql = match made_by_us {
+        None => format!("CREATE ROLE {schema} LOGIN NOINHERIT PASSWORD '{password}'"),
+        Some(true) => format!("ALTER ROLE {schema} LOGIN PASSWORD '{password}'"),
+        Some(false) => {
+            return Err(format!(
+                "Postgres has a role named {schema} that your server did not make, so this skill's view cannot write. Drop that role, then try again."
+            ))
+        }
+    };
+    sqlx::query(&sql).execute(main).await.map_err(db)?;
+    grant_skill_login(main, schema).await.map_err(db)
+}
+
+/// Grant the skill's login its schema, when both exist. The grants cover
+/// the tables there now, so they are granted again after the skill's tables
+/// change ([`grant_skill_logins`]).
+async fn grant_skill_login(main: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
+    let both: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1) \
+            AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)",
+    )
+    .bind(schema)
+    .fetch_one(main)
+    .await?;
+    if !both {
+        return Ok(());
+    }
+    for grant in skill_login_grants(schema) {
+        sqlx::query(&grant).execute(main).await?;
+    }
+    Ok(())
+}
+
+/// Grant every skill login its schema again, for tables made since. Run
+/// with the other skill grants (`server::skill_views::ensure_skill_db_grants`).
+pub(crate) async fn grant_skill_logins(main: &PgPool) -> Result<(), sqlx::Error> {
+    let schemas: Vec<String> = sqlx::query_scalar(
+        "SELECT n.nspname::text FROM pg_namespace n JOIN pg_roles r ON r.rolname = n.nspname \
+         WHERE n.nspname LIKE 'skill\\_%'",
+    )
+    .fetch_all(main)
+    .await?;
+    for schema in schemas.iter().filter(|s| is_skill_schema(s)) {
+        grant_skill_login(main, schema).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -504,6 +662,9 @@ mod tests {
     #[test]
     fn the_logins_use_the_socket_on_a_bundled_postgres_and_tcp_on_the_distros() {
         use std::str::FromStr;
+        let options_on = |main: &PgConnectOptions, secret: &str, login: Login, bundled: bool| {
+            options_for(main, login.role(), &password(secret, login), bundled)
+        };
         let main = PgConnectOptions::from_str("postgres://virtues@localhost/virtues?host=/usr/local/var/virtues-postgres/run")
             .expect("parses");
         let socket = options_on(&main, "k", Login::Reader, true);

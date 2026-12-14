@@ -551,16 +551,82 @@ fn db_logins(data_dir: &std::path::Path) -> Outcome {
         return Outcome::Failed("virtues.env has no VIRTUES_ENCRYPTION_KEY to derive the logins from".into());
     };
     if cluster.bundled {
-        return bundled_db_logins(&key, &cluster);
+        return with_skill_logins(bundled_db_logins(&key, &cluster), &cluster);
     }
     #[cfg(target_os = "linux")]
     {
-        distro_db_logins(&key, &cluster)
+        with_skill_logins(distro_db_logins(&key, &cluster), &cluster)
     }
     #[cfg(not(target_os = "linux"))]
     {
         Outcome::Failed("this install has no bundled Postgres to set the logins on".into())
     }
+}
+
+/// `outcome` of setting the restricted logins, then [`allow_skill_logins`]
+/// when those are in place.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn with_skill_logins(outcome: Outcome, cluster: &crate::database::cluster::Cluster) -> Outcome {
+    let before = match outcome {
+        Outcome::Converged => Vec::new(),
+        Outcome::Repaired(what) => vec![what],
+        failed => return failed,
+    };
+    match allow_skill_logins(cluster) {
+        Ok(done) => finish(before.into_iter().chain(done).collect()),
+        Err(why) => Outcome::Failed(before.into_iter().chain([why]).collect::<Vec<_>>().join("; ")),
+    }
+}
+
+/// The `pg_hba.conf` line for each skill's own login, named like its schema
+/// (`database::restricted::begin_skill`), where the server connects it: the
+/// socket on a bundled Postgres, 127.0.0.1 on the distro's.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn skill_logins_line(bundled: bool) -> &'static str {
+    if bundled {
+        "local virtues /^skill_ scram-sha-256"
+    } else {
+        "host virtues /^skill_ 127.0.0.1/32 scram-sha-256"
+    }
+}
+
+/// Let the server make each skill's own login, which a view's
+/// `virtues.write` runs as: `CREATEROLE` for the role that owns the
+/// database, and [`skill_logins_line`]. Only on Postgres 16 and later. Before
+/// 16, `CREATEROLE` reaches every role that is not a superuser, the reader
+/// and writer included, and `pg_hba.conf` has no patterns for role names, so
+/// there a view only reads. `Ok` says what changed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn allow_skill_logins(cluster: &crate::database::cluster::Cluster) -> Result<Vec<String>, String> {
+    let version: u32 = superuser_query(cluster, "SHOW server_version_num")?
+        .parse()
+        .map_err(|_| "could not read the Postgres version".to_string())?;
+    if version < 160_000 {
+        return Ok(Vec::new());
+    }
+    let mut done = Vec::new();
+    let owner = superuser_query(
+        cluster,
+        "SELECT r.rolname || '|' || r.rolcreaterole FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba \
+         WHERE d.datname = 'virtues'",
+    )?;
+    let Some((role, has)) = owner.split_once('|') else {
+        return Err("could not find the role that owns the virtues database".into());
+    };
+    if has == "f" {
+        if !role.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            return Err(format!("the role {role} owns the virtues database, and its name is not one this repair writes into SQL"));
+        }
+        superuser_sql(cluster, &format!("ALTER ROLE \"{role}\" CREATEROLE"))
+            .map_err(|why| format!("could not let {role} make skills' logins: {why}"))?;
+        done.push(format!("let {role} make each skill's own login"));
+    }
+    match add_hba_line(cluster, skill_logins_line(cluster.bundled), "a skill's view writes as the skill's own login, with a password.") {
+        Ok((hba, true)) => done.push(format!("let skills' own logins log in with a password ({})", hba.display())),
+        Ok((_, false)) => {}
+        Err(why) => return Err(why),
+    }
+    Ok(done)
 }
 
 /// Run `sql` as the Postgres superuser on `cluster`, with the SQL on stdin
@@ -670,7 +736,7 @@ fn superuser_query(cluster: &crate::database::cluster::Cluster, sql: &str) -> Re
 /// `Ok` says what changed, if anything.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn set_bundled_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> Result<Option<String>, String> {
-    match bundled_db_logins(key, cluster) {
+    match with_skill_logins(bundled_db_logins(key, cluster), cluster) {
         Outcome::Converged => Ok(None),
         Outcome::Repaired(what) => Ok(Some(what)),
         Outcome::Failed(why) | Outcome::Refused(why) => Err(why),
@@ -1256,6 +1322,9 @@ fn browser_apt_packages(os_release: &str, gpu: bool) -> Vec<&'static str> {
 /// so when the login still fails after its password is set, the repair adds
 /// [`logins_tcp_line`] and checks again.
 ///
+/// On Postgres 16 and later the repair also lets the server make each
+/// skill's own login, which a view writes as ([`allow_skill_logins`]).
+///
 /// Sandboxed skill code has no network, so it logs in as the writer on the
 /// Postgres socket instead. A box's `pg_hba.conf` maps socket logins to OS
 /// users (`peer`), and the sandbox's throwaway user is no Postgres role, so
@@ -1680,6 +1749,14 @@ mod tests {
         let roles = Login::ALL.iter().map(|l| l.role()).collect::<Vec<_>>().join(",");
         assert_eq!(logins_tcp_line().split_whitespace().nth(2), Some(roles.as_str()));
         assert_eq!(writer_socket_line().split_whitespace().nth(2), Some(Login::Writer.role()));
+        // A skill's own login is named like its schema, and the installer
+        // writes the bundled cluster's line the way the repair does.
+        for bundled in [true, false] {
+            let user = skill_logins_line(bundled).split_whitespace().nth(2).unwrap();
+            assert_eq!(user, format!("/^{}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX));
+        }
+        let installer = include_str!("../../../tools/virtues-installer/src/platform/postgres.rs");
+        assert!(installer.contains(&format!("{}\\n", skill_logins_line(true))));
     }
 
     #[test]
