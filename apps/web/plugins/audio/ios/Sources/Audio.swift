@@ -2064,8 +2064,17 @@ public final class AudioRecorder: NSObject {
     // one NSLog as the only trace. The file is now deleted at exactly two
     // points: when it is provably worthless, and when the outbox has taken it.
     guard let data = try? Data(contentsOf: url), data.count > 1000 else {
-      // Worthless: nothing recoverable in a truncated or unreadable husk.
-      NSLog("[Audio] chunk too small / unreadable, dropping")
+      // Worthless: nothing recoverable in a truncated or unreadable husk. A
+      // span of a second or more had sound written to it, so its loss goes in
+      // the phone's log. A shorter one is what a restart leaves behind.
+      let seconds = end.timeIntervalSince(start)
+      if seconds >= 1 {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        diag(String(format: "chunk lost: %.0fs, %@", seconds,
+                    size.map { "the file held \($0) bytes" } ?? "the file could not be read"))
+      } else {
+        NSLog("[Audio] chunk too small / unreadable, dropping")
+      }
       try? FileManager.default.removeItem(at: url)
       return 0
     }
@@ -2121,10 +2130,15 @@ public final class AudioRecorder: NSObject {
           let files = try? fm.contentsOfDirectory(
             at: dir, includingPropertiesForKeys: [.contentModificationDateKey])
     else { return }
-    let live = outFile?.url
+    // The open chunk is told apart by name. The listing spells this folder
+    // `/private/var/...` and the open file's URL spells it `/var/...`, so the
+    // two URLs of one file are never equal. A chunk that was just opened is
+    // under the size limit below, and removing it loses everything recorded
+    // into it. Every chunk is `mic_<UUID>.m4a` in this one folder.
+    let live = outFile?.url.lastPathComponent
     let maxAge: TimeInterval = 7 * 24 * 60 * 60
     for url in files where url.lastPathComponent.hasPrefix("mic_")
-      && url.pathExtension == "m4a" && url != live {
+      && url.pathExtension == "m4a" && url.lastPathComponent != live {
       let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
         .contentModificationDate ?? Date()
       if Date().timeIntervalSince(modified) > maxAge {
