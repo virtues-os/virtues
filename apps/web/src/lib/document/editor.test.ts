@@ -1525,7 +1525,7 @@ describe('node views', () => {
 		expect(source).toMatch(/<Ref displayName=\{label\} url=\{to\}/);
 	});
 
-	it('a skill is mounted only once it scrolls into view, and SkillNode draws FaceFrame', async () => {
+	it('a skill is mounted only once it scrolls into view, and SkillNode draws SkillViewFrame', async () => {
 		const observers: { cb: IntersectionObserverCallback; el?: Element }[] = [];
 		vi.stubGlobal(
 			'IntersectionObserver',
@@ -1546,7 +1546,7 @@ describe('node views', () => {
 			bind(doc);
 			expect(mounted.some((m) => m.name === 'SkillNode')).toBe(false);
 			const skill = observers.find((o) => o.el?.classList.contains('doc-widget-skillView'));
-			const placeholder = skill?.el?.querySelector('.doc-site-placeholder');
+			const placeholder = skill?.el?.querySelector('.doc-skill-view-placeholder');
 			expect(placeholder?.textContent).toBe('sleep-week');
 			// Named once its name is read, as the mounted skill is named, and
 			// as it prints if it never mounts.
@@ -1559,7 +1559,7 @@ describe('node views', () => {
 			vi.unstubAllGlobals();
 		}
 		const source = fs.readFileSync(path.join(COMPONENTS, 'SkillNode.svelte'), 'utf8');
-		expect(source).toMatch(/<FaceFrame skillId=\{ref\}/);
+		expect(source).toMatch(/<SkillViewFrame skillId=\{ref\}/);
 	});
 
 	it('media blocks go to MediaNode by type', () => {

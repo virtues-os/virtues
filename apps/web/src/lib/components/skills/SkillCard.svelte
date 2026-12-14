@@ -21,7 +21,7 @@
 	 */
 	import type { Snippet } from 'svelte';
 	import type { Skill } from '$lib/api/client';
-	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
+	import SkillViewFrame from '$lib/components/skills/SkillViewFrame.svelte';
 	import { hasView, isOff } from '$lib/skills/kind';
 	import { lastMade } from '$lib/skills/standing';
 
@@ -110,7 +110,7 @@
 					style:height="{DRAWN_HEIGHT}px"
 					style:transform="scale({width / DRAWN_WIDTH})"
 				>
-					<FaceFrame skillId={skill.id} height="{DRAWN_HEIGHT}px" keepAlive={false} />
+					<SkillViewFrame skillId={skill.id} height="{DRAWN_HEIGHT}px" keepAlive={false} />
 				</span>
 			{/if}
 		{:else if made}
@@ -190,7 +190,7 @@
 		/* A picture of the page. Opening the card opens the page. */
 		pointer-events: none;
 	}
-	.drawn :global(iframe.face-frame) {
+	.drawn :global(iframe.view-frame) {
 		border: none;
 		border-radius: 0;
 	}

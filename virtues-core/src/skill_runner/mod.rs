@@ -236,7 +236,7 @@ async fn prepare_run(
         ))));
     }
 
-    // 2a. Face-only skills (no command, no agent — the old `view` runtime,
+    // 2a. View-only skills (no command, no agent — the old `view` runtime,
     // now derived from field presence) are pure-frontend renderers; never
     // invoked server-side. Skip silently so cron ticks don't churn the runs
     // table.
@@ -245,11 +245,11 @@ async fn prepare_run(
         || action.command.as_ref().is_some_and(|c| !c.is_empty())
         || action.run_sql.as_deref().is_some_and(|s| !s.trim().is_empty());
     if !has_exec {
-        tracing::debug!(skill_id, "face-only skill — never invoked server-side");
+        tracing::debug!(skill_id, "view-only skill — never invoked server-side");
         return Ok(PrepareOutcome::Early(SkillRunResult {
             run_id: None,
             status: SkillRunStatus::Skipped,
-            summary: "face-only skill — not server-invoked".to_string(),
+            summary: "This skill only shows a view, so the server has nothing to run.".to_string(),
             error: None,
         }));
     }
@@ -2202,7 +2202,7 @@ mod tests {
             .await
             .unwrap();
         }
-        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(pool).await.unwrap();
     }
 
     /// A data trigger's run reads the rows waiting for it as `new_rows`, and
@@ -2270,7 +2270,7 @@ mod tests {
     /// names it, and a run that ends with none starts nothing.
     #[sqlx::test]
     async fn a_run_that_did_something_starts_the_skill_after_it(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         gate_skill(&pool, "chain-first", "select 1", r#"["manual"]"#, "{}").await;
         gate_skill(&pool, "chain-idle", "select 1 where false", r#"["manual"]"#, "{}").await;
@@ -2296,7 +2296,7 @@ mod tests {
     /// run ends.
     #[sqlx::test]
     async fn a_start_skipped_for_a_running_skill_is_made_when_the_run_ends(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         gate_skill(&pool, "again-skill", "select 1", r#"["manual","after"]"#, r#"{"after":["again-source"]}"#).await;
 
@@ -2768,7 +2768,7 @@ mod skill_stderr_tests {
     /// it does not.
     #[sqlx::test]
     async fn the_gate_passes_for_a_new_record_only_with_an_open_project(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         let passes = || async { run_sql::run(&pool, &gate, None, None, None).await.unwrap().total > 0 };
@@ -2805,7 +2805,7 @@ mod skill_stderr_tests {
     #[sqlx::test]
     async fn the_conversation_gate_passes_exactly_when_a_conversation_is_due(pool: PgPool) {
         use crate::sessionize::{summaries, Kind};
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         assert!(!gate_reads_new_rows(Some(&gate)), "a scheduled gate reads the tables themselves");
@@ -2883,7 +2883,7 @@ mod skill_stderr_tests {
     /// line is invented.
     #[sqlx::test]
     async fn the_spoken_requests_gate_keeps_phone_speech(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("spoken-requests/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
@@ -2952,7 +2952,7 @@ mod skill_stderr_tests {
     /// also proves the login may read recordings.
     #[sqlx::test]
     async fn the_transcription_gate_passes_only_with_a_recording_to_read(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let text =
             std::fs::read_to_string(crate::skill_templates::shipped_root().join("transcription-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");

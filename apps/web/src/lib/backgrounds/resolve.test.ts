@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, widen, siteSetting, srcset, widest, VIEW_STYLE, type StyleManifest, type Variant } from './resolve';
+import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, widen, viewSetting, srcset, widest, VIEW_STYLE, type StyleManifest, type Variant } from './resolve';
 import { BUILTIN_STYLES, DEFAULT_STYLE } from './builtin';
 import { narrowest, stepFrom } from './browse';
 
@@ -42,9 +42,9 @@ describe('parseSetting', () => {
 	});
 
 	it("reads a skill's view, in the setting's spelling and the earlier one", () => {
-		expect(siteSetting('reading-garden')).toBe('view/reading-garden');
-		expect(parseSetting('view/reading-garden')).toEqual({ kind: 'site', id: 'reading-garden' });
-		expect(parseSetting('site:reading-garden')).toEqual({ kind: 'site', id: 'reading-garden' });
+		expect(viewSetting('reading-garden')).toBe('view/reading-garden');
+		expect(parseSetting('view/reading-garden')).toEqual({ kind: 'view', id: 'reading-garden' });
+		expect(parseSetting('site:reading-garden')).toEqual({ kind: 'view', id: 'reading-garden' });
 		for (const bad of ['site:', 'site:water_log', 'site:../x', 'site:Big', 'site:a/b']) {
 			expect(parseSetting(bad)).toEqual({ kind: 'default' });
 		}

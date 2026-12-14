@@ -1014,7 +1014,7 @@ pub fn skill_from_row(row: &sqlx::postgres::PgRow) -> Result<Skill> {
         .try_get("config")
         .unwrap_or_else(|_| serde_json::json!({}));
 
-    // `command` is a JSON-encoded Vec<String> argv; None for face-only
+    // `command` is a JSON-encoded Vec<String> argv; None for view-only
     // (no execution) or pure-agent actions.
     let command_raw: Option<String> = row.try_get("command").ok();
     let command: Option<Vec<String>> = command_raw

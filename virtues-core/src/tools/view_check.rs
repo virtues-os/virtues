@@ -1,8 +1,8 @@
-//! Checks setup runs on a site's view before it saves it.
+//! Checks setup runs on a skill's view before it saves it.
 //!
 //! A view is drawn in a sandboxed frame whose CSP allows only the server
-//! itself (`server/faces.rs`), so two mistakes leave the page empty while the
-//! chat says the site is up: loading anything from another host, and a plain
+//! itself (`server/skill_views.rs`), so two mistakes leave the page empty while the
+//! chat says the view is up: loading anything from another host, and a plain
 //! script that awaits outside an async function. These find both.
 //!
 //! The view is read by part: the attributes of each tag, each stylesheet and

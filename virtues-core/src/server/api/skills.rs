@@ -64,9 +64,9 @@ fn one_skill_routes(router: Router<AppState>) -> Router<AppState> {
             .route(&format!("{prefix}/:id/pages"), get(skill_pages_handler));
     // The view token — AUTHENTICATED. The app mints a short-lived per-skill
     // token and passes it into the frame's `src` (?vt=). It is the gate on the
-    // whole view data door (faces.rs).
+    // whole view data door (skill_views.rs).
     router
-        .route("/api/skills/:id/view-token", get(crate::server::faces::mint_face_token_handler))
+        .route("/api/skills/:id/view-token", get(crate::server::skill_views::mint_view_token_handler))
 }
 
 pub fn routes() -> Router<AppState> {
@@ -351,13 +351,13 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                         r.try_get("next_due_at").unwrap_or(None);
                     let last_slot_at: Option<chrono::DateTime<chrono::Utc>> =
                         r.try_get("last_slot_at").unwrap_or(None);
-                    let has_face = crate::server::faces::face_for(&id).is_some();
+                    let has_view = crate::server::skill_views::view_for(&id).is_some();
                     let origin = crate::scheduler::skills::origin_of(
                         &owner,
                         credential_id.is_some() || device_id.is_some(),
                     );
                     let kind =
-                        crate::scheduler::skills::kind_of(has_face, command.as_ref().is_some_and(|c| !c.is_empty()));
+                        crate::scheduler::skills::kind_of(has_view, command.as_ref().is_some_and(|c| !c.is_empty()));
                     // TIMESTAMPTZ columns decode to DateTime<Utc>; serde emits
                     // RFC3339 in the JSON. Reading them as String failed (empty).
                     let created: chrono::DateTime<chrono::Utc> =
@@ -425,8 +425,8 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                         "archived_at": archived_at,
                         "next_due_at": next_due_at,
                         "last_slot_at": last_slot_at,
-                        "has_face": has_face,
-                        "has_view": has_face,
+                        "has_face": has_view,
+                        "has_view": has_view,
                         "pulse": pulse,
                         "last_success_summary": last_success_summary,
                         "last_success_page": last_success_page,
@@ -579,7 +579,7 @@ async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Sk
     let secrets = declared_secrets_status(pool, &action.id)
         .await
         .map_err(|e| Error::Other(format!("{e:#}")))?;
-    let has_view = crate::server::faces::face_for(&action.id).is_some();
+    let has_view = crate::server::skill_views::view_for(&action.id).is_some();
     let (settings, settings_notes) = crate::skill_templates::settings::describe(
         &crate::skill_templates::declared_settings(&action.id),
         action.config.get("settings"),

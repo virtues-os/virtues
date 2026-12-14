@@ -238,9 +238,9 @@ db: ## Ensure brew postgres@$(PG_MAJOR) is installed + running, db exists with p
 # Idempotent downgrade for machines whose role predates the line above.
 	@$(PG_BIN)/psql -d postgres -tAc "SELECT rolsuper FROM pg_roles WHERE rolname='virtues'" | grep -q t && { echo "→ dropping SUPERUSER from role 'virtues'"; $(PG_BIN)/psql -d postgres -c "ALTER ROLE virtues NOSUPERUSER CREATEDB CREATEROLE" >/dev/null; } || true
 	@$(PG_BIN)/psql -d virtues -c "ALTER DATABASE virtues OWNER TO virtues" >/dev/null 2>&1 || true
-# The two least-privileged roles `server/faces.rs` drops to, plus ADMIN OPTION
+# The two least-privileged roles `server/skill_views.rs` drops to, plus ADMIN OPTION
 # so the non-superuser `virtues` can grant them to itself at runtime — which is
-# what faces.rs does on every boot. Superuser used to make that implicit; in
+# what skill_views.rs does on every boot. Superuser used to make that implicit; in
 # PG16+ a CREATEROLE role may only grant membership in roles it has ADMIN on,
 # and these are created by the cluster owner, so the option has to be handed
 # over explicitly. Without it the grant fails, no skill table is readable, and

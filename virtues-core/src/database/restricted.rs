@@ -1,6 +1,6 @@
 //! Separate Postgres logins for SQL the server did not write.
 //!
-//! Faces, the assistant's `sql_query` and `sql_write` run SQL that a model or
+//! Views, the assistant's `sql_query` and `sql_write` run SQL that a model or
 //! a skill wrote. `SET LOCAL ROLE` to a low-privilege role is not a boundary
 //! for that SQL: Postgres lets a session return to any role its *login* is a
 //! member of, so `SELECT set_config('role', session_user, true)` inside the
@@ -40,7 +40,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 /// Which low-privilege login a query runs as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Login {
-    /// SELECT on `data_*`, `wiki_*` and skill schemas (faces, `sql_query`).
+    /// SELECT on `data_*`, `wiki_*` and skill schemas (views, `sql_query`).
     Reader,
     /// DML inside `skill_*` schemas (`sql_write`).
     Writer,
@@ -432,7 +432,7 @@ mod tests {
     #[sqlx::test]
     async fn neither_login_has_a_privilege_on_secret_tables(pool: PgPool) {
         for _ in 0..2 {
-            crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+            crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         }
         for login in Login::ALL {
             let roles: Vec<String> =
@@ -476,7 +476,7 @@ mod tests {
     /// it, with no fallback.
     #[sqlx::test]
     async fn neither_login_reaches_credentials_by_resetting_its_role(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         ensure_logins(&pool).await;
         let secret = secret();
         let read = "SELECT set_config('role', session_user, true) AS r, \

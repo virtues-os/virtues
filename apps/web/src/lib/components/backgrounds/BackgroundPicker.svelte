@@ -13,7 +13,7 @@
 	 * it downloads it to the server, and it becomes the setting once it is
 	 * installed (download in lib/backgrounds/controls.ts).
 	 *
-	 * Under the styles, your sites: one of them can fill the space behind a
+	 * Under the styles, your skills that have a view: one can fill the space behind a
 	 * new chat, and you can click it there.
 	 */
 	import { onMount } from 'svelte';
@@ -22,12 +22,12 @@
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { DEFAULT_STYLE, WASH_STYLE } from '$lib/backgrounds/builtin';
 	import { radioKeys } from '$lib/actions/radioKeys';
-	import { parseSetting, pictureTitle, siteSetting, type Picture, type StyleManifest } from '$lib/backgrounds/resolve';
+	import { parseSetting, pictureTitle, viewSetting, type Picture, type StyleManifest } from '$lib/backgrounds/resolve';
 	import { downloadNote, readStyles, startDownload, thumbnail } from '$lib/backgrounds/controls';
 
 	onMount(() => {
 		background.start();
-		void background.ensureSites();
+		void background.ensureViews();
 		let stopped = false;
 		void readStyles(() => stopped);
 		return () => (stopped = true);
@@ -69,10 +69,10 @@
 	const firsts = (s: StyleManifest) => s.collections.map((c) => c.pictures[0]).filter(Boolean);
 </script>
 
-{#snippet card(label: string, picked: boolean, onclick: () => void, images: string[], kind: 'one' | 'many' | 'site' = 'one', note = '', choice = true)}
+{#snippet card(label: string, picked: boolean, onclick: () => void, images: string[], kind: 'one' | 'many' | 'view' = 'one', note = '', choice = true)}
 	<button type="button" role={choice ? 'radio' : undefined} class="card" class:picked aria-checked={choice ? picked : undefined} {onclick}>
-		<span class="frame" class:many={kind === 'many'} class:site={kind === 'site'}>
-			{#if kind === 'site'}
+		<span class="frame" class:many={kind === 'many'} class:view={kind === 'view'}>
+			{#if kind === 'view'}
 				<Icon icon="mynaui:grid" width="16" />
 			{/if}
 			{#each kind === 'many' ? images : images.slice(0, 1) as src (src)}
@@ -143,11 +143,11 @@
 		</div>
 	{/if}
 
-	{#if background.sites?.length}
+	{#if background.views?.length}
 		<h3 class="step">From your skills</h3>
 		<div class="cards" role="radiogroup" aria-label="Skill" use:radioKeys>
-			{#each background.sites as s (s.id)}
-				{@render card(s.name, setting.kind === 'site' && setting.id === s.id, () => background.set(siteSetting(s.id)), [], 'site')}
+			{#each background.views as s (s.id)}
+				{@render card(s.name, setting.kind === 'view' && setting.id === s.id, () => background.set(viewSetting(s.id)), [], 'view')}
 			{/each}
 		</div>
 	{/if}
@@ -222,7 +222,7 @@
 		transition: outline-color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.frame.site {
+	.frame.view {
 		display: grid;
 		place-items: center;
 		color: var(--color-foreground-subtle);

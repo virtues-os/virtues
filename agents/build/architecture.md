@@ -107,9 +107,9 @@ hidden.
 - A release build without `systemd-run` refuses the run. It never runs the
   skill unsandboxed.
 
-**Faces** are served by `server/faces.rs` into a `sandbox="allow-scripts"`
+**Views** are served by `server/skill_views.rs` into a `sandbox="allow-scripts"`
 iframe with an opaque origin, and every file carries a CSP `sandbox
-allow-scripts`, so a face loaded on its own (a link to it, a typed address)
+allow-scripts`, so a view loaded on its own (a link to it, a typed address)
 gets the same opaque origin and never the box's. Svelte components are never
 loaded from a skill folder: the app bundle is trusted code and skill folders
 are not.
@@ -129,5 +129,5 @@ not belong in an in-process supervisor, which dies with core.
 | The format, and converting to it | [`virtues-core/src/skill_templates/skill.rs`](../../virtues-core/src/skill_templates/skill.rs), [`convert.rs`](../../virtues-core/src/skill_templates/convert.rs) |
 | Catalog, roots, reconcile | [`virtues-core/src/skill_templates/mod.rs`](../../virtues-core/src/skill_templates/mod.rs) |
 | Runner, sandbox, env | [`virtues-core/src/skill_runner/mod.rs`](../../virtues-core/src/skill_runner/mod.rs) |
-| Faces | [`virtues-core/src/server/faces.rs`](../../virtues-core/src/server/faces.rs) |
+| Views | [`virtues-core/src/server/skill_views.rs`](../../virtues-core/src/server/skill_views.rs) |
 | Skills UI | [`apps/web/src/lib/components/skills/`](../../apps/web/src/lib/components/skills/) |

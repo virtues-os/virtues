@@ -13,7 +13,7 @@
 //! peppers key on the decoded bytes instead. Moving that derivation here has
 //! to keep its output unchanged. Otherwise every box's restricted logins stop
 //! matching until the repair sets them again, and until then the SQL those
-//! logins confine (faces, `sql_query`, `sql_write`) runs without its own
+//! logins confine (views, `sql_query`, `sql_write`) runs without its own
 //! login. `restricted::begin` says what it falls back to.
 //!
 //! `tools/arch-lint.sh` (Lint 3) checks for HMAC outside this path, and it

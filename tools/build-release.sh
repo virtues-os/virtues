@@ -321,7 +321,7 @@ cmd_stage() {
   cp "$rel/virtues" "$server/virtues"
   cp -R apps/web/build "$server/web"
   cp -R skills "$server/skills"
-  # Ship only what the server reads at run time: manifests, faces, schemas
+  # Ship only what the server reads at run time: manifests, views, schemas
   # and sources.toml. The Rust sources in each skill's src/ are already
   # compiled into skills-bin, and the crate's Cargo.toml, shared src/, the
   # dev-only example and the authoring docs are opened by nothing on a server.

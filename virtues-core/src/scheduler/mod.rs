@@ -88,7 +88,7 @@ impl Scheduler {
     /// Deriving the set from the DB (rather than being notified of changes)
     /// keeps this self-healing: no write path has to remember to tell us.
     pub async fn sync_jobs(&mut self) -> Result<usize> {
-        // Face-only skills (no command, no agent) never run server-side —
+        // View-only skills (no command, no agent) never run server-side —
         // exclude from cron scheduling so they don't tick into a no-op skip
         // every minute. Derived from field presence, not the legacy
         // `runtime` taxonomy.

@@ -191,12 +191,12 @@ export interface Address {
 export type Setting =
 	| { kind: 'default' }
 	| { kind: 'plain' }
-	| { kind: 'site'; id: string }
+	| { kind: 'view'; id: string }
 	| { kind: 'path'; style: string; collection?: string; picture?: string };
 
 const SEGMENT = /^[a-z0-9-]{1,64}$/;
 // A skill's id is its name: lowercase words and hyphens.
-const SITE_ID = /^[a-z0-9]+(?:-[a-z0-9]+){0,15}$/;
+const SKILL_ID = /^[a-z0-9]+(?:-[a-z0-9]+){0,15}$/;
 
 /**
  * The first part of the setting for a skill's view. No picture style may
@@ -213,9 +213,9 @@ export const VIEW_STYLE = 'view';
 const EARLIER_VIEW_PREFIX = 'site:';
 
 /** The setting for a skill's view as the background: `view/` and the skill's id. */
-export const siteSetting = (id: string) => `${VIEW_STYLE}/${id}`;
+export const viewSetting = (id: string) => `${VIEW_STYLE}/${id}`;
 
-const viewOf = (id: string): Setting => (SITE_ID.test(id) ? { kind: 'site', id } : { kind: 'default' });
+const viewOf = (id: string): Setting => (SKILL_ID.test(id) ? { kind: 'view', id } : { kind: 'default' });
 
 /** Read a stored setting. Anything malformed is the default. */
 export function parseSetting(raw: unknown): Setting {

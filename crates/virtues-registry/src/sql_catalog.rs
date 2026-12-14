@@ -450,7 +450,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         note: None,
     });
     // Projects and chats with Virtues. The reader login can see only some of
-    // a chat's columns (`server/faces.rs`), so key_columns stays inside
+    // a chat's columns (`server/skill_views.rs`), so key_columns stays inside
     // that grant, and a test checks every key column against it.
     m.insert("app_projects", TableMetadata {
         description: "The owner's projects: a folder for something in their life, such as a remodel, a race, a class or an interest. A project holds tasks, chats and pages (app_project_items) and the records linked to it (wiki_project_records). instructions is its brief, the sentence that says what belongs in it; goal is what it aims for, optional, with an optional target date (target_on). A project has no state: archived_at is when the owner archived it, and an archived project is out of the working lists. The server adds the records clearly about a project to every project that is not archived. is_tracking is Virtues Tracking, on only with a goal. app_project_time holds spans of time spent in the app on the project",

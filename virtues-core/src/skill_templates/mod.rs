@@ -201,7 +201,7 @@ struct Template {
     /// Free-form config that flows from manifest into `app_skills.config`.
     /// Notable use: `[config.limits]`, the ceilings the runner enforces (see
     /// `skill_runner::limits`). The old `[config.view]` key is gone with the
-    /// Svelte view registry it addressed — faces are sandboxed iframes now.
+    /// Svelte view registry it addressed — views are sandboxed iframes now.
     ///
     /// For shipped skills, reconcile overwrites the row's copy on every
     /// start. For your own and imported ones it merges (`upsert_row`).
@@ -1448,7 +1448,7 @@ fn template_for_skill_id<'a>(templates: &'a [Template], skill_id: &str) -> Optio
 }
 
 /// Resolve the manifest folder (relative to a skill root) that produced
-/// an action id, by [`template_for_skill_id`]. Used by the face server to
+/// an action id, by [`template_for_skill_id`]. Used by the view server to
 /// root static serving at the skill's folder.
 pub fn dir_for_skill_id(skill_id: &str) -> Option<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
@@ -1605,7 +1605,17 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
             }
         };
 
-        // A face-only skill is never invoked server-side, so an empty
+        // The server still reads a view from the earlier `face/` folder
+        // (`skill_views::view_in`). This line says whether a real server has
+        // one, which decides when that reading can go.
+        if matches!(
+            crate::server::skill_views::view_in(&resolve_skill_dir(&template.dir)),
+            Some(crate::server::skill_views::ViewFiles::Folder(_))
+        ) {
+            tracing::info!(skill = id_prefix, "this skill's view is still in a face/ folder");
+        }
+
+        // A view-only skill is never invoked server-side, so an empty
         // `triggers` list is its canonical shape. For anything that DOES run,
         // empty triggers means it can never fire — fail reconcile so a
         // manifest typo surfaces immediately rather than silently dropping the
@@ -1749,11 +1759,11 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
                     // A table nobody may read is not a table. Boot grants run
                     // BEFORE this pass (server::mod), so on a fresh box the
                     // grant sweep saw no skill schemas at all and everything
-                    // created here came out unreadable by the face role and
+                    // created here came out unreadable by the view reader role and
                     // unwritable by the skill role — until the next restart,
                     // and never at all for the Reconcile button. Re-grant
                     // whenever DDL actually ran.
-                    if let Err(e) = crate::server::faces::ensure_skill_db_grants(db).await {
+                    if let Err(e) = crate::server::skill_views::ensure_skill_db_grants(db).await {
                         tracing::warn!(
                             skill_id = id_prefix,
                             error = %e,
@@ -2584,9 +2594,9 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(recorded, 1);
 
         // A table nobody may read is not a table: the grant sweep must reach
-        // schemas created after boot, or the face sees permission denied on
+        // schemas created after boot, or the view sees permission denied on
         // its own skill's table.
-        crate::server::faces::ensure_skill_db_grants(&pool)
+        crate::server::skill_views::ensure_skill_db_grants(&pool)
             .await
             .expect("grant sweep");
         for (role, priv_) in [

@@ -2,7 +2,7 @@
 //!
 //! Runs one statement logged in as the `virtues_skill_writer` PG role
 //! (`database::restricted`), whose grants cover DML **inside `skill_*`
-//! schemas only** (migration 0054 + the boot grants in `server::faces`).
+//! schemas only** (migration 0054 + the boot grants in `server::skill_views`).
 //! Scope is enforced by Postgres, not by parsing
 //! the SQL: a statement touching `data_*` / `app_*` / anything else fails
 //! with a permission error at the database.
@@ -85,7 +85,7 @@ pub async fn execute(
             return Ok(fail(&format!("setup failed: {e}")));
         }
     }
-    if let Err(e) = crate::server::faces::set_skill_search_path(&mut tx, schema, false).await {
+    if let Err(e) = crate::server::skill_views::set_skill_search_path(&mut tx, schema, false).await {
         return Ok(fail(&format!("setup failed: {e}")));
     }
 
@@ -355,7 +355,7 @@ mod tests {
     async fn an_skills_write_names_its_own_tables_without_the_schema(pool: PgPool) {
         sqlx::query("CREATE SCHEMA skill_water").execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE skill_water.drinks (ml integer)").execute(&pool).await.unwrap();
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         crate::database::restricted::ensure_logins(&pool).await;
         let write = |sql: &str, schema: Option<&'static str>| {
             let pool = pool.clone();
@@ -382,7 +382,7 @@ mod tests {
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         crate::database::restricted::ensure_logins(&pool).await;
         let write = |sql: &str, add_only: bool| {
             let pool = pool.clone();

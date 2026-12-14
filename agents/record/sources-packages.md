@@ -79,6 +79,6 @@ here because they can recur.
 - `sql_query` ran on the main pool. It now drops to `virtues_face_reader` with
   `SET LOCAL ROLE` (`tools/sql_query.rs`), default-deny, SELECT on
   `data_*`/`wiki_*` only.
-- The face `MAX_ROWS` cap is an outer `LIMIT` wrapper around caller SQL
-  (`server/faces.rs`). The read-only transaction and role grants enforce the
+- The view `MAX_ROWS` cap is an outer `LIMIT` wrapper around caller SQL
+  (`server/skill_views.rs`). The read-only transaction and role grants enforce the
   limits; the wrapper is not a security control.

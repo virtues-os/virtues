@@ -2,7 +2,7 @@
  * toolSideEffects — the tool results that do something outside the transcript.
  *
  * `create_page` opens the new page beside the chat, a skill `setup` that has
- * a view opens the site beside it, and `edit_page` runs the AI presence
+ * a view opens that view beside it, and `edit_page` runs the AI presence
  * animation over an open page. They share one hazard: the transcript is
  * re-read on load, so every historical call would fire again. Each therefore
  * SEEDS on its first settled run — recording what was already there without
@@ -32,8 +32,8 @@ export function isFullReplace(edit: { find?: string | null; replace?: string | n
 	return !edit.find && !edit.blocks;
 }
 
-/** A site the assistant just made or rebuilt, for the caller to open. */
-export type BuiltSite = { skillId: string; name: string };
+/** A skill's view the assistant just made or rebuilt, for the caller to open. */
+export type ViewBuild = { skillId: string; name: string };
 
 /**
  * The finished tool calls of one kind that a transcript has already been
@@ -64,7 +64,7 @@ class SettledCalls {
 
 export class ToolSideEffects {
 	#pages = new SettledCalls();
-	#sites = new SettledCalls();
+	#views = new SettledCalls();
 
 	#editSeeded = false;
 	#animatedEditIds = new Set<string>();
@@ -72,7 +72,7 @@ export class ToolSideEffects {
 	/** A tab switch starts a new transcript: forget what this one had settled. */
 	reset() {
 		this.#pages = new SettledCalls();
-		this.#sites = new SettledCalls();
+		this.#views = new SettledCalls();
 	}
 
 	/**
@@ -88,12 +88,12 @@ export class ToolSideEffects {
 	}
 
 	/**
-	 * Sites the assistant made or rebuilt since the last call: a skill setup
+	 * Views the assistant made or rebuilt since the last call: a skill setup
 	 * that succeeded and has a view. Seeded like pages, so an old chat opens
 	 * nothing.
 	 */
-	collectNewSites(messages: Message[]): BuiltSite[] {
-		return this.#sites.collect(messages, (part) => {
+	collectNewViews(messages: Message[]): ViewBuild[] {
+		return this.#views.collect(messages, (part) => {
 			const setup =
 				part.type === "tool-skill" && (part as { input?: { action?: string } }).input?.action === "setup";
 			if (!setup) return null;

@@ -1,7 +1,7 @@
 # A site becomes a skill with a view
 
-**Status:** Decided 2026-12-13. Slices 1 to 5 are built on `wave`
-(2026-12-14) and the other slices are not. The owner asked for the plan
+**Status:** Decided 2026-12-13. Slices 1 to 6 are built on `wave`
+(2026-12-14) and slices 7 and 8 are not. The owner asked for the plan
 that day ("Write the plan") and answered its eight decisions the same day.
 Three independent reviews then checked the plan against the code, and this
 version carries their corrections: the page block could have been deleted
@@ -80,8 +80,8 @@ After the audit he answered four more:
   program, and `skill` otherwise. A view wins: a folder with a view and a
   program is a site. Nothing stores the kind.
 - Whether a folder has a view is a file: `view.html` beside `SKILL.md`, or
-  the older `face/` folder (`face_for` in
-  `virtues-core/src/server/faces.rs`).
+  the older `face/` folder (`view_in` in
+  `virtues-core/src/server/skill_views.rs`).
 - The skills API sends both facts for each row: `kind` and `has_face`
   (`virtues-core/src/server/api/skills.rs`). The setup tool reports
   `has_view` (`virtues-core/src/tools/skill_setup.rs`).
@@ -106,7 +106,7 @@ the right-hand column is this plan's wording.
 
 | Where | Today | After | Code |
 |---|---|---|---|
-| The switch on a skill's page | Site, beside Options | View, beside Options | `SiteSwitch.svelte`, `KIND_WORD` |
+| The switch on a skill's page | Site, beside Options | View, beside Options | `SkillPageSwitch.svelte`, `KIND_WORD` |
 | A skill's page before its first view | "No dashboard yet. It's set to make one and hasn't yet." | "No view yet. It's set to make one and hasn't yet." | `SkillDetailView.svelte` |
 | Right-click on a card | Open site | Open | `SkillsView.svelte` |
 | The line under a card | "Refreshed …" or "Made …" for one with a view, never its `/name` | chosen by what the skill does (see "The Skills page") | `yoursLine` in `SkillsView.svelte` |
@@ -178,12 +178,14 @@ which stopped being true when the Skills door was built.
 Visits, publications and files already key on `skill` and the skill's id.
 The routes that serve a view already say view (`/view/:skill_id/`).
 
-### The front end has four names
+### The front end had four names
 
 It is a view in the skill's folder (`view.html`), in the setup tool and in
-the routes. It is a face in the server module (`faces.rs`, about 30 Rust
-files in all) and in `FaceFrame.svelte`. It is a site in `kind` and in the strings
-above. One sentence on a skill's page calls it a dashboard.
+the routes. It was a face in the server module (`faces.rs`, about 30 Rust
+files in all) and in `FaceFrame.svelte`, until slice 6 named them
+`skill_views.rs` and `SkillViewFrame.svelte`. It is a site in `kind`, and
+was one in the strings above. One sentence on a skill's page called it a
+dashboard.
 
 ### "Site" also means a website
 
@@ -435,7 +437,7 @@ proves it.
 2. **The app's words and rules.** Built 2026-12-14, except that the
    first load of the Skills page with twelve views has not been measured.
    Every string in the table, the address
-   word in `routes.ts` (with `sites.svelte.ts` and `SharedLinksView.svelte`,
+   word in `routes.ts` (with `sites.svelte.ts`, now `viewBuilds.svelte.ts`, and `SharedLinksView.svelte`,
    which pass the literal), the Skills page's order, and the helpers in
    `lib/skills/kind.ts`: one for "has a view", one for "is a server task",
    and the renamed rule for a skill that only shows something.
@@ -475,7 +477,16 @@ proves it.
    published page. Proof: the corpus (`tests/corpus/cases.json`), the
    version tests in `lib.rs` and `skew.test.ts`, `ingest.rs`, and the
    release test below.
-6. **One code name for the front end.** In Rust: `faces.rs` and its
+6. **One code name for the front end.** Built 2026-12-14. The server
+   module is `server/skill_views.rs`, with `ViewFiles`, `view_for`,
+   `view_in`, `view_csp` and the `view_*` handlers. The web has
+   `SkillViewFrame.svelte`, `SkillPageSwitch.svelte`,
+   `lib/skills/viewBuilds.svelte.ts`, `mintViewToken`, and `view` as the
+   background's kind. Reconcile logs "this skill's view is still in a face/
+   folder" for each skill that has one. The stored names stay: `has_face`
+   and `kind` in the API, the `face_html` argument the setup tool still
+   takes, and the former database role names. What was renamed, in Rust:
+   `faces.rs` and its
    handlers and types, `face_csp` and the comment in
    `middleware/security.rs` that names it, `read_face` and `face_dir` in `api/publications.rs`,
    `is_face_path` and `face_origin_allowed` in `server/mod.rs` and
@@ -510,7 +521,7 @@ It needs a server on the current release and one device that stays on the
 older web build, which a Mac app whose window is never hidden does.
 
 A release without the rule that lets the Mac and phone apps frame a view
-(`face_csp` in `faces.rs`, added on 2026-12-14 and not in `v0.2.2`) leaves
+(`view_csp` in `skill_views.rs`, added on 2026-12-14 and not in `v0.2.2`) leaves
 a skill view's frame empty in those apps. The block is still in the page,
 and an empty frame there does not fail a step.
 

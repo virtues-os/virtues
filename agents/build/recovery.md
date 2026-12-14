@@ -270,7 +270,7 @@ and the server's has one (`apply`).
 (`cli/system_repairs.rs`). The `db-logins` repair sets the passwords of
 `virtues_view_reader` and `virtues_skill_writer`, which are HMACs of the key
 (`database/restricted.rs`). Roles belong to the cluster, so `pg_restore`
-never touches them; without the repair every chat SQL call, skill face and
+never touches them; without the repair every chat SQL call, skill view and
 sandboxed skill write fails until the next update. Then `check_restored_key`
 tries the key against the restored `credentials` and fails the command if it
 opens none. The repairs run before that check, so the logins follow whatever

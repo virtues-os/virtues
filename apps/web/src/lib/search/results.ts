@@ -27,9 +27,9 @@
  * (`visits.score`). For bookmarks and matches inside your records the box
  * chooses the rows, and picks and frecency move them up its order.
  *
- * A leading `#chats`, `#pages`, `#projects`, `#sites`, `#bookmarks`,
- * `#settings` or `#commands` shows that kind only. `#projects` and `#tags`
- * still work.
+ * A leading `#chats`, `#pages`, `#projects`, `#skills`, `#bookmarks`,
+ * `#settings` or `#commands` shows that kind only. `#sites`, `#threads`
+ * and `#tags` still work.
  */
 import { siteAddress } from '$lib/utils/webAddress';
 import type { LocalSearchHit } from '$lib/api/client';

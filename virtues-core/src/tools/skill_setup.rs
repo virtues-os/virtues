@@ -454,7 +454,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
                 "error": format!("the skill was saved but its tables (version {version}) did not apply; the box's log has the error"),
             })));
         }
-        let _ = crate::server::faces::ensure_skill_db_grants(pool).await;
+        let _ = crate::server::skill_views::ensure_skill_db_grants(pool).await;
     }
 
     // Setting a skill up again re-arms one that finished. Reconcile never
@@ -605,7 +605,7 @@ async fn check_prompt_tables(pool: &PgPool, prompt: &str) -> Vec<serde_json::Val
 /// which is how it runs, so a table the reader cannot see fails here rather
 /// than on every run.
 async fn explain_run_sql(pool: &PgPool, sql: &str, with: Option<&str>, schema: &str) -> Result<(), String> {
-    let (mut tx, _zone) = crate::server::faces::reader_transaction(pool, "5s", Some(schema)).await?;
+    let (mut tx, _zone) = crate::server::skill_views::reader_transaction(pool, "5s", Some(schema)).await?;
     let with = with.unwrap_or_default();
     let res = sqlx::query(&format!("EXPLAIN {with}SELECT * FROM ({sql}) q")).fetch_all(&mut *tx).await;
     tx.rollback().await.ok();
@@ -749,7 +749,7 @@ mod tests {
     /// trigger to fill it, and is a finding when it has none.
     #[sqlx::test]
     async fn run_sql_reads_new_rows_only_with_a_data_trigger(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let sql = "select title from new_rows where title ilike '%review%'";
         let watch = crate::skill_templates::watch_in("every day at 07:00, new data_calendar_event").expect("a data trigger");
         let cte = crate::scheduler::watch::Batch::empty(watch).cte().unwrap();
@@ -775,7 +775,7 @@ mod tests {
     /// Setup says so when a data-triggered gate reads the watched table.
     #[sqlx::test]
     async fn setup_finds_a_gate_that_skips_new_rows(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let draft = |gate: &str| {
             Draft::parse(&serde_json::json!({
                 "name": "Heart alert", "description": "Tells you when your heart rate runs high.",

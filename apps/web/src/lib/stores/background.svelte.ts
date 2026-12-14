@@ -12,7 +12,7 @@
  * resumes the next day. What the arrows do is in lib/backgrounds/browse.ts,
  * which loads with the home control rather than at launch.
  *
- * A site of yours can be the background too (`site:<skill id>`). Home draws
+ * A skill's view can be the background too (`view/<skill id>`). Home draws
  * it behind a new chat and it takes clicks (ChatView); the window's painting
  * shows nothing under it.
  */
@@ -53,8 +53,8 @@ const PICTURE_KEY = 'virtues-background-picture';
 /**
  * What to draw. `none` draws nothing; a `picture` is files from an image
  * style, `dim` when it stands in for a dark version it does not have;
- * `drawn` is drawn by its renderer (lib/backgrounds/renderers.ts); `site`
- * is one of your sites, which home draws itself. `strip` and `focus` say
+ * `drawn` is drawn by its renderer (lib/backgrounds/renderers.ts); `view`
+ * is a skill's view, which home draws itself. `strip` and `focus` say
  * where a picture goes (`isStrip`); `ink` and `sample`, its narrowest file,
  * are for the words on it (lib/backgrounds/onScene.svelte.ts).
  */
@@ -62,7 +62,7 @@ export type Shown =
 	| { kind: 'none' }
 	| { kind: 'picture'; key: string; avif: string; src: string; title: string; dim: boolean; strip: boolean; focus: [number, number]; ink: SceneInk; sample: string }
 	| { kind: 'drawn'; key: string; renderer: DrawnRenderer; params: unknown }
-	| { kind: 'site'; key: string; skillId: string };
+	| { kind: 'view'; key: string; skillId: string };
 
 /**
  * Whether it fades up out of the bottom of the window. Watercolors are
@@ -79,8 +79,8 @@ export function isStrip(s: Shown): boolean {
 	return s.kind === 'drawn' ? s.renderer !== 'gradient' : s.kind === 'picture' && s.strip;
 }
 
-/** A site that can be the background: its skill id and its name. */
-export interface BackgroundSite {
+/** A skill whose view can be the background: its id and its name. */
+export interface ViewChoice {
 	id: string;
 	name: string;
 }
@@ -165,8 +165,8 @@ class BackgroundStore {
 	stylesUnavailable = $state(false);
 	/** What is on screen: `shown` once it has loaded, or nothing if it could not. */
 	arrived = $state<Shown>({ kind: 'none' });
-	/** Your sites, then the ones that came with the server, once a picker asks. */
-	sites = $state<BackgroundSite[] | null>(null);
+	/** Your skills that have a view, then the ones that came with the server, once a picker asks. */
+	views = $state<ViewChoice[] | null>(null);
 	#cached = typeof window === 'undefined' ? null : readCachedPicture();
 	#started = false;
 	/** Set once the person changes the setting here, so a late profile does not undo it. */
@@ -189,7 +189,7 @@ class BackgroundStore {
 	 */
 	readonly resolved = $derived.by((): string => {
 		const s = parseSetting(this.setting);
-		if (s.kind === 'plain' || s.kind === 'site') return this.setting;
+		if (s.kind === 'plain' || s.kind === 'view') return this.setting;
 		if (s.kind === 'default' || !isOffered(s.style)) return DEFAULT_STYLE;
 		const loading = this.styles === null && !this.stylesUnavailable;
 		// A style the app draws itself is all here before the server
@@ -252,7 +252,7 @@ class BackgroundStore {
 	readonly shown = $derived.by((): Shown => {
 		const setting = parseSetting(this.resolved);
 		if (setting.kind === 'plain') return { kind: 'none' };
-		if (setting.kind === 'site') return { kind: 'site', key: setting.id, skillId: setting.id };
+		if (setting.kind === 'view') return { kind: 'view', key: setting.id, skillId: setting.id };
 		const today = this.today;
 		// Still loading, with nothing cached for today: draw nothing until the
 		// picture is known.
@@ -320,24 +320,24 @@ class BackgroundStore {
 		if (this.styles === null || this.stylesUnavailable) await this.#loadStyles();
 	}
 
-	/** Load the sites that can be the background, for the pickers. */
-	async ensureSites(): Promise<void> {
-		if (this.sites !== null) return;
+	/** Load the skills whose view can be the background, for the pickers. */
+	async ensureViews(): Promise<void> {
+		if (this.views !== null) return;
 		try {
 			const skills = await listSkills();
-			this.sites = skills
+			this.views = skills
 				.filter((a) => hasView(a) && !a.archived_at)
 				.sort((a, b) => Number(isYours(b)) - Number(isYours(a)) || a.name.localeCompare(b.name))
 				.map((a) => ({ id: a.id, name: a.name }));
 		} catch (error) {
-			// The pickers show no sites; the next open asks again.
-			console.warn('Sites for the background not loaded:', error);
+			// The pickers show no views; the next open asks again.
+			console.warn('Views for the background not loaded:', error);
 		}
 	}
 
-	/** A site's name, once the sites have loaded. */
-	siteName(id: string): string | null {
-		return this.sites?.find((s) => s.id === id)?.name ?? null;
+	/** The name of a skill whose view can be the background, once they have loaded. */
+	viewName(id: string): string | null {
+		return this.views?.find((s) => s.id === id)?.name ?? null;
 	}
 
 	/** Load the styles again: after a download starts, and while it runs. */

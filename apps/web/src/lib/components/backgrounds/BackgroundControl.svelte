@@ -49,7 +49,7 @@
 		if (!isOpen) return;
 		theme = getThemeChoice();
 		void background.ensureStyles();
-		if (setting.kind === 'site') void background.ensureSites();
+		if (setting.kind === 'view') void background.ensureViews();
 	});
 
 	const setting = $derived(parseSetting(background.setting));
@@ -65,7 +65,7 @@
 
 	const caption = $derived.by(() => {
 		if (setting.kind === 'plain') return { title: 'Plain', note: 'No picture' };
-		if (setting.kind === 'site') return { title: background.siteName(setting.id) ?? 'Your skill', note: 'One of your skills' };
+		if (setting.kind === 'view') return { title: background.viewName(setting.id) ?? 'Your skill', note: 'One of your skills' };
 		if (!now) return { title: 'Background', note: 'Loading' };
 		if (setting.kind === 'default') return { title: now.title, note: 'Until you choose a background' };
 		return { title: now.title, note: now.collectionTitle };

@@ -2,7 +2,7 @@
 //! program or prompt.
 //!
 //! It runs read-only on the reader login, the one view SQL uses
-//! (`server::faces::reader_transaction`), so it reads what a view can read
+//! (`server::skill_views::reader_transaction`), so it reads what a view can read
 //! and writes nothing. Its rows go to the prompt as a table in the run's
 //! context, first [`MAX_ROWS`] of them and the total. No rows means there is
 //! nothing to do: with a prompt after it the run is recorded as skipped and
@@ -54,7 +54,7 @@ pub(super) async fn run(
         Some((_, b)) => b,
         None => &[],
     };
-    let (mut tx, zone) = crate::server::faces::reader_transaction(pool, TIMEOUT, schema).await.map_err(fail)?;
+    let (mut tx, zone) = crate::server::skill_views::reader_transaction(pool, TIMEOUT, schema).await.map_err(fail)?;
     let count_sql = format!("{with}SELECT count(*) FROM ({sql}) q");
     let mut count = sqlx::query_scalar::<_, i64>(&count_sql);
     for b in binds {

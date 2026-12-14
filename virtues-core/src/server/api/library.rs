@@ -811,7 +811,7 @@ pub async fn list_publications_handler(State(state): State<AppState>) -> Respons
     api_response(crate::api::publications::list(state.db.pool()).await)
 }
 
-/// POST /api/publications — share a skill's face.
+/// POST /api/publications — share a skill's view.
 pub async fn create_publication_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::publications::CreateRequest>,
@@ -838,7 +838,7 @@ pub async fn preview_publication_handler(
     api_response(crate::api::publications::preview(state.db.pool(), &state.drive_config, &producer).await)
 }
 
-/// POST /api/publications/:id/update — re-freeze the face under the same link.
+/// POST /api/publications/:id/update — re-freeze the view under the same link.
 pub async fn update_publication_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,

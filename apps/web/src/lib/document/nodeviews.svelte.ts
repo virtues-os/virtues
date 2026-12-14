@@ -38,7 +38,7 @@ export type ViewState = {
 export interface NodeViewOptions {
 	/**
 	 * Mount the component only once the node scrolls into view: for widgets
-	 * that cost a frame or a request each (a skill's face). Until then the
+	 * that cost a frame or a request each (a skill's view). Until then the
 	 * node's DOM holds `placeholder`.
 	 */
 	lazy?: boolean;

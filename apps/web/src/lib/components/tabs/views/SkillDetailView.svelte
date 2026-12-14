@@ -29,8 +29,8 @@
 	} from '$lib/api/client';
 	import { skillGlyph, describeTriggers, failureReason, relativeTime, runFix, runLine } from '$lib/skills/palette';
 	import { formatMicrosPrecise } from '$lib/utils/currency';
-	import SiteSwitch from '$lib/components/skills/SiteSwitch.svelte';
-	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
+	import SkillPageSwitch from '$lib/components/skills/SkillPageSwitch.svelte';
+	import SkillViewFrame from '$lib/components/skills/SkillViewFrame.svelte';
 	import { readAddress } from '$lib/skills/routes';
 	import { hasView, isServerTask, neverRuns, onlyShows, optionsOf, pageOf } from '$lib/skills/kind';
 	import { mayTurnOff } from '$lib/skills/turnOff';
@@ -403,7 +403,7 @@
 	}
 
 	// The newest run that said something, for the home's body when the skill
-	// has no face. The log is newest first.
+	// has no view. The log is newest first.
 	const lastEntry = $derived(log[0] ?? null);
 	const failedNow = $derived(lastEntry?.status === 'error' ? lastEntry : null);
 	const failure = $derived(failedNow?.error ? explainRunError(failedNow.error, collectorDenied) : null);
@@ -412,7 +412,7 @@
 	const overdue = $derived(action ? isLate(action) : false);
 
 	// What went wrong, said once, where the missing result would be. It has
-	// no final period: the sentence above a site adds one, the row doesn't.
+	// no final period: the sentence above a view adds one, the row doesn't.
 	const problem = $derived(Boolean(failedNow || overdue));
 	const problemText = $derived(
 		failedNow
@@ -540,7 +540,7 @@
 			<Button variant="ghost" icon="mynaui:message" onclick={openConversation}>Chat</Button>
 		{/if}
 		{#if !onePage && !plain}
-			<SiteSwitch tabId={tab.id} skill={action} showing={inInfo ? 'options' : 'home'} />
+			<SkillPageSwitch tabId={tab.id} skill={action} showing={inInfo ? 'options' : 'home'} />
 		{/if}
 		{#if hasMore}
 			<IconButton icon="mynaui:dots" label="More" haspopup="menu" onclick={openMore} />
@@ -603,7 +603,7 @@
 		{#if err}
 			<p class="needs"><span class="error-msg">{err}</span></p>
 		{/if}
-		<FaceFrame skillId={action.id} height="100%" />
+		<SkillViewFrame skillId={action.id} height="100%" />
 	{:else if action}
 		<div style:max-width={width.css} class="measure">
 			{#if inInfo}
@@ -816,7 +816,7 @@
 		padding: 0;
 		overflow: hidden;
 	}
-	.skill-home.bleed :global(iframe.face-frame) {
+	.skill-home.bleed :global(iframe.view-frame) {
 		flex: 1;
 		min-height: 0;
 		border: none;

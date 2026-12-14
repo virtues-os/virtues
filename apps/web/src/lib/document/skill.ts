@@ -1,5 +1,5 @@
 /**
- * A skill block before its face is mounted: the height it reserves, and
+ * A skill block before its view is mounted: the height it reserves, and
  * the box that holds its place (and prints, when the frame never mounted:
  * a box naming the skill, as the mounted one prints).
  */
@@ -44,10 +44,10 @@ export function skillPlaceholder(
 ): HTMLElement {
 	const ref = String(attrs.ref ?? '');
 	const box = document.createElement('div');
-	box.className = 'doc-site-placeholder';
+	box.className = 'doc-skill-view-placeholder';
 	box.style.height = `${Number(attrs.height ?? DEFAULT_SKILL_HEIGHT)}px`;
 	const label = document.createElement('span');
-	label.className = 'doc-site-placeholder-name';
+	label.className = 'doc-skill-view-placeholder-name';
 	label.textContent = ref;
 	box.append(label);
 	if (ref) {

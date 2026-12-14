@@ -521,7 +521,7 @@ export interface SkillDetail extends Skill {
 	recent_runs?: SkillRun[];
 }
 
-export async function mintFaceToken(
+export async function mintViewToken(
 	skillId: string
 ): Promise<{ token: string; expires_in_seconds: number }> {
 	return request(`/skills/${encodeURIComponent(skillId)}/view-token`);
@@ -3908,7 +3908,7 @@ export function searchUnsplash<T = unknown>(body: Record<string, unknown>): Prom
 // Publications — pages the owner shared through the door (api::publications)
 // ============================================================================
 
-/** What a link shares: a skill's face or a page. */
+/** What a link shares: a skill's view or a page. */
 export type ShareProducer = { kind: 'skill' | 'page' | 'chat'; id: string };
 
 function producerParams(p: ShareProducer): Record<string, string> {

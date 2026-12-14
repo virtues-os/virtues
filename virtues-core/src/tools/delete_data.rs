@@ -90,7 +90,7 @@ mod tests {
     use super::*;
 
     async fn seed(pool: &PgPool) {
-        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(pool).await.unwrap();
         sqlx::query(
             "INSERT INTO data_health_heart_rate (id, bpm, occurred_at, source_stream_id, source_table, source_provider) \
              VALUES ('hr_a', 60, '2026-03-03T10:00:00Z', 'ios:hr:a', 'stream_ios_healthkit', 'ios')",

@@ -1,7 +1,8 @@
-//! Skill faces — sandboxed-iframe HTML runtime.
+//! Skill views: the HTML a skill shows, served into a sandboxed iframe.
 //!
-//! A face is `face/index.html` inside the skill's folder, rendered by the
-//! web app in an `<iframe sandbox="allow-scripts">`. The sandbox (no
+//! A view is `view.html` inside the skill's folder, or `index.html` in the
+//! folder's earlier `face/` directory. The web app renders it in an
+//! `<iframe sandbox="allow-scripts">`. The sandbox (no
 //! `allow-same-origin`) gives the document an **opaque origin**, so it holds
 //! no cookies/storage and cannot read the parent. The box injects two
 //! runtime files: `virtues.css` (theme variables) and `virtues.js` (a scoped
@@ -14,13 +15,13 @@
 //! - The **inner wall is CORS**: only the routes in this module answer with
 //!   `Access-Control-Allow-Origin: *`, so fetches from the opaque-origin
 //!   iframe can read *these* responses and nothing else on the API.
-//! - Data access needs a **face token** (minted by the authenticated app
+//! - Data access needs a **view token** (minted by the authenticated app
 //!   per iframe load, short-lived, bound to one skill) and executes logged
 //!   in as the `virtues_view_reader` PG role (`database::restricted`) —
 //!   default-deny, SELECT granted only on `data_*` / `wiki_*` tables and
 //!   `skill_*` schemas — inside a READ ONLY transaction with a statement
 //!   timeout.
-//! - Face documents get a strict CSP: no external hosts, ever.
+//! - A view's documents get a strict CSP: no external hosts, ever.
 
 use axum::{
     extract::{Path, Query, State},
@@ -36,19 +37,19 @@ use std::time::{Duration, Instant};
 use super::webhook::AppState;
 
 // ============================================================================
-// Face tokens
+// View tokens
 // ============================================================================
 
 const TOKEN_TTL: Duration = Duration::from_secs(60 * 60); // one iframe session
 const MAX_ROWS: usize = 5000;
 
-struct FaceToken {
+struct ViewToken {
     skill_id: String,
     expires: Instant,
 }
 
-fn token_store() -> &'static Mutex<HashMap<String, FaceToken>> {
-    static STORE: OnceLock<Mutex<HashMap<String, FaceToken>>> = OnceLock::new();
+fn token_store() -> &'static Mutex<HashMap<String, ViewToken>> {
+    static STORE: OnceLock<Mutex<HashMap<String, ViewToken>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -58,12 +59,12 @@ fn mint_token(skill_id: &str) -> String {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    let mut store = token_store().lock().expect("face token lock poisoned");
+    let mut store = token_store().lock().expect("view token lock poisoned");
     // Opportunistic GC so the map can't grow unboundedly.
     store.retain(|_, t| t.expires > Instant::now());
     store.insert(
         token.clone(),
-        FaceToken {
+        ViewToken {
             skill_id: skill_id.to_string(),
             expires: Instant::now() + TOKEN_TTL,
         },
@@ -72,7 +73,7 @@ fn mint_token(skill_id: &str) -> String {
 }
 
 fn validate_token(token: &str) -> Option<String> {
-    let store = token_store().lock().expect("face token lock poisoned");
+    let store = token_store().lock().expect("view token lock poisoned");
     store
         .get(token)
         .filter(|t| t.expires > Instant::now())
@@ -81,10 +82,10 @@ fn validate_token(token: &str) -> Option<String> {
 
 /// `GET /api/skills/:id/view-token`: minted by the authenticated app per
 /// iframe load. (Reaching this route at all required the proven transport.)
-pub async fn mint_face_token_handler(
+pub async fn mint_view_token_handler(
     crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
 ) -> Response {
-    if face_for(&skill_id).is_none() {
+    if view_for(&skill_id).is_none() {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "skill has no view" })),
@@ -100,43 +101,48 @@ pub async fn mint_face_token_handler(
 }
 
 // ============================================================================
-// Face file serving
+// Serving a view's files
 // ============================================================================
 
-/// Where a skill's face is: a `SKILL.md` folder's single `view.html`, or a
-/// `manifest.toml` folder's `face/` directory. Never the folder root, so the
-/// manifest, the prompt and the code are not exposed to the iframe.
+/// Where a skill's view is: the folder's single `view.html`, or its earlier
+/// `face/` directory. Never the folder root, so the manifest, the prompt and
+/// the code are not exposed to the iframe.
 #[derive(Debug, Clone)]
-pub enum Face {
+pub enum ViewFiles {
     /// `<skill folder>/face/`, served whole, with `index.html` as its page.
     Folder(std::path::PathBuf),
     /// `<skill folder>/view.html`, the only file served.
-    View(std::path::PathBuf),
+    File(std::path::PathBuf),
 }
 
-impl Face {
+impl ViewFiles {
     /// The page itself.
     pub fn index(&self) -> std::path::PathBuf {
         match self {
-            Face::Folder(dir) => dir.join("index.html"),
-            Face::View(file) => file.clone(),
+            ViewFiles::Folder(dir) => dir.join("index.html"),
+            ViewFiles::File(file) => file.clone(),
         }
     }
 }
 
-/// The face of a skill id, if it has one. `view.html` wins when a folder
-/// has both, which only happens mid-conversion.
-// TODO(2026-10-27): drop `face/` once every manifest is a SKILL.md (slice 4
-// of agents/archive/applet-shape.md).
-pub fn face_for(skill_id: &str) -> Option<Face> {
+/// The view of a skill id, if it has one.
+pub fn view_for(skill_id: &str) -> Option<ViewFiles> {
     let dir = crate::skill_templates::dir_for_skill_id(skill_id)?;
-    let folder = crate::skill_templates::resolve_skill_dir(&dir);
+    view_in(&crate::skill_templates::resolve_skill_dir(&dir))
+}
+
+/// The view in a skill's folder, if it has one. `view.html` wins when a
+/// folder has both, which only happens mid-conversion.
+// TODO(2026-12-14): migrate each skill that still has a `face/` folder to
+// `view.html`, then stop reading the folder. Reconcile logs every one
+// (`skill_templates::reconcile_templates`).
+pub fn view_in(folder: &std::path::Path) -> Option<ViewFiles> {
     let view = folder.join("view.html");
     if view.is_file() {
-        return Some(Face::View(view));
+        return Some(ViewFiles::File(view));
     }
     let face = folder.join("face");
-    face.join("index.html").is_file().then_some(Face::Folder(face))
+    face.join("index.html").is_file().then_some(ViewFiles::Folder(face))
 }
 
 fn cors_headers(headers: &mut HeaderMap) {
@@ -155,10 +161,10 @@ fn cors_headers(headers: &mut HeaderMap) {
 /// host `localhost`.
 const APP_ORIGIN: &str = "virtues://localhost";
 
-/// Strict CSP for a face's files: same-URL-origin subresources only, no
-/// external hosts, and the document sandboxed as `FaceFrame`'s
+/// Strict CSP for a view's files: same-URL-origin subresources only, no
+/// external hosts, and the document sandboxed as `SkillViewFrame`'s
 /// `<iframe sandbox="allow-scripts">` sandboxes it. The route is public, so
-/// a face can be loaded top-level too: a link to `/view/<id>/` in a page
+/// a view can be loaded top-level too: a link to `/view/<id>/` in a page
 /// (a file block's card, its Open), or a typed address. Unsandboxed there,
 /// its script would run on the box's own origin, where every `/api` route
 /// answers it as the owner. The CSP's sandbox gives it the frame's opaque
@@ -166,7 +172,7 @@ const APP_ORIGIN: &str = "virtues://localhost";
 /// opened on its own runs script too.
 ///
 /// By CSP spec `'self'` matches nothing for an opaque origin. WebKit
-/// enforces that literally: a CSP of `script-src 'self'` refuses the face's
+/// enforces that literally: a CSP of `script-src 'self'` refuses the view's
 /// own `virtues.js`, so the panel never runs the bridge (Chromium is lenient
 /// here, which is how it went unnoticed). So the box's origin is named
 /// explicitly on every directive, derived from the request's Host header so
@@ -176,11 +182,11 @@ const APP_ORIGIN: &str = "virtues://localhost";
 ///
 /// `frame-ancestors` names who may frame it: the box's own origin, and the
 /// Mac and phone apps, which carry the app at [`APP_ORIGIN`] and load the
-/// face from the box's address, so the two never share an origin. The
+/// view from the box's address, so the two never share an origin. The
 /// security layer's `X-Frame-Options: SAMEORIGIN` alone refuses that frame
 /// in WebKit and leaves it empty; a browser that reads `frame-ancestors`
 /// follows it in place of `X-Frame-Options`.
-fn face_csp(req_headers: &HeaderMap) -> String {
+fn view_csp(req_headers: &HeaderMap) -> String {
     let host = req_headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
@@ -203,23 +209,23 @@ fn face_csp(req_headers: &HeaderMap) -> String {
 }
 
 /// `GET /view/:skill_id/` and `GET /view/:skill_id/*path` — static files
-/// from the skill's `face/` directory. `virtues.js` / `virtues.css` resolve
+/// of the skill's view. `virtues.js` / `virtues.css` resolve
 /// from the injected runtime, shadowing any local file of the same name.
-pub async fn face_file_handler(
+pub async fn view_file_handler(
     Path((skill_id, path)): Path<(String, String)>,
     req_headers: HeaderMap,
 ) -> Response {
-    serve_face_file(&skill_id, &path, &req_headers).await
+    serve_view_file(&skill_id, &path, &req_headers).await
 }
 
-pub async fn face_index_handler(
+pub async fn view_index_handler(
     crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
     req_headers: HeaderMap,
 ) -> Response {
-    serve_face_file(&skill_id, "index.html", &req_headers).await
+    serve_view_file(&skill_id, "index.html", &req_headers).await
 }
 
-async fn serve_face_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap) -> Response {
+async fn serve_view_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap) -> Response {
     let rel = if raw_path.is_empty() { "index.html" } else { raw_path };
 
     // Injected runtime files shadow local ones.
@@ -230,17 +236,17 @@ async fn serve_face_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap
         return static_lib(VIRTUES_CSS, "text/css; charset=utf-8");
     }
 
-    let face_dir = match face_for(skill_id) {
-        Some(Face::Folder(dir)) => dir,
-        // A view is one file: its page, and nothing beside it.
-        Some(Face::View(file)) => {
+    let folder = match view_for(skill_id) {
+        Some(ViewFiles::Folder(dir)) => dir,
+        // `view.html` is one file: its page, and nothing beside it.
+        Some(ViewFiles::File(file)) => {
             if rel != "index.html" {
                 return StatusCode::NOT_FOUND.into_response();
             }
             let Ok(bytes) = tokio::fs::read(&file).await else {
                 return StatusCode::NOT_FOUND.into_response();
             };
-            return (face_file_headers("text/html; charset=utf-8", req_headers), bytes).into_response();
+            return (view_file_headers("text/html; charset=utf-8", req_headers), bytes).into_response();
         }
         None => return StatusCode::NOT_FOUND.into_response(),
     };
@@ -254,12 +260,12 @@ async fn serve_face_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap
     }
 
     // Second pass, and the one that holds: resolve the real path and require
-    // it to still be inside the face folder. The segment check cannot see a
+    // it to still be inside the view's folder. The segment check cannot see a
     // symlink whose target escapes — a package could ship
     // `face/env -> /var/lib/virtues/virtues.env`, and this route is public on
     // the LAN. Same guard as `api/skill_source.rs`.
-    let candidate = face_dir.join(rel);
-    let (Ok(full), Ok(real_dir)) = (candidate.canonicalize(), face_dir.canonicalize()) else {
+    let candidate = folder.join(rel);
+    let (Ok(full), Ok(real_dir)) = (candidate.canonicalize(), folder.canonicalize()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if !full.starts_with(&real_dir) || !full.is_file() {
@@ -282,19 +288,19 @@ async fn serve_face_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap
         _ => "application/octet-stream",
     };
 
-    (face_file_headers(mime, req_headers), bytes).into_response()
+    (view_file_headers(mime, req_headers), bytes).into_response()
 }
 
-/// The headers a face's file is served with: its type, CORS, and the face's
-/// CSP ([`face_csp`]), on every file.
-fn face_file_headers(mime: &str, req_headers: &HeaderMap) -> HeaderMap {
+/// The headers a view's file is served with: its type, CORS, and the view's
+/// CSP ([`view_csp`]), on every file.
+fn view_file_headers(mime: &str, req_headers: &HeaderMap) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
     cors_headers(&mut headers);
-    if let Ok(v) = HeaderValue::from_str(&face_csp(req_headers)) {
+    if let Ok(v) = HeaderValue::from_str(&view_csp(req_headers)) {
         headers.insert(header::CONTENT_SECURITY_POLICY, v);
     }
     headers
@@ -312,12 +318,12 @@ fn static_lib(body: &'static str, mime: &'static str) -> Response {
 // ============================================================================
 
 #[derive(Deserialize)]
-pub struct FaceQueryBody {
+pub struct ViewQueryBody {
     pub sql: String,
 }
 
 #[derive(Deserialize)]
-pub struct FaceQueryParams {
+pub struct ViewQueryParams {
     pub vt: Option<String>,
 }
 
@@ -328,11 +334,11 @@ pub struct FaceQueryParams {
 /// timezone set to home_timezone, and a hard row cap. The result is
 /// aggregated to JSON in SQL (`json_agg(row_to_json(...))`) so no generic
 /// row decoding is needed.
-pub async fn face_query_handler(
+pub async fn view_query_handler(
     State(state): State<AppState>,
-    Query(params): Query<FaceQueryParams>,
+    Query(params): Query<ViewQueryParams>,
     headers: HeaderMap,
-    Json(body): Json<FaceQueryBody>,
+    Json(body): Json<ViewQueryBody>,
 ) -> Response {
     // Token from ?vt= or Authorization: Bearer.
     let token = params.vt.or_else(|| {
@@ -345,19 +351,19 @@ pub async fn face_query_handler(
     let Some(skill_id) = token.as_deref().and_then(validate_token) else {
         return with_cors((
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "invalid or expired face token" })),
+            Json(serde_json::json!({ "error": "invalid or expired view token" })),
         ));
     };
 
     let pool = state.db.pool();
     let schema = crate::scheduler::skills::skill_schema_name(&skill_id);
-    match run_face_query(pool, &body.sql, schema.as_deref()).await {
+    match run_view_query(pool, &body.sql, schema.as_deref()).await {
         Ok(rows) => {
             note_query(&skill_id, &body.sql);
             with_cors((StatusCode::OK, Json(rows)))
         }
         Err(e) => {
-            tracing::debug!(skill_id = %skill_id, error = %e, "face query failed");
+            tracing::debug!(skill_id = %skill_id, error = %e, "view query failed");
             with_cors((
                 StatusCode::BAD_REQUEST,
                 Json(serde_json::json!({ "error": e })),
@@ -367,7 +373,7 @@ pub async fn face_query_handler(
 }
 
 /// CORS preflight for the query endpoint (opaque-origin fetch sends one).
-pub async fn face_query_preflight() -> Response {
+pub async fn view_query_preflight() -> Response {
     let mut headers = HeaderMap::new();
     cors_headers(&mut headers);
     headers.insert(
@@ -392,7 +398,7 @@ fn seen_store() -> &'static Mutex<HashMap<String, Vec<String>>> {
 }
 
 fn note_query(skill_id: &str, sql: &str) {
-    let mut store = seen_store().lock().expect("face query store poisoned");
+    let mut store = seen_store().lock().expect("view query store poisoned");
     let seen = store.entry(skill_id.to_string()).or_default();
     seen.retain(|q| q != sql);
     seen.push(sql.to_string());
@@ -401,11 +407,11 @@ fn note_query(skill_id: &str, sql: &str) {
     }
 }
 
-/// The queries this skill's face ran successfully since the server started,
-/// oldest first. Sharing a face that reads data publishes exactly these
+/// The queries this skill's view ran successfully since the server started,
+/// oldest first. Sharing a view that reads data publishes exactly these
 /// (`api::publications`): what the owner last saw is what the page shows.
 pub(crate) fn seen_queries(skill_id: &str) -> Vec<String> {
-    seen_store().lock().expect("face query store poisoned").get(skill_id).cloned().unwrap_or_default()
+    seen_store().lock().expect("view query store poisoned").get(skill_id).cloned().unwrap_or_default()
 }
 
 /// A read-only transaction on the reader login, with a statement timeout and
@@ -468,7 +474,7 @@ pub(crate) async fn set_skill_search_path(
 
 /// Run a view's SQL. `schema` is its skill's, whose tables the SQL may name
 /// without one.
-pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Option<&str>) -> std::result::Result<serde_json::Value, String> {
+pub(crate) async fn run_view_query(pool: &sqlx::PgPool, sql: &str, schema: Option<&str>) -> std::result::Result<serde_json::Value, String> {
     if sql.len() > 20_000 {
         return Err("query too long".into());
     }
@@ -490,7 +496,7 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 /// after each skill setup's schema apply.
 ///
 /// - `virtues_view_reader`: SELECT on `data_*` / `wiki_*` tables, every
-///   `skill_*` schema (the faces' read-only bridge), pages, tasks and
+///   `skill_*` schema (the views' read-only bridge), pages, tasks and
 ///   projects; on the columns of
 ///   `app_skill_runs` that say when each skill ran, which a skill's
 ///   `gate` reads to wait between runs; and on the columns of
@@ -500,7 +506,7 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 ///   `sql_write` tool) — the write scope is PG grants, not SQL parsing.
 pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
     // Role MEMBERSHIP must hold for the *connected* login role, or SET LOCAL
-    // ROLE fails ("permission denied to set role") and every face query and
+    // ROLE fails ("permission denied to set role") and every view query and
     // skill write breaks. The installer grants membership to `virtues`, which
     // on a cloud or externally managed database may not be the app's pool
     // role. Re-establish it here, at boot, as the pool role itself.
@@ -617,15 +623,15 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
 // Injected runtime
 // ============================================================================
 
-const VIRTUES_JS: &str = r#"// virtues.js — the face runtime bridge (read-only).
+const VIRTUES_JS: &str = r#"// virtues.js: a view's bridge to the server (read-only).
 (function () {
   const params = new URL(location.href).searchParams;
   const token = params.get('vt') || '';
   const theme = params.get('theme') || 'light';
   document.documentElement.dataset.theme = theme;
-  // Where this face is hanging: '' in the app's pane, 'panel' on the box's
+  // Where this view is showing: '' in the app's pane, 'panel' on the box's
   // 585x329 non-interactive screen, 'background' behind a new chat. Exposed
-  // so a face MAY adapt; nothing requires it to.
+  // so a view MAY adapt; nothing requires it to.
   const surface = params.get('surface') || '';
   if (surface) document.documentElement.dataset.surface = surface;
 
@@ -641,8 +647,8 @@ const VIRTUES_JS: &str = r#"// virtues.js — the face runtime bridge (read-only
   }
 
   // Ask the app around the frame to open one of its own routes ('/page/…',
-  // '/tasks', '/' for a new chat). The face cannot navigate the app itself:
-  // its origin is opaque. FaceFrame decides whether to honor the request;
+  // '/tasks', '/' for a new chat). The view cannot navigate the app itself:
+  // its origin is opaque. SkillViewFrame decides whether to honor the request;
   // loaded top-level or on the panel there is no app, and nothing happens.
   function open(route) {
     if (window.parent !== window) {
@@ -654,7 +660,7 @@ const VIRTUES_JS: &str = r#"// virtues.js — the face runtime bridge (read-only
 })();
 "#;
 
-pub(crate) const VIRTUES_CSS: &str = r#"/* virtues.css — face theme variables + minimal base. */
+pub(crate) const VIRTUES_CSS: &str = r#"/* virtues.css: theme variables and a minimal base for a view. */
 /* The app's two themes (agents/build/design.md, "Themes"): Light is
    Oxford and Dark is Asgard, with their values copied from
    apps/web/src/themes.css. --color-accent is the app's --color-primary,
@@ -696,16 +702,16 @@ html, body {
 mod tests {
     use super::*;
 
-    /// A face loaded top-level (a link to it in a page, a typed address)
+    /// A view loaded top-level (a link to it in a page, a typed address)
     /// runs sandboxed as it does in its frame: an opaque origin, never the
     /// box's own, where every `/api` route would answer it as the owner.
     /// An SVG or a page among its files is sandboxed alike.
     #[test]
-    fn every_face_file_is_sandboxed_wherever_it_is_loaded() {
+    fn every_view_file_is_sandboxed_wherever_it_is_loaded() {
         let mut req = HeaderMap::new();
         req.insert(header::HOST, HeaderValue::from_static("127.0.0.1:7117"));
         for mime in ["text/html; charset=utf-8", "image/svg+xml", "application/javascript; charset=utf-8"] {
-            let headers = face_file_headers(mime, &req);
+            let headers = view_file_headers(mime, &req);
             let csp = headers
                 .get(header::CONTENT_SECURITY_POLICY)
                 .and_then(|v| v.to_str().ok())
@@ -716,20 +722,41 @@ mod tests {
         }
     }
 
-    /// The Mac and phone apps frame a face from `virtues://localhost`, a
-    /// different origin from the box's, so the face names both as the only
+    /// The Mac and phone apps frame a view from `virtues://localhost`, a
+    /// different origin from the box's, so the view names both as the only
     /// pages that may frame it. Any other site still may not.
     #[test]
-    fn a_face_may_be_framed_by_the_box_and_the_app_only() {
+    fn a_view_may_be_framed_by_the_box_and_the_app_only() {
         let mut req = HeaderMap::new();
         req.insert(header::HOST, HeaderValue::from_static("127.0.0.1:7117"));
-        let csp = face_csp(&req);
+        let csp = view_csp(&req);
         let ancestors = csp
             .split(';')
             .map(str::trim)
             .find_map(|d| d.strip_prefix("frame-ancestors "))
             .expect("a frame-ancestors directive");
         assert_eq!(ancestors, "http://127.0.0.1:7117 virtues://localhost");
+    }
+
+    /// `view.html` is the view, and a folder that has only the earlier
+    /// `face/` directory is still served from it. With both, `view.html`
+    /// wins.
+    #[test]
+    fn a_view_is_view_html_or_the_earlier_face_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(view_in(folder.path()).is_none());
+
+        std::fs::create_dir(folder.path().join("face")).unwrap();
+        assert!(view_in(folder.path()).is_none(), "an empty face/ is not a view");
+        std::fs::write(folder.path().join("face/index.html"), "<p>tides</p>").unwrap();
+        let earlier = view_in(folder.path()).expect("face/index.html is a view");
+        assert!(matches!(earlier, ViewFiles::Folder(_)));
+        assert_eq!(earlier.index(), folder.path().join("face/index.html"));
+
+        std::fs::write(folder.path().join("view.html"), "<p>tides</p>").unwrap();
+        let current = view_in(folder.path()).expect("view.html is a view");
+        assert!(matches!(current, ViewFiles::File(_)));
+        assert_eq!(current.index(), folder.path().join("view.html"));
     }
 
     /// The assistant reads the record as `virtues_view_reader`. Every
@@ -795,7 +822,7 @@ mod tests {
         crate::database::restricted::ensure_logins(&pool).await;
         let escape = "SELECT set_config('role', session_user, true) AS r, \
                       query_to_xml('select count(*) as n from app_skills', true, false, '') AS x";
-        let err = run_face_query(&pool, escape, None).await.expect_err("the escape must be refused");
+        let err = run_view_query(&pool, escape, None).await.expect_err("the escape must be refused");
         assert!(err.contains("permission denied"), "{err}");
     }
 
@@ -809,9 +836,9 @@ mod tests {
         ensure_skill_db_grants(&pool).await.expect("grant sweep");
         crate::database::restricted::ensure_logins(&pool).await;
         let sql = "SELECT sum(ml)::int AS ml, (SELECT count(*) FROM data_calendar_event)::int AS events FROM drinks";
-        let rows = run_face_query(&pool, sql, Some("skill_water_log")).await.unwrap();
+        let rows = run_view_query(&pool, sql, Some("skill_water_log")).await.unwrap();
         assert_eq!(rows, serde_json::json!([{ "ml": 750, "events": 0 }]));
-        assert!(run_face_query(&pool, sql, None).await.is_err(), "without its schema `drinks` is unknown");
-        assert!(run_face_query(&pool, sql, Some("public; drop table x")).await.is_err());
+        assert!(run_view_query(&pool, sql, None).await.is_err(), "without its schema `drinks` is unknown");
+        assert!(run_view_query(&pool, sql, Some("public; drop table x")).await.is_err());
     }
 }

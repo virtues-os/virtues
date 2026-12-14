@@ -545,7 +545,7 @@ impl SqlQueryTool {
 
         // The actual boundary: Postgres refuses any write in this transaction,
         // whatever the text says. Mirrors `api::developer::execute_sql` and
-        // `server::faces::run_face_query`.
+        // `server::skill_views::run_view_query`.
         sqlx::query("SET TRANSACTION READ ONLY")
             .execute(&mut *tx)
             .await
@@ -558,7 +558,7 @@ impl SqlQueryTool {
         // Postgres stops the statement itself. The executor's 30s tool
         // timeout only drops this future; without a statement_timeout the
         // query kept running on the box after the model had given up on
-        // it, and a retry or a parallel call stacked another one. Faces
+        // it, and a retry or a parallel call stacked another one. Views
         // and sql_write set 5s; this tool's questions are legitimately
         // heavier (a month of location points), so it gets most of the
         // 30s, and the error names the fix (see `explain_failure`).
@@ -566,7 +566,7 @@ impl SqlQueryTool {
             .execute(&mut *tx)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
-        crate::server::faces::set_skill_search_path(&mut tx, schema, true)
+        crate::server::skill_views::set_skill_search_path(&mut tx, schema, true)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
 
@@ -1124,7 +1124,7 @@ mod tests {
     /// reader login cannot read, or the model writes a query that is refused.
     #[sqlx::test]
     async fn readable_columns_leave_out_what_the_reader_cannot_read(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         let names: Vec<String> = readable_columns(&pool, "app_chat_messages")
             .await
             .expect("column lookup")
@@ -1143,7 +1143,7 @@ mod tests {
     /// are the ones the server makes at boot.
     #[sqlx::test]
     async fn the_reader_login_can_read_every_cataloged_key_column(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         let reader = crate::database::restricted::Login::Reader.role();
         let mut refused: Vec<String> = Vec::new();
         for (table, meta) in get_table_metadata() {
@@ -1167,7 +1167,7 @@ mod tests {
         assert!(
             refused.is_empty(),
             "the catalog shows the model columns the reader login cannot read; \
-             grant them in server/faces.rs or drop them from the catalog:\n  {}",
+             grant them in server/skill_views.rs or drop them from the catalog:\n  {}",
             refused.join("\n  ")
         );
     }
