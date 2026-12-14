@@ -156,8 +156,10 @@
 		align-items: center;
 		gap: 6px;
 		align-self: flex-start;
-		margin: 4px 0 0;
-		padding: 0 0 0 8px;
+		/* 28px to press, the line and its edge as before. */
+		min-height: 28px;
+		margin: 0;
+		padding: 4px 0 4px 8px;
 		border: 0;
 		border-left: 3px solid var(--edge);
 		background: none;
@@ -222,7 +224,7 @@
 		cursor: pointer;
 	}
 	.task:hover {
-		background: var(--active-bg);
+		background: var(--hover-bg);
 	}
 	.edge {
 		flex: none;

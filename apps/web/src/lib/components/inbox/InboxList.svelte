@@ -473,6 +473,16 @@
 	}
 
 	/** On the day a task comes back, the first time its row is drawn, a wash fades from it. */
+	/**
+	 * The pills' width on their row (`--hv-w`), so the row's words fade out
+	 * under them and nothing moves. They measure 0 while they are hidden.
+	 */
+	function hvWidth(node: HTMLElement) {
+		const row = node.parentElement;
+		const observer = new ResizeObserver(() => row?.style.setProperty('--hv-w', `${node.offsetWidth}px`));
+		observer.observe(node);
+		return { destroy: () => observer.disconnect() };
+	}
 	function cameBack(node: HTMLElement, it: InboxItem) {
 		if (!it.cameBackAt || !sameDay(it.cameBackAt, new Date())) return;
 		if (!firstSight(`${it.key}@${it.cameBackAt.getTime()}`)) return;
@@ -485,9 +495,18 @@
 
 <!-- A row's title, which is also what the keyboard reaches. -->
 {#snippet title(it: InboxItem, section: string, movable: boolean)}
-	<button type="button" class="title" class:from={!!it.waiting} aria-pressed={it.key === picked} onkeydown={(e) => movable && nudge(e, { kind: 'task', key: it.key, section })}>
+	<!-- A title cut off shows whole in its tip. -->
+	<button
+		type="button"
+		class="title"
+		data-row-title
+		aria-pressed={it.key === picked}
+		data-tip={it.waiting ? `${it.waiting.who}: ${it.title}` : it.title}
+		data-tip-clipped
+		onkeydown={(e) => movable && nudge(e, { kind: 'task', key: it.key, section })}
+	>
 		{#if it.waiting}<span class="who">{it.waiting.who}</span>{/if}
-		{it.title}
+		<span class="t" data-tip-text>{it.title}</span>
 	</button>
 	<!-- A task your server suggested keeps saying so after you added it. -->
 	{#if it.task?.origin === 'assistant'}<span class="by-virtues"><VirtuesMark label="Suggested by Virtues" /></span>{/if}
@@ -575,7 +594,9 @@
 						{@const openUnder = !!under && !!(it.question || it.change || it.waiting) && it.key === picked}
 						{@const canLater = !!onLater && (!!it.task || !!it.waiting) && !it.reminded && !it.done}
 						{@const acts = !phone && actsOf ? actsOf(it) : []}
-						{@const offers = !phone && (acts.length > 0 || !!mine || !!it.waiting)}
+						<!-- A task has its check for Done, so its pills are what else it offers. -->
+						{@const offers = !phone && (acts.length > 0 || !!it.waiting)}
+						{@const keys = it.key === picked}
 						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? preview.when : null}
 						{@const pulled = swipe?.key === it.key ? swipe : null}
 						<!-- A project's color, or gray for a task in no project. -->
@@ -594,6 +615,7 @@
 							class:sweeping={sweeping === it.key}
 							class:finishing={finishing === it.key}
 							class:pulled={!!pulled}
+							class:has-hv={!phone && (offers || canLater)}
 							class:settling={pulled?.settling}
 							style:--pull={pulled ? `${pulled.dx}px` : undefined}
 							data-inbox-key={it.key}
@@ -665,19 +687,26 @@
 							{:else}
 								{#if offers || canLater}
 									<!-- svelte-ignore a11y_no_static_element_interactions -->
-									<span class="hv" onclick={(e) => e.stopPropagation()}>
-										{#each acts as act (act.label)}
-											<Chip variant="secondary" onclick={act.run}>{act.label}</Chip>
+									<!-- They float over the row's end, so the title under the
+									     pointer keeps its width (`hvWidth` fades it there). On the
+									     chosen row each says the key that does the same. -->
+									<span class="hv" use:hvWidth onclick={(e) => e.stopPropagation()}>
+										{#each acts as act, i (act.label)}
+											<span class="tipped" data-tip={keys && i === 0 ? act.label : undefined} data-tip-key={keys && i === 0 ? 'e' : undefined}>
+												<Chip variant="secondary" onclick={act.run}>{act.label}</Chip>
+											</span>
 										{/each}
-										{#if mine && it.done}
-											<Chip variant="secondary" onclick={() => finish(it)}>Not done</Chip>
-										{:else if mine || it.waiting}
-											<Chip variant="secondary" onclick={() => finish(it)}>Done</Chip>
+										{#if it.waiting}
+											<span class="tipped" data-tip={keys ? 'Done' : undefined} data-tip-key={keys ? 'x' : undefined}>
+												<Chip variant="secondary" onclick={() => finish(it)}>Done</Chip>
+											</span>
 										{/if}
 										{#if canLater}
 											<Popover bind:open={() => laterOpen(it.key), (v) => setLaterOpen(it.key, v)} placement="bottom-end" offset={4}>
 												{#snippet trigger({ toggle })}
-													<Chip variant="secondary" onclick={() => toggle()}>Later</Chip>
+													<span class="tipped" data-tip={keys ? 'Later' : undefined} data-tip-key={keys ? 'h' : undefined}>
+														<Chip variant="secondary" onclick={() => toggle()}>Later</Chip>
+													</span>
 												{/snippet}
 												{#snippet children()}{@render laterTimes(it)}{/snippet}
 											</Popover>
@@ -823,17 +852,16 @@
 		box-sizing: border-box;
 		border-radius: var(--radius-lg);
 		cursor: pointer;
-		transition:
-			background-color var(--motion-hover-out) var(--ease-premium),
-			scale var(--motion-release) var(--ease-premium);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 	.row:hover {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
 	}
-	/* A row gives a little under the press. A press on a button inside it is that button's. */
-	.row:active:not(:has(button:active, a:active)) {
-		scale: 0.99;
+	/* A row takes the press fill and keeps its size. A press on a pill or a
+	   check inside it is that control's. */
+	.row:active:not(:has(.hv :active, .mk :active, a:active)) {
+		background: var(--press-bg);
 		transition-duration: var(--motion-press);
 	}
 	.row.on {
@@ -947,13 +975,27 @@
 		border-radius: 50%;
 	}
 	/* What a row offers, as pills at its end. They show while you point at
-	   the row, reach into it with the keyboard, or have its Later times open. */
+	   the row, reach into it with the keyboard, or have its Later times open,
+	   and float over the row's end, so the title keeps its width and the
+	   words under them fade out. */
 	.hv {
+		position: absolute;
+		top: 0;
+		right: 12px;
+		bottom: 0;
 		display: none;
-		flex: none;
 		align-items: center;
-		align-self: center;
 		gap: 4px;
+	}
+	.tipped {
+		display: inline-flex;
+	}
+	.row.has-hv:hover .text,
+	.row.has-hv:focus-within .text,
+	.row.has-hv.later-open .text,
+	.row.has-hv.sweeping .text {
+		/* design-ok: a mask reads only alpha; #000 is opaque, not a color shown */
+		mask-image: linear-gradient(to left, transparent calc(var(--hv-w, 0px) + 4px), #000 calc(var(--hv-w, 0px) + 28px));
 	}
 	.row:hover .hv,
 	.row:focus-within .hv,
@@ -964,6 +1006,7 @@
 	.hv :global(.chip) {
 		height: 24px;
 		padding: 0 10px;
+		font-size: var(--text-caption);
 		background: var(--color-surface);
 	}
 	.hv :global(.chip:hover:not(:disabled)) {
@@ -994,14 +1037,14 @@
 		color: var(--color-foreground);
 		background: var(--active-bg);
 	}
-	/* Who a message or an email is from, before what they asked. */
-	/* A message's row: who it is from, then what they said, quieter. */
+	/* A message's row: who it is from, then what they said. The name gives
+	   up to half the line, so a long one leaves room for the words. */
 	.who {
+		flex: 0 1 auto;
+		max-width: 50%;
 		margin-right: 8px;
-		color: var(--color-foreground);
-	}
-	.title.from {
-		color: var(--color-foreground-muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.later-menu {
 		padding: 4px;
@@ -1034,6 +1077,7 @@
 		line-height: 24px;
 	}
 	.title {
+		display: flex;
 		flex: 0 1 auto;
 		min-width: 0;
 		padding: 0;
@@ -1049,14 +1093,20 @@
 		color: var(--color-foreground);
 		cursor: pointer;
 	}
+	.title .t {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.under {
 		padding: 8px 0 16px 32px;
 	}
 	/* The line under a section that hides rows: what opens them, and what is
 	   true of the ones it hides. */
 	/* A label between two stretches of one list: "From earlier". */
+	/* On the titles' edge, as "Show all" is. */
 	.break {
-		margin: 12px 12px 4px;
+		margin: 12px 0 4px 32px;
 		font-size: var(--text-caption);
 		line-height: 18px;
 		color: var(--color-foreground-subtle);

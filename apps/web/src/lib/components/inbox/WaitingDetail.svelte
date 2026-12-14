@@ -146,16 +146,23 @@
 </article>
 
 <style>
+	/* The right side's one reading column, as a task's page has: the same
+	   measure and the same left edge, so stepping between kinds does not
+	   move the words. */
 	.waiting {
 		position: relative;
-		padding: 40px 48px;
-		max-width: 640px;
+		max-width: 720px;
+		margin: 0 auto;
+		padding: 40px 48px 64px;
+		box-sizing: border-box;
 	}
 	.compact {
 		padding: 12px 0 16px;
 	}
 	.compact .crumb {
 		margin-bottom: 12px;
+		/* Clear of the ⋯ button, which sits at this line's end. */
+		padding-right: 32px;
 	}
 	.compact .acts {
 		margin-top: 16px;
@@ -167,8 +174,8 @@
 	}
 	.more {
 		position: absolute;
-		top: 12px;
-		right: 12px;
+		top: 36px;
+		right: 40px;
 	}
 	.menu {
 		display: flex;
@@ -236,10 +243,15 @@
 	.h2 {
 		margin: 0 0 16px;
 		font-family: var(--font-serif);
-		font-size: var(--md-h2-size);
+		font-size: var(--text-title);
 		font-weight: 400;
-		line-height: 1.25;
+		line-height: 40px;
 		color: var(--color-foreground);
+		overflow-wrap: anywhere;
+	}
+	.compact .h2 {
+		font-size: var(--text-heading);
+		line-height: 28px;
 	}
 	.body {
 		margin: 0;
@@ -260,6 +272,8 @@
 	}
 	.props dd {
 		margin: 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.acts {
 		display: flex;

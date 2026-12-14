@@ -29,7 +29,7 @@
 	 * The sidebar's Inbox row opens it; ProjectsView draws this view with
 	 * `home` set to its Graph.
 	 */
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
@@ -685,10 +685,26 @@
 			await new Promise((r) => setTimeout(r, CHECK_MS));
 		}
 		slideRow(it.key);
+		const wasClosed = isClosed(task);
 		try {
 			await toggleTaskDone(task);
 		} finally {
 			if (finishing === it.key) finishing = null;
+		}
+		// Reopening has its way back too, so one stray X does not quietly undo your work.
+		if (wasClosed) {
+			if (tasksStore.find(task.id)?.status !== 'open') return;
+			toast('Not done', {
+				description: task.title,
+				action: {
+					label: 'Undo',
+					onClick: () => {
+						slideRow(it.key);
+						void toggleTaskDone({ ...task, status: 'open' });
+					},
+				},
+			});
+			return;
 		}
 		if (task.recur_every || tasksStore.find(task.id)?.status !== 'done') return;
 		toast('Done', {
@@ -906,6 +922,8 @@
 	const LIST_W_KEY = 'virtues-inbox-list-width';
 	const READER_W_KEY = 'virtues-inbox-reader-width';
 	const LIST_MIN = 320;
+	/** Below this list width the view icons give way to a menu. */
+	const NARROW_HEAD = 420;
 	const LIST_READER_MIN = 420;
 	const VIEW_MIN = 480;
 	const READER_MIN = 380;
@@ -985,6 +1003,20 @@
 		const now = stays && fresh ? { ...was.it, task: fresh, reminded: hidden ? { until: hidden, label: remindLabel(hidden, new Date()) } : undefined, triage: undefined } : live;
 		shownBefore = now ? { it: now, choice, view } : null;
 		return now;
+	});
+	/**
+	 * A message, an email, an invite or a suggestion has no page to keep
+	 * once you act on it, so the right side moves on to the thing that took
+	 * its row, as answering a question does. A task stays (above).
+	 */
+	$effect(() => {
+		if (choice.kind !== 'item' || current || !wide || !listLeft || placesDone) return;
+		const key = choice.key;
+		if ([...listOnly, ...items].some((it) => it.key === key)) return;
+		untrack(() => {
+			const next = walked[Math.min(Math.max(shownAt, 0), walked.length - 1)];
+			choice = next ? { kind: 'item', key: next.key } : { kind: 'rest' };
+		});
 	});
 	/** The calendar is beside the List only while nothing is open on the right. */
 	const linked = $derived(view === 'calendar' && wide && !current && !project);
@@ -1088,6 +1120,11 @@
 		released = false;
 		if (wide || under) choice = { kind: 'item', key };
 		else openItem(it);
+		// The Table gives up width to the right side once a row is chosen, so
+		// its columns narrow; the chosen row is kept in sight as they do.
+		if (view === 'table' && wide) {
+			void tick().then(() => document.querySelector(`[data-inbox-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' }));
+		}
 	}
 
 	/**
@@ -1160,14 +1197,28 @@
 		else choice = { kind: 'project', id };
 	}
 
+	/**
+	 * Where the thing on show sat in what J and K walk. Once you finish it or
+	 * set it aside its row goes, and the next one has moved up into its
+	 * place, so stepping goes on from there and not from the top.
+	 */
+	let shownAt = -1;
+	$effect(() => {
+		const key = current?.key;
+		const i = key ? walked.findIndex((it) => it.key === key) : -1;
+		if (i >= 0) shownAt = i;
+	});
 	function step(by: number) {
 		if (walked.length === 0) return;
 		// By key: the thing on the right may be a copy, or not in the list at all.
 		const at = current ? walked.findIndex((it) => it.key === current.key) : -1;
-		const from = at >= 0 ? at : by > 0 ? -1 : 0;
+		const gone = current && at < 0 && shownAt >= 0;
+		const from = at >= 0 ? at : gone ? Math.min(shownAt, walked.length) - (by > 0 ? 1 : 0) : by > 0 ? -1 : 0;
 		const next = walked[(from + by + walked.length) % walked.length];
 		released = false;
 		choice = { kind: 'item', key: next.key };
+		// A title a click focused would keep its row's pills showing after the choice moves on.
+		if (document.activeElement instanceof HTMLElement && document.activeElement.matches('[data-row-title]')) document.activeElement.blur();
 		document.querySelector(`[data-inbox-key="${CSS.escape(next.key)}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
 
@@ -1199,9 +1250,20 @@
 	 * does not count; a quiet button under the line opens it. The other
 	 * filters say so in their list instead.
 	 */
-	const upkeepRows = $derived(sections.find((s) => s.key === 'upkeep')?.rows ?? []);
+	const upkeepRows = $derived(sections.flatMap((s) => s.rows).filter((it) => it.attention));
 	const atEmpty = $derived(
-		filtered && view === 'list' && filter === 'now' && pill === 'all' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
+		filtered &&
+			view === 'list' &&
+			filter === 'now' &&
+			pill === 'all' &&
+			listReady &&
+			tasksStore.loaded &&
+			!q &&
+			// A task you just finished may still be on the right; the last one done ends here too.
+			// What your server needs, shown only because the list opens on its first row, does not count.
+			!(current && items.some((it) => it.key === current.key) && !(choice.kind === 'rest' && current.attention)) &&
+			!project &&
+			sections.every((s) => s.rows.length === s.total && s.rows.every((it) => it.attention)),
 	);
 	/**
 	 * Whether the right side is drawn. In the Inbox the Graph sits there,
@@ -1273,7 +1335,8 @@
 	function onKey(e: KeyboardEvent) {
 		if (!active || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 		// Enter on a focused button or link is that control's, not the list's.
-		if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button, a, [role="dialog"]')) return;
+		// A row's title is the row itself, which a click in a browser focuses: there Enter opens it.
+		if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button:not([data-row-title]), a, [role="dialog"]')) return;
 		if (newTaskDialog.isOpen || newProjectDialog.isOpen || dialogStore.pending) return;
 		// The Later times have the keys while they are open. Escape closes them.
 		if (later) {
@@ -1366,7 +1429,9 @@
 
 	const loadFailed = $derived(!tasksStore.loaded && !!tasksStore.error);
 	/** The add box, which stands down while the command box is on show so the view has one box. */
-	const addShown = $derived(at === 'inbox' && listReady && !loadFailed && (!phone || view === 'list') && !commandShown);
+	// Hidden whenever something is open beside the list, with a command box or
+	// without, so the box and its fade do not come and go as J and K step.
+	const addShown = $derived(at === 'inbox' && listReady && !loadFailed && (!phone || view === 'list') && !(wide && showReader && listLeft && current));
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -1399,9 +1464,19 @@
 
 <!-- The Inbox's views, side by side as icons in the pill row the tabs use:
      the same control in the same corner of every view. -->
+<!-- A list too narrow for the five view icons beside the tabs names its view in a menu instead, so the head stays one line. -->
 {#snippet viewSwitch()}
 	{#if at === 'inbox' && !phone}
-		<span class="views"><PillTabs value={view} options={viewOptions} label="View" onchange={setView} /></span>
+		{#if listLeft && wide && listShown < NARROW_HEAD}
+			<span class="views">
+				<Button variant="ghost" class="viewpick" haspopup="menu" onclick={(e) => menuUnder(e, viewItems(), 'bottom-end')}>
+					{VIEWS.find((v) => v.id === view)?.label}
+					<Icon icon="mynaui:chevron-down" width="14" />
+				</Button>
+			</span>
+		{:else}
+			<span class="views"><PillTabs value={view} options={viewOptions} label="View" onchange={setView} /></span>
+		{/if}
 	{/if}
 {/snippet}
 
@@ -1415,7 +1490,7 @@
 		</div>
 		{#if filter === 'now'}
 			<div class="pills">
-				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} scroll={phone} />
+				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} scroll />
 			</div>
 		{/if}
 	{/if}
@@ -1494,8 +1569,13 @@
 {#snippet pageControls()}
 	<span class="acts">
 		{#if wide && !atEmpty && showReader && (current || project)}
+			<!-- What you chose covers the calendar, map or graph; this brings it back, as Escape does. -->
 			{#if view === 'calendar'}
 				<IconButton icon="mynaui:calendar" label="Back to the calendar" shortcut="Esc" onclick={letGo} />
+			{:else if view === 'map' && listLeft}
+				<IconButton icon={VIEW_ICON.map} label="Back to the map" shortcut="Esc" onclick={letGo} />
+			{:else if view === 'graph' && listLeft}
+				<IconButton icon={VIEW_ICON.graph} label="Back to the graph" shortcut="Esc" onclick={letGo} />
 			{/if}
 			{#if current}
 				<IconButton icon="mynaui:chevron-up" label="Previous" shortcut="K" onclick={() => step(-1)} />
@@ -1572,15 +1652,16 @@
 					dockInset={addShown && !listLeft ? 64 : 0}
 					onNew={newTaskHere}
 					newOnField={wide}
+					openRows={!showReader}
 				/>
 			{:else if view === 'calendar' && !wide}
 				<div class="body"><InboxCalendar stateKey={tab.id} {items} picked={picked?.key ?? null} onPick={pick} {projectOf} projects={activeProjects} {now} /></div>
 			{:else if view === 'map' && !wide}
 				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {projectOf} />
-			{:else if view === 'table'}
+			{:else if view === 'table' && listReady}
 				<InboxTable
 					items={tabRows}
-					none={filtered ? EMPTY_FILTER[filter === 'now' ? 'pill' : filter] : undefined}
+					none={filtered && !(filter === 'now' && pill === 'all') ? EMPTY_FILTER[filter === 'now' ? 'pill' : filter] : undefined}
 					done={filtered && filter === 'done'}
 					bind:order={tableOrder} picked={picked?.key ?? null} {projectOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
 			{:else if !listReady}
@@ -1684,7 +1765,6 @@
 				bind:this={readerEl}
 				style:flex-basis={!listLeft && readerW ? `${readerShown}px` : undefined}
 				aria-label="Chosen"
-				aria-live="polite"
 				class:mapped={!!current?.question}
 				class:docked={!!docked}
 			>
@@ -1767,7 +1847,7 @@
 				{#if docked}
 					{@const it = docked}
 					<!-- What to do with it next, floating at the bottom of its page. -->
-					<div class="command" class:left={!it.task} class:in-block={!!it.change}>
+					<div class="command">
 						<CommandDock
 							steps={nextSteps(it)}
 							placeholder="Say what to do with this, or press Return for the next"
@@ -2015,6 +2095,7 @@
 	.door:not(.phone) .main.adds .body.listed,
 	.door:not(.phone) .main.adds :global(.inbox-table) {
 		padding-bottom: 88px;
+		scroll-padding-bottom: 96px;
 		mask-image: linear-gradient(to bottom, #000 calc(100% - 84px), transparent calc(100% - 44px));
 	}
 	/* A phone's view ends at the door bar, or at the keys while they are
@@ -2097,10 +2178,11 @@
 		color: var(--color-foreground-muted);
 	}
 	/* Where a row will be while the list loads. */
+	/* One a row's height (56px with its margins), so the list does not jump when it arrives. */
 	.placeholder {
-		height: 44px;
+		height: 48px;
 		margin: 4px 0;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-lg);
 		background: var(--fill-bg);
 	}
 
@@ -2188,7 +2270,8 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.zero-line {
+		.zero-line,
+		.zero-note {
 			animation: none;
 		}
 	}
@@ -2228,16 +2311,6 @@
 		padding: 24px 48px 16px;
 		box-sizing: border-box;
 	}
-	/* A message's page and a suggestion's start at the side's left edge, so
-	   the box under them does too, at their inset. */
-	.command.left {
-		max-width: 640px;
-		margin-left: 0;
-	}
-	.command.in-block {
-		padding-right: 40px;
-		padding-left: 40px;
-	}
 	/* A place question is a map from edge to edge of the right side. */
 	.reader.mapped {
 		position: relative;
@@ -2267,16 +2340,25 @@
 	}
 	.reader-empty {
 		margin: 0;
-		padding: 40px;
+		padding: 40px 48px;
 		font-size: var(--text-label);
 		color: var(--color-foreground-muted);
 	}
+	/* The right side's one reading column, as a task's page and a message's have. */
 	.block {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 16px;
-		padding: 40px 40px 64px;
+		max-width: 720px;
+		margin: 0 auto;
+		padding: 40px 48px 64px;
+		box-sizing: border-box;
+	}
+	.block > .h2 {
+		font-size: var(--text-title);
+		line-height: 40px;
+		overflow-wrap: anywhere;
 	}
 	.block > :global(section),
 	.block > :global(ul) {

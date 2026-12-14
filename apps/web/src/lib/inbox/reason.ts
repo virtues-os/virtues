@@ -71,7 +71,8 @@ export function reasonOf(it: InboxItem, now: Date = new Date()): string {
 	}
 	if (it.reminded) return `Back ${remindPhrase(it.reminded.until, now)}`;
 	if (it.setAside) return it.gone ? 'Set aside after a week, now in Later' : 'Set aside after a week';
-	if (it.asking) return 'Set aside three times';
+	// A question, never a count of the times it waited.
+	if (it.asking) return 'Keep it in your list?';
 	if (it.task && it.cameBackAt && it.cameBackFrom && sameDay(it.cameBackAt, now)) return backLabel(it.cameBackFrom, now);
 	if (it.waiting) return waitingReason(it.waiting, now);
 	if (it.task) return taskReason(it, now);

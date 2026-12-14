@@ -23,7 +23,7 @@
 		items,
 		order = $bindable([]),
 		picked = null,
-		none = 'No tasks are waiting for you.',
+		none = 'Nothing is waiting on you.',
 		done = false,
 		projectOf,
 		nameOf,
@@ -80,7 +80,8 @@
 						</button>
 					</th>
 				{/each}
-				{#if !done}<th scope="col" class="repeats">Repeats</th>{/if}
+				<!-- Not sortable, but set on the same line as the headings that are. -->
+				{#if !done}<th scope="col" class="repeats"><span class="plain">Repeats</span></th>{/if}
 			</tr>
 		</thead>
 		<tbody>
@@ -301,6 +302,14 @@
 		display: grid;
 		place-items: center;
 		opacity: 0;
+	}
+	/* The ring is 18px; the press reaches 28px. */
+	.check :global(.check.glyph::after) {
+		inset: -5px;
+	}
+	.plain {
+		display: inline-flex;
+		padding: 4px 0;
 	}
 	tr:hover .swap .check,
 	.swap:focus-within .check {

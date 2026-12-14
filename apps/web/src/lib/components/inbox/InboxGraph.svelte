@@ -60,6 +60,7 @@
 		onNew,
 		newOnField = false,
 		dockInset = 0,
+		openRows = false,
 	}: {
 		items: InboxItem[];
 		picked?: string | null;
@@ -79,6 +80,8 @@
 		newOnField?: boolean;
 		/** Room the page's own task box takes at the bottom, in px. The time bar sits above it. */
 		dockInset?: number;
+		/** A click on a task in the project's panel opens it. Set where no side shows what you chose. */
+		openRows?: boolean;
 	} = $props();
 
 	// ── the weeks of your record ───────────────────────────────────────────
@@ -612,6 +615,8 @@
 	let wheelEnd: ReturnType<typeof setTimeout> | undefined;
 	function onKey(e: KeyboardEvent) {
 		if (e.key !== 'Escape' || e.defaultPrevented || (!open && !newOnly && !share)) return;
+		// A kept tab stays mounted, hidden: its field takes no keys from the tab on screen.
+		if (!field?.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })) return;
 		const t = e.target;
 		if (t instanceof Element && t.closest('input, textarea, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
 		e.preventDefault();
@@ -949,7 +954,7 @@
 				{#if panel.tasks.length}
 					<span class="tkind sec">Open</span>
 					{#each panel.tasks as it (it.key)}
-						<button type="button" class="prow" class:on={picked === it.key} onclick={() => onPick(it.key)} ondblclick={() => onOpen?.(it.key)}>
+						<button type="button" class="prow" class:on={picked === it.key} onclick={() => (openRows && onOpen ? onOpen(it.key) : onPick(it.key))} ondblclick={() => onOpen?.(it.key)}>
 							<span class="ptitle">{it.title}</span>
 							<span class="tkind">{it.meta}</span>
 						</button>
@@ -1274,7 +1279,7 @@
 		line-height: 1.15;
 	}
 	.cname {
-		font-size: 20px;
+		font-size: var(--text-heading);
 	}
 	.bars {
 		display: flex;
@@ -1390,9 +1395,10 @@
 		height: 3px;
 		background: var(--gf-mut);
 	}
+	/* On the view controls' line. */
 	.graph :global(.v-iconbtn.new) {
 		position: absolute;
-		top: 16px;
+		top: 8px;
 		right: 16px;
 	}
 
@@ -1436,7 +1442,7 @@
 		flex: 1;
 	}
 	.pname {
-		font-size: 24px;
+		font-size: var(--text-heading);
 	}
 	.sec {
 		margin-top: 6px;
@@ -1630,7 +1636,7 @@
 		border: 1px solid var(--gf-bd);
 		border-radius: var(--radius-sm);
 		font: inherit;
-		font-size: 11px;
+		font-size: var(--text-caption);
 		color: var(--gf-mut);
 	}
 
@@ -1783,8 +1789,18 @@
 		.hring,
 		.tip,
 		.card,
-		.panel {
+		.panel,
+		.hint,
+		.stitle,
+		.sbar {
 			animation: none;
+		}
+		/* More specific than `.at` above, so it is named again. */
+		.turn .at,
+		.newbtn,
+		.zline,
+		.legend {
+			transition: none;
 		}
 	}
 </style>
