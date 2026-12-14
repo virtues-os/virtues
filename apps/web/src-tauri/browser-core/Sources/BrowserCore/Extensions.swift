@@ -78,7 +78,9 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
                 MainActor.assumeIsolated { Extensions.shared.emitList(onlyIfChanged: true) }
             }
             updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in
-                MainActor.assumeIsolated { Task { await Extensions.shared.checkUpdates() } }
+                // The Task's type is spelled out because an older Swift (the
+                // release runner's) finds `Task { await ... }` ambiguous here.
+                _ = Task<Void, Never> { @MainActor in await Extensions.shared.checkUpdates() }
             }
         } else if !on, let c = controller {
             for ctx in c.extensionContexts { try? c.unload(ctx) }
