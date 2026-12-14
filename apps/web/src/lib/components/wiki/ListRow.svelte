@@ -3,7 +3,8 @@
 	in the Inbox list's shape: label-size text in a 36px row, the fill under
 	it from the list's glide, and a little give under the press. `under` puts
 	a second, smaller line beneath, as a search hit's line; `detail` puts a
-	quiet word at the far end.
+	quiet word at the far end. `veiled` blurs the row's name, picture and
+	word while the veil is on; pointing at the row brings them back.
 -->
 <script lang="ts">
 	import type { Snippet } from "svelte";
@@ -21,9 +22,11 @@
 		under?: Snippet;
 		/** A quiet word at the far end, such as what kind of place it is. */
 		detail?: string | null;
+		/** The veil is on and this row names someone or somewhere. */
+		veiled?: boolean;
 	}
 
-	let { id, on = false, tone = null, onclick, leading, children, under, detail = null }: Props = $props();
+	let { id, on = false, tone = null, onclick, leading, children, under, detail = null, veiled = false }: Props = $props();
 </script>
 
 <button
@@ -32,6 +35,7 @@
 	class:on
 	class:today={tone === "today"}
 	class:quiet={tone === "quiet"}
+	class:veiled
 	data-row={id}
 	aria-current={on ? "page" : undefined}
 	{onclick}
@@ -114,8 +118,30 @@
 		color: var(--color-foreground-subtle);
 	}
 
+	/* The veil: the words keep their place and lose their shape until the
+	   pointer rests on the row. */
+	.trow .lead,
+	.trow .tt,
+	.trow .trail {
+		transition: filter var(--motion-hover-out) var(--ease-premium);
+	}
+	.trow.veiled .lead,
+	.trow.veiled .tt,
+	.trow.veiled .trail {
+		filter: blur(5px);
+	}
+	.trow.veiled:hover .lead,
+	.trow.veiled:hover .tt,
+	.trow.veiled:hover .trail {
+		filter: none;
+		transition-duration: var(--motion-hover-in);
+	}
+
 	@media (prefers-reduced-motion: reduce) {
-		.trow {
+		.trow,
+		.trow .lead,
+		.trow .tt,
+		.trow .trail {
 			transition: none;
 		}
 		.trow:active {

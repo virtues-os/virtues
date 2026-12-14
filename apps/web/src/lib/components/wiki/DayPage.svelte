@@ -1525,8 +1525,8 @@
 	<div class="day-page-layout">
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
 			{#if underPageBar}
-				<WikiCrumbs path={crumbPath} overCover={fullCover} />
 				{#if fullCover}<div class="cover-bleed">{@render dayCover(true)}</div>{/if}
+				<WikiCrumbs path={crumbPath} overCover={fullCover} />
 			{:else if !onPhoneBar}
 				<div class="day-bar" role="toolbar" aria-label="Day">
 					{#if view === "record"}

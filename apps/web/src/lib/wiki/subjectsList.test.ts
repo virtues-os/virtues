@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { byName, categoryLabel, isListKind, matchName, type SubjectRow } from './subjectsList';
+import { byName, categoryLabel, isListKind, matchName, subjectDetail, type SubjectRow } from './subjectsList';
 
-function row(id: string, name: string): SubjectRow {
-	return { id, name, detail: null, picture: null, page: true };
+function row(id: string, name: string, detail: string | null = null): SubjectRow {
+	return { id, name, detail, picture: null, page: true };
 }
 
 const PEOPLE = byName([
@@ -28,6 +28,13 @@ describe('the subjects beside a page', () => {
 		expect(matchName(PEOPLE, 'zoe').map((r) => r.name)).toEqual(['Zoë Brandt']);
 	});
 
+	it('find a row by its detail, after the names that have the words', () => {
+		const rows = byName([row('p1', 'Nick', 'Dentist'), row('p2', 'Dent Avery'), row('p3', 'David Okafor', 'Friend')]);
+		expect(matchName(rows, 'dent').map((r) => r.id)).toEqual(['p2', 'p1']);
+		expect(matchName(rows, 'nick dentist').map((r) => r.id)).toEqual(['p1']);
+		expect(matchName(rows, 'friend').map((r) => r.id)).toEqual(['p3']);
+	});
+
 	it('show every row for an empty search', () => {
 		expect(matchName(PEOPLE, '  ')).toHaveLength(5);
 	});
@@ -39,6 +46,12 @@ describe('a category', () => {
 		expect(categoryLabel('FRIEND')).toBe('Friend');
 		expect(categoryLabel('  ')).toBeNull();
 		expect(categoryLabel(null)).toBeNull();
+	});
+
+	it('is left out where it only repeats the name', () => {
+		expect(subjectDetail('home', 'Home')).toBeNull();
+		expect(subjectDetail('cafe', 'Café Rosa')).toBe('Cafe');
+		expect(subjectDetail(null, 'Studio North')).toBeNull();
 	});
 });
 

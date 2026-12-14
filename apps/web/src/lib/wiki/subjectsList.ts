@@ -43,6 +43,16 @@ export function categoryLabel(raw: string | null | undefined): string | null {
 	return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
 }
 
+/**
+ * The quiet word beside a subject's name, in the list and on its page: its
+ * category, or nothing when that only repeats the name (a place called Home
+ * whose category is home).
+ */
+export function subjectDetail(category: string | null | undefined, name: string): string | null {
+	const label = categoryLabel(category);
+	return label && fold(label) !== fold(name.trim()) ? label : null;
+}
+
 /** Case and accents set aside, so "cafe" finds "Café". */
 function fold(text: string): string {
 	return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -56,17 +66,19 @@ export function byName(rows: readonly SubjectRow[]): SubjectRow[] {
 }
 
 /**
- * The rows whose name has every word of `query`, case and accents ignored.
- * Names that start with the first word come first, the rest after, each A
- * to Z as `rows` already is.
+ * The rows that have every word of `query` in their name or their detail
+ * ("dentist", "coffee shop"), case and accents ignored. Names that start with
+ * the first word come first, then the other names that have every word, then
+ * the rows found through their detail, each A to Z as `rows` already is.
  */
 export function matchName(rows: readonly SubjectRow[], query: string): SubjectRow[] {
 	const words = fold(query).split(/\s+/).filter(Boolean);
 	if (words.length === 0) return [...rows];
 	const found = rows.filter((r) => {
-		const name = fold(r.name);
-		return words.every((w) => name.includes(w));
+		const text = `${fold(r.name)} ${fold(r.detail ?? '')}`;
+		return words.every((w) => text.includes(w));
 	});
-	const starts = (r: SubjectRow) => fold(r.name).split(/\s+/).some((part) => part.startsWith(words[0]));
-	return [...found.filter(starts), ...found.filter((r) => !starts(r))];
+	const inName = (r: SubjectRow) => words.every((w) => fold(r.name).includes(w));
+	const starts = (r: SubjectRow) => inName(r) && fold(r.name).split(/\s+/).some((part) => part.startsWith(words[0]));
+	return [...found.filter(starts), ...found.filter((r) => inName(r) && !starts(r)), ...found.filter((r) => !inName(r))];
 }

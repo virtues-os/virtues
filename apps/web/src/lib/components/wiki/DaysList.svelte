@@ -1,6 +1,6 @@
 <!--
 	DaysList: your days beside the day page, newest first, each one only its
-	date ("13 December 2026"), in the Inbox list's rows. The rows themselves
+	date ("December 13, 2026"), in the Inbox list's rows. The rows themselves
 	are in lib/wiki/daysList.ts: a day with a page in full ink, a day with
 	records and no page quieter, a run of days with nothing recorded folded
 	into one small row, and a little air between the weeks. Today is in the
@@ -29,7 +29,8 @@
 		current: string | null;
 		/** What you are searching for; empty while you are not. */
 		query?: string;
-		onOpen: (date: string) => void;
+		/** `step` is a move with the arrow keys, which takes the place of the page in Back. */
+		onOpen: (date: string, step?: boolean) => void;
 	}
 
 	let { current, query = "", onOpen }: Props = $props();
@@ -197,13 +198,11 @@
 		const at = current ? list.indexOf(current) : -1;
 		const next = list[Math.max(0, Math.min(list.length - 1, at < 0 ? 0 : at + (e.key === "ArrowDown" ? 1 : -1)))];
 		if (next && next !== current) {
-			onOpen(next);
+			onOpen(next, true);
 			void tick().then(() => body?.querySelector<HTMLElement>(`[data-row="${next}"]`)?.focus({ preventScroll: true }));
 		}
 	}
 </script>
-
-{#snippet title(t: DayTitle)}{t.n} {t.month} {t.year}{/snippet}
 
 {#if query}
 	{#if named}
@@ -238,7 +237,7 @@
 	{#if query}
 		{#each hits as hit (hit.date)}
 			<ListRow id={hit.date} on={hit.date === current} onclick={() => onOpen(hit.date)}>
-				{@render title(hit.title)}
+				{hit.title}
 				{#snippet under()}
 					{#if hit.line}
 						<span use:veiled={{ hiding: veil.hiding, phrases: hit.line.phrases }}
@@ -253,7 +252,7 @@
 			{#if row.kind === "week"}
 				<div class="twk" aria-hidden="true"></div>
 			{:else if row.kind === "gap"}
-				<div class="gap" title="Nothing recorded">{@render title(row.title)}</div>
+				<div class="gap" title="Nothing recorded">{row.title}</div>
 			{:else}
 				<ListRow
 					id={row.date}
@@ -261,7 +260,7 @@
 					tone={row.today ? "today" : row.page ? null : "quiet"}
 					onclick={() => onOpen(row.date)}
 				>
-					{@render title(row.title)}
+					{row.title}
 				</ListRow>
 			{/if}
 		{/each}

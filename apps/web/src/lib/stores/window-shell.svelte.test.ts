@@ -105,6 +105,16 @@ describe('opening in place', () => {
 		expect(main()).toBe('/day/day_2026-12-02');
 		expect(shell.main?.id).toBe(id);
 	});
+
+	it('with replace, takes the place of the entry it is on', () => {
+		shell.open('/day/day_2026-12-01');
+		shell.openInPlace('/day/day_2026-12-02');
+		shell.openInPlace('/day/day_2026-12-03', { replace: true });
+		shell.openInPlace('/day/day_2026-12-04', { replace: true });
+		expect(main()).toBe('/day/day_2026-12-04');
+		shell.goBack();
+		expect(main()).toBe('/day/day_2026-12-01');
+	});
 });
 
 describe('the side pane', () => {

@@ -1086,11 +1086,13 @@ class WindowShellStore {
 		return this.pushMain(makeTab({ ...fields, route: effectiveRoute }));
 	}
 
-	/** Navigate one tab in place, pushing onto its own history. */
-	private walk(tabId: string, route: string, fields: TabFields): string {
+	/** Navigate one tab in place, pushing onto its own history, or with
+	 *  `replace`, taking the place of the entry it is on. */
+	private walk(tabId: string, route: string, fields: TabFields, replace = false): string {
 		const next = this.patchTab(tabId, (t) => {
 			const base = t.history.slice(0, t.historyIndex + 1);
-			base.push(route);
+			if (replace && base.length > 0) base[base.length - 1] = route;
+			else base.push(route);
 			const { history, index } = this.capHistory(base, base.length - 1);
 			return { ...t, ...fields, route, history, historyIndex: index, scrollPosition: 0 };
 		});
@@ -1230,8 +1232,10 @@ class WindowShellStore {
 	 * Open a route in the item in front, in place: its view stays mounted and
 	 * Back walks that item's own history. Moving from one day to another uses
 	 * it, so the days list beside the page keeps its place and its scroll.
+	 * With `replace` the route takes the place of the entry the item is on,
+	 * so stepping through a list with the arrow keys leaves one Back entry.
 	 */
-	openInPlace(route: string, surface?: Surface): string {
+	openInPlace(route: string, { surface, replace = false }: { surface?: Surface; replace?: boolean } = {}): string {
 		if (this.wantsSide(surface)) return this.openSideHere(route);
 		const main = this.main;
 		const { effectiveRoute, fields } = this.identityFromRoute(route);
@@ -1240,7 +1244,7 @@ class WindowShellStore {
 			this.focus = 'main';
 			return main.id;
 		}
-		return this.walk(main.id, effectiveRoute, fields);
+		return this.walk(main.id, effectiveRoute, fields, replace);
 	}
 
 	/** The new chat on a surface that has no message yet, if there is one. */

@@ -27,8 +27,9 @@
 		/** The row whose page is beside the list: a day's `YYYY-MM-DD`, or a subject's id. */
 		current: string | null;
 		onKind: (kind: ListKind) => void;
-		onOpenDay: (date: string) => void;
-		onOpenSubject: (id: string) => void;
+		/** `step` is a move with the arrow keys. */
+		onOpenDay: (date: string, step?: boolean) => void;
+		onOpenSubject: (id: string, step?: boolean) => void;
 		onHide: () => void;
 	}
 

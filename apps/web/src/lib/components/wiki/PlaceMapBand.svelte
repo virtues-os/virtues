@@ -2,12 +2,14 @@
 	PlaceMapBand: a place page opens on a map of the place, drawn as a band
 	across the head of the page, where a day page has its painting. A place
 	gets no picture: the map is its cover. The pin is the place, and its
-	address (or, without one, its coordinates) sits on the map in glass.
+	address, when your server has one, sits on the map in glass.
 
 	The band is a still map: it scrolls with the page and takes no drag or
-	zoom. It opens at the deepest zoom that still has detail there
-	(`detailZoomAt`), no closer than a street. The basemap is your server's
-	own map files, in the app's theme.
+	zoom. Every place your server's map files have streets for opens at one
+	street scale, so two places read alike; elsewhere the map opens as close
+	as it still has detail (`detailZoomAt`). The basemap is your server's own
+	map files, in the app's theme. While the veil is on (`hidden`) the map is
+	blurred and the address is left off, as a day's cover is blurred.
 
 	`full` is the band under the desktop's action toolbar: it runs from the
 	pane's top edge and from side to side, like DayCover's, and the pin sits
@@ -22,15 +24,18 @@
 	interface Props {
 		lat: number;
 		lon: number;
-		/** What the pill says: the address, or the coordinates. */
-		label: string;
+		/** The address, for the pill. Without one there is no pill. */
+		label?: string | null;
 		full?: boolean;
+		/** The veil is on. */
+		hidden?: boolean;
 	}
 
-	let { lat, lon, label, full = false }: Props = $props();
+	let { lat, lon, label = null, full = false, hidden = false }: Props = $props();
 
-	/** Street level: closer shows a few buildings and no sense of where. */
-	const MAX_ZOOM = 16;
+	/** One street scale for every place with street detail (home's squares
+	 *  have more, the regions you visited have this much). */
+	const STREET_ZOOM = 15;
 	/** Half the toolbar's height, so the pin sits in the middle of the band below it. */
 	const UNDER_TOOLBAR_PX = 26;
 
@@ -39,7 +44,7 @@
 	let pin: import("leaflet").Marker | null = null;
 	let unfollow: (() => void) | null = null;
 	let resize: ResizeObserver | null = null;
-	let zoom = MAX_ZOOM;
+	let zoom = STREET_ZOOM;
 	/** The band was removed, perhaps while Leaflet was still loading. */
 	let gone = false;
 
@@ -80,7 +85,7 @@
 		});
 		resize.observe(container);
 		unfollow = themedBasemap(map);
-		zoom = Math.min(MAX_ZOOM, await detailZoomAt(lat, lon));
+		zoom = Math.min(STREET_ZOOM, await detailZoomAt(lat, lon));
 		frame();
 	});
 
@@ -90,7 +95,7 @@
 		if (!map) return;
 		void detailZoomAt(at[0], at[1]).then((z) => {
 			if (lat !== at[0] || lon !== at[1]) return;
-			zoom = Math.min(MAX_ZOOM, z);
+			zoom = Math.min(STREET_ZOOM, z);
 			frame();
 		});
 	});
@@ -104,9 +109,11 @@
 	});
 </script>
 
-<figure class="band-wrap" class:full aria-label="A map of this place">
+<figure class="band-wrap" class:full class:veiled={hidden} aria-label="A map of this place">
 	<div class="band" bind:this={container}></div>
-	<figcaption class="tag"><span class="chip lq">{label}</span></figcaption>
+	{#if label && !hidden}
+		<figcaption class="tag"><span class="chip lq">{label}</span></figcaption>
+	{/if}
 </figure>
 
 <style>
@@ -123,6 +130,18 @@
 		/* Leaflet's panes stack to 700; the page's toolbar and menus sit above the band. */
 		isolation: isolate;
 		z-index: 0;
+	}
+
+	/* Under the veil the map keeps its colors and loses its streets and names. */
+	.band :global(.leaflet-pane),
+	.band :global(.leaflet-control-container) {
+		transition: filter var(--motion-layout) var(--ease-premium);
+	}
+	.veiled .band :global(.leaflet-pane) {
+		filter: blur(14px);
+	}
+	.veiled .band :global(.leaflet-control-container) {
+		visibility: hidden;
 	}
 
 	/* On a phone a 3:1 band is too thin to show a street. */

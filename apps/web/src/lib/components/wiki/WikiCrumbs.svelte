@@ -7,24 +7,26 @@
 	is not a link.
 
 	On the desktop this draws the line above the heading (PageParent): the
-	nearest parent, which opens the whole path as a menu. On the phone it
-	draws the breadcrumb: the day page puts it in its own bar, on the line
+	nearest parent, which opens the whole path as a menu. A page that opens
+	on a cover draws it below the cover. With the list beside the page the
+	line is left out, since the list's head names the parent. On the phone
+	it draws the breadcrumb: the day page puts it in its own bar, on the line
 	with the day's controls, and pages without a bar pass `bar` to get a row
-	of the same height. Either way the path is published (usePageCrumbs) for
-	the toolbar, which lies over a cover.
+	of the same height. Either way the path is published (usePageCrumbs).
 -->
 <script lang="ts">
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { usePageCrumbs } from "$lib/stores/paneActions.svelte";
 	import { wikiCrumb, type Crumb, type CrumbPath } from "$lib/tabs/crumbs";
 	import PageParent from "$lib/components/tabs/PageParent.svelte";
+	import { listBeside } from "$lib/wiki/listBeside";
 
 	interface Props {
 		/** Below Wiki: the parents with their hrefs, then the page. */
 		path: Crumb[];
 		bar?: boolean;
-		/** The page opens on a cover under the toolbar (`CrumbPath.overCover`),
-		 *  and no line is drawn here. */
+		/** The page opens on a cover under the toolbar (`CrumbPath.overCover`).
+		 *  The page draws this below its cover. */
 		overCover?: boolean;
 	}
 
@@ -32,6 +34,8 @@
 
 	const full = $derived<CrumbPath>({ glyph: "wiki", crumbs: [wikiCrumb(), ...path], overCover });
 	const where = usePageCrumbs(() => full);
+	// With the list beside the page, its head names the parent already.
+	const beside = listBeside();
 
 	// A plain link changes the browser's URL and leaves the tab where it was,
 	// so a click moves the tab itself, the way the day page steps between
@@ -49,9 +53,9 @@
 	{:else}
 		{@render crumbs()}
 	{/if}
-{:else if !overCover}
+{:else}
 	<!-- The page's first line keeps some air under the toolbar. -->
-	<div class="crumb-space"><PageParent path={full} /></div>
+	<div class="crumb-space">{#if !beside()}<PageParent path={full} />{/if}</div>
 {/if}
 
 {#snippet crumbs()}

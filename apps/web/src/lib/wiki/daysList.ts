@@ -2,7 +2,7 @@
  * The days list beside a day page: each day's date and nothing else, newest
  * first. A day with a page reads in full ink, a day with records and no page
  * reads quieter, and a run of days with nothing recorded folds into one
- * small row ("1–3 December 2026"). A little air separates the weeks.
+ * small row ("December 1–3, 2026"). A little air separates the weeks.
  *
  * Everything here is pure, so the list's shape is tested without a page.
  */
@@ -22,15 +22,8 @@ export interface ListedDay {
 	article?: string | null;
 }
 
-/**
- * A row's title, in three parts so the day numbers line up in a slot of
- * their own: "13", "December", "2026".
- */
-export interface DayTitle {
-	n: string;
-	month: string;
-	year: string;
-}
+/** A row's title, month first as the rest of the app writes a date: "December 13, 2026". */
+export type DayTitle = string;
 
 export type DayRow =
 	| { kind: 'day'; date: string; title: DayTitle; page: boolean; today: boolean }
@@ -39,23 +32,19 @@ export type DayRow =
 
 export function dayTitle(slug: string): DayTitle {
 	const d = parseDateSlug(slug);
-	return { n: String(d.getDate()), month: MONTHS[d.getMonth()], year: String(d.getFullYear()) };
+	return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
-/** "1–3 December 2026", or "30 November – 2 December 2026" across a month. */
+/** "December 1–3, 2026", or "November 30 – December 2, 2026" across a month. */
 export function gapTitle(from: string, to: string): DayTitle {
 	const a = parseDateSlug(from);
 	const b = parseDateSlug(to);
 	if (from === to) return dayTitle(from);
 	if (a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()) {
-		return { n: `${a.getDate()}–${b.getDate()}`, month: MONTHS[b.getMonth()], year: String(b.getFullYear()) };
+		return `${MONTHS[b.getMonth()]} ${a.getDate()}–${b.getDate()}, ${b.getFullYear()}`;
 	}
-	const aYear = a.getFullYear() === b.getFullYear() ? '' : ` ${a.getFullYear()}`;
-	return {
-		n: String(a.getDate()),
-		month: `${MONTHS[a.getMonth()]}${aYear} – ${b.getDate()} ${MONTHS[b.getMonth()]}`,
-		year: String(b.getFullYear()),
-	};
+	const aYear = a.getFullYear() === b.getFullYear() ? '' : `, ${a.getFullYear()}`;
+	return `${MONTHS[a.getMonth()]} ${a.getDate()}${aYear} – ${MONTHS[b.getMonth()]} ${b.getDate()}, ${b.getFullYear()}`;
 }
 
 function addDays(slug: string, n: number): string {

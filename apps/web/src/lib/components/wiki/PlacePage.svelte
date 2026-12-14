@@ -16,6 +16,8 @@
 	import type { WikiPlaceApi } from "$lib/wiki/api";
 	import PlaceMapBand from "./PlaceMapBand.svelte";
 	import { usePageActions } from "$lib/stores/paneActions.svelte";
+	import { veil } from "$lib/stores/veil.svelte";
+	import { subjectDetail } from "$lib/wiki/subjectsList";
 	import EntityArticleSection from "./EntityArticleSection.svelte";
 	import WikiCrumbs from "./WikiCrumbs.svelte";
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
@@ -42,10 +44,13 @@
 	const coordinates = $derived(
 		page.latitude && page.longitude ? { lat: page.latitude, lng: page.longitude } : null
 	);
-	/** What the map's pill says: the address, or where it is without one. */
-	const mapLabel = $derived(
-		page.address?.trim() || (coordinates ? `${coordinates.lat.toFixed(5)}, ${coordinates.lng.toFixed(5)}` : ""),
-	);
+	const address = $derived(page.address?.trim() || null);
+	/** The quiet word under the name, the same word the list beside shows. A
+	 *  place with no category is a "Place"; one whose category only repeats
+	 *  its name (Home) has none. */
+	const kindWord = $derived(page.category ? subjectDetail(page.category, page.name) : "Place");
+	/** A place with no map shows its address under its name, unless the veil is on. */
+	const metaAddress = $derived(!coordinates && !veil.hiding ? address : null);
 	// The page has no controls of its own; this says whether the toolbar lies
 	// over its top, so the map can run up under it.
 	const bar = usePageActions(() => null);
@@ -82,41 +87,17 @@
 		});
 	}
 
-	/**
-	 * The badge over a place's name, from its stored category.
-	 *
-	 * This was two maps: the converter turned `cafe` into `third-place`, and
-	 * this function turned `third-place` into "Third Place". One map, one
-	 * hop. A category with no entry keeps its own word rather than becoming
-	 * "Other", which was losing information to render a vaguer label.
-	 */
-	function placeLabel(category: string | null): string {
-		const labels: Record<string, string> = {
-			home: "Home",
-			work: "Work",
-			gym: "Third Place",
-			cafe: "Third Place",
-			library: "Third Place",
-			airport: "Transit",
-			station: "Transit",
-			travel: "Travel",
-		};
-		if (!category) return "Place";
-		const key = category.toLowerCase();
-		return labels[key] ?? category.charAt(0).toUpperCase() + category.slice(1);
-	}
-
 </script>
 
 <div class="page-layout">
 	<article class="wiki-article" style:--place-col={width.css}>
 		{#if fullMap && coordinates}
-			<div class="map-bleed"><PlaceMapBand full lat={coordinates.lat} lon={coordinates.lng} label={mapLabel} /></div>
+			<div class="map-bleed"><PlaceMapBand full lat={coordinates.lat} lon={coordinates.lng} label={address} hidden={veil.hiding} /></div>
 		{/if}
 		<div style:max-width={width.css} class="page-content">
 			<WikiCrumbs bar overCover={fullMap} path={[{ label: "Places", route: "/wiki/places" }, { label: page.name }]} />
 			{#if coordinates && !fullMap}
-				<PlaceMapBand lat={coordinates.lat} lon={coordinates.lng} label={mapLabel} />
+				<PlaceMapBand lat={coordinates.lat} lon={coordinates.lng} label={address} hidden={veil.hiding} />
 			{/if}
 			<!-- Header -->
 			<header class="page-header">
@@ -125,13 +106,13 @@
 				     optional fields on a page type nothing filled. The address
 				     is what the record actually holds: on the map when there is
 				     one, here when there is not. -->
-				<div class="page-meta">
-					<span class="meta-item place-badge">{placeLabel(page.category)}</span>
-					{#if page.address && !coordinates}
-						<span class="meta-sep" aria-hidden="true">·</span>
-						<span class="meta-item">{page.address}</span>
-					{/if}
-				</div>
+				{#if kindWord || metaAddress}
+					<div class="page-meta">
+						{#if kindWord}<span class="meta-item place-badge">{kindWord}</span>{/if}
+						{#if kindWord && metaAddress}<span class="meta-sep" aria-hidden="true">·</span>{/if}
+						{#if metaAddress}<span class="meta-item">{metaAddress}</span>{/if}
+					</div>
+				{/if}
 			</header>
 
 			<hr class="divider" />

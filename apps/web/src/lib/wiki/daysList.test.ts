@@ -48,19 +48,19 @@ describe('the days list', () => {
 
 describe('a gap row', () => {
 	it('names a run inside one month by its days', () => {
-		expect(gapTitle('2026-12-01', '2026-12-03')).toEqual({ n: '1–3', month: 'December', year: '2026' });
+		expect(gapTitle('2026-12-01', '2026-12-03')).toBe('December 1–3, 2026');
 	});
 
 	it('names both months when it crosses one', () => {
-		expect(gapTitle('2026-11-30', '2026-12-02')).toEqual({ n: '30', month: 'November – 2 December', year: '2026' });
+		expect(gapTitle('2026-11-30', '2026-12-02')).toBe('November 30 – December 2, 2026');
 	});
 
 	it('names both years when it crosses one', () => {
-		expect(gapTitle('2025-12-30', '2026-01-02')).toEqual({ n: '30', month: 'December 2025 – 2 January', year: '2026' });
+		expect(gapTitle('2025-12-30', '2026-01-02')).toBe('December 30, 2025 – January 2, 2026');
 	});
 
 	it('is a plain date for a single day', () => {
-		expect(gapTitle('2026-12-02', '2026-12-02')).toEqual({ n: '2', month: 'December', year: '2026' });
+		expect(gapTitle('2026-12-02', '2026-12-02')).toBe('December 2, 2026');
 	});
 });
 

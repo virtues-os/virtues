@@ -3,7 +3,8 @@
 	page, A to Z by name, in the same rows as DaysList beside a day. A person
 	has their picture or initials before the name. A quiet word at the end
 	says what kind of person, place or organization it is, where your server
-	knows. An object with no page written yet is quieter.
+	knows. An object with no page written yet is quieter. While the veil is
+	on, every name is blurred until you point at it.
 
 	With `query` set the rows narrow to the names that have its words, the
 	ones that start with them first. ↑ and ↓ move to the row above or below
@@ -15,7 +16,8 @@
 	import PersonPicture from "./PersonPicture.svelte";
 	import { glide } from "$lib/actions/glide";
 	import { listOrganizations, listPeople, listPlaces, listThings } from "$lib/wiki/api";
-	import { byName, categoryLabel, kindLabel, matchName, type SubjectKind, type SubjectRow } from "$lib/wiki/subjectsList";
+	import { byName, kindLabel, matchName, subjectDetail, type SubjectKind, type SubjectRow } from "$lib/wiki/subjectsList";
+	import { veil } from "$lib/stores/veil.svelte";
 
 	interface Props {
 		kind: SubjectKind;
@@ -23,7 +25,8 @@
 		current: string | null;
 		/** What you are searching for; empty while you are not. */
 		query?: string;
-		onOpen: (id: string) => void;
+		/** `step` is a move with the arrow keys, which takes the place of the page in Back. */
+		onOpen: (id: string, step?: boolean) => void;
 	}
 
 	let { kind, current, query = "", onOpen }: Props = $props();
@@ -35,11 +38,11 @@
 	async function load(k: SubjectKind): Promise<SubjectRow[]> {
 		switch (k) {
 			case "person":
-				return (await listPeople()).map((p) => ({ id: p.id, name: p.name, detail: categoryLabel(p.relationship_category), picture: p.picture, page: true }));
+				return (await listPeople()).map((p) => ({ id: p.id, name: p.name, detail: subjectDetail(p.relationship_category, p.name), picture: p.picture, page: true }));
 			case "place":
-				return (await listPlaces()).map((p) => ({ id: p.id, name: p.name, detail: categoryLabel(p.category), picture: null, page: true }));
+				return (await listPlaces()).map((p) => ({ id: p.id, name: p.name, detail: subjectDetail(p.category, p.name), picture: null, page: true }));
 			case "org":
-				return (await listOrganizations()).map((o) => ({ id: o.id, name: o.name, detail: categoryLabel(o.organization_type), picture: null, page: true }));
+				return (await listOrganizations()).map((o) => ({ id: o.id, name: o.name, detail: subjectDetail(o.organization_type, o.name), picture: null, page: true }));
 			case "object":
 				return (await listThings()).map((t) => ({ id: t.id, name: t.title, detail: null, picture: null, page: t.has_article }));
 		}
@@ -102,7 +105,7 @@
 		const at = current ? shown.findIndex((r) => r.id === current) : -1;
 		const next = shown[Math.max(0, Math.min(shown.length - 1, at < 0 ? 0 : at + (e.key === "ArrowDown" ? 1 : -1)))];
 		if (next && next.id !== current) {
-			onOpen(next.id);
+			onOpen(next.id, true);
 			void tick().then(() => body?.querySelector<HTMLElement>(`[data-row="${next.id}"]`)?.focus({ preventScroll: true }));
 		}
 	}
@@ -119,12 +122,12 @@
 <div class="body" bind:this={body} onkeydown={keydown} use:glide={{ rows: ".trow", skip: (row) => row.classList.contains("on") }}>
 	{#each shown as row (row.id)}
 		{#if kind === "person"}
-			<ListRow id={row.id} on={row.id === current} detail={row.detail} onclick={() => onOpen(row.id)}>
+			<ListRow id={row.id} on={row.id === current} detail={row.detail} veiled={veil.hiding} onclick={() => onOpen(row.id)}>
 				{#snippet leading()}<PersonPicture name={row.name} picture={row.picture} size={20} />{/snippet}
 				{row.name}
 			</ListRow>
 		{:else}
-			<ListRow id={row.id} on={row.id === current} tone={row.page ? null : "quiet"} detail={row.detail} onclick={() => onOpen(row.id)}>
+			<ListRow id={row.id} on={row.id === current} tone={row.page ? null : "quiet"} detail={row.detail} veiled={veil.hiding} onclick={() => onOpen(row.id)}>
 				{row.name}
 			</ListRow>
 		{/if}
