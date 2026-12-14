@@ -7,6 +7,7 @@
 	 * starts fresh.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
+	import Favicon from "$lib/components/Favicon.svelte";
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
 	import { onMount } from "svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -354,6 +355,8 @@
 		{:else if item.kind === "record"}
 			{#if item.record.kind === "project"}
 				<span class="glyph-slot"><ProjectGlyph project={item.record.project} size={16} /></span>
+			{:else if item.record.kind === "web" && item.record.web.icon}
+				<span class="glyph-slot"><Favicon src={item.record.web.icon} size={16} /></span>
 			{:else}
 				<Icon icon={RECORD_GLYPH[item.record.kind]} width="16" class="row-icon" />
 			{/if}

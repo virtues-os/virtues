@@ -38,6 +38,7 @@
 	import { dndzone } from "svelte-dnd-action";
 	import type { DndEvent } from "svelte-dnd-action";
 	import Icon from "$lib/components/Icon.svelte";
+	import Favicon from "$lib/components/Favicon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
 	import { dndManager, type DndTabItem, type ZoneId } from "$lib/stores/dndManager.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
@@ -396,6 +397,11 @@
 		return tab.type === "web" && !!webPages.get(webPageId(tab.route))?.loading;
 	}
 
+	/** The icon of the web page a tab shows, once the page has loaded one. */
+	function webIcon(tab: Tab): string | null {
+		return tab.type === "web" ? webPages.iconOf(tab.route) : null;
+	}
+
 	/** The chat a tab shows, for its spinner and unread dot. */
 	function chatOf(tab: Tab): string | null {
 		return tab.type === "chat" ? routeToEntityId(tab.route) : null;
@@ -581,6 +587,8 @@
 						<circle class="track" cx="8" cy="8" r="6" />
 						<circle class="arc" cx="8" cy="8" r="6" stroke-dasharray="11.3 37.7" />
 					</svg>
+				{:else if !row.glyph && webIcon(tab)}
+					<Favicon src={webIcon(tab) ?? ""} size={14} />
 				{:else if glyph && isEmoji(glyph)}
 					<span class="tab-emoji">{glyph}</span>
 				{:else}

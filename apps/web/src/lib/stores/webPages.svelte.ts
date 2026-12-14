@@ -46,6 +46,9 @@ export interface WebPage {
 	/** Whether a load has finished since the page was made, so a failed
 	 *  load has a page under its message. */
 	loaded: boolean;
+	/** The page's own icon, as a PNG data address the core sends after a
+	 *  load, or null until it has. Its tab and row show it in place of the globe. */
+	icon: string | null;
 }
 
 /**
@@ -208,6 +211,7 @@ class WebPagesStore {
 			error: null,
 			errorUrl: null,
 			loaded: false,
+			icon: null,
 		};
 		this.#trim();
 		this.#save();
@@ -216,6 +220,11 @@ class WebPagesStore {
 
 	get(id: string | undefined | null): WebPage | undefined {
 		return id ? this.pages[id] : undefined;
+	}
+
+	/** The icon of the page at a `/web/<id>` route, once the core has sent it. */
+	iconOf(route: string): string | null {
+		return this.get(webPageId(route))?.icon ?? null;
 	}
 
 	/** The open pages, most recently seen first. */
@@ -380,6 +389,8 @@ class WebPagesStore {
 			case 'page': {
 				const page = this.pages[e.id];
 				if (!page) return;
+				// Another site's icon would be wrong: the globe shows until the new one arrives.
+				if (e.url && siteOf(e.url) !== siteOf(page.url)) page.icon = null;
 				if (e.url) page.url = e.url;
 				page.title = e.title;
 				page.loading = e.loading;
@@ -397,6 +408,14 @@ class WebPagesStore {
 			case 'visit': {
 				const page = this.pages[e.id];
 				if (page) page.loaded = true;
+				return;
+			}
+			case 'icon': {
+				const page = this.pages[e.id];
+				// An icon that arrives after the page went on to another site is dropped.
+				if (!page || siteOf(e.url) !== siteOf(page.url)) return;
+				page.icon = e.icon;
+				this.#save();
 				return;
 			}
 			case 'progress':
@@ -417,6 +436,7 @@ class WebPagesStore {
 					error: null,
 					errorUrl: null,
 					loaded: false,
+					icon: null,
 				};
 				this.#trim();
 				this.#save();
@@ -539,6 +559,7 @@ class WebPagesStore {
 					error: null,
 					errorUrl: null,
 					loaded: false,
+					icon: typeof p.icon === 'string' && p.icon.startsWith('data:image/') ? p.icon : null,
 				};
 			}
 		} catch {
@@ -547,7 +568,7 @@ class WebPagesStore {
 	}
 
 	#save(): void {
-		const rows = this.list.map(({ id, url, title, seenAt }) => ({ id, url, title, seenAt }));
+		const rows = this.list.map(({ id, url, title, seenAt, icon }) => ({ id, url, title, seenAt, icon }));
 		try {
 			localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
 		} catch {

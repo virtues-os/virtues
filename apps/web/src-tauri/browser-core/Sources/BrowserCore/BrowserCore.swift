@@ -401,6 +401,7 @@ final class Core: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelega
         state(id)
         emit(["type": "visit", "id": id, "url": webView.url?.absoluteString ?? "",
               "title": webView.title ?? "", "at": Date().timeIntervalSince1970 * 1000])
+        Icons.shared.find(id, webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

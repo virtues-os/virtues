@@ -329,7 +329,7 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
                     "version": ctx.webExtension.version ?? "",
                 ]
                 let icon = action?.icon(for: CGSize(width: 16, height: 16)) ?? ctx.webExtension.icon(for: CGSize(width: 16, height: 16))
-                if let png = Extensions.png(icon) { item["icon"] = png }
+                if let png = png32(icon) { item["icon"] = png }
                 if let v = waiting[id] { item["update"] = v }
                 return item
             }
@@ -339,20 +339,6 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate, WKWebExtensi
         if onlyIfChanged && key == lastList { return }
         lastList = key
         emit(["type": "extensions", "on": on, "list": list])
-    }
-
-    /// An icon as a 32-pixel PNG, for a 16-point button on a Retina screen.
-    static func png(_ image: NSImage?) -> String? {
-        guard let image, let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        image.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
-        NSGraphicsContext.restoreGraphicsState()
-        guard let data = rep.representation(using: .png, properties: [:]) else { return nil }
-        return "data:image/png;base64," + data.base64EncodedString()
     }
 
     /// Press an extension's button, drawn by the app at `rect` (CSS pixels).

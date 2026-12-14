@@ -58,6 +58,7 @@ export type WebPageEvent =
 	| { type: 'progress'; id: string; p: number }
 	| { type: 'history'; id: string; back: WebHistoryItem[]; forward: WebHistoryItem[] }
 	| { type: 'visit'; id: string; url: string; title: string; at: number }
+	| { type: 'icon'; id: string; url: string; icon: string }
 	| { type: 'opened'; id: string; opener: string; url: string; background: boolean }
 	| { type: 'closed'; id: string }
 	| { type: 'frozen'; id: string; image: string }
