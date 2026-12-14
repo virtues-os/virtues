@@ -33,7 +33,7 @@
 {#if shown.length > 0}
 	<div class="voice-transcript" class:end={align === "end"}>
 		<button type="button" class="toggle" aria-expanded={open} onclick={() => (open = !open)}>
-			<VoiceMark size={13} />
+			<VoiceMark size={16} />
 			<span>Said out loud</span>
 		</button>
 		{#if open}
@@ -69,7 +69,8 @@
 		padding: 2px 0;
 		border: 0;
 		background: none;
-		font-size: 0.8125rem;
+		/* The reply's body size, so the label reads with the text around it. */
+		font-size: var(--md-body-size);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
 	}

@@ -935,14 +935,14 @@
 	   essay layout, whose serif is for the assistant's replies. */
 	.chat-input-wrapper {
 		--prose-family: var(--font-body);
-		/* The sidebar rows' size, so what you type sits with the rest of the
-		   interface. The essay layout's larger body size is for the
-		   transcript. */
-		--prose-size: var(--text-label);
+		/* The chat's body size, so what you type is the size of the replies
+		   above it. It follows Text size with them. */
+		--prose-size: var(--md-body-size);
 	}
-	/* A phone keeps 16px: iOS zooms the page into a field set smaller. */
+	/* A phone never goes under 16px: iOS zooms the page into a field set
+	   smaller, and Small text is 15px. */
 	.chat-input-wrapper.phone {
-		--prose-size: var(--text-body);
+		--prose-size: max(var(--text-body), var(--md-body-size));
 	}
 
 	/* On a phone one row is a full pill too, like the door bar under it.
