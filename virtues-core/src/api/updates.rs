@@ -547,6 +547,22 @@ pub fn apply() -> Result<ApplyResponse> {
     // including one that just switched channels and hasn't checked yet.
     let staged = crate::cli::update::staged_release().is_some();
     let verb = if staged { RootVerb::Activate } else { RootVerb::Update };
+
+    // A second press while an update runs joins it. Starting the unit again
+    // fails on its name ("Unit virtues-update.service was already loaded"),
+    // which read as a failed update while the first one was going fine.
+    if crate::service::manager() == crate::service::Manager::Systemd
+        && crate::cli::update::unit_running(&format!("{}.service", verb.unit()))
+    {
+        return Ok(ApplyResponse {
+            unit: verb.unit().to_string(),
+            staged,
+            detail: "An update is already running. Your server restarts when it \
+                     finishes, and every connected device drops and reconnects."
+                .to_string(),
+        });
+    }
+
     // Surfaces the actual reason on failure. "Update failed" with nothing
     // behind it is the thing that sends someone to SSH into the box to find
     // out why.
