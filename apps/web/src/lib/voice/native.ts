@@ -1,7 +1,7 @@
 /**
  * The iPhone app's voice transport. The audio plugin (`VoiceSession.swift`)
  * opens the gateway's socket, reads the microphone from the recorder's tap,
- * plays the model's voice on the recorder's engine, and sends what happens
+ * plays the model's voice on an engine of its own, and sends what happens
  * back over a channel in the shape of `TransportEvent`. The transport only
  * forwards. A session's requests to your server also go through the app
  * (`postViaPhone`), over the app's own connection.

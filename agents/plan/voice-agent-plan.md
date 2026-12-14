@@ -448,8 +448,8 @@ started from the composer talks in the open chat (`chat_id` on
   (Lite wrote them; the fixed lines were not needed), and the next one
   took 4 ms.
 - **The iPhone.** `VoiceSession.swift` reads the recorder's tap (or a small
-  engine of its own when the recorder is off), plays on the recorder's
-  engine, holds the mic back while the assistant speaks on the speaker,
+  engine of its own when the recorder is off), plays on an engine that has
+  only the speaker, holds the mic back while the assistant speaks on the speaker,
   and lets you talk over it on headphones. It builds for the simulator and
   a device, and the shell's command surface is 27; it has not run yet. The
   voice button shows only on an app with surface 27.
@@ -557,12 +557,13 @@ Built and compiled for the simulator:
   of silence, so the microphone stayed shut for up to 0.8 seconds after the
   last word. `WakeTalk` now finds the last sample above -40 dBFS in each
   clip and opens the microphone 0.2 seconds after it.
-- **The speaker is wired in when the assistant first speaks.** Putting the
-  player on the recorder's engine moves the recorder to a new engine, and
-  the microphone delivers nothing while that happens. That used to happen
-  when the session opened, which is often while you answer the greeting.
-  The session now reads the recorder's tap from the start and attaches the
-  player on the first audio from the model (`VoiceSession.play`).
+- **The speaker has an engine of its own.** The session reads the
+  recorder's tap from the start, and the first audio from the model starts
+  an engine with only the speaker beside the recorder's
+  (`VoiceSession.play`); it stops when the session ends. The player used to
+  go on the recorder's own engine. Rewiring that engine when the assistant
+  first spoke and again when the session ended could stop the app's audio,
+  and the recorder then stayed off until the app was opened.
 - **The close sound.** `VoiceCue.swift` plays two falling notes in the
   voice of cuelume's Press theme, rendered with cuelume from our own recipe
   (`WakeWord/close.wav`), when a session ends for any reason, a failed start
@@ -632,8 +633,7 @@ the composer. Built for the Mac and the browser:
   15 more and it says goodbye and the session ends. Your code keeps the
   clock and the model only says the line. Speech resets it, a request in
   flight holds it, and the 10-minute limit stays. The session keeps running
-  with the phone locked; one that ends there leaves the recorder's engine
-  running and takes its player off when the app comes back.
+  with the phone locked, and the recorder keeps recording when it ends.
 - Settings has a voice picker (six voices, a greeting clip as each one's
   sample), stored as `app_assistant_profile.voice` (migration 0177), which
   sessions and greetings use when a request names none.

@@ -14,16 +14,17 @@ import Tauri
 ///
 /// The microphone is shared with the always-on recorder (`AudioRecorder`).
 /// While the recorder is armed, this reads the buffers its input tap already
-/// receives (the "voice" tap sink) and plays through a player node on the
-/// recorder's engine, so there is one engine and one audio session. While it
-/// is not, this runs a small engine of its own for as long as the session
+/// receives (the "voice" tap sink) and plays through an engine that has only
+/// the speaker (`speakerEngine`), on the same audio session. The speaker
+/// engine starts when the assistant first speaks (`play`) and stops when the
+/// session ends. While the recorder is not armed, this runs a small engine of
+/// its own with the microphone and the speaker for as long as the session
 /// lasts, as dictation does.
 ///
-/// Putting the player on the recorder's engine moves the recorder to a new
-/// engine, and the microphone delivers nothing while that happens. So the
-/// player goes on when the assistant first speaks (`play`), which is after
-/// you have stopped talking, and not when the session opens, which is often
-/// while you answer a wake's greeting.
+/// A session never changes the recorder's engine. Playing on it meant
+/// rewiring the engine that records when the assistant first spoke and again
+/// when the session ended, and that left the app's audio stopped, with the
+/// recorder off until you opened the app.
 ///
 /// Every session ends with the close sound (`VoiceCue`), a failed start
 /// included.
@@ -94,6 +95,10 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   /// A response the person talked over. Its remaining audio is dropped.
   private var interruptedResponse = ""
   private var onRecorder = false
+  /// The engine the player is on while the session reads the recorder's tap.
+  private var speakerEngine: AVAudioEngine?
+  /// The speaker engine stopped and would not start again; logged once.
+  private var speakerDownNoted = false
   private var ownEngine: AVAudioEngine?
   private var routeObserver: NSObjectProtocol?
 
@@ -259,8 +264,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
 
   // MARK: Audio, on `q`
 
-  /// Start capture and playback, on the recorder's engine when it is armed,
-  /// on an engine of our own when it is not. Nil, or a sentence for the page.
+  /// Start capture and playback: the recorder's tap and, from the first
+  /// sound, the speaker engine when the recorder is armed; an engine of our
+  /// own with both when it is not. Nil, or a sentence for the page.
   private func startAudio() -> String? {
     playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
     let send = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: true)!
@@ -295,8 +301,8 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
 
     if AudioRecorder.shared.recording {
       // The recorder's tap is already running, so the microphone is read
-      // from here on with no gap. The player joins when there is something
-      // to play (`play`).
+      // from here on with no gap. The speaker engine starts when there is
+      // something to play (`play`).
       AudioRecorder.shared.setTapSink("voice") { [weak self] buffer in self?.feed(buffer) }
       onRecorder = true
       return nil
@@ -355,6 +361,45 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     return nil
   }
 
+  /// Start the engine that plays the assistant beside the recorder: the
+  /// player wired to the speaker, and no microphone, since the input node is
+  /// never read. It joins the audio session the recorder keeps active, so it
+  /// starts in the background as well. Nil, or a sentence for the page.
+  private func startSpeakerEngine() -> String? {
+    let engine = AVAudioEngine()
+    engine.attach(player)
+    // Reading `mainMixerNode` wires the mixer to the speaker.
+    engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+    engine.prepare()
+    do {
+      try engine.start()
+    } catch {
+      engine.detach(player)
+      WakeTalk.shared.diag?("voice: the speaker engine would not start: \(error.localizedDescription)")
+      return "Talking couldn't use the speaker. Try again in a moment."
+    }
+    speakerEngine = engine
+    speakerDownNoted = false
+    WakeTalk.shared.diag?("voice: speaker engine started")
+    return nil
+  }
+
+  /// A route change, such as headphones coming or going, stops an engine.
+  /// The speaker engine starts again on the next sound. True when it runs.
+  private func restartSpeaker(_ engine: AVAudioEngine) -> Bool {
+    guard engine === speakerEngine else { return false }
+    do {
+      try engine.start()
+      return true
+    } catch {
+      if !speakerDownNoted {
+        speakerDownNoted = true
+        WakeTalk.shared.diag?("voice: the speaker engine stopped and would not start again: \(error.localizedDescription)")
+      }
+      return false
+    }
+  }
+
   /// `closing` is how long the close sound plays: an audio session this
   /// class activated stays active that long, or the sound would be cut.
   private func stopAudio(closing: TimeInterval) {
@@ -365,8 +410,15 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     }
     if onRecorder {
       AudioRecorder.shared.setTapSink("voice", nil)
-      AudioRecorder.shared.detachVoicePlayer(player)
       onRecorder = false
+    }
+    // The recorder keeps its engine and the audio session, so only the
+    // speaker engine stops.
+    if let engine = speakerEngine {
+      player.stop()
+      engine.stop()
+      speakerEngine = nil
+      WakeTalk.shared.diag?("voice: speaker engine stopped")
     }
     if let engine = ownEngine {
       player.stop()
@@ -464,19 +516,18 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       let s = src.bindMemory(to: Int16.self)
       for i in 0..<frames { dst[i] = Float(Int16(littleEndian: s[i])) / 32768 }
     }
-    // The first sound of a session on the recorder's engine puts the player
-    // on it. A second engine on the microphone beside a running recorder
-    // fights it for the shared session, so a refused attach ends the session.
-    let first = onRecorder && player.engine == nil
+    // The first sound of a session that reads the recorder's tap starts the
+    // speaker engine. A speaker engine that will not start ends the session.
+    let first = onRecorder && speakerEngine == nil
     let moved = first && VoiceCue.toSpeaker()
-    if first, !AudioRecorder.shared.attachVoicePlayer(player, format: playFormat) {
-      finish(reason: "error", message: "Talking couldn't use the speaker. Try again in a moment.")
+    if first, let failure = startSpeakerEngine() {
+      finish(reason: "error", message: failure)
       return
     }
     // Starting a player whose engine is not running raises an exception
-    // Swift cannot catch. The recorder's engine can be down for a moment
-    // while it re-arms; that audio is dropped.
-    guard let engine = player.engine, engine.isRunning else {
+    // Swift cannot catch. Audio that finds the engine stopped, and the
+    // speaker engine unable to start again, is dropped.
+    guard let engine = player.engine, engine.isRunning || restartSpeaker(engine) else {
       if first { WakeTalk.shared.diag?("voice: the first sound was dropped, the engine is not running") }
       return
     }
@@ -495,7 +546,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
 
   /// One scheduled buffer finished playing, or was flushed by `stop`.
   private func played(by node: AVAudioPlayerNode) {
-    // A previous session's player flushes its buffers as it is detached.
+    // A previous session's player flushes its buffers as it stops.
     guard node === player, queued > 0 else { return }
     queued -= 1
     if queued == 0 { drained() }
