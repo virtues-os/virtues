@@ -1705,10 +1705,25 @@ mod order_tests {
         let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let embedder = flaky_endpoint(down, "unused", "static").await;
 
+        // The run is killed once the first page is saved, while it waits on
+        // the second.
         let run = drain_with(&pool, &embedder, 10);
-        let killed = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
+        tokio::pin!(run);
+        let first_saved = async {
+            while chunks_of(&pool, "page-first").await.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            ended = &mut run => panic!("the run ended before it was killed: {ended:?}"),
+            saved = tokio::time::timeout(std::time::Duration::from_secs(10), first_saved) => {
+                saved.expect("the first page was saved");
+            }
+        }
+        let waiting = tokio::time::timeout(std::time::Duration::from_millis(200), &mut run).await;
+        assert!(waiting.is_err(), "the run was still waiting on the second page");
+        drop(run);
 
-        assert!(killed.is_err(), "the run was still waiting on the second page");
         assert!(!chunks_of(&pool, "page-first").await.is_empty(), "the first page was saved");
         assert!(chunks_of(&pool, "page-stuck").await.is_empty());
     }

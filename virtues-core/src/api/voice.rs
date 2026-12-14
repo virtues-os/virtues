@@ -72,8 +72,9 @@ const FOLLOW_LIMIT: Duration = Duration::from_secs(60 * 60);
 
 /// After a turn ends with nobody waiting, how long a wait may still arrive
 /// and collect the reply before it becomes a notice. Covers the moment
-/// between one wait answering "working" and the next one arriving.
-const NOTICE_GRACE: Duration = Duration::from_secs(5);
+/// between one wait answering "working" and the next one arriving. A test
+/// waits a tenth of a second, since no device is asking again.
+const NOTICE_GRACE: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(5) };
 
 /// How long an answer stays on the notice list, like a reminder.
 const ANSWER_FRESH: chrono::Duration = chrono::Duration::hours(24);

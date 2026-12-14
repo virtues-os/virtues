@@ -2274,7 +2274,7 @@ mod tests {
         let going = skills::create_run(&pool, Some("again-skill"), "manual").await.unwrap();
         let skipped = prepare_run(&deps, "again-skill", "after", false).await.unwrap();
         assert!(matches!(skipped, PrepareOutcome::Early(SkillRunResult { status: SkillRunStatus::Skipped, .. })));
-        assert_eq!(runs_with(&pool, "again-skill", "after", "success", 1).await, 0, "nothing starts while it runs");
+        assert_eq!(runs_with(&pool, "again-skill", "after", "success", 0).await, 0, "nothing starts while it runs");
 
         skills::complete_run(&pool, &going.id, "success", 0, None, Some("done")).await.unwrap();
         let ended = SkillRunResult { run_id: Some(going.id), status: SkillRunStatus::Success, summary: String::new(), error: None };
