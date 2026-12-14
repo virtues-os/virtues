@@ -1292,6 +1292,9 @@ public final class AudioRecorder: NSObject {
     }
   }
 
+  /// The restart reason of an engine configuration change (`handleConfigChange`).
+  private static let configChange = "config-change"
+
   private func startEngine(reason: String) {
     // CarPlay gate, checked twice. Before activation covers a launch that
     // happens inside the car (no route-change notification ever fires for a
@@ -1308,11 +1311,21 @@ public final class AudioRecorder: NSObject {
     // session alone, a refused start comes after everything else ran.
     var step = "session"
     do {
-      try configureSession()
-      if carPlayRoute() {
-        enterCarPlayPause(reason: "post-activate/\(reason)")
-        releaseSession()
-        return
+      // A configuration change stops the engine and leaves the session as it
+      // was: still ours, still active, on the route the change settled on. Its
+      // restart starts the engine and calls nothing on the session. A session
+      // call can move the output, a moved output stops the engine that was
+      // just started, and that asks for another restart: after a Bluetooth
+      // device disconnects, that cycle ran twice a second for minutes and kept
+      // no audio. If the engine will not start here, the watchdog's next try
+      // configures the session in full.
+      if reason != Self.configChange {
+        try configureSession()
+        if carPlayRoute() {
+          enterCarPlayPause(reason: "post-activate/\(reason)")
+          releaseSession()
+          return
+        }
       }
       let input = engine.inputNode
       // ALWAYS tear down and reinstall the tap. After an interruption iOS can leave
@@ -1493,6 +1506,8 @@ public final class AudioRecorder: NSObject {
     }
   }
 
+  private static let ioBufferSeconds: TimeInterval = 0.093
+
   private func configureSession() throws {
     // `.playAndRecord` + [.mixWithOthers, .allowBluetoothA2DP], mode `.default`.
     // The coexistence recipe, tuned on-device. Why each option:
@@ -1532,11 +1547,25 @@ public final class AudioRecorder: NSObject {
         throw SessionStepError(step: "category", underlying: error)
       }
     }
+    // Like the category, each preference below is set only when the session
+    // does not already have it. Every start of the engine comes through here,
+    // and the phone's log shows the output going to the earpiece and back to
+    // the speaker on each one. Which call sends it to the earpiece is not
+    // known, so none of them repeats what the session already has.
+    //
     // Largest IO buffer iOS grants (~93ms / 4096 frames vs the ~23ms default):
     // ~4× fewer audio-thread wakeups, which matters for a 24/7 capture graph.
     // Ambient recording has no latency requirement. Best-effort — iOS clamps.
-    try? session.setPreferredIOBufferDuration(0.093)
-    if let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+    if abs(session.preferredIOBufferDuration - Self.ioBufferSeconds) > 0.001 {
+      try? session.setPreferredIOBufferDuration(Self.ioBufferSeconds)
+    }
+    // The built-in microphone counts as pinned only while it is also the
+    // input in use, so a headset that took the input over is still replaced.
+    let micPinned = session.preferredInput?.portType == .builtInMic
+      && session.currentRoute.inputs.map { $0.portType } == [.builtInMic]
+    if !micPinned,
+      let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic })
+    {
       try? session.setPreferredInput(builtIn)
     }
     // Fewer deaths to recover from: when an incoming call shows as a banner
@@ -1545,12 +1574,14 @@ public final class AudioRecorder: NSObject {
     // declined or ignored call no longer leaves the recorder down. No effect
     // for people who use full-screen call alerts. Best-effort, like the two
     // preferences above.
-    if #available(iOS 14.5, *) {
+    if #available(iOS 14.5, *), !session.prefersNoInterruptionsFromSystemAlerts {
       try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
     }
     // The wake phrase taps and buzzes while the mic is open; iOS mutes both
     // during recording unless this is set.
-    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+    if !session.allowHapticsAndSystemSoundsDuringRecording {
+      try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+    }
     do {
       try session.setActive(true, options: .notifyOthersOnDeactivation)
     } catch {
@@ -2232,7 +2263,7 @@ public final class AudioRecorder: NSObject {
       if self.tapInstalled { self.engine.inputNode.removeTap(onBus: 0); self.tapInstalled = false }
       if self.engine.isRunning { self.engine.stop() }
       self.recording = false
-      self.recover("config-change", after: [0.25])
+      self.recover(Self.configChange, after: [0.25])
     }
   }
 
