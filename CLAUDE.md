@@ -198,8 +198,15 @@ Because every workspace links into that one directory, **a binary name must be
 unique across all of them.** Two bins with one name overwrite each other's
 `debug/<name>`, and cargo restores the right one only on its next build of that
 package — anything that execs the path in between runs the wrong program. The
-Mac app's bin is `virtues-app` for this reason; it still ships as `virtues`
-through `mainBinaryName`.
+Mac app's bin is `virtues-app` for this reason.
+
+The app still ships as `virtues`. `tauri build` renames the binary to
+`mainBinaryName` inside the target dir, and without `--target` that is the
+server's own `debug/virtues` or `release/virtues`. So the base
+`tauri.conf.json` does not set it. The Mac release passes
+`--config src-tauri/tauri.macos-release.conf.json` (in `release-mac.yml` and
+`tools/build-mac-app.sh`). Linux, Windows and iOS set it in their platform
+files, which only their own builds merge.
 
 Do not move this setting to `~/.cargo/config.toml`. Other unrelated Rust
 projects live on this machine, and `cargo clean` in any of them deletes the

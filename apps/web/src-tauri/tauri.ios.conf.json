@@ -1,5 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "mainBinaryName": "virtues",
   "identifier": "com.virtues.app",
   "version": "1.2.32",
   "build": {
