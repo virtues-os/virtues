@@ -13,9 +13,9 @@
 	    place is a wiki place; this screen and the place's own page on the
 	    desktop are the two doors to the same flag.
 	  - Alerts and wake phrase: Notify me if recording stops (the gap
-	    nudge), and Listen for "Hey Virtues", the phone's wake phrase, shown
-	    only on a native build that reports it. How recording works, the
-	    consent text, folds under them.
+	    nudge), and Listen for "Hey Virtues", the phone's wake phrase, which
+	    opens a voice session. It shows only on a native build that reports
+	    it. How recording works, the consent text, folds under them.
 
 	Everything here is mute-don't-release: the mic stays armed, chunks stop
 	being written, and the box is told why (a metadata-only marker).
@@ -80,13 +80,9 @@
 	}
 
 	// ── Wake phrase ──────────────────────────────────────────────────────
-	function toggleWakePhrase() {
-		void call("set_wake_phrase", { enabled: !audio.wakePhrase });
-	}
-
-	async function toggleTalkBack() {
-		const on = !audio.wakeTalkBack;
-		await call("set_wake_talk_back", { enabled: on });
+	async function toggleWakePhrase() {
+		const on = !audio.wakePhrase;
+		await call("set_wake_phrase", { enabled: on });
 		if (on) void syncGreetings();
 	}
 
@@ -357,14 +353,9 @@
 	{#if audio.wakePhrase !== undefined}
 		<div class="switch-row">
 			<span class="name">Listen for "Hey Virtues"</span>
-			<Switch checked={!!audio.wakePhrase} label="Listen for Hey Virtues" onchange={toggleWakePhrase} />
+			<Switch checked={!!audio.wakePhrase} label="Listen for Hey Virtues" onchange={() => void toggleWakePhrase()} />
 		</div>
-		{#if audio.wakePhrase && audio.wakeTalkBack !== undefined}
-			<div class="switch-row">
-				<span class="name">Answer out loud</span>
-				<Switch checked={!!audio.wakeTalkBack} label="Answer out loud" onchange={() => void toggleTalkBack()} />
-			</div>
-		{/if}
+		<p class="note">When you say "Hey Virtues", your assistant answers out loud.</p>
 	{/if}
 	<Fold label="How recording works" sub="What it records, consent, and where your audio goes.">
 		<p class="kind">What it records</p>

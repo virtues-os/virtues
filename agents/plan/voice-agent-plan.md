@@ -15,10 +15,13 @@ This plan extended [request-feedback-plan.md](request-feedback-plan.md),
 whose silent path had the phone hear "Hey Virtues", buzz, cut the recording
 early, and `skills/spoken-requests` act on the transcript a minute later.
 That path was retired on 2026-12-14: a live session is now the only way a
-spoken request acts. With talk back off, the phone still buzzes and cuts
-the recording on the phrase, but nothing reads that recording for a
-request. The phone should stop listening for the phrase when talk back is
-off; that needs an iOS release.
+spoken request acts. The phone app followed the same day (not yet in a
+release): "Answer out loud" is gone, so "Listen for \"Hey Virtues\"" is the
+one switch and a wake always goes to talk back. A wake no session takes
+goes no further than the buzz; it is not cut or uploaded early. A phone
+that had "Answer out loud" off turns the phrase off once, so it does not
+start opening voice sessions you had turned off. The sections below that
+describe the silent path are what was built at the time.
 
 ## What it is for
 
@@ -665,6 +668,8 @@ Each has a proposed answer.
    last voice chat if it is under ten minutes old.
 4. **Talk back on by default?** Decided 2026-12-09: on by default, with a
    switch, "Answer out loud", to turn it off. The owner: "On by default".
+   On 2026-12-14 the switch went with the silent path: talk back is what the
+   wake phrase does, and "Listen for \"Hey Virtues\"" turns both off.
 5. **Speaker or headphones.** Proposed: answer on whatever the phone is
    playing to, the speaker included, with a second switch, "Only through
    headphones", for people who use the phone in shared spaces.

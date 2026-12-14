@@ -56,9 +56,6 @@ impl<R: Runtime> Audio<R> {
   pub fn stop_dictation(&self) -> crate::Result<()> {
     Ok(())
   }
-  pub fn set_wake_talk_back(&self, _enabled: bool) -> crate::Result<AudioStatus> {
-    Ok(unavailable())
-  }
   pub fn wake_listen(&self, _on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
     Ok(())
   }

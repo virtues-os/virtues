@@ -206,11 +206,6 @@ async fn ingest_one(db: &PgPool, record: &Value) -> Result<bool> {
     if let Some(reason) = record.get("muted_by").and_then(|v| v.as_str()) {
         metadata.insert("muted_by".into(), Value::String(reason.to_string()));
     }
-    // The phone cut this chunk when it heard the wake phrase ("Hey Virtues"):
-    // transcription takes it first, on the faster tier.
-    if record.get("wake").and_then(|v| v.as_bool()) == Some(true) {
-        metadata.insert("wake".into(), Value::Bool(true));
-    }
     // A live voice session ran during this chunk: its words are a
     // conversation the assistant already answered.
     if record.get("voice").and_then(|v| v.as_bool()) == Some(true) {

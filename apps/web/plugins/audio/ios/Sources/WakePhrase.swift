@@ -3,23 +3,25 @@ import AVFoundation
 import CoreHaptics
 import CoreML
 import Foundation
+import Speech
 
 /// Listens for "Hey Virtues" in the audio the recorder is already taking.
 ///
 /// The recorder hands every converted buffer (16 kHz mono float) to `feed`.
 /// Three Core ML models run once per 80 ms: a mel spectrogram, a speech
 /// embedding and the phrase classifier (openWakeWord's chain). When the
-/// phrase is heard, the phone taps and buzzes at once, then waits for the
-/// request to end and asks the recorder to cut the recording and upload it,
-/// so the request reaches the server in seconds instead of at the next
-/// five-minute cut. With talk back on, `WakeTalk` also hands the wake to a
-/// live voice session.
+/// phrase is heard, the phone taps and buzzes at once and `WakeTalk` hands
+/// the wake to a live voice session. A live session is the only thing a wake
+/// starts: your server does not read ordinary recordings for requests.
 ///
 /// Nothing here leaves the phone. Muted audio never reaches `feed`.
 final class WakePhrase {
   static let shared = WakePhrase()
 
   private static let enabledKey = "virtues.wakePhrase.enabled"
+  /// The switch for answering a wake out loud, from builds where a wake with
+  /// it off was uploaded for your server to read. Read once, then removed.
+  private static let oldTalkBackKey = "virtues.wakeTalkBack.enabled"
   private static let chunk = 1280  // 80 ms at 16 kHz
   private static let rawLen = 1760
   /// The first 16 chunks fill the buffers with real audio; scores before that
@@ -33,18 +35,9 @@ final class WakePhrase {
   private static let threshold: Float = 0.99
   private static let hold = 4
   private static let debounce: TimeInterval = 2
-  /// The request ends after this much quiet, at least `minRequest` after the
-  /// wake, and never later than `maxRequest`.
-  private static let quietDb: Float = -42
-  private static let quietToEnd: TimeInterval = 1.2
-  private static let minRequest: TimeInterval = 1.5
-  private static let maxRequest: TimeInterval = 15
 
   private let q = DispatchQueue(label: "com.virtues.wake", qos: .userInteractive)
 
-  /// Called on the wake queue when a request has ended. The recorder cuts
-  /// the recording and uploads it.
-  var onRequestEnded: (() -> Void)?
   var diag: ((String) -> Void)?
 
   private var models: (mel: MLModel, emb: MLModel, clf: MLModel)?
@@ -63,11 +56,6 @@ final class WakePhrase {
   private var chunksSeen = 0
   private var above = 0
   private var lastWake: Date?
-  private var requestStart: Date?
-  private var quietSince: Date?
-  /// Mirrored off the wake queue so the tap thread can read it.
-  private let openLock = NSLock()
-  private var _requestOpen = false
 
   private var tapSound: SystemSoundID = 0
   private var haptics: CHHapticEngine?
@@ -76,28 +64,27 @@ final class WakePhrase {
   private var cachedEnabled: Bool
 
   private init() {
-    UserDefaults.standard.register(defaults: [Self.enabledKey: true])
-    cachedEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+    let d = UserDefaults.standard
+    d.register(defaults: [Self.enabledKey: true])
+    // You turned off answering out loud: a wake then reached your server as
+    // a recording, which nothing reads now. A wake would otherwise start
+    // opening voice sessions you chose not to have, so the phrase goes off.
+    if d.object(forKey: Self.oldTalkBackKey) as? Bool == false {
+      d.set(false, forKey: Self.enabledKey)
+    }
+    d.removeObject(forKey: Self.oldTalkBackKey)
+    cachedEnabled = d.bool(forKey: Self.enabledKey)
   }
 
   func isEnabled() -> Bool { cachedEnabled }
 
-  /// A spoken request is open. The recorder will not rest while this is set.
-  var requestOpen: Bool {
-    openLock.lock()
-    defer { openLock.unlock() }
-    return _requestOpen
-  }
-
-  private func setRequestOpen(_ on: Bool) {
-    openLock.lock()
-    _requestOpen = on
-    openLock.unlock()
-  }
-
+  /// Turning it on asks for speech recognition, which `WakeTalk`'s check needs.
   func setEnabled(_ on: Bool) {
     cachedEnabled = on
     UserDefaults.standard.set(on, forKey: Self.enabledKey)
+    if on, SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+      SFSpeechRecognizer.requestAuthorization { _ in }
+    }
     q.async { [weak self] in self?.reset() }
   }
 
@@ -110,23 +97,12 @@ final class WakePhrase {
     q.async { [weak self] in self?.consume(samples) }
   }
 
-  /// Talk back took the wake: the request is a voice session now, so it is
-  /// not cut and uploaded as a spoken request.
-  func handedOver() {
-    q.async { [weak self] in
-      self?.requestStart = nil
-      self?.quietSince = nil
-      self?.setRequestOpen(false)
-    }
-  }
-
   /// The recorder stopped or muted: the next audio starts a fresh stream.
   func streamBroke() {
     q.async { [weak self] in self?.reset() }
   }
 
   private func reset() {
-    setRequestOpen(false)
     pending.removeAll()
     history.removeAll()
     raw = [Float](repeating: 0, count: Self.rawLen)
@@ -134,11 +110,6 @@ final class WakePhrase {
     feat = [Float](repeating: 0, count: 16 * 96)
     chunksSeen = 0
     above = 0
-    if requestStart != nil {
-      requestStart = nil
-      quietSince = nil
-      onRequestEnded?()
-    }
   }
 
   // MARK: - Detection
@@ -158,7 +129,6 @@ final class WakePhrase {
 
   private func step(_ c: [Float]) {
     let now = Date()
-    if requestStart != nil { trackRequest(c, now: now) }
     // The models were trained on int16-scale samples.
     let score: Float
     do { score = try push(c.map { $0 * 32768 }) } catch {
@@ -177,8 +147,7 @@ final class WakePhrase {
 
   private func wake(score: Float, at now: Date) {
     // During a voice session the phrase is part of the conversation, or the
-    // assistant's own voice from the speaker. A tap, a buzz and a spoken
-    // request cut from the middle of it would act on words already answered.
+    // assistant's own voice from the speaker.
     guard !VoiceSession.shared.isActive else {
       diag?("wake: heard the phrase during a voice session, left alone")
       return
@@ -187,35 +156,6 @@ final class WakePhrase {
     playBuzz()
     diag?(String(format: "wake: heard the phrase (%.2f)", score))
     WakeTalk.shared.heard(before: history, at: now)
-    // A second wake inside an open request extends it.
-    requestStart = now
-    quietSince = nil
-    setRequestOpen(true)
-  }
-
-  private func trackRequest(_ c: [Float], now: Date) {
-    guard let start = requestStart else { return }
-    var sum: Float = 0
-    for s in c { sum += s * s }
-    let rms = sqrt(sum / Float(c.count))
-    let db = rms > 0 ? 20 * log10(rms) : -160
-    if db < Self.quietDb {
-      if quietSince == nil { quietSince = now }
-    } else {
-      quietSince = nil
-    }
-    let long = now.timeIntervalSince(start)
-    let quietLongEnough = quietSince.map { now.timeIntervalSince($0) >= Self.quietToEnd } ?? false
-    // While talk back is handing the wake over, the request waits: it either
-    // becomes a voice session (`handedOver`) or ends here once dropped.
-    if WakeTalk.shared.handingOver, long < Self.maxRequest { return }
-    if long >= Self.maxRequest || (long >= Self.minRequest && quietLongEnough) {
-      requestStart = nil
-      quietSince = nil
-      setRequestOpen(false)
-      diag?(String(format: "wake: request ended after %.1fs", long))
-      onRequestEnded?()
-    }
   }
 
   private func push(_ chunk: [Float]) throws -> Float {

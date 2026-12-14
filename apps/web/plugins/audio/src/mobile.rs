@@ -121,14 +121,6 @@ impl<R: Runtime> Audio<R> {
       .map_err(Into::into)
   }
 
-  /// Turn talk back after the wake phrase on or off.
-  pub fn set_wake_talk_back(&self, enabled: bool) -> crate::Result<AudioStatus> {
-    self
-      .0
-      .run_mobile_plugin("setWakeTalkBack", SetNotifyRequest { enabled })
-      .map_err(Into::into)
-  }
-
   /// Register the page's channel for wakes.
   pub fn wake_listen(&self, on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
     self

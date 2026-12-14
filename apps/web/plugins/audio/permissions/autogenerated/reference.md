@@ -10,7 +10,6 @@ Default permissions for the audio plugin
 - `allow-status`
 - `allow-set-notify`
 - `allow-set-wake-phrase`
-- `allow-set-wake-talk-back`
 - `allow-wake-listen`
 - `allow-wake-claim`
 - `allow-set-greetings`
@@ -290,32 +289,6 @@ Enables the set_wake_phrase command without any pre-configured scope.
 <td>
 
 Denies the set_wake_phrase command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`audio:allow-set-wake-talk-back`
-
-</td>
-<td>
-
-Enables the set_wake_talk_back command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`audio:deny-set-wake-talk-back`
-
-</td>
-<td>
-
-Denies the set_wake_talk_back command without any pre-configured scope.
 
 </td>
 </tr>

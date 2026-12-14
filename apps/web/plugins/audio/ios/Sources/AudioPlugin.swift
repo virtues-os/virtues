@@ -18,7 +18,6 @@ class AudioPlugin: Plugin {
       "recording": r.recording,
       "notify": r.notifyEnabled(),
       "wakePhrase": WakePhrase.shared.isEnabled(),
-      "wakeTalkBack": WakeTalk.shared.isEnabled(),
       "listeningSeconds": r.listeningSecondsToday(),
       "quietStart": quiet.start,
       "quietEnd": quiet.end,
@@ -82,18 +81,10 @@ class AudioPlugin: Plugin {
     invoke.resolve(AudioPlugin.fullStatus())
   }
 
-  /// Set the quiet-hours window (minutes since local midnight; -1/-1 = off).
-  /// Mute-don't-release: the mic stays hot, chunks stop being written.
+  /// Listen for "Hey Virtues" (default on): a wake opens a live voice session.
   @objc public func setWakePhrase(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(NotifyArgs.self)
     WakePhrase.shared.setEnabled(args.enabled)
-    invoke.resolve(AudioPlugin.fullStatus())
-  }
-
-  /// Talk back after "Hey Virtues" (default on): a wake opens a live voice session.
-  @objc public func setWakeTalkBack(_ invoke: Invoke) throws {
-    let args = try invoke.parseArgs(NotifyArgs.self)
-    WakeTalk.shared.setEnabled(args.enabled)
     invoke.resolve(AudioPlugin.fullStatus())
   }
 
