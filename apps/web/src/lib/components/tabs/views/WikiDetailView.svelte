@@ -6,9 +6,12 @@
 	 * handles tab-specific concerns like label updates.
 	 *
 	 * A day page has your days listed beside it (WikiListPane), as a mail app
-	 * keeps its list beside the message. You can hide the list (⌘⇧D) and drag
-	 * its edge; both choices are kept in this browser. A pane narrower than
-	 * the list and a page together, and the phone, show the page alone.
+	 * keeps its list beside the message, and a person, place, organization or
+	 * object page has the others of its kind. The list's head switches it to
+	 * another kind; a row you pick opens in place, so the list stays put. You
+	 * can hide the list (⌘⇧D) and drag its edge; both choices are kept in
+	 * this browser. A pane narrower than the list and a page together, and
+	 * the phone, show the page alone.
 	 */
 	import { untrack } from 'svelte';
 	import type { Tab } from '$lib/tabs/types';
@@ -21,6 +24,7 @@
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { pageWidth } from '$lib/stores/pageWidth.svelte';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
+	import { isListKind, type ListKind } from '$lib/wiki/subjectsList';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
@@ -44,8 +48,13 @@
 	/** The page keeps at least this much beside the list. */
 	const PAGE_MIN = 560;
 
-	const current = $derived(kind === 'day' && entityId?.startsWith('day_') ? entityId.slice(4) : null);
-	const hasList = $derived(kind === 'day');
+	const hasList = $derived(isListKind(kind));
+	/** The list's kind: the page's own, until you pick another in the list's head. */
+	let listKind = $derived<ListKind>(isListKind(kind) ? kind : 'day');
+	/** The row whose page this is, when it is in the list shown. */
+	const current = $derived(
+		kind !== listKind || !entityId ? null : listKind === 'day' ? (entityId.startsWith('day_') ? entityId.slice(4) : null) : entityId,
+	);
 
 	let paneWidth = $state(0);
 	let hidden = $state(read(SHOWN_KEY) === 'hidden');
@@ -85,8 +94,12 @@
 	}
 
 	function openDay(date: string) {
-		if (date === current) return;
+		if (kind === 'day' && date === current) return;
 		windowShellStore.openInPlace(`/day/day_${date}`);
+	}
+	function openSubject(id: string) {
+		const route = `/${listKind}/${id}`;
+		if (route !== tab.route) windowShellStore.openInPlace(route);
 	}
 
 	// A fitted page makes room for the list.
@@ -106,7 +119,7 @@
 			{
 				id: 'wiki.list.toggle',
 				keys: 'mod+shift+d',
-				label: 'Show or hide your days',
+				label: 'Show or hide the list',
 				group: 'Wiki',
 				when: () => active && roomy,
 				run: () => setHidden(!hidden),
@@ -119,13 +132,14 @@
 				when: () => active && roomy,
 				run: () => {
 					setHidden(false);
+					listKind = 'day';
 					queueMicrotask(() => pane?.openCalendar());
 				},
 			},
 			{
 				id: 'wiki.list.search',
 				keys: 'mod+f',
-				label: 'Search your days',
+				label: 'Search the list',
 				group: 'Wiki',
 				when: () => active && roomy,
 				run: () => {
@@ -138,19 +152,27 @@
 </script>
 
 {#snippet showList()}
-	<IconButton icon="mynaui:sidebar" label="Show your days" shortcut={shortcuts.hint('mod+shift+d')} onclick={() => setHidden(false)} />
+	<IconButton icon="mynaui:sidebar" label="Show the list" shortcut={shortcuts.hint('mod+shift+d')} onclick={() => setHidden(false)} />
 {/snippet}
 
 <div class="split" bind:clientWidth={paneWidth}>
 	{#if listShown}
 		<div class="list" style:width="{listWidth}px">
-			<WikiListPane bind:this={pane} {current} onOpenDay={openDay} onHide={() => setHidden(true)} />
+			<WikiListPane
+				bind:this={pane}
+				kind={listKind}
+				{current}
+				onKind={(k) => (listKind = k)}
+				onOpenDay={openDay}
+				onOpenSubject={openSubject}
+				onHide={() => setHidden(true)}
+			/>
 		</div>
 		<PaneDivider
 			width={listWidth}
 			min={LIST_MIN}
 			max={listMax}
-			label="Resize your days. Double-click to put it back"
+			label="Resize the list. Double-click to put it back"
 			onchange={setWidth}
 			onreset={() => setWidth(null)}
 		/>

@@ -1,8 +1,10 @@
 <!--
 	WikiListPane: the list beside a wiki page, as a mail app keeps its list
-	beside the message. Its head names where you are (Wiki › Days) and holds
-	what the list does: go to a date (⌘G), search (⌘F), and hide the list
-	(⌘⇧D). WikiDetailView places it and keeps its width.
+	beside the message: your days, people, places, organizations or objects.
+	Its head names where you are (Wiki › Days), and the last name is a menu of
+	the other lists. It holds what the list does: go to a date (⌘G, days
+	only), search (⌘F), and hide the list (⌘⇧D). WikiDetailView places it,
+	keeps its width, and says which list to show.
 -->
 <script lang="ts">
 	import { tick } from "svelte";
@@ -10,25 +12,37 @@
 	import IconButton from "$lib/components/IconButton.svelte";
 	import DayDatePicker from "./DayDatePicker.svelte";
 	import DaysList from "./DaysList.svelte";
+	import SubjectsList from "./SubjectsList.svelte";
+	import MenuItem from "$lib/components/MenuItem.svelte";
+	import { Popover } from "$lib/floating";
+	import { glide, MENU_GLIDE } from "$lib/actions/glide";
+	import { LIST_KINDS, kindLabel, type ListKind } from "$lib/wiki/subjectsList";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { getLocalDateSlug, parseDateSlug } from "$lib/utils/dateUtils";
 
 	interface Props {
-		/** The open day, `YYYY-MM-DD`, when the page beside the list is a day. */
+		/** Which list it shows. */
+		kind: ListKind;
+		/** The row whose page is beside the list: a day's `YYYY-MM-DD`, or a subject's id. */
 		current: string | null;
+		onKind: (kind: ListKind) => void;
 		onOpenDay: (date: string) => void;
+		onOpenSubject: (id: string) => void;
 		onHide: () => void;
 	}
 
-	let { current, onOpenDay, onHide }: Props = $props();
+	let { kind, current, onKind, onOpenDay, onOpenSubject, onHide }: Props = $props();
+
+	const search = $derived(LIST_KINDS.find((k) => k.kind === kind)?.search ?? "Search");
+	let kindsOpen = $state(false);
 
 	const today = getLocalDateSlug();
 	let calendarOpen = $state(false);
 	let searching = $state(false);
 	let query = $state("");
 	let field = $state<HTMLInputElement | null>(null);
-	let list = $state<ReturnType<typeof DaysList> | null>(null);
+	let list = $state<ReturnType<typeof DaysList> | ReturnType<typeof SubjectsList> | null>(null);
 
 	/** ⌘G: the month opens under the calendar button. */
 	export function openCalendar() {
@@ -50,12 +64,15 @@
 		query = "";
 	}
 
-	function open(date: string) {
-		onOpenDay(date);
+	function choose(k: ListKind) {
+		kindsOpen = false;
+		if (k === kind) return;
+		closeSearch();
+		onKind(k);
 	}
 </script>
 
-<nav class="pane" aria-label="Your days">
+<nav class="pane" aria-label={kind === "day" ? "Your days" : kindLabel(kind)}>
 	<div class="head">
 		{#if searching}
 			<label class="field">
@@ -64,8 +81,8 @@
 					bind:this={field}
 					bind:value={query}
 					type="text"
-					placeholder="Search your days, or type a date"
-					aria-label="Search your days"
+					placeholder={search}
+					aria-label={search}
 					spellcheck="false"
 					autocomplete="off"
 					onkeydown={(e) => {
@@ -81,37 +98,65 @@
 				<IconButton icon="mynaui:x" label="Close the search" size="nested" onclick={closeSearch} />
 			</label>
 		{:else}
-			<IconButton icon="mynaui:sidebar" label="Hide your days" shortcut={shortcuts.hint("mod+shift+d")} onclick={onHide} />
+			<IconButton icon="mynaui:sidebar" label="Hide the list" shortcut={shortcuts.hint("mod+shift+d")} onclick={onHide} />
 			<span class="crumbs">
 				<button type="button" class="crumb" onclick={() => windowShellStore.open("/wiki", { label: "Wiki" })}>Wiki</button>
 				<Icon icon="mynaui:chevron-right" width="12" />
-				<span class="crumb here" aria-current="location">Days</span>
+				<Popover bind:open={kindsOpen} placement="bottom-start" offset={4}>
+					{#snippet trigger()}
+						<button
+							type="button"
+							class="crumb here kinds"
+							aria-haspopup="menu"
+							aria-expanded={kindsOpen}
+							onclick={() => (kindsOpen = !kindsOpen)}
+						>
+							{kindLabel(kind)}
+							<Icon icon="mynaui:chevron-down" width="12" />
+						</button>
+					{/snippet}
+					{#snippet children()}
+						<div class="menu" role="menu" aria-label="Lists" use:glide={MENU_GLIDE}>
+							{#each LIST_KINDS as k (k.kind)}
+								<MenuItem role="menuitemradio" label={k.label} checked={k.kind === kind} onclick={() => choose(k.kind)} />
+							{/each}
+						</div>
+					{/snippet}
+				</Popover>
 			</span>
 			<span class="acts">
-				<DayDatePicker
-					pageDate={parseDateSlug(current ?? today)}
-					currentDateSlug={current ?? ""}
-					todaySlug={today}
-					onNavigateDay={(d) => open(getLocalDateSlug(d))}
-					bind:open={calendarOpen}
-					placement="bottom-end"
-				>
-					{#snippet button({ toggle, open: shown })}
-						<IconButton
-							icon="mynaui:calendar"
-							label="Go to a date"
-							shortcut={shortcuts.hint("mod+g")}
-							pressed={shown}
-							haspopup="dialog"
-							onclick={toggle}
-						/>
-					{/snippet}
-				</DayDatePicker>
-				<IconButton icon="mynaui:search" label="Search your days" shortcut={shortcuts.hint("mod+f")} onclick={() => void startSearch()} />
+				{#if kind === "day"}
+					<DayDatePicker
+						pageDate={parseDateSlug(current ?? today)}
+						currentDateSlug={current ?? ""}
+						todaySlug={today}
+						onNavigateDay={(d) => onOpenDay(getLocalDateSlug(d))}
+						bind:open={calendarOpen}
+						placement="bottom-end"
+					>
+						{#snippet button({ toggle, open: shown })}
+							<IconButton
+								icon="mynaui:calendar"
+								label="Go to a date"
+								shortcut={shortcuts.hint("mod+g")}
+								pressed={shown}
+								haspopup="dialog"
+								onclick={toggle}
+							/>
+						{/snippet}
+					</DayDatePicker>
+				{/if}
+				<IconButton icon="mynaui:search" label={search} shortcut={shortcuts.hint("mod+f")} onclick={() => void startSearch()} />
 			</span>
 		{/if}
 	</div>
-	<DaysList bind:this={list} {current} query={searching ? query : ""} onOpen={open} />
+	{#if kind === "day"}
+		<DaysList bind:this={list} {current} query={searching ? query : ""} onOpen={onOpenDay} />
+	{:else}
+		{#key kind}
+			<SubjectsList bind:this={list} {kind} {current} query={searching ? query : ""} onOpen={onOpenSubject} />
+		{/key}
+	{/if}
 </nav>
 
 <style>
@@ -160,6 +205,22 @@
 	}
 	.crumb.here {
 		color: var(--color-foreground);
+	}
+	.kinds {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--color-foreground);
+	}
+	.kinds :global(svg) {
+		color: var(--color-foreground-subtle);
+	}
+	.menu {
+		display: flex;
+		flex-direction: column;
+		min-width: 180px;
+		padding: 4px;
+		outline: none;
 	}
 
 	.acts {

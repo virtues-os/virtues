@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import ListRow from "./ListRow.svelte";
 	import { veiled } from "$lib/actions/veil";
 	import { glide } from "$lib/actions/glide";
 	import { veil } from "$lib/stores/veil.svelte";
@@ -124,7 +125,7 @@
 	/** Scroll the open day into the list's view. Only the list scrolls: `scrollIntoView` would move the panes around it too. */
 	function reveal(how: "center" | "nearest") {
 		if (!body || !current || query) return;
-		const row = body.querySelector<HTMLElement>(`[data-date="${current}"]`);
+		const row = body.querySelector<HTMLElement>(`[data-row="${current}"]`);
 		if (!row) return;
 		const top = row.offsetTop;
 		const h = row.offsetHeight;
@@ -197,14 +198,12 @@
 		const next = list[Math.max(0, Math.min(list.length - 1, at < 0 ? 0 : at + (e.key === "ArrowDown" ? 1 : -1)))];
 		if (next && next !== current) {
 			onOpen(next);
-			void tick().then(() => body?.querySelector<HTMLElement>(`[data-date="${next}"]`)?.focus({ preventScroll: true }));
+			void tick().then(() => body?.querySelector<HTMLElement>(`[data-row="${next}"]`)?.focus({ preventScroll: true }));
 		}
 	}
 </script>
 
-{#snippet title(t: DayTitle)}
-	<span class="tt">{t.n} {t.month} {t.year}</span>
-{/snippet}
+{#snippet title(t: DayTitle)}{t.n} {t.month} {t.year}{/snippet}
 
 {#if query}
 	{#if named}
@@ -234,44 +233,36 @@
 	bind:this={body}
 	onscroll={fill}
 	onkeydown={keydown}
-	use:glide={{ rows: ".trow:not(.gap)", skip: (row) => row.classList.contains("on") }}
+	use:glide={{ rows: ".trow", skip: (row) => row.classList.contains("on") }}
 >
 	{#if query}
 		{#each hits as hit (hit.date)}
-			<button
-				type="button"
-				class="trow hit"
-				class:on={hit.date === current}
-				data-date={hit.date}
-				onclick={() => onOpen(hit.date)}
-			>
+			<ListRow id={hit.date} on={hit.date === current} onclick={() => onOpen(hit.date)}>
 				{@render title(hit.title)}
-				{#if hit.line}
-					<span class="hs" use:veiled={{ hiding: veil.hiding, phrases: hit.line.phrases }}
-						>{hit.line.before}<mark>{hit.line.match}</mark>{hit.line.after}</span
-					>
-				{/if}
-			</button>
+				{#snippet under()}
+					{#if hit.line}
+						<span use:veiled={{ hiding: veil.hiding, phrases: hit.line.phrases }}
+							>{hit.line.before}<mark>{hit.line.match}</mark>{hit.line.after}</span
+						>
+					{/if}
+				{/snippet}
+			</ListRow>
 		{/each}
 	{:else}
 		{#each rows as row, i (row.kind === "day" ? row.date : row.kind === "gap" ? `gap:${row.to}` : `week:${i}`)}
 			{#if row.kind === "week"}
 				<div class="twk" aria-hidden="true"></div>
 			{:else if row.kind === "gap"}
-				<div class="trow gap" title="Nothing recorded">{@render title(row.title)}</div>
+				<div class="gap" title="Nothing recorded">{@render title(row.title)}</div>
 			{:else}
-				<button
-					type="button"
-					class="trow"
-					class:on={row.date === current}
-					class:today={row.today}
-					class:quiet={!row.page}
-					data-date={row.date}
-					aria-current={row.date === current ? "page" : undefined}
+				<ListRow
+					id={row.date}
+					on={row.date === current}
+					tone={row.today ? "today" : row.page ? null : "quiet"}
 					onclick={() => onOpen(row.date)}
 				>
 					{@render title(row.title)}
-				</button>
+				</ListRow>
 			{/if}
 		{/each}
 		{#if failed}
@@ -293,78 +284,23 @@
 		mask-image: linear-gradient(black calc(100% - 24px), transparent);
 	}
 
-	/* The Inbox list's row: the date at label size, one fill that glides to
-	   the row you point at, and a little give under the press. */
-	.trow {
-		display: flex;
-		align-items: center;
-		width: 100%;
-		min-height: 36px;
-		padding: 8px 12px;
-		box-sizing: border-box;
-		border: 0;
-		border-radius: var(--radius-lg);
-		background: none;
-		font: inherit;
-		font-size: var(--text-label);
-		line-height: 20px;
-		text-align: left;
-		color: var(--color-foreground);
-		cursor: pointer;
-		transition:
-			background-color var(--motion-hover-out) var(--ease-premium),
-			scale var(--motion-release) var(--ease-premium);
-	}
-	.trow:active:not(.gap) {
-		scale: 0.99;
-		transition-duration: var(--motion-press);
-	}
-	.trow.on {
-		background: var(--active-bg);
-	}
-	.tt {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-variant-numeric: tabular-nums;
-	}
-	/* A day with records and no page yet. */
-	.trow.quiet {
-		color: var(--color-foreground-muted);
-	}
-	/* Today keeps the accent whether or not it has a page yet. */
-	.trow.today {
-		color: var(--color-primary);
-	}
-
 	/* Days with nothing recorded: one small line for the run. */
-	.trow.gap {
-		min-height: 28px;
+	.gap {
 		padding: 4px 12px;
 		font-size: var(--text-caption);
-		line-height: 18px;
+		line-height: 20px;
 		color: var(--color-foreground-subtle);
-		cursor: default;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.twk {
 		height: 8px;
 	}
 
-	/* A search hit: the date, and under it the line the words are in. */
-	.trow.hit {
-		flex-direction: column;
-		align-items: stretch;
-	}
-	.hs {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-caption);
-		line-height: 18px;
-		color: var(--color-foreground-muted);
-	}
-	.hs mark {
+	/* A search hit's words, in the line under its date. */
+	mark {
 		background: var(--color-highlight);
 		color: inherit;
 		border-radius: var(--radius-xs);
@@ -429,11 +365,9 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.trow,
 		.goto {
 			transition: none;
 		}
-		.trow:active:not(.gap),
 		.goto:active {
 			scale: none;
 		}
