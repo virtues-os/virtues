@@ -235,10 +235,17 @@ describe('required node attributes', () => {
 		expect(render(doc)).toBe('<p>See Nick.</p>');
 	});
 
-	it('a site without a ref is no site, under either tag', () => {
-		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('site');
-		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('site');
-		expect(types('<virtues-site></virtues-site>')).not.toContain('site');
+	it('a skill view without a ref is no skill view, under either tag', () => {
+		expect(types('<virtues-view ref="sleep-week"></virtues-view>')).toContain('skillView');
+		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('skillView');
+		expect(types('<virtues-view></virtues-view>')).not.toContain('skillView');
+		expect(types('<virtues-site></virtues-site>')).not.toContain('skillView');
+	});
+
+	it('writes a skill view read under its earlier tag with the current one', () => {
+		const now = '<virtues-view ref="sleep-week" height="240"></virtues-view>';
+		expect(render(parse('<virtues-site ref="sleep-week" height="240"></virtues-site>'))).toBe(now);
+		expect(render(parse(now))).toBe(now);
 	});
 });
 

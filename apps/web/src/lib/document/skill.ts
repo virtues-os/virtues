@@ -10,12 +10,13 @@ import { getSkill } from '$lib/api/client';
 export const DEFAULT_SKILL_HEIGHT = 420;
 
 /**
- * A site block as page text, for a page that starts with one. The tag and
- * its attribute are the document contract's (`contract.json`, `site`).
+ * A skill view block as page text, for a page that starts with one. The tag
+ * and its attribute are the document contract's (`contract.json`,
+ * `skillView`).
  */
 export function skillBlockText(ref: string): string {
 	const safe = ref.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
-	return `<virtues-site ref="${safe}"></virtues-site>`;
+	return `<virtues-view ref="${safe}"></virtues-view>`;
 }
 
 const names = new Map<string, Promise<string | null>>();

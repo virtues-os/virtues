@@ -153,7 +153,7 @@ pub async fn get_all_skills(db: &PgPool) -> Result<Vec<Skill>> {
 
 /// The id a request names, as the row has it now. An id from before ids
 /// became skill names (`app_skills.former_id`) is saved where no migration
-/// can reach it: a paired phone's keychain, a site block in a page, a pin.
+/// can reach it: a paired phone's keychain, a skill view in a page, a pin.
 /// It gives the current one. Any other id comes back as it was, so a lookup
 /// after this fails the way it always did.
 pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {

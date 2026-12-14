@@ -152,7 +152,7 @@ const FIXTURE = [
 	'<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Book seats</p></li><li data-type="taskItem" data-checked="true"><p>Pack</p></li></ul>',
 	'<aside data-tone="tip"><p>Bring a jacket.</p></aside>',
 	'<pre data-language="rust"><code>fn main() {}</code></pre>',
-	'<virtues-site ref="sleep-week" height="200"></virtues-site>',
+	'<virtues-view ref="sleep-week" height="200"></virtues-view>',
 	'<img src="https://images.example.com/photo-1?w=400" alt="Harbour">',
 	'<h3>Costs</h3>',
 	'<table><tbody><tr><th><p>Day</p></th><th align="right"><p>Cost</p></th></tr><tr><td><p>Fri</p></td><td align="right"><p>40</p></td></tr></tbody></table>',
@@ -424,8 +424,8 @@ describe('a click below the last block', () => {
 				'[["paragraph","Intro"],["callout",["paragraph","Harbour at dusk"],["image"],["paragraph","x"]]]',
 			],
 			[
-				'<blockquote><p>Quote</p><virtues-site ref="sleep-week"></virtues-site></blockquote>',
-				'[["blockquote",["paragraph","Quote"],["site"],["paragraph","x"]]]',
+				'<blockquote><p>Quote</p><virtues-view ref="sleep-week"></virtues-view></blockquote>',
+				'[["blockquote",["paragraph","Quote"],["skillView"],["paragraph","x"]]]',
 			],
 			['<ul><li><p>Item</p><hr></li></ul>', '[["bulletList",["listItem",["paragraph","Item"],["horizontalRule"],["paragraph","x"]]]]'],
 			['<p>Intro</p><img src="/api/media/harbour.png">', '[["paragraph","Intro"],["image"],["paragraph","x"]]'],
@@ -1496,7 +1496,7 @@ describe('the outline, the counts and the registry', () => {
 	it('counts words, characters, links and media', () => {
 		const editor = track(
 			htmlEditor(
-				'<p>Lunch with <virtues-mention to="/person/person_1" label="Nick"></virtues-mention> at <a href="https://example.com">the <strong>harbour</strong></a>.</p><img src="/api/media/a.png"><virtues-site ref="sleep-week"></virtues-site>',
+				'<p>Lunch with <virtues-mention to="/person/person_1" label="Nick"></virtues-mention> at <a href="https://example.com">the <strong>harbour</strong></a>.</p><img src="/api/media/a.png"><virtues-view ref="sleep-week"></virtues-view>',
 			),
 		);
 		// "Lunch with Nick at the harbour."
@@ -1545,7 +1545,7 @@ describe('node views', () => {
 			const { doc } = pageDoc(FIXTURE);
 			bind(doc);
 			expect(mounted.some((m) => m.name === 'SkillNode')).toBe(false);
-			const skill = observers.find((o) => o.el?.classList.contains('doc-widget-site'));
+			const skill = observers.find((o) => o.el?.classList.contains('doc-widget-skillView'));
 			const placeholder = skill?.el?.querySelector('.doc-site-placeholder');
 			expect(placeholder?.textContent).toBe('sleep-week');
 			// Named once its name is read, as the mounted skill is named, and
@@ -3321,7 +3321,7 @@ describe('the page moving under a panel, a menu or a picker', () => {
 			'paragraph:Added on the phone first.',
 			'heading:Moved: Trip to Lisbon',
 			'paragraph:Lunch with Nick on Friday.',
-			'site:',
+			'skillView:',
 		]);
 	});
 

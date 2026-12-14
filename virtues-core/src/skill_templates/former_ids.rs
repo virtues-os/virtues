@@ -17,7 +17,7 @@
 //! Runs and table versions follow the row through their foreign keys
 //! (`ON UPDATE CASCADE`). The stores below keep an id by value and are
 //! updated here. What SQL cannot reach (a paired device's ids, the `ref` of a
-//! site placed in a page, a browser's saved tabs) is answered through
+//! skill view placed in a page, a browser's saved tabs) is answered through
 //! `app_skills.former_id` (`scheduler::skills::current_id`, which the skill
 //! routes and the webhook call).
 

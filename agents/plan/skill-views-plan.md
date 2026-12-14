@@ -1,6 +1,6 @@
 # A site becomes a skill with a view
 
-**Status:** Decided 2026-12-13. Slices 1 to 4 are built on `wave`
+**Status:** Decided 2026-12-13. Slices 1 to 5 are built on `wave`
 (2026-12-14) and the other slices are not. The owner asked for the plan
 that day ("Write the plan") and answered its eight decisions the same day.
 Three independent reviews then checked the plan against the code, and this
@@ -465,7 +465,8 @@ proves it.
    second pass; a test in `looks.test.ts` that a look whose background
    names a style the build does not have is kept, which is what an older
    build relies on; and a test that no picture style is named `view`.
-5. **The block in a page.** The contract's version 5, and every place the
+5. **The block in a page.** Built 2026-12-14; the release test below has
+   not been run. The contract's version 5, and every place the
    node's name is written by hand: `render.rs`, `diff.rs`,
    `publish_page.rs`, and the web's `markdown.ts`, `stats.ts`, `views.ts`,
    `commands.ts` and `skill.ts`.

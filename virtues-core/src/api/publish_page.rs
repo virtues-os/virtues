@@ -304,7 +304,7 @@ fn publish_blocks(nodes: Vec<Node>, out: &mut Collected) -> Vec<Node> {
     let mut kept = Vec::with_capacity(nodes.len());
     for mut node in nodes {
         match node.kind.as_str() {
-            "site" => out.embeds_left_out += 1,
+            "skillView" => out.embeds_left_out += 1,
             "figure" => publish_figure(&node, &mut kept, out),
             // A figure fence that did not convert holds the figure's fields,
             // record ids among them, as code.
@@ -776,7 +776,7 @@ mod tests {
     fn skills_and_media_stay_on_the_box_and_are_counted() {
         let (html, got) = shared(
             "<p>Before</p>\
-             <virtues-site ref=\"harbor-walk\" height=\"300\"></virtues-site>\
+             <virtues-view ref=\"harbor-walk\" height=\"300\"></virtues-view>\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <video src=\"/drive/df_2\"></video>\
              <ul><li><p>Item</p><virtues-file src=\"/drive/df_1\" data-name=\"report.pdf\"></virtues-file></li></ul>\
@@ -1009,7 +1009,7 @@ mod tests {
              <img src=\"https://images.example.com/photo-1\" alt=\"Harbour at dusk\">\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <virtues-file src=\"/drive/df_1\"></virtues-file>\
-             <virtues-site ref=\"harbor-walk\"></virtues-site>\
+             <virtues-view ref=\"harbor-walk\"></virtues-view>\
              <p>Tickets: <code>&lt;script&gt;</code></p>",
         )
         .await;

@@ -1729,7 +1729,7 @@ describe('keys a markdown page has', () => {
 	// showed it first.
 	for (const [kind, html] of [
 		['an image', '<img src="/api/media/harbour.png" alt="Harbour">'],
-		['a skill', '<virtues-site ref="sleep-week" height="200"></virtues-site>'],
+		['a skill', '<virtues-view ref="sleep-week" height="200"></virtues-view>'],
 		['a file', '<virtues-file src="/api/media/plan.pdf" data-name="plan.pdf"></virtues-file>'],
 		['a rule', '<hr>'],
 	]) {

@@ -126,7 +126,7 @@ and a list started with `*` is written with `-`.
   with no source, and a script link is dropped. The model's writes are
   parsed in Rust alone, which names the tag or attribute it refuses.
 - **A self-closed custom element swallows what follows.** HTML ignores the
-  slash in `<virtues-site …/>`, so the element stays open. A model will
+  slash in `<virtues-view …/>`, so the element stays open. A model will
   write it; `ingest.rs` scans for it (`self_closed`).
 - **An old client deletes what it cannot read.** Tiptap's binding cannot
   build an unknown node, and its error path removes the Yjs element for
@@ -163,7 +163,7 @@ tools (`get_page_content`, `edit_page`, read bases in
 (`virtues pages convert`, "Before blocks" and "Moved to blocks" in History);
 articles (contract 2, migration 0051); and the deletion of the CodeMirror
 page editor. `api_version.rs` rows 2 to 4 list the wire changes. The
-contract has since reached version 4.
+contract has since reached version 5.
 
 Markdown pages still exist: a page that could not move, an article nobody
 has opened, a server with a switch off. So the server keeps its Y.Text page

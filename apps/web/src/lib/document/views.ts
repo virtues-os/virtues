@@ -30,7 +30,7 @@ export function pageNodeViews(): Extras {
 			audio: media,
 			video: media,
 			file: media,
-			site: {
+			skillView: {
 				selectable: true,
 				draggable: true,
 				addNodeView: () => svelteNodeView(SkillNode, 'div', { lazy: true, placeholder: skillPlaceholder }),
