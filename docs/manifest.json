@@ -75,6 +75,7 @@
 		{
 			"title": "What's new",
 			"pages": [
+				{ "slug": "whats-new/v0-2-3", "title": "v0.2.3" },
 				{ "slug": "whats-new/v0-2-2", "title": "v0.2.2" },
 				{ "slug": "whats-new/v0-2-1", "title": "v0.2.1" },
 				{ "slug": "whats-new/v0-2-0", "title": "v0.2.0" }
