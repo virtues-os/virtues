@@ -1773,6 +1773,40 @@ mod tests {
         assert_ne!(fresh, strava);
     }
 
+    /// virtues-api lists every connection the Virtues account has made, so
+    /// one sign-in can bring back several for one address: one per earlier
+    /// sign-in, from this server or from another the owner ran. They become
+    /// one credential on the last connection listed, with the others listed
+    /// as stale. A credential for each would sync the same mailbox and
+    /// calendars once per credential.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn several_connections_for_one_address_become_one_credential(pool: PgPool) {
+        ensure_test_key();
+        let listed = [
+            api_connection("c-1", "nick@example.com", "active"),
+            api_connection("c-2", "nick@example.com", "active"),
+            api_connection("c-3", "nick@example.com", "active"),
+            api_connection("c-4", "david@example.com", "active"),
+        ];
+        store_connections(&pool, "google", None, &listed).await.unwrap();
+        assert_eq!(source_rows(&pool, "google").await, 2, "one row per address");
+        let id: String = sqlx::query_scalar(
+            "SELECT id FROM credentials WHERE kind = 'source' AND key = 'google' AND metadata->>'email' = 'nick@example.com'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(api_row(&pool, &id).await, ("active".to_string(), Some("c-3".to_string()), true));
+        let mut stale = crate::api::vendor_api::stale_connections(&metadata(&pool, &id).await);
+        stale.sort();
+        assert_eq!(stale, vec!["c-1".to_string(), "c-2".to_string()]);
+
+        // The next sign-in lists the same connections and changes nothing.
+        assert_eq!(store_connections(&pool, "google", None, &listed).await.unwrap(), 0);
+        assert_eq!(source_rows(&pool, "google").await, 2);
+        assert_eq!(api_row(&pool, &id).await.1.as_deref(), Some("c-3"));
+    }
+
     /// Reconnecting a connection whose sign-in had ended marks its
     /// credential active again without adding one.
     #[sqlx::test(migrations = "./migrations")]
