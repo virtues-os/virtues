@@ -688,7 +688,7 @@
 	     (SplitContainer), so one card can divide into two and merge back.
 	     On the phone `main` is the page itself. -->
 	<main
-		class="flex-1 flex flex-col z-0 min-w-0 text-foreground overflow-hidden bg-page"
+		class="relative flex-1 flex flex-col z-0 min-w-0 text-foreground overflow-hidden bg-page"
 		class:split-desk={!mobileLayout.isMobile}
 		class:is-mobile={mobileLayout.isMobile}
 	>
@@ -704,6 +704,11 @@
 				<!-- SplitContainer handles both split and mono modes -->
 				<SplitContainer />
 			{/if}
+			<!-- The page Setup opens on is covered once with Welcome home.
+			     Loaded after the first paint, which does not need it. -->
+			{#await import("$lib/components/setup/meet/WelcomeHome.svelte") then welcome}
+				<welcome.default />
+			{/await}
 		{/if}
 	</main>
 	</div>

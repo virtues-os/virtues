@@ -30,6 +30,8 @@ pub mod settings_draft;
 pub mod style_preview;
 pub mod setup;
 pub mod setup_meet;
+pub mod setup_reading;
+pub mod setup_guess;
 pub mod setup_pass;
 pub mod setup_ready;
 pub mod setup_wall;

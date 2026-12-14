@@ -5,7 +5,12 @@ export function addressFor(text: string): string {
 	const t = text.trim();
 	if (!t) return '';
 	if (/^about:/i.test(t)) return t;
-	return siteAddress(t) ?? `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
+	return siteAddress(t) ?? searchAddress(t);
+}
+
+/** A web search for `text`, even when it reads as an address. */
+export function searchAddress(text: string): string {
+	return `https://duckduckgo.com/?q=${encodeURIComponent(text.trim())}`;
 }
 
 /**
@@ -28,6 +33,22 @@ export function siteAddress(text: string): string | null {
 	if (/^localhost(:\d+)?(\/\S*)?$/i.test(t)) return `http://${t}`;
 	const m = t.match(/^((?:[a-z0-9-]+\.)+([a-z]{2,}))(:\d+)?(\/\S*)?$/i);
 	return m && ENDINGS.has(m[2].toLowerCase()) ? `https://${t}` : null;
+}
+
+/**
+ * An address split for the address field: what comes before the site
+ * (`https://www.`), the site, and the path after it. Words that are not an
+ * address are all `host`, so they show in full ink.
+ */
+export function addressParts(text: string): { lead: string; host: string; rest: string } {
+	const scheme = text.match(/^[a-z][a-z0-9+.-]*:\/\//i)?.[0] ?? '';
+	if (!scheme && (/\s/.test(text) || !/[./:]/.test(text))) return { lead: '', host: text, rest: '' };
+	const after = text.slice(scheme.length);
+	const www = after.match(/^www\./i)?.[0] ?? '';
+	const tail = after.slice(www.length);
+	const end = tail.search(/[/?#]/);
+	const host = end < 0 ? tail : tail.slice(0, end);
+	return { lead: scheme + www, host, rest: end < 0 ? '' : tail.slice(end) };
 }
 
 /** The name a page goes by before it has a title: its site. */

@@ -2,16 +2,15 @@
  * Setup: the one flow, the order of its steps, and where each one stands.
  *
  * Setup runs full screen at `/onboarding`: Welcome, Server (finding and
- * pairing it), You (the names, home and how the app looks), Your AI, this
- * Mac, your phone, Chats (history from other AI assistants), Connections
- * (any other account), then Meet yourself and the app. On a phone, in its app
- * or its browser, the phone comes before the Mac, because it is the device in
- * hand (`PHONE_IN_HAND`). Server, You and
- * Your AI are required; Meet yourself is the close, and the rest can be
- * skipped. Every step is listed in the popover behind "Setup" in the bar
- * along the top of each step (SetupBar.svelte). A new server opens on
- * Welcome; one further along resumes at its step, and Welcome stays in the
- * list to go back to.
+ * pairing it), Look (how the app looks), Your AI, this Mac, your phone,
+ * Your accounts (any other account), Your AI chats (history from other AI
+ * assistants), Meet the assistant (its name, and yours and home), then Meet
+ * yourself, which reads your last week. On a phone, in its app or its
+ * browser, the phone comes before the Mac, because it is the device in hand
+ * (`PHONE_IN_HAND`). Server, Your AI and Meet the assistant are required;
+ * the rest can be skipped. Server through Meet the assistant are listed in
+ * the sidebar beside each step (SetupSide.svelte, `SIDE_STEPS`). A new
+ * server opens on Welcome; one further along resumes at its step.
  *
  * Most of a step's status is read off the server: its getting-started
  * steps, the profile, the paired devices and the streams arriving. A step
@@ -25,8 +24,9 @@
  * until a server takes it.
  *
  * The server's getting-started steps (`STEP_IDS` in
- * virtues-core/src/api/getting_started.rs) carry three of these: You is
- * `introductions`, Your AI is `connect_ai`, and moving past Connections
+ * virtues-core/src/api/getting_started.rs) carry three of these: Meet the
+ * assistant is `introductions`, Your AI is `connect_ai`, and moving past
+ * Your accounts
  * acknowledges `connect_world`, which the server counts done once something
  * is also sending.
  *
@@ -61,6 +61,7 @@ export type SetupStepId =
 	| 'welcome'
 	| 'server'
 	| 'names'
+	| 'look'
 	| 'ai'
 	| 'mac'
 	| 'phone'
@@ -87,40 +88,48 @@ const PHONE_IN_HAND = isIOS || isPhoneBrowser;
 export const OWN_STEP: SetupStepId = PHONE_IN_HAND ? 'phone' : 'mac';
 
 /**
- * The steps, in order. The names come straight after the server, so the
- * assistant has a name before any step uses it. AI comes next: the Mac, the
- * phone, the chats and the connections all send data that the server's AI
- * reads as it arrives, so it is connected before any of them. Messages and
- * Safari history take longest to arrive, so the devices come before the
- * accounts. Chats follow the devices because the exports arrive by email,
- * sometimes days later. Leaving Connections starts the server's setup pass
- * (StepMore), and Meet yourself closes Setup by showing what it found.
+ * The steps, in order. Look comes straight after the server. AI comes next:
+ * the Mac, the phone, the accounts and the chats all send data that the
+ * server's AI reads as it arrives, so it is connected before any of them.
+ * Everything that brings in your life comes before Meet yourself, so the
+ * week it reads has all of it in. The chat exports arrive by email,
+ * sometimes days later, so nothing waits on them. Meeting the assistant
+ * closes the steps: by then the server has your accounts and your chats,
+ * and it is the assistant who reads your week next. A new server's
+ * assistant already has a name, so the steps before it can use it. Meet
+ * yourself follows and starts the server's setup pass (StepMeet).
  */
 export function orderFor(phoneInHand: boolean): SetupStepId[] {
 	const devices: SetupStepId[] = phoneInHand ? ['phone', 'mac'] : ['mac', 'phone'];
-	return ['welcome', 'server', 'names', 'ai', ...devices, 'chats', 'more', 'meet'];
+	return ['welcome', 'server', 'look', 'ai', ...devices, 'more', 'chats', 'names', 'meet'];
 }
 
 export const ORDER: SetupStepId[] = orderFor(PHONE_IN_HAND);
 
-const LABELS: Record<SetupStepId, string> = {
+/** Each step's name. Meet the assistant takes the assistant's name
+ *  (`steps`). */
+const LABELS: Record<Exclude<SetupStepId, 'names'>, string> = {
 	welcome: 'Welcome',
 	server: 'Server',
-	names: 'You',
+	look: 'Look',
 	ai: 'Your AI',
 	// iOS first: an iPad reports a Mac platform.
 	mac: isMacOS && !isIOS ? 'This Mac' : 'Your Mac',
 	phone: isIPad ? 'This iPad' : isIOS ? 'This iPhone' : 'Your phone',
-	chats: 'Chats',
-	more: 'Connections',
+	chats: 'Your AI chats',
+	more: 'Your accounts',
 	meet: 'Meet yourself',
 };
 
-/** "Next: Your phone", for the step after this one. Nothing after the last. */
-export function nextStepLine(id: SetupStepId): string | undefined {
-	const after = ORDER[ORDER.indexOf(id) + 1];
-	return after ? `Next: ${LABELS[after]}` : undefined;
-}
+/** The steps the sidebar lists, in its groups: what Setup needs, then what
+ *  brings in your life, then meeting the assistant on its own, with no
+ *  heading. Welcome and Meet yourself fill the window instead. */
+export const SIDE_GROUPS: { label: string; ids: SetupStepId[] }[] = [
+	{ label: 'Set up', ids: ['server', 'look', 'ai'] },
+	{ label: 'Bring in your life', ids: ORDER.filter((id) => id === 'mac' || id === 'phone' || id === 'more' || id === 'chats') },
+	{ label: '', ids: ['names'] },
+];
+export const SIDE_STEPS: SetupStepId[] = SIDE_GROUPS.flatMap((g) => g.ids);
 
 /** In a dev build every step can be opened from the progress list, so each
  *  page can be checked without walking the steps before it. A release build
@@ -129,7 +138,11 @@ export function nextStepLine(id: SetupStepId): string | undefined {
  *  'test'). */
 const OPEN_EVERY_STEP = import.meta.env.DEV && import.meta.env.MODE !== 'test';
 
-const REQUIRED = new Set<SetupStepId>(['server', 'names', 'ai']);
+/** The steps before a device's own step that only the device running Setup
+ *  settles. Welcome and Look are done for a device that joins that Setup,
+ *  and the devices come straight after Your AI. A joining device waits on
+ *  these, then sets up its own step (`ownStepReady`). */
+const BEFORE_OWN: SetupStepId[] = ['server', 'ai'];
 
 export function isSetupStep(s: string | null | undefined): s is SetupStepId {
 	return !!s && (ORDER as string[]).includes(s);
@@ -553,13 +566,23 @@ class SetupStore {
 		switch (id) {
 			// Done once passed, or once the server is past fresh. It is first
 			// in the list, so it is always reachable to read again.
+			// A device joining a Setup under way has nothing to answer here.
 			case 'welcome':
-				return this.passed('welcome') || !this.fresh ? 'done' : 'open';
+				return this.passed('welcome') || this.joining || !this.fresh ? 'done' : 'open';
 			// The first half: settled here, on this device, before any server.
 			case 'server':
 				return prePair.active ? 'open' : 'done';
 			case 'names':
 				return this.serverStep('introductions', false);
+			// How the app looks is kept on this device and in the profile, and
+			// has nothing to finish: done once this device moved past it. A
+			// device joining a Setup under way skips it, and so does one whose
+			// devices are already in, since that Setup got past this point
+			// before the step existed.
+			case 'look':
+				return this.passed('look') || this.joining || this.status('mac') !== 'open' || this.status('phone') !== 'open'
+					? 'done'
+					: 'open';
 			case 'ai':
 				return this.aiSavedHere ? 'done' : this.serverStep('connect_ai', false);
 			// A device is done once what it sends is arriving, or once it was
@@ -570,20 +593,21 @@ class SetupStore {
 			// Done once any chats have arrived, from Setup or from Sources, or
 			// once this device left it by Continue: Continue shows only once
 			// something is in or an export was asked for. Set aside once this
-			// device skipped it, or once Connections after it is done: then
-			// Setup got past this point on another device, or before the step
-			// existed.
+			// device skipped it, or once Meet the assistant after it is done:
+			// then Setup got past this point on another device, or before the
+			// step came before it.
 			case 'chats':
 				if (this.chats.length || this.continued('chats')) return 'done';
-				return this.passed('chats') || this.status('more') === 'done' ? 'skipped' : 'open';
+				return this.passed('chats') || this.status('names') === 'done' ? 'skipped' : 'open';
 			// Done once someone moved past it on any device, which is what
 			// acknowledging `connect_world` records.
 			case 'more':
 				if (gettingStarted.step('connect_world')?.acknowledged || gettingStarted.unsupported) return 'done';
 				return this.passed('more') ? 'skipped' : 'open';
 			// The close: done once this device went on from it into the app.
-			// It has no way to be set aside, and since Your AI before it is
-			// required, it opens only once AI is connected.
+			// It has no way to be set aside, and since Your AI and Meet the
+			// assistant before it are required, it opens only once both are
+			// done.
 			case 'meet':
 				return this.passed('meet') ? 'done' : 'open';
 		}
@@ -597,7 +621,8 @@ class SetupStore {
 			const status = this.status(id);
 			const reachable = open || OPEN_EVERY_STEP;
 			if (status === 'open') open = false;
-			return { id, label: LABELS[id], status, reachable };
+			const label = id === 'names' ? `Meet ${this.assistantName}` : LABELS[id];
+			return { id, label, status, reachable };
 		});
 	}
 
@@ -611,19 +636,22 @@ class SetupStore {
 	}
 
 	/** Nothing the person does in Setup has happened yet, so it opens on
-	 *  Welcome. Anyone further along resumes at their step.
+	 *  Welcome. Anyone further along resumes at their step. The server says
+	 *  so: no device is sending, no account is connected, and the
+	 *  assistant hasn't been met.
 	 *
 	 *  Your AI is not part of this. It can be settled before anyone reaches
 	 *  Setup (signing in before pairing links the server, and a dev server
 	 *  marks it done), and keying on it sent those people past Welcome. */
 	get fresh(): boolean {
-		return this.status('names') === 'open' && this.status('more') === 'open';
+		return (['mac', 'phone', 'more', 'names'] as const).every((id) => this.status(id) === 'open');
 	}
 
-	/** Every required step is behind them. A device that pairs to a server
-	 *  in this state only needs its own step. */
-	get requiredDone(): boolean {
-		return [...REQUIRED].every((id) => this.status(id) !== 'open');
+	/** The steps before a device's own step are behind the device running
+	 *  Setup. A device that pairs to a server in this state only needs its
+	 *  own step. */
+	get ownStepReady(): boolean {
+		return BEFORE_OWN.every((id) => this.status(id) !== 'open');
 	}
 
 	/** This device joined a Setup under way elsewhere and is not walking it
@@ -638,7 +666,8 @@ class SetupStore {
  * device: another app of yours (a phone, a computer) is already paired to
  * the server, and that device is the one walking Setup, or walked it. A
  * server's first app runs Setup itself, and so does the first device after
- * Start over, which unpairs them all, even though You and Your AI stay done.
+ * Start over, which unpairs them all, even though Your AI and Meet the
+ * assistant stay done.
  */
 export function joinsSetup(devices: Pick<Device, 'is_current' | 'kind'>[]): boolean {
 	return devices.some((d) => !d.is_current && (d.kind === 'mobile_app' || d.kind === 'desktop_app'));

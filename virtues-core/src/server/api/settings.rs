@@ -70,6 +70,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/setup/pass",              post(crate::api::setup_pass::start_handler))
         .route("/api/setup/meet",              get(crate::api::setup_pass::meet_handler))
         .route("/api/setup/readiness",         get(crate::api::setup_ready::readiness_handler))
+        // What Meet the assistant fills in first (api/setup_guess.rs).
+        .route("/api/setup/guesses",           get(crate::api::setup_guess::guesses_handler))
         // Profile API
         .route(
             "/api/profile",

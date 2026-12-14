@@ -4092,6 +4092,26 @@ export interface SetupMeetWall {
 	/** The people who wrote to you in the week, by name, each with their
 	 *  latest message. */
 	talked?: { name: string; receipt: SetupReceipt }[];
+	/** The week the reading draws, oldest day first. A server older than the
+	 *  reading sends none. */
+	reading?: SetupReadingDay[];
+}
+
+/** One kind of record on one day of the reading: how many there are, and
+ *  when they happened in minutes from that day's midnight, earliest first.
+ *  A busy day sends at most 120 times, spread through its records. */
+export interface SetupReadingKind {
+	count: number;
+	minutes: number[];
+}
+
+export interface SetupReadingDay {
+	/** `YYYY-MM-DD`, the server's local day. */
+	date: string;
+	messages: SetupReadingKind;
+	events: SetupReadingKind;
+	places: SetupReadingKind;
+	heart: SetupReadingKind;
 }
 
 /** A record, as a card shows it beside what rests on it. */
@@ -4169,6 +4189,20 @@ export interface SetupReadiness {
 /** GET /api/setup/readiness: asked before the setup pass starts. */
 export function getSetupReadiness(): Promise<SetupReadiness> {
 	return apiGet<SetupReadiness>('/setup/readiness');
+}
+
+/** What Meet the assistant fills in first, each with where it came from.
+ *  Nothing is saved until the step saves it. */
+export interface SetupGuesses {
+	/** From the mail you send most, else your profile's full name. */
+	name: { value: string; from: 'mail' | 'profile' } | null;
+	/** The city of the place you sleep most, and its IANA zone. */
+	home: { city: string; zone: string; from: 'places' } | null;
+}
+
+/** GET /api/setup/guesses. */
+export function getSetupGuesses(): Promise<SetupGuesses> {
+	return apiGet<SetupGuesses>('/setup/guesses');
 }
 
 /** GET /api/project-suggestions: the open suggestions the Inbox lists. */

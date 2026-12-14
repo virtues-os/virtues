@@ -97,10 +97,11 @@ else
 WARN
 fi
 
-# Always an explicit --target, even for the host. `tauri build` renames the
-# app binary to `mainBinaryName` (`virtues`) inside the target dir; without a
-# triple that is `release/virtues`, the core server's own output path.
-( cd "$REPO_ROOT/apps/web" && "$TAURI_BIN" build --target "$TARGET" )
+# The release config sets `mainBinaryName`, so the app ships as `virtues`.
+# `tauri build` does that rename inside the target dir, so keep an explicit
+# --target, even for the host: without a triple the renamed binary lands on
+# `release/virtues`, the server's own output path.
+( cd "$REPO_ROOT/apps/web" && "$TAURI_BIN" build --target "$TARGET" --config src-tauri/tauri.macos-release.conf.json )
 
 echo ""
 echo "✓ done. DMG:"

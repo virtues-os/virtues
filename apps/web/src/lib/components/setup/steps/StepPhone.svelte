@@ -43,7 +43,7 @@
 		type MicPermission,
 		type SheetStream,
 	} from "$lib/tauri/devicePermissions";
-	import { HEALTH_STREAMS, SENDS, nextStepLine, setup } from "../setup.svelte";
+	import { HEALTH_STREAMS, SENDS, setup } from "../setup.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import Card from "$lib/components/Card.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
@@ -208,9 +208,8 @@
 
 {#if isIOS}
 	<StepFrame
-		title="Connect this {phoneName}"
+		title="Add this {phoneName}"
 		subtitle="Turn on what you want to share, and your {phoneName} asks you about each one."
-		next={nextStepLine("phone")}
 	>
 		<div class="phone-list">
 			<Card list>
@@ -288,9 +287,8 @@
 	</StepFrame>
 {:else}
 	<StepFrame
-		title="Connect your phone"
+		title="Add your phone"
 		subtitle="Your phone sends where you go, your health, photos, contacts and calendar."
-		next={nextStepLine("phone")}
 	>
 		<div class="phone">
 			{#if paired}

@@ -239,7 +239,10 @@ jobs:
           # this signature (tauri#7703).
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --target universal-apple-darwin
+        # The release config names the app binary `virtues`. The base config
+        # leaves it `virtues-app`, so a local build never writes over the
+        # server's `virtues` in the shared target dir (CLAUDE.md, Builds).
+        run: pnpm tauri build --target universal-apple-darwin --config src-tauri/tauri.macos-release.conf.json
 
       - name: Locate DMG
         id: dmg
@@ -282,6 +285,9 @@ jobs:
         run: |
           APP=$(find apps/web/src-tauri/target/universal-apple-darwin/release/bundle/macos -name '*.app' | head -1)
           [ -n "$APP" ] || { echo "no .app produced"; exit 1; }
+          # Installed copies start the app at Contents/MacOS/virtues, so a build
+          # that dropped the release config must not ship.
+          [ -x "$APP/Contents/MacOS/virtues" ] || { echo "::error::Contents/MacOS/virtues is missing. Was src-tauri/tauri.macos-release.conf.json passed to tauri build?"; exit 1; }
           echo "== codesign =="
           codesign --verify --deep --strict --verbose=2 "$APP"
           if ! codesign -dvv "$APP" 2>&1 | grep -q "Authority=Developer ID Application"; then

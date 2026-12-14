@@ -1,7 +1,7 @@
 ---
 title: Install Virtues on a MacBook
 description: Try Virtues on the MacBook you already have. The Virtues app installs the server for you.
-updated: 2026-12-08
+updated: 2026-12-13
 reviewed: 2026-12-08
 ---
 
@@ -18,14 +18,17 @@ check each one, follow
 
 ## Install from the app
 
-At **Where Virtues runs**, choose **This Mac, for now**, then choose
-**Install on this Mac**. Enter your Mac's
+Open the Virtues desktop app. At **How do you want to start?**, choose
+**Install Virtues**, then **Begin Setup**. At **Where should Virtues run?**,
+choose **This Mac, for now**, then **Install on this Mac**. Enter your Mac's
 password when asked. The app installs the released server, which takes a few
 minutes, pairs with it and goes on with Setup.
 
 ## Next steps
 
-Setup ends at **Meet yourself**, where you read what your server found. Choose **Open Virtues**.
+Setup ends at **Meet yourself**, where your server reads your last week and
+writes each day down. Virtues then opens on the page for what brought you
+here.
 
 ---
 

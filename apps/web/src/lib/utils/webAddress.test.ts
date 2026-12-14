@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressFor, siteAddress } from './webAddress';
+import { addressFor, addressParts, searchAddress, siteAddress } from './webAddress';
 
 describe('siteAddress', () => {
 	it('reads a bare site as an address', () => {
@@ -30,5 +30,31 @@ describe('addressFor', () => {
 	it('searches for anything that is not an address', () => {
 		expect(addressFor('garden planning')).toBe('https://duckduckgo.com/?q=garden%20planning');
 		expect(addressFor('virtues.com')).toBe('https://virtues.com');
+	});
+});
+
+describe('searchAddress', () => {
+	it('searches even for words that read as an address', () => {
+		expect(searchAddress(' example.com ')).toBe('https://duckduckgo.com/?q=example.com');
+	});
+});
+
+describe('addressParts', () => {
+	it('splits an address around its site', () => {
+		expect(addressParts('https://www.shop.example.com/shoes?size=9')).toEqual({
+			lead: 'https://www.',
+			host: 'shop.example.com',
+			rest: '/shoes?size=9',
+		});
+		expect(addressParts('https://example.com')).toEqual({ lead: 'https://', host: 'example.com', rest: '' });
+	});
+
+	it('splits a typed site with no scheme', () => {
+		expect(addressParts('shop.example.com/shoes')).toEqual({ lead: '', host: 'shop.example.com', rest: '/shoes' });
+		expect(addressParts('sho')).toEqual({ lead: '', host: 'sho', rest: '' });
+	});
+
+	it('keeps words whole', () => {
+		expect(addressParts('trail shoes for wet days')).toEqual({ lead: '', host: 'trail shoes for wet days', rest: '' });
 	});
 });

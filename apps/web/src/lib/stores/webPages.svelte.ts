@@ -10,7 +10,14 @@
  * Recents after the app restarts. A page the core has not made since the
  * restart is made and loaded when it is next shown.
  */
-import { onWebPageEvent, takeOpenedLinks, webPage, type WebExtension, type WebPageEvent } from '$lib/tauri/webPages';
+import {
+	onWebPageEvent,
+	takeOpenedLinks,
+	webPage,
+	type WebExtension,
+	type WebHistoryItem,
+	type WebPageEvent,
+} from '$lib/tauri/webPages';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { siteOf } from '$lib/utils/webAddress';
 import { webKeep } from '$lib/stores/webKeep.svelte';
@@ -34,6 +41,11 @@ export interface WebPage {
 	seenAt: number;
 	/** Why the last load failed, until the next one starts. */
 	error: string | null;
+	/** The address that failed to open, which Try again opens. */
+	errorUrl: string | null;
+	/** Whether a load has finished since the page was made, so a failed
+	 *  load has a page under its message. */
+	loaded: boolean;
 }
 
 /**
@@ -55,7 +67,15 @@ export interface WebDownload {
 	path: string | null;
 	state: 'started' | 'done' | 'failed';
 	error: string | null;
+	/** Bytes so far, and in all; `total` is 0 when the site does not say. */
+	received: number;
+	total: number;
 }
+
+/** The most downloads the header's menu lists. */
+const MAX_DOWNLOADS = 6;
+/** How long the address says "Link copied" after ⇧⌘C, in ms. */
+const COPIED_MS = 1200;
 
 /** A new page's id. */
 function newId(): string {
@@ -67,8 +87,15 @@ class WebPagesStore {
 	/** Web pages open in this app: the Mac app, once its shell says so (the app layout). */
 	available = $state(false);
 	prompts = $state<WebPrompt[]>([]);
-	/** The newest download, shown under the page until dismissed. */
-	download = $state<WebDownload | null>(null);
+	/** This session's downloads, newest first, in the header's menu until cleared. */
+	downloads = $state<WebDownload[]>([]);
+	/** How far each loading page has come, 0 to 1, as the core reports it. */
+	progress = $state<Record<string, number>>({});
+	/** The page whose link ⇧⌘C just copied, while its address says so. */
+	copied = $state<string | null>(null);
+	#copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Answers to `history`, by page. */
+	#historyWaits = new Map<string, (lists: { back: WebHistoryItem[]; forward: WebHistoryItem[] } | null) => void>();
 	/** The last find result for each page. */
 	found = $state<Record<string, boolean>>({});
 	/** A picture of each frozen page, shown in its place while a menu is open over it. */
@@ -170,7 +197,18 @@ class WebPagesStore {
 	/** A new page, empty or at `url`. Returns its id. */
 	create(url = ''): string {
 		const id = newId();
-		this.pages[id] = { id, url, title: '', loading: false, back: false, forward: false, seenAt: Date.now(), error: null };
+		this.pages[id] = {
+			id,
+			url,
+			title: '',
+			loading: false,
+			back: false,
+			forward: false,
+			seenAt: Date.now(),
+			error: null,
+			errorUrl: null,
+			loaded: false,
+		};
 		this.#trim();
 		this.#save();
 		return id;
@@ -222,8 +260,67 @@ class WebPagesStore {
 		delete this.typed[id];
 		page.url = url;
 		page.error = null;
+		page.errorUrl = null;
 		this.#save();
 		void webPage({ cmd: 'go', id, url });
+	}
+
+	/** Open again the address that failed, from its message on the page. */
+	retry(id: string): void {
+		const page = this.pages[id];
+		const url = page?.errorUrl || page?.url;
+		if (page && url) this.go(id, url);
+	}
+
+	/** Put a failed load's message away, showing the page that was open before it. */
+	clearError(id: string): void {
+		const page = this.pages[id];
+		if (!page) return;
+		page.error = null;
+		page.errorUrl = null;
+	}
+
+	/**
+	 * The page's own Back and Forward lists, nearest first, or null when the
+	 * core does not answer (an older app).
+	 */
+	history(id: string): Promise<{ back: WebHistoryItem[]; forward: WebHistoryItem[] } | null> {
+		this.#historyWaits.get(id)?.(null);
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => done(null), 500);
+			const done = (lists: { back: WebHistoryItem[]; forward: WebHistoryItem[] } | null) => {
+				clearTimeout(timer);
+				if (this.#historyWaits.get(id) === done) this.#historyWaits.delete(id);
+				resolve(lists);
+			};
+			this.#historyWaits.set(id, done);
+			void webPage({ cmd: 'history', id });
+		});
+	}
+
+	/** Go `index` steps through the page's history: -1 is one back, 1 one forward. */
+	goIndex(id: string, index: number): void {
+		if (this.pages[id]?.url && index !== 0) void webPage({ cmd: 'go_index', id, index });
+	}
+
+	/** Copy the page's address, and have its address say so for a moment (⇧⌘C). */
+	async copyLink(id: string): Promise<void> {
+		const page = this.pages[id];
+		if (!page?.url) return;
+		try {
+			// Loaded on the first copy: ⇧⌘C is rare, and the app's first paint pays for every import here.
+			const { copyText } = await import('$lib/utils/clipboard');
+			await copyText(page.url);
+		} catch {
+			return;
+		}
+		clearTimeout(this.#copiedTimer);
+		this.copied = id;
+		this.#copiedTimer = setTimeout(() => (this.copied = null), COPIED_MS);
+	}
+
+	clearDownloads(): void {
+		this.downloads = this.downloads.filter((d) => d.state === 'started');
 	}
 
 	/** Back or forward in the page's own history. */
@@ -288,10 +385,26 @@ class WebPagesStore {
 				page.loading = e.loading;
 				page.back = e.back;
 				page.forward = e.forward;
-				if (e.loading) page.error = null;
+				if (e.loading) {
+					page.error = null;
+					page.errorUrl = null;
+				} else {
+					delete this.progress[e.id];
+				}
 				this.#save();
 				return;
 			}
+			case 'visit': {
+				const page = this.pages[e.id];
+				if (page) page.loaded = true;
+				return;
+			}
+			case 'progress':
+				if (this.pages[e.id]?.loading) this.progress[e.id] = e.p;
+				return;
+			case 'history':
+				this.#historyWaits.get(e.id)?.({ back: e.back, forward: e.forward });
+				return;
 			case 'opened': {
 				this.pages[e.id] = {
 					id: e.id,
@@ -302,6 +415,8 @@ class WebPagesStore {
 					forward: false,
 					seenAt: Date.now(),
 					error: null,
+					errorUrl: null,
+					loaded: false,
 				};
 				this.#trim();
 				this.#save();
@@ -316,7 +431,9 @@ class WebPagesStore {
 				return;
 			case 'nav_error': {
 				const page = this.pages[e.id];
-				if (page) page.error = e.error;
+				if (!page) return;
+				page.error = e.error;
+				page.errorUrl = e.url || page.url;
 				return;
 			}
 			case 'find':
@@ -370,9 +487,24 @@ class WebPagesStore {
 			case 'popup_closed':
 				delete this.#popups[e.id];
 				return;
-			case 'download':
-				this.download = { name: e.name, path: e.path ?? null, state: e.state, error: e.error ?? null };
+			case 'download': {
+				const path = e.path || null;
+				const old = this.downloads.find((d) => (path ? d.path === path : d.name === e.name));
+				const state = e.state === 'progress' ? 'started' : e.state;
+				const received = e.received ?? old?.received ?? 0;
+				const total = e.total || old?.total || 0;
+				const next: WebDownload = {
+					name: e.name || old?.name || '',
+					path: path ?? old?.path ?? null,
+					state,
+					error: e.error ?? null,
+					received: state === 'done' ? Math.max(received, total) : received,
+					total,
+				};
+				if (old) Object.assign(old, next);
+				else this.downloads = [next, ...this.downloads].slice(0, MAX_DOWNLOADS);
 				return;
+			}
 			case 'shortcut':
 				// A ⌘ key typed while a page had focus: the app handles it as if
 				// it had been typed in the app.
@@ -405,6 +537,8 @@ class WebPagesStore {
 					forward: false,
 					seenAt: p.seenAt ?? 0,
 					error: null,
+					errorUrl: null,
+					loaded: false,
 				};
 			}
 		} catch {

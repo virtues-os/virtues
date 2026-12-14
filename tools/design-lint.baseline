@@ -4,13 +4,13 @@
 # Raising a number here is how the ratchet stops being one — fix the page instead,
 # or annotate the single line with `design-ok: <why>` if the grammar allows it.
 28 shadow
-8 tiny-type
+6 tiny-type
 3 half-px-type
 21 mono
 9 mono-literal
-78 hex-literal
+74 hex-literal
 32 rgb-literal
 7 radius
 246 off-grid
-10 no-reduced-motion
+9 no-reduced-motion
 0 serif-impossible

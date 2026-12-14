@@ -1,28 +1,29 @@
 /*
 	Setup's one stylesheet, also loaded by the recovery screens.
 
-	A step is a sheet of paper on the desk, with a watercolor standing along the
-	bottom of the window and showing in the even frame around the sheet. From
-	You on, a background picked there takes the watercolor's place
-	(`.setup-window-scene`). Along
-	the sheet's top is the page bar (SetupBar.svelte): back, forward, and the
-	path "Setup / <step>" whose "Setup" opens the list of steps. Under it, the
-	step's title at Welcome's size, one sentence, the step, and the ways on at
-	the sheet's bottom right (StepFrame.svelte), the main one last in reading
-	order, so Continue stands in the same place on every step.
+	Setup's window is the app's: the desk (`--desk`), and on it a page
+	(`--page`) with an even margin of desk around it (`--window-air`), as
+	the app shell draws them. From Server to your phone the sidebar stands on
+	the desk to the page's left (SetupSide.svelte), and the page starts where
+	the app's sidebar ends. Elsewhere the page has the window to itself.
+	Along the page's top is a 48px header, the app's main header: it names
+	the step when the sidebar isn't there to. Under it, the step's title,
+	one sentence, the step, and the ways on at the page's
+	bottom right (StepFrame.svelte), the main one last in reading order, so
+	Continue stands in the same place on every step.
 
 	The title is 48px, Welcome's size (StepWelcome.svelte), which the owner
 	asked every step to match; it is above the app's type scale, and only
 	Setup's titles use it.
 
-	Welcome is the exception: it draws its own page (StepWelcome.svelte), and
-	`.setup-bare` takes the frame away for it. The recovery screens use the
-	column, the type and the buttons, without the sheet.
+	Welcome and Meet yourself are the exceptions: they draw their own pages,
+	and `.setup-bare` takes the frame away for them. The recovery screens
+	use the column, the type and the buttons, without the page.
 
 	A Setup page scrolls inside itself, not the document: the iPhone app's
 	shell holds the document's scroll at zero (KeyboardShell.swift), so a
 	step taller than the screen could not otherwise reach its buttons. Inside
-	the sheet it is the step that scrolls, and the ways on stay in view.
+	the page it is the step that scrolls, and the ways on stay in view.
 */
 .setup {
 	position: fixed;
@@ -53,44 +54,114 @@
 	background: var(--color-surface);
 }
 
-/* ── The frame: desk, watercolor, sheet ─────────────────────────────── */
+/* ── The frame: desk, sidebar, page ─────────────────────────────────── */
 
+.setup {
+	--setup-side-w: 240px;
+}
 .setup-framed {
 	padding: 0;
 	overflow: hidden;
-}
-.setup-scene {
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	width: 100%;
-	height: auto;
-	pointer-events: none;
-	user-select: none;
-	animation: setup-fade 0.9s var(--ease-premium) backwards;
-}
-/* The background picked on You, behind the sheet as the app's window shows
-   it: a strip style stands along the bottom, a picture fills the window. */
-.setup-window-scene {
-	--strip-height: 44%;
-	--strip-mask: var(--window-scene-mask);
-	position: absolute;
-	inset: 0;
-	pointer-events: none;
-	user-select: none;
-	animation: setup-fade 0.9s var(--ease-premium) backwards;
+	background: var(--desk);
 }
 .setup-sheet {
 	position: absolute;
-	inset: 40px;
+	inset: var(--window-air);
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-xl);
-	background: var(--color-surface);
-	animation: setup-rise 0.6s var(--ease-premium) 0.1s backwards;
+	border: 1px solid var(--card-edge);
+	border-radius: var(--radius-lg);
+	background: var(--page);
+	animation: setup-rise var(--motion-layout) var(--ease-premium) backwards;
+}
+.setup-sided .setup-sheet {
+	left: var(--setup-side-w);
+}
+
+/* Look with a gradient picked: the gradient fills the window under the
+   sidebar and the page, and the page is the app's glass over it, so a
+   glass setting of off or reduced transparency keeps it solid. */
+.setup-ground,
+.setup-ground-layer {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+.setup-lit .setup-sheet {
+	background: var(--lq-fill);
+	-webkit-backdrop-filter: var(--lq-filter);
+	backdrop-filter: var(--lq-filter);
+}
+/* A typed code's ∴ on its way to the sidebar: it waits where the digits
+   gathered while the server answers, then the window opens beside it and
+   it flies to the sidebar's own ∴, which shows once it lands. */
+.setup-fly {
+	position: fixed;
+	z-index: 30;
+	width: 40px;
+	height: 40px;
+	margin: -20px 0 0 -20px;
+	fill: var(--color-foreground);
+	pointer-events: none;
+}
+.setup-fly-go {
+	transition-property: transform, fill;
+	transition-timing-function: cubic-bezier(0.5, 0, 0.1, 1);
+}
+.setup-flying .side-mark {
+	opacity: 0;
+}
+.setup-flying .setup-sheet {
+	transition: left var(--motion-layout) var(--ease-premium);
+}
+
+/* The ways on drop their fade, which is the solid page. */
+.setup-lit .setup-sheet .setup-ways {
+	background: none;
+}
+/* The page's header: empty beside the sidebar, which names the step, and
+   "Setup › Chats" without it. It drags the Mac app's window. */
+.setup-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	height: var(--main-header-h, 48px);
+	box-sizing: border-box;
+	padding: 0 16px;
+	font-size: var(--text-small);
+	line-height: 20px;
+}
+.setup:not(.setup-sided) .setup-head {
+	border-bottom: 1px solid var(--color-border-subtle);
+}
+/* The Mac app draws its window buttons over the page's top left corner
+   when there is no sidebar for them to sit on. */
+.setup-mac:not(.setup-sided) .setup-head {
+	padding-left: 84px;
+}
+.setup-crumb {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--color-foreground-muted);
+}
+.setup-sided .setup-crumb {
+	display: none;
+}
+.setup-crumb-sep,
+.setup-crumb-of {
+	color: var(--color-foreground-subtle);
+}
+.setup-crumb-here {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: var(--color-foreground);
+}
+.setup-crumb-of {
+	margin-left: 4px;
 }
 .setup-body {
 	position: relative;
@@ -101,157 +172,41 @@
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
-/* The step fills the sheet's height however short it is, so its ways on
+/* The step fills the page's height however short it is, so its ways on
    stand at the bottom. */
 .setup-body > main {
 	display: flex;
 	flex-direction: column;
 	flex: 1 0 auto;
 }
+/* The step's column starts 72px in, as the design, and is 760px wide. The
+   ways on span the page, so the main button stands at its bottom right. A
+   page without the sidebar moves its column right by the sidebar's width,
+   so the column doesn't jump when the sidebar goes. */
 .setup-sheet .setup-column {
+	--setup-column-left: 72px;
 	display: flex;
 	flex-direction: column;
 	flex: 1 0 auto;
 	box-sizing: border-box;
 	width: 100%;
-	max-width: 1200px;
-	margin: 0 auto;
-	padding: 48px 80px 40px;
+	max-width: none;
+	margin: 0;
+	padding: 40px 24px 24px var(--setup-column-left);
+}
+.setup:not(.setup-sided) .setup-sheet .setup-column {
+	--setup-column-left: calc(var(--setup-side-w) + 72px - var(--window-air));
+}
+.setup-sheet .setup-column > :not(.setup-ways) {
+	max-width: 760px;
 }
 .setup-sheet > [role="alert"] {
 	display: block;
 	flex: none;
 	max-width: none;
 	margin: 0;
-	padding: 12px 80px;
+	padding: 12px 24px 12px 72px;
 	border-top: 1px solid var(--color-border-subtle);
-}
-
-/* ── The page bar ────────────────────────────────────────────────────── */
-
-.setup-bar {
-	flex: none;
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	height: 48px;
-	padding: 0 12px;
-}
-.setup-bar-nav {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-}
-.setup-bar-act {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	border: 0;
-	border-radius: var(--radius-md);
-	background: transparent;
-	color: var(--color-foreground-muted);
-	cursor: pointer;
-	transition:
-		background-color var(--motion-hover-out) var(--ease-premium),
-		color var(--motion-hover-out) var(--ease-premium);
-}
-.setup-bar-act:hover:not(:disabled) {
-	background: var(--hover-bg);
-	color: var(--color-foreground);
-	transition-duration: var(--motion-hover-in);
-}
-.setup-bar-act:disabled {
-	opacity: 0.4;
-	cursor: default;
-}
-.setup-bar-path {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	min-width: 0;
-	padding: 0 6px;
-	font-size: var(--text-small);
-	line-height: 24px;
-}
-.setup-bar-mark {
-	flex: none;
-	color: var(--color-foreground-muted);
-}
-.setup-bar-crumb {
-	padding: 0 6px;
-	white-space: nowrap;
-}
-.setup-bar-menu {
-	height: 24px;
-	border: 0;
-	border-radius: var(--radius-sm);
-	background: transparent;
-	color: var(--color-foreground-muted);
-	font: inherit;
-	cursor: pointer;
-	transition:
-		background-color var(--motion-hover-out) var(--ease-premium),
-		color var(--motion-hover-out) var(--ease-premium);
-}
-.setup-bar-menu:hover,
-.setup-bar-menu[aria-expanded="true"] {
-	background: var(--hover-bg);
-	color: var(--color-foreground);
-	transition-duration: var(--motion-hover-in);
-}
-.setup-bar-sep {
-	color: var(--color-foreground-subtle);
-}
-/* The current crumb is marked by ink alone: weight never signals state. */
-.setup-bar-here {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	color: var(--color-foreground);
-}
-.setup-steps {
-	display: flex;
-	flex-direction: column;
-	width: 264px;
-	padding: 4px;
-	font-family: var(--font-sans);
-}
-.setup-step {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	width: 100%;
-	margin: 0;
-	padding: 8px 12px;
-	border: 0;
-	border-radius: var(--radius-md);
-	background: transparent;
-	color: var(--color-foreground);
-	font: inherit;
-	font-size: var(--text-label);
-	line-height: 20px;
-	text-align: left;
-	transition: background-color var(--motion-hover-out) var(--ease-premium);
-}
-button.setup-step {
-	cursor: pointer;
-}
-button.setup-step:hover {
-	background: var(--hover-bg);
-	transition-duration: var(--motion-hover-in);
-}
-.setup-step.is-now {
-	background: var(--active-bg);
-}
-.setup-step.is-later {
-	color: var(--color-foreground-subtle);
-}
-.setup-step-said {
-	font-size: var(--text-caption);
-	line-height: 16px;
-	color: var(--color-foreground-muted);
 }
 
 /* ── The column, the type ───────────────────────────────────────────── */
@@ -272,11 +227,15 @@ button.setup-step:hover {
 .setup :where(h1, h2, p, ol, ul, pre, form, fieldset, label) {
 	margin: 0 0 16px;
 }
+/* A step's title. The four full titles (How do you want to start?, What
+   brings you here?, Reading your last week and Welcome home) set their own
+   48px. */
 .setup h1 {
 	font-family: var(--font-serif);
-	font-size: 48px;
+	font-size: 36px;
 	font-weight: 400;
-	line-height: 56px;
+	line-height: 44px;
+	letter-spacing: -0.005em;
 	color: var(--color-foreground);
 	text-wrap: balance;
 }
@@ -398,6 +357,30 @@ button.setup-step:hover {
 	vertical-align: -2px;
 }
 
+/* A joining device's last page: what it found already there, one fact a
+   row between hairlines. */
+.setup-done {
+	max-width: 640px;
+	margin: 0;
+	border-top: 1px solid var(--color-border-subtle);
+}
+.setup-done > div {
+	display: flex;
+	gap: 24px;
+	padding: 12px 0;
+	border-bottom: 1px solid var(--color-border-subtle);
+	line-height: 24px;
+}
+.setup-done dt {
+	flex: none;
+	width: 140px;
+	color: var(--color-foreground-subtle);
+}
+.setup-done dd {
+	margin: 0;
+	color: var(--color-foreground);
+}
+
 /* ── The ways on ─────────────────────────────────────────────────────── */
 
 .setup-actions {
@@ -418,18 +401,10 @@ button.setup-step:hover {
 	margin-top: auto;
 	padding-top: 32px;
 	/* A step that scrolls fades out under them instead of being cut. */
-	background: linear-gradient(transparent, var(--color-surface) 24px);
+	background: linear-gradient(transparent, var(--page) 24px);
 }
-/* What comes after this step, at the left of the ways on. */
-.setup-sheet .setup-ways > .setup-next {
-	margin: 0 auto 0 0;
-	font-size: var(--text-small);
-	line-height: 20px;
-	color: var(--color-foreground-subtle);
-}
-.setup-sheet .setup-ways > .v-btn[data-variant="primary"] {
-	min-width: 200px;
-	min-height: 44px;
+.setup-sheet .setup-ways {
+	gap: 8px;
 }
 /* The Mac app's title bar is an overlay: this strip keeps the window
    draggable by its top edge. Above the page, since Welcome draws its own. */
@@ -440,6 +415,31 @@ button.setup-step:hover {
 	height: 28px;
 }
 
+/* ── A step opening ──────────────────────────────────────────────────── */
+
+/* Each step mounts anew, so its title, its sentence and then the rest rise
+   in, 40ms apart. The ways on stay put: Continue is in one place on every
+   step, so it never moves under the pointer. */
+.setup-sheet .setup-column > :not(.setup-ways) {
+	animation: setup-step var(--motion-layout) var(--ease-premium) backwards;
+}
+.setup-sheet .setup-column > .setup-lead {
+	animation-delay: 40ms;
+}
+.setup-sheet .setup-column > :not(h1, .setup-lead, .setup-ways) {
+	animation-delay: 80ms;
+}
+
+@keyframes setup-step {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
 @keyframes setup-rise {
 	from {
 		opacity: 0;
@@ -459,30 +459,15 @@ button.setup-step:hover {
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.setup-scene,
-	.setup-window-scene,
-	.setup-sheet {
-		animation: none;
+	.setup-sheet,
+	.setup-sheet .setup-column > :not(.setup-ways) {
+		animation-name: setup-fade;
 	}
 }
 
 /* Touch: every control reaches 44px, and a field's text is 16px, because
    iOS zooms the page into any field set smaller. */
 @media (pointer: coarse) {
-	.setup-bar {
-		height: 56px;
-	}
-	.setup-bar-act {
-		width: 44px;
-		height: 44px;
-	}
-	.setup-bar-menu {
-		height: 44px;
-	}
-	.setup-step {
-		min-height: 44px;
-		justify-content: center;
-	}
 	.setup :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select) {
 		height: 44px;
 		font-size: var(--text-body);
@@ -492,20 +477,26 @@ button.setup-step:hover {
 	}
 }
 
-/* A phone, or a narrow window: the sheet fills the window, the frame and
-   the watercolor go, and the title steps down to Welcome's narrow size. */
+/* A phone, or a narrow window: the page fills the window, the sidebar goes,
+   the header names the step and how far along it is, and the title steps
+   down to Welcome's narrow size. */
 @media (max-width: 720px) {
-	.setup-sheet {
+	.setup-sheet,
+	.setup-sided .setup-sheet {
 		inset: 0;
 		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 		border: 0;
 		border-radius: 0;
 	}
-	.setup-scene,
-	.setup-window-scene {
-		display: none;
+	.setup-sided .setup-crumb {
+		display: flex;
 	}
-	.setup-sheet .setup-column {
+	.setup-head {
+		padding: 0 16px;
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.setup-sheet .setup-column,
+	.setup:not(.setup-sided) .setup-sheet .setup-column {
 		padding: 24px 16px 24px;
 	}
 	.setup-sheet > [role="alert"] {
@@ -522,7 +513,4 @@ button.setup-step:hover {
 	.setup-column {
 		padding: 0 16px;
 	}
-}
-.setup-bar-holder {
-	flex: none;
 }

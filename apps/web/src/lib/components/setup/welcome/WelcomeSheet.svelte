@@ -582,7 +582,7 @@
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
 		/* design-ok: a paper slip laid on the sheet, in the Welcome design the owner chose */
-		box-shadow: 0 1px 2px color-mix(in srgb, var(--color-foreground) 4%, transparent), 0 8px 24px color-mix(in srgb, var(--color-foreground) 6%, transparent);
+		box-shadow: 0 1px 2px color-mix(in srgb, black 4%, transparent), 0 8px 24px color-mix(in srgb, black 6%, transparent);
 	}
 	.slip.top {
 		justify-content: flex-start;
@@ -648,7 +648,7 @@
 		border-radius: var(--radius-xl);
 		overflow: hidden;
 		/* design-ok: a photo laid on the sheet, in the Welcome design the owner chose */
-		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-foreground) 6%, transparent), 0 8px 24px color-mix(in srgb, var(--color-foreground) 8%, transparent);
+		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-foreground) 6%, transparent), 0 8px 24px color-mix(in srgb, black 8%, transparent);
 	}
 	.photo img {
 		display: block;

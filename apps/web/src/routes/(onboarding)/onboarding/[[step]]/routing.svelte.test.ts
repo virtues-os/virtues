@@ -63,7 +63,7 @@ describe('bare /onboarding', () => {
 	it('goes to the first step still open', () => {
 		expect(startAt(setup.resumeAt)).toEqual({ to: '/onboarding/welcome' });
 		setup.pass('welcome');
-		expect(startAt(setup.resumeAt)).toEqual({ to: '/onboarding/names' });
+		expect(startAt(setup.resumeAt)).toEqual({ to: '/onboarding/look' });
 	});
 
 	it('goes to the first step set aside once nothing is open', () => {
@@ -104,7 +104,7 @@ describe('the step after this one', () => {
 		const walk: string[] = [];
 		let at: ReturnType<typeof nextStep> = 'welcome';
 		while ((at = nextStep(setup.steps, at, true))) walk.push(at);
-		expect(walk).toEqual(['names', 'ai', 'mac', 'phone', 'chats', 'more', 'meet']);
+		expect(walk).toEqual(['look', 'ai', 'mac', 'phone', 'more', 'chats', 'names', 'meet']);
 	});
 });
 
@@ -112,13 +112,14 @@ describe('a step in the URL', () => {
 	it('stays on a step that can be entered', () => {
 		expect(redirectFrom('welcome')).toBeNull();
 		setup.pass('welcome');
-		expect(redirectFrom('names')).toBeNull();
+		expect(redirectFrom('look')).toBeNull();
 	});
 
 	it('sends a step that cannot be entered yet to where Setup stands', () => {
 		setup.pass('welcome');
-		expect(redirectFrom('mac')).toBe('/onboarding/names');
-		expect(redirectFrom('meet')).toBe('/onboarding/names');
+		expect(redirectFrom('mac')).toBe('/onboarding/look');
+		expect(redirectFrom('names')).toBe('/onboarding/look');
+		expect(redirectFrom('meet')).toBe('/onboarding/look');
 	});
 
 	it('sends an unknown step to bare /onboarding, which begins where Setup stands', () => {
@@ -147,7 +148,7 @@ describe('a bounce back from the app', () => {
 
 	it('stands on the step still open, and never closes again', () => {
 		setup.pass('welcome');
-		expect(bounceTarget(null, setup.resumeAt)).toBe('/onboarding/names');
+		expect(bounceTarget(null, setup.resumeAt)).toBe('/onboarding/look');
 		// Landed on a step: stay there.
 		expect(bounceTarget('meet', setup.resumeAt)).toBeNull();
 		// Nothing open: stay, rather than close and bounce again.

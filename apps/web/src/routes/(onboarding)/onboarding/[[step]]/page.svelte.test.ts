@@ -30,7 +30,7 @@ vi.mock('$lib/stores/gettingStarted.svelte', () => ({
 	},
 }));
 
-let devices: { id: string; kind: string; source_id: string | null; is_current: boolean }[] = [];
+let devices: { id: string; kind: string; source_id: string | null; is_current: boolean; label?: string }[] = [];
 const client = vi.hoisted(() => ({
 	getSetupState: vi.fn(async () => ({ onboarding_status: 'onboarding' })),
 	skipOnboarding: vi.fn(async (_skipped: boolean) => {}),
@@ -74,7 +74,8 @@ function stub(name: string) {
 		},
 	};
 }
-vi.mock('$lib/components/setup/SetupBar.svelte', () => stub('SetupBar'));
+vi.mock('$lib/components/setup/SetupSide.svelte', () => stub('SetupSide'));
+vi.mock('$lib/components/setup/steps/StepLook.svelte', () => stub('look'));
 vi.mock('$lib/components/setup/steps/StepWelcome.svelte', () => stub('welcome'));
 vi.mock('$lib/components/setup/steps/StepServer.svelte', () => stub('server'));
 vi.mock('$lib/components/setup/steps/StepNames.svelte', () => stub('names'));
@@ -143,7 +144,7 @@ afterEach(() => {
 describe('a device that joins a Setup under way on another device', () => {
 	beforeEach(() => {
 		// The owner's iPhone is running Setup and is past Your AI.
-		devices.push({ id: 'dev-phone', kind: 'mobile_app', source_id: 'ios', is_current: false });
+		devices.push({ id: 'dev-phone', kind: 'mobile_app', source_id: 'ios', is_current: false, label: "Nick's iPhone" });
 		doneThrough('introductions', 'connect_ai');
 	});
 
@@ -153,7 +154,14 @@ describe('a device that joins a Setup under way on another device', () => {
 		expect(readMemory('dev-mac')).toMatchObject({ joined: true });
 
 		await next('mac');
-		expect(text()).toContain('This device is set up');
+		expect(target.querySelector('h1')?.textContent).toMatch(/^This (Mac|device) is paired$/);
+		expect(text()).toContain('Everything you set up on your other devices is already here.');
+		const rows = [...target.querySelectorAll('.setup-done > div')].map((r) => [
+			r.querySelector('dt')?.textContent,
+			r.querySelector('dd')?.textContent,
+		]);
+		expect(rows[0]).toEqual(['Also paired', "Nick's iPhone"]);
+		expect(rows[1][0]).toBe('Assistant');
 		expect(client.skipOnboarding).not.toHaveBeenCalled();
 		expect(readMemory('dev-mac')).toMatchObject({ joinedDone: true });
 
@@ -169,21 +177,22 @@ describe('a device that joins a Setup under way on another device', () => {
 		expect(wentTo()).toBe('/onboarding/mac');
 
 		await next('mac');
-		expect(text()).toContain('This device is set up');
+		expect(target.querySelector('h1')?.textContent).toMatch(/is paired$/);
 		expect(client.skipOnboarding).not.toHaveBeenCalled();
 	});
 
-	it('waits while You is still open on the other device, rather than editing the same names', async () => {
+	it('waits while Your AI is still open on the other device, since its own step comes after it', async () => {
 		serverSteps.set('introductions', { status: 'open' });
 		serverSteps.set('connect_ai', { status: 'open' });
 		await open('/onboarding?paired');
 
 		expect(wentTo()).toBe('/onboarding');
 		expect(text()).toContain('Setup is open on another device');
-		expect(handed.names).toBeUndefined();
+		expect(handed.mac).toBeUndefined();
 
-		// The other device finishes You and Your AI.
-		doneThrough('introductions', 'connect_ai');
+		// The other device finishes Your AI. Meeting the assistant comes
+		// later in its Setup, and this device doesn't wait for it.
+		doneThrough('connect_ai');
 		button('Check again')!.click();
 		await settle();
 		expect(wentTo()).toBe('/onboarding/mac');
@@ -191,6 +200,7 @@ describe('a device that joins a Setup under way on another device', () => {
 
 	it('can set up on this device instead', async () => {
 		serverSteps.set('introductions', { status: 'open' });
+		serverSteps.set('connect_ai', { status: 'open' });
 		await open('/onboarding?paired');
 
 		[...target.querySelectorAll('button')].find((b) => b.textContent?.includes('Set up on this device instead'))!.click();
@@ -201,10 +211,14 @@ describe('a device that joins a Setup under way on another device', () => {
 });
 
 describe("the owner's Setup", () => {
-	it('runs on the first app to pair, even where You and Your AI are done (after Start over)', async () => {
+	it('runs on the first app to pair, even where Your AI and the assistant are done (after Start over)', async () => {
 		doneThrough('introductions', 'connect_ai');
 		await open('/onboarding?paired');
 		expect(setup.joining).toBe(false);
+		// Its own step waits behind Look, which this device hasn't seen.
+		expect(wentTo()).toBe('/onboarding/look');
+		setup.pass('look', 'continued');
+		await next('look');
 		expect(wentTo()).toBe('/onboarding/mac');
 
 		// It goes on past its own step, toward Meet yourself.
@@ -239,19 +253,28 @@ describe('running the introduction again from Settings', () => {
 		setup.pass('meet');
 	});
 
-	it('walks every step in order, done or not, and ends on Meet yourself', async () => {
+	it('walks every step in order, done or not, and closes on Meet yourself', async () => {
 		await open('/onboarding/welcome?replay');
 		expect(setup.replaying).toBe(true);
 
 		const walked: string[] = [];
 		let at = 'welcome';
-		for (let i = 0; i < 8 && at !== 'meet'; i++) {
+		for (let i = 0; i < 10 && at !== 'meet'; i++) {
 			await next(at);
 			at = String(wentTo()).replace('/onboarding/', '');
 			walked.push(at);
 		}
-		expect(walked).toEqual(['names', 'ai', 'mac', 'phone', 'chats', 'more', 'meet']);
+		expect(walked).toEqual(['look', 'ai', 'mac', 'phone', 'more', 'chats', 'names', 'meet']);
 
+		// Meet yourself goes into the app, releasing the gate.
+		await (handed.meet.onenter as (to?: string) => Promise<void>)();
+		await settle();
+		expect(client.skipOnboarding).toHaveBeenCalledWith(true);
+		expect(setup.replaying).toBe(false);
+	});
+
+	it('releases the gate from Meet yourself in the walk too', async () => {
+		await open('/onboarding/meet?replay');
 		await (handed.meet.onenter as (to?: string) => Promise<void>)();
 		await settle();
 		expect(client.skipOnboarding).toHaveBeenCalledWith(true);

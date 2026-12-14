@@ -1,8 +1,9 @@
 <!--
-	The You step's picture of the app: a small Virtues window in the
-	appearance and on the background picked beside it, where the assistant
-	greets you by the name you typed. Everything in it comes from the step:
-	the two names, the time of day where home is, and the server's own
+	Look's picture of the app: a small Virtues window in the appearance and
+	on the background picked beside it, where the assistant greets you, by
+	name once one is saved. On a new server the names come later, in Meet
+	the assistant, so the greeting has none. Everything in it comes from the
+	step: the two names, the time of day where home is, and the server's own
 	picture for the background. It shows no events, because it has none of
 	yours to show.
 
