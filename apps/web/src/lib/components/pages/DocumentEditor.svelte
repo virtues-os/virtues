@@ -275,7 +275,7 @@
 			try {
 				const list = skillCommands(await listSkills(), pin.at);
 				if (!list.length) {
-					toast("You have no site to show in a page yet. Ask for one in chat.");
+					toast("None of your skills has a view to show in a page yet. Ask for one in chat.");
 					return;
 				}
 				skillList = list;
@@ -283,7 +283,7 @@
 				slashPos = placeOf(editor.view, pin) ?? at;
 				slashOpen = true;
 			} catch (err) {
-				toast.error("Couldn't load your sites", {
+				toast.error("Couldn't load your skills", {
 					description: err instanceof Error ? err.message : String(err),
 				});
 			}

@@ -6,11 +6,15 @@
 	 * move, and the main card starts under it.
 	 *
 	 * From the left: room for the lights, the ∴ with its server menu, Show
-	 * the sidebar, Search and Go to,
-	 * the doors as icon tabs, your pins as tabs of a set width, a thin rule,
+	 * the sidebar, Search and Go to, the doors as icon tabs, a thin rule,
 	 * then the tabs, which shrink together to 112px and then scroll. + is the
 	 * sidebar's Create, as a menu under it, and ⌄ lists every tab with
-	 * Recently closed. ⌘T opens a new tab at once.
+	 * Recently closed. ⌘T opens a new tab at once. Your pins are the bar
+	 * under the main header (PinBar).
+	 *
+	 * The strip stands on the main card's top edge, and the tab you are on
+	 * joins the card (TabRow's `joined`): its paper, or its web page's own
+	 * color, runs on into the header under it.
 	 *
 	 * The tabs are the window's (`windowShellStore.stripTabs`); this draws
 	 * them and says what clicking, closing and the menus do.
@@ -51,8 +55,6 @@
 	const LIGHTS_GAP_PX = 12;
 	/** The narrowest a tab gets before the strip scrolls. */
 	const TAB_FLOOR_PX = 112;
-	/** A pin's width, whatever its title. */
-	const PIN_PX = 124;
 
 	/** False while the window opens, when the strip is simply there. */
 	let { animate = true }: { animate?: boolean } = $props();
@@ -61,18 +63,15 @@
 
 	/** The doors shown, by the route each opens. */
 	const doorAt = $derived(new Map<string, Door>(sidebarDoors.visible.map((d) => [DOOR_ROUTES[d.id], d])));
-	/** Your pins that are places in the app. A pin of a web address opens in the browser, as in the sidebar. */
-	const pinRoutes = $derived(pinsStore.pins.map((p) => p.url).filter((url) => url.startsWith('/')));
 
-	// The doors, then the pins, are the strip's first tabs.
+	// The doors are the strip's first tabs.
 	$effect(() => {
 		const routes = [...doorAt.keys()];
-		for (const url of pinRoutes) if (!routes.includes(url)) routes.push(url);
-		// Only the doors and pins drive this; the tabs it rearranges don't.
+		// Only the doors drive this; the tabs it rearranges don't.
 		untrack(() => windowShellStore.setHomes(routes));
 	});
 
-	/** What a door or pin with no tab yet shows, made once per route. */
+	/** What a door with no tab yet shows, made once per route. */
 	const previews = new Map<string, Tab>();
 	function previewOf(route: string): Tab {
 		let tab = previews.get(route);
@@ -87,18 +86,16 @@
 		if (t.home) {
 			const tab = t.front ?? previewOf(t.home);
 			const door = doorAt.get(t.home);
-			if (door) {
-				return {
-					id: t.id,
-					tab,
-					size: 'icon',
-					closable: false,
-					title: door.label,
-					glyph: `atlas:${door.glyph}`,
-					dot: door.id === 'threads' && inboxDot.shown,
-				};
-			}
-			return { id: t.id, tab, size: 'fixed', closable: false };
+			if (!door) return null;
+			return {
+				id: t.id,
+				tab,
+				size: 'icon',
+				closable: false,
+				title: door.label,
+				glyph: `atlas:${door.glyph}`,
+				dot: door.id === 'threads' && inboxDot.shown,
+			};
 		}
 		return t.front ? { id: t.id, tab: t.front, size: 'flex', closable: true } : null;
 	}
@@ -281,7 +278,6 @@
 	aria-label="Tabs"
 	data-tauri-drag-region
 	style:padding-left="{lightsRoom}px"
-	style:--tab-fixed="{PIN_PX}px"
 	oncontextmenu={onStripMenu}
 	transition:reveal
 >
@@ -332,8 +328,9 @@
 			items={homeRows}
 			activeId={selectedId}
 			zone={{ type: 'tab-bar', surface: 'strip' }}
-			label="Doors and pins"
+			label="Doors"
 			activeInPane={inMain}
+			joined
 			renamable
 			dragDisabled
 			takesDrops={false}
@@ -351,6 +348,7 @@
 		{zone}
 		label="Tabs"
 		activeInPane={inMain}
+		joined
 		renamable
 		fadeEdges
 		onselect={(id) => windowShellStore.selectTab(id)}
@@ -361,7 +359,7 @@
 
 	<button
 		type="button"
-		class="tool"
+		class="tool create"
 		class:open={menuOpen === 'create'}
 		onpointerenter={(e) => restOnVerb(e, 'create')}
 		onpointerleave={() => clearTimeout(verbTimer)}
@@ -399,28 +397,50 @@
 </nav>
 
 <style>
-	/* On the main header's line, as the top strip's row is: as tall as it,
-	   one card edge below the window's air (the desk's padding), so its
-	   middle is the traffic lights' middle. The edge is a clear border as
-	   wide as the main card's. */
+	/* The strip stands on the main card's top edge and reaches 1px into
+	   it, over the card's edge, so the tab you are on (TabRow's `joined`)
+	   covers that edge and runs on into the card. Everything on it sits on
+	   one line with the window's traffic lights, which stand at the main
+	   header's middle, one card edge below the window's air. So the strip
+	   is half a header tall, plus half a joined tab, plus the clear top
+	   edge and the 1px it reaches in. */
 	.tab-strip {
+		--joined-tab-h: 34px;
+		--tab-foot: 8px;
+		/* How far the icons and pills stand above the strip's foot, to share the joined tab's middle. */
+		--strip-lift: calc((var(--joined-tab-h) - 28px) / 2 + 1px);
+		position: relative;
+		z-index: 1;
 		flex: none;
 		box-sizing: border-box;
-		height: calc(var(--main-header-h) + 1px);
+		height: calc(var(--main-header-h) / 2 + var(--joined-tab-h) / 2 + 2px);
+		/* design-ok: over the card's 1px edge, which the tab you are on covers */
+		margin-bottom: -1px;
 		border-top: 1px solid transparent;
 		padding-right: 4px;
 		display: flex;
-		align-items: center;
+		align-items: flex-end;
 		gap: 4px;
 		min-width: 0;
 	}
 
+	/* As tall as a pill, so the ∴, which is taller, keeps the same middle. */
 	.tools {
 		display: flex;
 		align-items: center;
 		gap: 4px;
 		flex: none;
-		margin-right: 4px;
+		height: 28px;
+		margin: 0 4px var(--strip-lift) 0;
+	}
+
+	.tab-strip > .tool {
+		margin-bottom: var(--strip-lift);
+	}
+
+	/* + starts where the last tab's foot ends, so its hover clears the foot. */
+	.create {
+		margin-left: calc(var(--tab-foot) - 4px);
 	}
 
 	/* Squares the size of a tab's height, standing on the desk with no
@@ -456,12 +476,12 @@
 		transition-duration: var(--motion-press);
 	}
 
-	/* Between the doors and pins and the tabs. */
+	/* Between the doors and the tabs. */
 	.rule {
 		flex: none;
 		width: 1px;
 		height: 16px;
-		margin: 0 4px;
+		margin: 0 4px calc(var(--strip-lift) + 6px);
 		background: var(--color-border);
 	}
 
@@ -473,6 +493,7 @@
 
 	.tab-strip :global(.popover-trigger) {
 		display: flex;
+		margin-bottom: var(--strip-lift);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

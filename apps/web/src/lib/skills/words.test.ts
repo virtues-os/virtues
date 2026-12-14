@@ -1,22 +1,16 @@
-// The word for what the assistant set up. Every name here is invented.
+// Whether a setup call says it makes a skill. Every name here is invented.
 import { describe, expect, it } from 'vitest';
-import { wordForMade, wordForSetup } from './words';
+import { setupMakesSkill } from './words';
 
-describe('the word for what the assistant set up', () => {
-	it('reads a running setup call: a view is a site, and a trigger or a chat start is a skill', () => {
-		expect(wordForSetup({ name: 'Water log', view: '<!doctype html>', trigger: 'every day at 06:00' })).toBe('site');
-		expect(wordForSetup({ name: 'Week in review', trigger: 'every sunday at 18:00', prompt: 'Write the week.' })).toBe('skill');
-		expect(wordForSetup({ name: 'Packing list', prompt: 'List what to pack.', invoke: ['chat', 'assistant'] })).toBe('skill');
+describe('a running setup call', () => {
+	it('makes a skill when it has a view, a trigger or a start from chat', () => {
+		expect(setupMakesSkill({ name: 'Water log', view: '<!doctype html>', trigger: 'every day at 06:00' })).toBe(true);
+		expect(setupMakesSkill({ name: 'Star map', view: '<!doctype html>' })).toBe(true);
+		expect(setupMakesSkill({ name: 'Week in review', trigger: 'every sunday at 18:00', prompt: 'Write the week.' })).toBe(true);
+		expect(setupMakesSkill({ name: 'Packing list', prompt: 'List what to pack.', invoke: ['chat', 'assistant'] })).toBe(true);
 	});
 
-	it('says nothing when the call changes one key of something made earlier', () => {
-		expect(wordForSetup({ name: 'Water log', limit: '$1 per day' })).toBeNull();
-	});
-
-	it('reads a finished setup, old results included', () => {
-		expect(wordForMade({ has_view: true, schedule: '0 0 6 * * *' })).toBe('site');
-		expect(wordForMade({ capabilities: ['has a view'] })).toBe('site');
-		expect(wordForMade({ has_view: false, schedule: '0 0 18 * * 0' })).toBe('skill');
-		expect(wordForMade({ has_view: false, schedule: null })).toBe('skill');
+	it('does not say when the call changes one key of something made earlier', () => {
+		expect(setupMakesSkill({ name: 'Water log', limit: '$1 per day' })).toBe(false);
 	});
 });

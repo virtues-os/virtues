@@ -74,6 +74,7 @@
 	}
 </script>
 
+<!-- With no home yet it wears the project mark, as Due wears its calendar. -->
 {#snippet glyph()}
 	{#if showIcon && home}
 		{#if project}
@@ -81,6 +82,8 @@
 		{:else}
 			<Icon icon={subjectIcon(home.kind)} width="14" />
 		{/if}
+	{:else if showIcon}
+		<Icon icon={subjectIcon('project')} width="14" />
 	{/if}
 {/snippet}
 

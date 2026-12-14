@@ -243,8 +243,11 @@ fn failed_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String,
 /// `(skill id, name, run id, page title, what the run said)` for each skill
 /// with an unattended run since the owner last opened it that has something
 /// to read: a page it wrote, or what a prompt skill said. A sync's or a
-/// shipped skill's own report is left out, so a run that only keeps things
-/// current never lights the Inbox. One row per skill, its latest such run.
+/// shipped skill's own report is left out, and so is a page a shipped
+/// program writes (the wiki maintainer's articles, the day's page), so a run
+/// that only keeps things current never lights the Inbox. A shipped prompt
+/// skill's page, such as a weekly review, still does. One row per skill, its
+/// latest such run.
 async fn new_from_skills(db: &Database) -> Result<Vec<(String, String, String, Option<String>, Option<String>)>> {
     Ok(sqlx::query_as(
         "SELECT DISTINCT ON (a.id) a.id, a.name, r.id, p.title, r.result_summary \
@@ -255,7 +258,7 @@ async fn new_from_skills(db: &Database) -> Result<Vec<(String, String, String, O
           WHERE a.enabled AND a.archived_at IS NULL \
             AND r.status = 'success' AND r.trigger IN ('cron', 'webhook', 'data') \
             AND r.started_at > coalesce(a.seen_at, '-infinity'::timestamptz) \
-            AND (p.id IS NOT NULL \
+            AND ((p.id IS NOT NULL AND NOT (a.owner = 'system' AND a.command IS NOT NULL)) \
                  OR (a.owner <> 'system' AND a.agent IS NOT NULL AND btrim(coalesce(r.result_summary, '')) <> '')) \
           ORDER BY a.id, r.started_at DESC",
     )
@@ -896,6 +899,14 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent, command, enabled) VALUES \
+             ('keeper', 'Article keeper', 'system', 'Write the article.', '[\"article_keeper\"]', TRUE), \
+             ('weekly', 'Weekly notes', 'system', 'Write the week.', NULL, TRUE)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let run = |id: &'static str, skill: &'static str, status: &'static str, trigger: &'static str, said: Option<&'static str>, secs: f64| {
             let pool = pool.clone();
             async move {
@@ -911,10 +922,20 @@ mod tests {
         run("run_r2", "review", "success", "manual", Some("Started by hand."), 30.0).await;
         run("run_q1", "quiet", "success", "cron", Some("A shipped skill's own report."), 30.0).await;
         run("run_s1", "sync", "error", "cron", None, 30.0).await;
+        // A shipped skill with a program, like the wiki maintainer, whose
+        // prompt part writes the page, is upkeep. A shipped prompt skill's
+        // page is for you.
+        run("run_k1", "keeper", "success", "cron", None, 20.0).await;
+        run("run_w1", "weekly", "success", "cron", None, 20.0).await;
+        for (id, run_id, title) in [("pg_k1", "run_k1", "Nick"), ("pg_w1", "run_w1", "Your week")] {
+            sqlx::query("INSERT INTO app_pages (id, title) VALUES ($1, $2)").bind(id).bind(title).execute(&pool).await.unwrap();
+            crate::scheduler::skills::record_page_output(&pool, run_id, id, crate::scheduler::skills::RunChange::Made).await.unwrap();
+        }
 
         let new = new_from_skills(&db).await.unwrap();
-        assert_eq!(new.len(), 1, "one item, for the unattended run: {new:?}");
-        assert_eq!(new[0].2, "run_r1");
+        let runs: Vec<&str> = new.iter().map(|n| n.2.as_str()).collect();
+        assert_eq!(runs, ["run_r1", "run_w1"], "the unattended run and the shipped prompt skill's page: {new:?}");
+        sqlx::query("UPDATE app_skills SET enabled = FALSE WHERE id = 'weekly'").execute(&pool).await.unwrap();
         let failed = failed_skills(&db).await.unwrap();
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].0, "sync");

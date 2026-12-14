@@ -19,7 +19,7 @@
 
 import { backendUrl } from '$lib/config/backend';
 import { getAssistantProfile, listSkills, request, updateUiPreferences } from '$lib/api/client';
-import { isYours } from '$lib/skills/kind';
+import { hasView, isYours } from '$lib/skills/kind';
 import { getTheme, isThemeDark } from '$lib/utils/theme';
 import { BUILTIN_STYLES, DEFAULT_STYLE, WASH_STYLE, isBuiltin, isOffered, isStarter, starterFileUrl } from '$lib/backgrounds/builtin';
 import {
@@ -326,7 +326,7 @@ class BackgroundStore {
 		try {
 			const skills = await listSkills();
 			this.sites = skills
-				.filter((a) => a.kind === 'site' && !a.archived_at)
+				.filter((a) => hasView(a) && !a.archived_at)
 				.sort((a, b) => Number(isYours(b)) - Number(isYours(a)) || a.name.localeCompare(b.name))
 				.map((a) => ({ id: a.id, name: a.name }));
 		} catch (error) {

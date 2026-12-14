@@ -6,7 +6,7 @@
  * matters, and a kind, which picks its mark. Every view of the Inbox reads
  * the one list.
  */
-import type { AttentionItem, Note, Suggestion, Task, TaskLink, ProjectSuggestion, Waiting } from '$lib/api/client';
+import type { AttentionItem, Note, Suggestion, Task, TaskLink, Waiting } from '$lib/api/client';
 import { dueGroup, fromIsoDay, isoDay, taskDay, taskWhen } from '$lib/tasks/due';
 import { recurrenceOf } from '$lib/tasks/recur';
 import { remindLabel, reminderState, sameDay } from '$lib/tasks/reminders';
@@ -71,7 +71,6 @@ export interface InboxItem {
 	note?: Note;
 	attention?: AttentionItem;
 	question?: Question;
-	suggestion?: ProjectSuggestion;
 	/** A change your server suggests (`Suggestion`). */
 	change?: Suggestion;
 	/** A message, an email or an invite that waits on you (`Waiting`). */
@@ -92,7 +91,8 @@ const WAITING_GLYPH: Record<Waiting['kind'], string> = {
 
 /**
  * Something that waits on you, as a row: who it is from and what they
- * asked. Its home is the project the person is linked to, when it is active.
+ * asked. Its home is the project its conversation or event is filed in,
+ * when that project is active.
  */
 export function waitingItem(w: Waiting, active: ReadonlySet<string>): InboxItem {
 	return {
@@ -264,15 +264,6 @@ export function doneItem(t: Task, active: ReadonlySet<string>): InboxItem {
 export function questionItem(q: Question): InboxItem {
 	const glyph = q.place.ask === 'home' ? 'mynaui:map-pin-house' : 'mynaui:map-pin';
 	return { key: `ask:${q.key}`, kind: 'needs', ring: 0, title: q.text, glyph, meta: q.about, projectId: null, question: q };
-}
-
-/**
- * A project your server suggests as a thing in the list. It wears the
- * project's icon and says what it is where a task says when it is for.
- * Only the List draws it.
- */
-export function suggestionItem(s: ProjectSuggestion): InboxItem {
-	return { key: `suggest:${s.id}`, kind: 'insight', ring: 2, title: s.name, glyph: 'mynaui:layers-three', meta: 'Suggested project', projectId: null, suggestion: s };
 }
 
 /** The mark a suggested change wears, by what accepting it does. */

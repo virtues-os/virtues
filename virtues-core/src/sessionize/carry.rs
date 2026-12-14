@@ -166,16 +166,6 @@ pub fn mint(prefix: &str, parent: &str) -> String {
     crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
 }
 
-/// The page a session kind opens on, which is how a suggestion's evidence
-/// names it. None for a kind with no page of its own (audio).
-pub fn page_base(record_type: &str) -> Option<&'static str> {
-    match record_type {
-        "message_session" | "email_session" | "ai_chat_session" => Some("/conversation"),
-        "browsing_session" => Some("/browsing"),
-        _ => None,
-    }
-}
-
 /// A project's link to a session, and a link the person took out, name the
 /// session by its table and id (`api::project_records`). When a re-cut merges
 /// the id away, both move to the session that now holds it; when the id is
@@ -238,8 +228,7 @@ async fn move_project_records(tx: &mut PgConnection, table: &str, old_id: &str, 
 ///   its words. Links to what a session is about go in both cases, and a
 ///   removal you made goes with a session that is gone.
 /// - A session that is gone, or lost members, leaves the search index at once;
-///   the indexer embeds a changed one again from its new text. Text a model
-///   wrote about it elsewhere goes too ([`forget_model_text`]).
+///   the indexer embeds a changed one again from its new text.
 /// - A project's link to an old id moves with it, or goes with it
 ///   ([`move_project_records`]). One to a session that lost members stays,
 ///   without its reason.
@@ -352,28 +341,7 @@ pub async fn settle(
     // its search text holds their words until the indexer embeds it again
     // from what is left, which it does because its text changed.
     crate::search::evict::evict_records(&mut *tx, &[record_type], &out_of_search).await?;
-    if let Some(base) = page_base(record_type) {
-        forget_model_text(tx, base, &out_of_search).await?;
-    }
     Ok(gone)
-}
-
-/// An open story-arc suggestion that names a session goes with the words it
-/// was written from.
-async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String]) -> Result<()> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let routes: Vec<String> = ids.iter().map(|id| format!("{base}/{id}")).collect();
-    sqlx::query(
-        "DELETE FROM app_project_suggestions s \
-         WHERE s.status = 'open' AND s.source = 'arc' \
-           AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.evidence) e WHERE e->>'route' = ANY($1))",
-    )
-    .bind(&routes)
-    .execute(&mut *tx)
-    .await?;
-    Ok(())
 }
 
 /// When a re-cut after a deletion fails, take these sessions out of search

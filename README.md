@@ -197,6 +197,9 @@ starts a request, and the answer comes back the same way.
   free for personal or internal organizational use. The license doesn't allow offering it as a hosted service or selling
   hardware with Virtues installed on it. Each version becomes Apache
   2.0 four years after its first public release.
-- **The native plugins, the Mac collector, and the data registry** are MIT.
+- **The native plugins, the Mac collector, the data registry, and the skills
+  that bring your data in** (every `-sync`, `-import` and `-ingest` folder in
+  [`skills/`](skills/), and the code they share in `skills/src/`) are MIT.
+  Each MIT part has its own LICENSE file.
   For the third-party models and libraries your server includes or
   downloads, see [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).

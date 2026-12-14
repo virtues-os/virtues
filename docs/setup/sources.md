@@ -123,13 +123,16 @@ the one you share most with the person you were talking to. If none stands
 out, it may ask in your Inbox who it was, and your answer holds in your
 conversations with that person from then on.
 
-When a message, email or recorded conversation leaves something for you to do,
-it waits in your Inbox as a suggestion for a week after its last turn, until
-you add it. A chat with your assistant offers none.
+When a message or email conversation you wrote in leaves something for you to
+do, it waits in your Inbox as a suggestion for a week after its last turn,
+until you add it. A recorded conversation, a chat with your assistant, and mail
+you never answered offer none.
 
 A conversation that goes on is read again after its next quiet hour, at most
 once every three hours. A message conversation needs three or more messages
-first, and an email thread only automated senders wrote to is never sent. A
+first. An email thread you never wrote in is never sent when all of it comes
+from automated senders or sits in Gmail's Promotions, Updates, Forums or Social
+tabs. A forward, and mail from someone you have written to, is still sent. A
 conversation your phone recorded is read the same way from its transcript once
 its day is done, if it has two or more voices. A recording with one voice,
 such as a memo, is never sent. A recorded conversation opens on its day's

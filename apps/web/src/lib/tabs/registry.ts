@@ -35,7 +35,7 @@ const WikiView: ViewLoader = () => import('$lib/components/tabs/views/WikiView.s
 const WikiDetailView: ViewLoader = () => import('$lib/components/tabs/views/WikiDetailView.svelte');
 const SourcesView: ViewLoader = () => import('$lib/components/sources/SourcesView.svelte');
 /** A tab's label before its page has loaded and given it a name. */
-const ADDRESS_LABEL: Record<AddressWord, string> = { site: 'Site', skill: 'Skill', 'server-task': 'Server task' };
+const ADDRESS_LABEL: Record<AddressWord, string> = { site: 'Skill', skill: 'Skill', 'server-task': 'Server task' };
 
 const SkillsView: ViewLoader = () => import('$lib/components/tabs/views/SkillsView.svelte');
 const SkillDetailView: ViewLoader = () => import('$lib/components/tabs/views/SkillDetailView.svelte');
@@ -825,9 +825,9 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// A SITE, A SKILL OR A SERVER TASK: /site/{name}, /skill/{name} and
-	// /server-task/{name}, each with /options for its other side
-	// (`skills/routes.ts`).
+	// A SKILL OR A SERVER TASK: /skill/{name} and /server-task/{name}, each
+	// with /options for its other side, and /site/{name}, which a skill with
+	// a view had (`skills/routes.ts`).
 	// ========================================================================
 	skill: {
 		match: (path) => readAddress(path) !== null,
@@ -836,7 +836,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			const address = readAddress(query ? `${path}?${query}` : path);
 			return {
 				type: 'skill',
-				label: address ? ADDRESS_LABEL[address.word] : 'Site',
+				label: address ? ADDRESS_LABEL[address.word] : 'Skill',
 				icon: 'atlas:skills',
 				entityId: address?.id,
 				normalizedRoute: address?.route,
@@ -848,7 +848,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return id ? homeRoute(id) : SKILLS_ROUTE;
 		},
 		icon: 'atlas:skills',
-		defaultLabel: 'Site',
+		defaultLabel: 'Skill',
 		component: SkillDetailView,
 		detailComponent: SkillDetailView,
 	},
@@ -1162,7 +1162,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'web', // /web/<id>
 		'source', // Source list and detail views
 		'skills', // The Skills page; before 'virtues', which holds one of its earlier addresses
-		'skill', // A site's, a skill's or a server task's page
+		'skill', // A skill's or a server task's page
 		'record', // /record/<record_type>/<id> — single raw record
 		'query', // /chat/<chat>/tool/<call> — must precede 'chat'
 		'virtues', // Has /virtues/* pattern

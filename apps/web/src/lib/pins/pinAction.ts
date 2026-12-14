@@ -35,6 +35,7 @@ export async function togglePin(target: PinTarget): Promise<boolean> {
 	}
 	const owned = ownedRef(target.url);
 	await pinsStore.add(target.url, owned ? null : (target.label ?? null), owned ? null : (target.icon ?? null));
+	pinsStore.flash(target.url);
 	return true;
 }
 

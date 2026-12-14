@@ -74,9 +74,8 @@ muted; the data sovereign, magnets listed on the thread's page.
   and its thread's page (`ThreadList`). Routes are under `/api/suggestions`.
 - **Insights today** are two SQL rules in `api/notes.rs`, `clash` and
   `unplanned`, worked out on read and shown at `/insight/{key}`.
-- **Suggested threads** (`api/thread_suggestions.rs`) come from the setup
-  pass and from story arcs. One has no thread row until you accept it; this
-  page called that state Triage.
+- **Suggested threads** were removed on 2026-12-14: your server no longer
+  suggests projects.
 - **Filing by a model.** The Lite call that titles a conversation files it
   into the active threads it is about that are set to Adding: Automatic
   (`threads::file_by_model`) and suggests the rest

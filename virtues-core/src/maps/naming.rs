@@ -99,7 +99,7 @@ pub(crate) fn category(kind: &str) -> &'static str {
 /// A name as the map may spell it twice: the same venue is often mapped
 /// twice, as a building and as a point, with "&" for "and" or a curly
 /// apostrophe for a straight one.
-fn same_name(name: &str) -> String {
+pub(crate) fn same_name(name: &str) -> String {
     name.to_lowercase()
         .replace('&', " and ")
         .chars()

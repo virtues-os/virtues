@@ -48,6 +48,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A push to staging or main usually lands exactly the code a pull request
+  # has just tested: `wave` merges into `staging` through a PR, and the PR's
+  # run tests the merge GitHub makes. The `tested` job at the bottom records
+  # the tree of every PR run that passed. When the pushed commit has one of
+  # those trees, every other job here is skipped. A commit's tree is its whole
+  # content, so the same tree is the same code. If `staging` moved between the
+  # PR run and the merge, the trees differ and every job runs.
+  already-tested:
+    name: Already tested on a pull request
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tested: ${{ steps.find.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      # A failed lookup counts as untested, so the jobs run.
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          n=$(gh api "repos/$REPO/actions/artifacts?name=tested-tree-$tree" \
+                --jq '[.artifacts[] | select(.expired | not)] | length' || echo 0)
+          echo "tree $tree: recorded by $n passing pull request run(s)"
+          if [ "$n" -gt 0 ] 2>/dev/null; then
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # The frontend had NO CI at all until 2026-08-17. `pnpm check` and the airlock's
   # router tests ran only on whichever laptop happened to run them, which meant
   # the tests written for the most load-bearing file in the product could rot
@@ -70,6 +107,8 @@ jobs:
   # GitHub's and actionlint cannot know them.
   actions:
     name: Workflow files are valid
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2204
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +136,8 @@ jobs:
 
 
   web:
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2204
     steps:
       - uses: actions/checkout@v4
@@ -169,6 +210,8 @@ jobs:
   # tests need no web build of their own.
   ota:
     name: OTA pipeline
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: blacksmith-8vcpu-ubuntu-2204
     env:
       SQLX_OFFLINE: 'true'
@@ -230,7 +273,7 @@ jobs:
           OTA_BUILD_DIR: ${{ github.workspace }}/apps/web/build
           OTA_TARBALL_OUT: ${{ runner.temp }}/bundle.tar.gz
         run: |
-          cargo test -p virtues --lib -- --exact api::web_bundle::tests::real_build_tarball_for_the_shell --nocapture
+          cargo test -p virtues-web-bundle -- --exact tests::real_build_tarball_for_the_shell --nocapture
           # The test returns early when its env is missing; make sure it did not.
           test -s "$OTA_TARBALL_OUT"
 
@@ -267,6 +310,8 @@ jobs:
   # byte for byte over the corpus.
   document-conformance:
     name: Document contract conformance
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2204
     steps:
       - uses: actions/checkout@v4
@@ -306,6 +351,8 @@ jobs:
         run: pnpm vitest run
 
   rust:
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: blacksmith-8vcpu-ubuntu-2204
     # A real Postgres for the #[sqlx::test] tests (action_templates,
     # scheduler) — sqlx spins up throwaway databases per test, so the user
@@ -325,12 +372,28 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # The same server with an empty template1, for virtues-api and
+      # virtues-atlas. See tools/ci/test-db-runner.sh.
+      postgres-empty:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: virtues
+          POSTGRES_PASSWORD: virtues
+          POSTGRES_DB: virtues
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U virtues"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       # Sqlx queries are checked against the recorded schema under .sqlx/ —
       # offline mode keeps the BUILD from needing a DB (same as
       # the release build); the live URL below is only for the test binaries.
       SQLX_OFFLINE: 'true'
       DATABASE_URL: postgres://virtues:virtues@localhost:5432/virtues
+      EMPTY_TEMPLATE_DATABASE_URL: postgres://virtues:virtues@localhost:5433/virtues
       # A box always has a vault key. Without one, tests that seal set this
       # same test key partway through the run, and the restricted Postgres
       # logins, whose passwords derive from it, change under tests running
@@ -456,13 +519,15 @@ jobs:
           # races the same way — this step originally covered only the first,
           # so the second stayed latent until enough parallel sqlx tests
           # existed to hit it. Adding tests is what surfaced it.
-          for role in virtues_view_reader virtues_skill_writer; do
-            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
-              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$role') THEN
-                CREATE ROLE $role NOLOGIN;
-              END IF;
-            END \$\$;"
-            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "GRANT $role TO CURRENT_USER;"
+          for url in "$DATABASE_URL" "$EMPTY_TEMPLATE_DATABASE_URL"; do
+            for role in virtues_view_reader virtues_skill_writer; do
+              psql "$url" -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$role') THEN
+                  CREATE ROLE $role NOLOGIN;
+                END IF;
+              END \$\$;"
+              psql "$url" -v ON_ERROR_STOP=1 -c "GRANT $role TO CURRENT_USER;"
+            done
           done
 
       # Does `.sqlx/` still describe the real schema?
@@ -507,6 +572,15 @@ jobs:
       # placeholders may be consumed; everything else is append-only. A
       # deliberate squash is the one exception, and it edits this step
       # knowingly.
+      # Each #[sqlx::test] gets a new database, which Postgres makes as a copy
+      # of template1. With the server's migrations applied to template1 once
+      # here, every copy starts at the current schema and sqlx finds nothing
+      # left to apply. Running every migration for each of about a thousand
+      # tests was most of the time the suite spent in Postgres. After the
+      # roles step: the migrations grant to those roles.
+      - name: Migrate template1 once for every test database
+        run: sqlx migrate run --source virtues-core/migrations --database-url postgres://virtues:virtues@localhost:5432/template1
+
       - name: Applied migrations are append-only
         if: github.event_name == 'pull_request'
         env:
@@ -551,6 +625,10 @@ jobs:
       # `exclude` list, so `--workspace` still does not reach them. src-tauri's
       # unit tests run in the `ota` job; the plugins only in the mobile build.
       - name: Unit tests
+        env:
+          # Sends virtues-api's and virtues-atlas's test binaries to
+          # postgres-empty. See tools/ci/test-db-runner.sh.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/ci/test-db-runner.sh
         run: cargo test --workspace -- --skip api::code::tests::test_timeout
 
       # Audit the live models release against the installer's expected asset
@@ -561,3 +639,26 @@ jobs:
       # stays offline; CI runs it by name here.
       - name: Models-release asset audit
         run: cargo test -p virtues-installer -- --ignored models_release_serves_every_expected_asset
+
+  # Records the tree this pull request run tested, once every job passed, for
+  # `already-tested` to find on the push that merges it. Kept for 7 days.
+  tested:
+    name: Record the tested tree
+    if: github.event_name == 'pull_request'
+    needs: [actions, web, ota, document-conformance, rust]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: tree
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$tree" > tested-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree.txt
+          retention-days: 7

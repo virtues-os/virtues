@@ -46,8 +46,8 @@ function addDays(d: Date, n: number): Date {
 /** Spelled out by hand: `toLocaleDateString` puts the comma in different places on different engines. */
 export function dayTitle(d: Date, now: Date = new Date()): string {
 	const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-	const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
-	return `${cap(WEEKDAYS[d.getDay()])}, ${d.getDate()} ${cap(MONTHS[d.getMonth()])}${year}`;
+	const year = d.getFullYear() === now.getFullYear() ? '' : `, ${d.getFullYear()}`;
+	return `${cap(WEEKDAYS[d.getDay()])}, ${cap(MONTHS[d.getMonth()])} ${d.getDate()}${year}`;
 }
 
 function named(d: Date, now: Date, hint: string | null): NamedDay {

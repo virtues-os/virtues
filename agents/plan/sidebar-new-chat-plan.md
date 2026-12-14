@@ -212,7 +212,7 @@ headline.
    and something not filed by you came in after you last opened the page,
    which `POST /api/projects/:id/seen` records. The Inbox dot is worked out
    in the app (`stores/inboxDot.svelte.ts`) from your server's items, by the
-   Inbox's own keys: notes, questions, suggested projects and changes, and
+   Inbox's own keys: notes, questions, suggested changes, and
    messages waiting on you. Your own tasks and what your server needs to
    keep running do not count. Opening the Inbox sends the keys showing
    (`PUT /api/inbox/seen`); before the first look, what shows is taken as

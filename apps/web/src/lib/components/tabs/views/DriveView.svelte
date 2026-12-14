@@ -24,22 +24,14 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { dropZone, hasFiles } from "$lib/actions/dropZone";
-	import { paneActions, usePageActions } from "$lib/stores/paneActions.svelte";
+	import { usePageActions } from "$lib/stores/paneActions.svelte";
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	// The open folder names the page in the tab's action toolbar, and the
-	// folder's actions sit at its end. The folders above it are a path over
-	// the list, which is also where the phone keeps the actions.
+	// The folder's actions sit at the end of the tab's action toolbar. The
+	// folders above it are a path over the list, which is also where the
+	// phone keeps the actions.
 	const toolbar = usePageActions(() => driveActions);
-	$effect(() => {
-		if (!toolbar.inToolbar) return;
-		const crumbs = breadcrumbs();
-		return paneActions.setCrumbs(tab.id, {
-			glyph: "drive",
-			crumbs: [{ label: "Storage", route: "/storage" }, ...crumbs.map((c) => ({ label: c.name }))],
-		});
-	});
 
 	// State
 	let files = $state<DriveFile[]>([]);

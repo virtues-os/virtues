@@ -14,7 +14,7 @@
  * Keeping those orthogonal is what stops this needing twenty states.
  */
 
-import { wordForSetup } from "$lib/skills/words";
+import { setupMakesSkill } from "$lib/skills/words";
 
 export interface ToolPart {
 	type: string;
@@ -316,9 +316,8 @@ const TOOLS: Record<string, Presentation> = {
 			// Chats from before 2026-10-28 called setup with `{guide: true}`,
 			// which only read the authoring guide and set nothing up.
 			const key = input.action === "setup" && input.guide === true ? "guide" : String(input.action ?? "");
-			// A setup names what it makes when its own keys say: a site or a skill.
-			const word = key === "setup" ? wordForSetup(input) : null;
-			if (word) return live ? `Setting up a ${word}` : `Set up a ${word}`;
+			// A setup says it makes a skill when its own keys show that it does.
+			if (key === "setup" && setupMakesSkill(input)) return live ? "Setting up a skill" : "Set up a skill";
 			const [now, then] = SKILL_SAY[key] ?? ["Working on what's set up", "Worked on what's set up"];
 			return live ? now : then;
 		},

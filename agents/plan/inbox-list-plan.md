@@ -151,11 +151,9 @@ Web paths are under `apps/web/src/lib`, server paths under
    background, "Nothing needs you today." and the capture line (`atEmpty` in
    `InboxView.svelte`). What your server needs does not count; a quiet
    button opens it.
-9. **Suggested threads.** Open rows of `app_thread_suggestions` list through
-   `GET /api/thread-suggestions`, with accept and dismiss routes and
-   `SuggestionDetail.svelte`. The setup pass and `sessionize/arcs.rs` write
-   them. A suggested task comes from something you said or from a
-   conversation (`app_suggestions`,
+9. **Suggested threads.** Removed on 2026-12-14: your server no longer
+   suggests projects. A suggested task comes from something you said or
+   from a conversation (`app_suggestions`,
    [thread-agent-plan.md](thread-agent-plan.md)).
 10. **The task page and what came with it.**
     - `components/tasks/TaskDetail.svelte`: the title with its check, then

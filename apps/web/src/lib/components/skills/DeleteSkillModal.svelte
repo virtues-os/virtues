@@ -3,7 +3,7 @@
 	import Modal from '$lib/components/Modal.svelte';
 	import { skillsStore } from '$lib/stores/skills.svelte';
 	import { deleteSkill, getSkillData, type Skill, type SkillData } from '$lib/api/client';
-	import { KIND_WORD, startsItself } from '$lib/skills/kind';
+	import { hasView, nounOf, startsItself } from '$lib/skills/kind';
 	import { skills } from '$lib/stores/skillMenu.svelte';
 
 	/**
@@ -57,16 +57,16 @@
 		}
 	}
 
-	// The dialog deletes a site, a skill or a task, and says which.
-	const word = $derived(KIND_WORD[action.kind].toLowerCase());
+	// The dialog deletes a skill or a task, and says which.
+	const word = $derived(nounOf(action));
 
 	// What goes with it besides itself: the name `/` starts it by, and the
-	// refresh of a site that keeps itself current.
+	// refresh of a view that keeps itself current.
 	const alsoGoes = $derived.by(() => {
 		const parts: string[] = [];
 		const slash = skills.items.find((s) => s.skill_id === action.id)?.name;
 		if (slash) parts.push(`/${slash} leaves the / menu`);
-		if (action.kind === 'site' && startsItself(action)) parts.push('its refresh stops');
+		if (hasView(action) && startsItself(action)) parts.push('its refresh stops');
 		if (parts.length === 0) return null;
 		const said = parts.join(' and ');
 		return `${said.charAt(0).toUpperCase()}${said.slice(1)}.`;

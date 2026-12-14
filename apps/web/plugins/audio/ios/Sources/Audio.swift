@@ -691,12 +691,11 @@ public final class AudioRecorder: NSObject {
   }
 
   private let session = AVAudioSession.sharedInstance()
-  /// Replaced, never rewired: an engine first started for the microphone
-  /// alone fails every later start with error -10875 once the speaker is
-  /// wired in, and a new engine wired for both starts. So adding or removing
-  /// the voice player builds a new engine (`rebuildEngine`), and an arm that
-  /// finds playback wiring with no player builds one too. On `q`.
-  private var engine = AVAudioEngine()
+  /// The microphone only. A voice session plays on an engine of its own
+  /// (`VoiceSession`): an engine first started for the microphone alone
+  /// fails every later start with error -10875 once the speaker is wired in.
+  /// On `q`.
+  private let engine = AVAudioEngine()
   private var converter: AVAudioConverter?
   private var hwFormat: AVAudioFormat?
   private let targetFormat = AVAudioFormat(
@@ -893,144 +892,6 @@ public final class AudioRecorder: NSObject {
     sinkLock.unlock()
   }
 
-  /// Play a voice session's audio on the recorder's engine, so the microphone
-  /// and the speaker share the one engine and audio session. False when the
-  /// recorder is not running, or when the engine with the speaker would not
-  /// start; capture is then back on an engine of its own.
-  ///
-  /// The recorder's engine renders no output until something plays. Wiring
-  /// the speaker into it is refused (see `engine`), so the recorder moves to
-  /// a new engine with the microphone tap and the player. The chunk being
-  /// written carries on across the move.
-  func attachVoicePlayer(_ player: AVAudioPlayerNode, format: AVAudioFormat) -> Bool {
-    q.sync {
-      guard recording, engine.isRunning else { return false }
-      if player.engine === engine { return true }
-      // A player left from a session that ended in the background: the
-      // engine already has the speaker, so the new player takes its place.
-      if let old = parkedPlayer {
-        parkedPlayer = nil
-        if old.engine === engine, hasOutputWired {
-          engine.detach(old)
-          player.engine?.detach(player)
-          engine.attach(player)
-          engine.connect(player, to: engine.mainMixerNode, format: format)
-          diag("voice player attached in place of a parked one")
-          return true
-        }
-        old.engine?.detach(old)
-      }
-      do {
-        try rebuildEngine(player: player, format: format)
-        diag("voice player attached on a new engine")
-        return true
-      } catch {
-        diag("voice: engine with the speaker failed: \(error.localizedDescription)")
-        player.engine?.detach(player)
-        restoreCapture(after: "a failed voice start")
-        return false
-      }
-    }
-  }
-
-  /// Take the voice player off the recorder's engine, which goes back to
-  /// capture only on a new engine.
-  ///
-  /// That needs an engine start, and iOS refuses a microphone start in the
-  /// background, which would leave the recorder off until the app is opened.
-  /// So a session that ends in the background only stops its player; the
-  /// player is taken off when the app comes to the foreground, or when the
-  /// next session takes its place.
-  func detachVoicePlayer(_ player: AVAudioPlayerNode) {
-    q.async { [self] in
-      guard player.engine === engine else { return }
-      player.stop()
-      if inBackground, engine.isRunning {
-        parkedPlayer = player
-        diag("voice player parked until the foreground")
-        return
-      }
-      if parkedPlayer === player { parkedPlayer = nil }
-      // Capture moves first, so the player leaves an engine that has stopped.
-      if recording { restoreCapture(after: "playback") }
-      player.engine?.detach(player)
-      diag("voice player detached")
-    }
-  }
-
-  /// A voice player is on the recorder's engine. On `q`.
-  private var hasVoicePlayer: Bool {
-    engine.attachedNodes.contains { $0 is AVAudioPlayerNode }
-  }
-
-  /// The engine's mixer is wired to the speaker. On `q`.
-  private var hasOutputWired: Bool {
-    engine.inputConnectionPoint(for: engine.outputNode, inputBus: 0) != nil
-  }
-
-  /// Move capture to a new engine: the microphone tap and, when given, the
-  /// voice player wired to the speaker. The audio session, the chunk and the
-  /// converter stay as they are; a new input format gets a new converter.
-  /// Throws when the new engine will not start, with no tap left on it. On `q`.
-  private func rebuildEngine(player: AVAudioPlayerNode?, format: AVAudioFormat?) throws {
-    if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
-    if engine.isRunning { engine.stop() }
-    let fresh = AVAudioEngine()
-    engine = fresh
-    let input = fresh.inputNode
-    let hw = input.inputFormat(forBus: 0)
-    guard hw.sampleRate > 0, hw.channelCount > 0 else {
-      throw NSError(domain: "virtues.audio", code: 1, userInfo: [
-        NSLocalizedDescriptionKey: String(format: "unusable input format %.0fHz/%dch", hw.sampleRate, hw.channelCount),
-      ])
-    }
-    if hw != hwFormat {
-      guard let conv = AVAudioConverter(from: hw, to: targetFormat) else {
-        throw NSError(domain: "virtues.audio", code: 2, userInfo: [
-          NSLocalizedDescriptionKey: String(format: "converter init failed for %.0fHz/%dch", hw.sampleRate, hw.channelCount),
-        ])
-      }
-      hwFormat = hw
-      converter = conv
-    }
-    // Re-arm, and a format change makes the held buffers unplayable. The
-    // next tap buffer drops the floor and the pre-roll.
-    requestGateReset()
-    input.installTap(onBus: 0, bufferSize: 4096, format: hw) { [weak self] buf, _ in
-      self?.process(buf)
-      self?.feedSinks(buf)
-    }
-    tapInstalled = true
-    lastBufferAt = Date()
-    if let player, let format {
-      player.engine?.detach(player)
-      fresh.attach(player)
-      // Reading `mainMixerNode` wires the mixer to the speaker.
-      fresh.connect(player, to: fresh.mainMixerNode, format: format)
-    }
-    fresh.prepare()
-    do {
-      try fresh.start()
-    } catch {
-      input.removeTap(onBus: 0)
-      tapInstalled = false
-      if let player { fresh.detach(player) }
-      throw error
-    }
-  }
-
-  /// Put capture back on an engine of its own after a voice player leaves or
-  /// fails to start. If that start fails too, the recorder is marked down and
-  /// the watchdog arms it again, on a new engine. On `q`.
-  private func restoreCapture(after what: String) {
-    do {
-      try rebuildEngine(player: nil, format: nil)
-    } catch {
-      diag("capture restart after \(what) failed: \(error.localizedDescription)")
-      recording = false
-    }
-  }
-
   /// Set by the wake phrase when a spoken request has ended; the next tap
   /// buffer cuts the recording there and uploads it at once.
   private var wakeCutPending = false
@@ -1045,27 +906,6 @@ public final class AudioRecorder: NSObject {
     sinkLock.lock()
     voiceInChunk = true
     sinkLock.unlock()
-  }
-
-  /// Whether the app is in the background, mirrored onto `q` for
-  /// `detachVoicePlayer`, which may not read `UIApplication` off the main thread.
-  private var inBackground = false
-  /// A voice player whose session ended in the background, still attached
-  /// and stopped (`detachVoicePlayer`). On `q`.
-  private var parkedPlayer: AVAudioPlayerNode?
-
-  @objc private func appEnteredBackground() {
-    q.async { [self] in inBackground = true }
-  }
-
-  @objc private func appEnteringForeground() {
-    q.async { [self] in
-      inBackground = false
-      if let player = parkedPlayer {
-        parkedPlayer = nil
-        detachVoicePlayer(player)
-      }
-    }
   }
 
   private func feedSinks(_ buf: AVAudioPCMBuffer) {
@@ -1118,16 +958,11 @@ public final class AudioRecorder: NSObject {
       name: AVAudioSession.routeChangeNotification, object: session)
     nc.addObserver(self, selector: #selector(handleMediaReset),
       name: AVAudioSession.mediaServicesWereResetNotification, object: session)
-    // Any engine: the recorder's is replaced, and the handler keeps the
-    // current one's notes.
+    // Any engine posts this; the handler acts only on the recorder's.
     nc.addObserver(self, selector: #selector(handleConfigChange),
       name: Notification.Name.AVAudioEngineConfigurationChange, object: nil)
     nc.addObserver(self, selector: #selector(handleForeground),
       name: UIApplication.didBecomeActiveNotification, object: nil)
-    nc.addObserver(self, selector: #selector(appEnteredBackground),
-      name: UIApplication.didEnterBackgroundNotification, object: nil)
-    nc.addObserver(self, selector: #selector(appEnteringForeground),
-      name: UIApplication.willEnterForegroundNotification, object: nil)
   }
 
   /// An event for the phone's rolling diagnostics log as well as the console:
@@ -1457,6 +1292,9 @@ public final class AudioRecorder: NSObject {
     }
   }
 
+  /// The restart reason of an engine configuration change (`handleConfigChange`).
+  private static let configChange = "config-change"
+
   private func startEngine(reason: String) {
     // CarPlay gate, checked twice. Before activation covers a launch that
     // happens inside the car (no route-change notification ever fires for a
@@ -1473,13 +1311,23 @@ public final class AudioRecorder: NSObject {
     // session alone, a refused start comes after everything else ran.
     var step = "session"
     do {
-      try configureSession()
-      if carPlayRoute() {
-        enterCarPlayPause(reason: "post-activate/\(reason)")
-        releaseSession()
-        return
+      // A configuration change stops the engine and leaves the session as it
+      // was: still ours, still active, on the route the change settled on. Its
+      // restart starts the engine and calls nothing on the session. A session
+      // call can move the output, a moved output stops the engine that was
+      // just started, and that asks for another restart: after a Bluetooth
+      // device disconnects, that cycle ran twice a second for minutes and kept
+      // no audio. If the engine will not start here, the watchdog's next try
+      // configures the session in full.
+      if reason != Self.configChange {
+        try configureSession()
+        if carPlayRoute() {
+          enterCarPlayPause(reason: "post-activate/\(reason)")
+          releaseSession()
+          return
+        }
       }
-      var input = engine.inputNode
+      let input = engine.inputNode
       // ALWAYS tear down and reinstall the tap. After an interruption iOS can leave
       // the engine "running" (start() succeeds) while the old tap silently stops
       // firing (iOS 18.4+ bug) — reusing it re-arms onto a corpse (recording=true,
@@ -1487,14 +1335,6 @@ public final class AudioRecorder: NSObject {
       // documented recovery (same as the manual disable/enable the user found).
       if engine.isRunning { engine.stop() }
       if tapInstalled { input.removeTap(onBus: 0); tapInstalled = false }
-      // Playback wiring with no voice player on it is left from a session
-      // whose engine change failed, and this engine would refuse every start
-      // (see `engine`). Capture goes on a new one.
-      if !hasVoicePlayer, hasOutputWired {
-        engine = AVAudioEngine()
-        input = engine.inputNode
-        diag("playback wiring left on the engine: arming a new one")
-      }
       let hw = input.inputFormat(forBus: 0)
       // A phone call (or any exclusive owner of the mic) can leave the input
       // node at 0 Hz/0 ch even after setActive(true) succeeds — .mixWithOthers
@@ -1666,6 +1506,8 @@ public final class AudioRecorder: NSObject {
     }
   }
 
+  private static let ioBufferSeconds: TimeInterval = 0.093
+
   private func configureSession() throws {
     // `.playAndRecord` + [.mixWithOthers, .allowBluetoothA2DP], mode `.default`.
     // The coexistence recipe, tuned on-device. Why each option:
@@ -1705,11 +1547,25 @@ public final class AudioRecorder: NSObject {
         throw SessionStepError(step: "category", underlying: error)
       }
     }
+    // Like the category, each preference below is set only when the session
+    // does not already have it. Every start of the engine comes through here,
+    // and the phone's log shows the output going to the earpiece and back to
+    // the speaker on each one. Which call sends it to the earpiece is not
+    // known, so none of them repeats what the session already has.
+    //
     // Largest IO buffer iOS grants (~93ms / 4096 frames vs the ~23ms default):
     // ~4× fewer audio-thread wakeups, which matters for a 24/7 capture graph.
     // Ambient recording has no latency requirement. Best-effort — iOS clamps.
-    try? session.setPreferredIOBufferDuration(0.093)
-    if let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+    if abs(session.preferredIOBufferDuration - Self.ioBufferSeconds) > 0.001 {
+      try? session.setPreferredIOBufferDuration(Self.ioBufferSeconds)
+    }
+    // The built-in microphone counts as pinned only while it is also the
+    // input in use, so a headset that took the input over is still replaced.
+    let micPinned = session.preferredInput?.portType == .builtInMic
+      && session.currentRoute.inputs.map { $0.portType } == [.builtInMic]
+    if !micPinned,
+      let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic })
+    {
       try? session.setPreferredInput(builtIn)
     }
     // Fewer deaths to recover from: when an incoming call shows as a banner
@@ -1718,12 +1574,14 @@ public final class AudioRecorder: NSObject {
     // declined or ignored call no longer leaves the recorder down. No effect
     // for people who use full-screen call alerts. Best-effort, like the two
     // preferences above.
-    if #available(iOS 14.5, *) {
+    if #available(iOS 14.5, *), !session.prefersNoInterruptionsFromSystemAlerts {
       try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
     }
     // The wake phrase taps and buzzes while the mic is open; iOS mutes both
     // during recording unless this is set.
-    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+    if !session.allowHapticsAndSystemSoundsDuringRecording {
+      try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+    }
     do {
       try session.setActive(true, options: .notifyOthersOnDeactivation)
     } catch {
@@ -2237,8 +2095,17 @@ public final class AudioRecorder: NSObject {
     // one NSLog as the only trace. The file is now deleted at exactly two
     // points: when it is provably worthless, and when the outbox has taken it.
     guard let data = try? Data(contentsOf: url), data.count > 1000 else {
-      // Worthless: nothing recoverable in a truncated or unreadable husk.
-      NSLog("[Audio] chunk too small / unreadable, dropping")
+      // Worthless: nothing recoverable in a truncated or unreadable husk. A
+      // span of a second or more had sound written to it, so its loss goes in
+      // the phone's log. A shorter one is what a restart leaves behind.
+      let seconds = end.timeIntervalSince(start)
+      if seconds >= 1 {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        diag(String(format: "chunk lost: %.0fs, %@", seconds,
+                    size.map { "the file held \($0) bytes" } ?? "the file could not be read"))
+      } else {
+        NSLog("[Audio] chunk too small / unreadable, dropping")
+      }
       try? FileManager.default.removeItem(at: url)
       return 0
     }
@@ -2294,10 +2161,15 @@ public final class AudioRecorder: NSObject {
           let files = try? fm.contentsOfDirectory(
             at: dir, includingPropertiesForKeys: [.contentModificationDateKey])
     else { return }
-    let live = outFile?.url
+    // The open chunk is told apart by name. The listing spells this folder
+    // `/private/var/...` and the open file's URL spells it `/var/...`, so the
+    // two URLs of one file are never equal. A chunk that was just opened is
+    // under the size limit below, and removing it loses everything recorded
+    // into it. Every chunk is `mic_<UUID>.m4a` in this one folder.
+    let live = outFile?.url.lastPathComponent
     let maxAge: TimeInterval = 7 * 24 * 60 * 60
     for url in files where url.lastPathComponent.hasPrefix("mic_")
-      && url.pathExtension == "m4a" && url != live {
+      && url.pathExtension == "m4a" && url.lastPathComponent != live {
       let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
         .contentModificationDate ?? Date()
       if Date().timeIntervalSince(modified) > maxAge {
@@ -2391,7 +2263,7 @@ public final class AudioRecorder: NSObject {
       if self.tapInstalled { self.engine.inputNode.removeTap(onBus: 0); self.tapInstalled = false }
       if self.engine.isRunning { self.engine.stop() }
       self.recording = false
-      self.recover("config-change", after: [0.25])
+      self.recover(Self.configChange, after: [0.25])
     }
   }
 

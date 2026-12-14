@@ -110,8 +110,7 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* Without a title above it (the desktop, where the title is in the
-	   action toolbar), the sentence starts the page. */
+	/* Without a title above it, the sentence starts the page. */
 	.page-heading-description:first-child {
 		margin-top: 0;
 	}

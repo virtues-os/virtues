@@ -13,8 +13,6 @@
  * - Tab → a project row in the sidebar = FILE (the tab's chat or page joins
  *   the project, an unsent chat takes it as its draft; the tab stays put)
  * - Tab → a chat composer = MENTION
- * - The main header's name → a project row or a composer = FILE or MENTION,
- *   as a tab would (`liftName`)
  */
 
 import { TRIGGERS } from 'svelte-dnd-action';
@@ -77,7 +75,7 @@ export interface DndTabItem {
 // Operation Types
 // ============================================================================
 
-export type DropOperation = 'move' | 'reorder' | 'none';
+export type DropOperation = 'move' | 'reorder' | 'beside' | 'none';
 
 export interface DragSession {
 	item: DndTabItem;
@@ -111,6 +109,12 @@ function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperati
 		return 'move';
 	}
 
+	// A top strip tab dropped on the side pane, or on the right of the main
+	// view while the pane is closed = BESIDE
+	if (sourceZone.surface === 'strip' && targetZone.type === 'split-overlay' && targetZone.surface === 'side') {
+		return 'beside';
+	}
+
 	return 'none';
 }
 
@@ -121,12 +125,6 @@ function determineOperation(sourceZone: ZoneId, targetZone: ZoneId): DropOperati
 class DndManager {
 	// Session tracking - public for reactive access (needed for split overlay visibility)
 	session = $state<DragSession | null>(null);
-
-	/**
-	 * The main header's name in the air: the item it names and where the
-	 * pointer is, for the pill that follows it (ActionToolbar).
-	 */
-	lifted = $state<{ tab: Tab; x: number; y: number } | null>(null);
 
 	/** The project row under a dragged tab, for the row to light up. */
 	projectTarget = $state<string | null>(null);
@@ -154,9 +152,9 @@ class DndManager {
 		return this.session !== null;
 	}
 
-	/** The item in the air: a side tab, or the main header's name. */
+	/** The tab in the air. */
 	get carried(): Tab | null {
-		return this.session?.item.tab ?? this.lifted?.tab ?? null;
+		return this.session?.item.tab ?? null;
 	}
 
 	/** What the dragged item would file, or null if it has nothing to file. */
@@ -277,38 +275,6 @@ class DndManager {
 	}
 
 	// ============================================================================
-	// The main header's name
-	// ============================================================================
-
-	/**
-	 * The main header's name drags as a side tab does, onto a project row to
-	 * file its item or onto a composer to mention it. It is not one of
-	 * svelte-dnd-action's items, so the header follows the pointer itself:
-	 * it lifts the name once the pointer has moved, reports each move, and
-	 * drops it on release. Let go anywhere else, the name just settles back.
-	 */
-	liftName(tab: Tab, x: number, y: number): void {
-		this.stopTracking();
-		this.lastPoint = { x, y };
-		this.lifted = { tab, x, y };
-	}
-
-	moveName(e: PointerEvent): void {
-		if (!this.lifted) return;
-		this.lifted = { ...this.lifted, x: e.clientX, y: e.clientY };
-		this.trackPointer(e);
-	}
-
-	/** `land` false is a cancelled drag: nothing is filed or mentioned. */
-	dropName(land = true): void {
-		const tab = this.lifted?.tab;
-		const at = { projectTarget: this.projectTarget, mentionTarget: this.mentionTarget };
-		this.lifted = null;
-		this.stopTracking();
-		if (tab && land) this.land(tab, at);
-	}
-
-	// ============================================================================
 	// Event Handlers
 	// ============================================================================
 
@@ -390,6 +356,10 @@ class DndManager {
 			case 'reorder':
 				setItems(items as T[]);
 				this.executeReorder(items as DndTabItem[], zoneId);
+				break;
+
+			case 'beside':
+				windowShellStore.moveBeside(currentSession.item.id);
 				break;
 		}
 	}

@@ -142,10 +142,10 @@
 	<LinkRow
 		id="shared-links"
 		label="Shared links"
-		help="Every page, chat or site you've shared. Turn a link off and it stops opening at once."
+		help="Every page, chat or skill view you've shared. Turn a link off and it stops opening at once."
 		href="/virtues/data/shared"
 	/>
-	<LinkRow id="keys" label="Keys" help="What your sites and tasks sign in with, such as an API key." href="/virtues/data/keys" />
+	<LinkRow id="keys" label="Keys" help="What your skills and tasks sign in with, such as an API key." href="/virtues/data/keys" />
 </section>
 
 <p class="settings-aside">

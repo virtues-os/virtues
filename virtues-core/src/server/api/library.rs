@@ -124,12 +124,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/:id/items/role", put(set_project_item_role_handler))
         .route("/api/projects/:id/graph", get(project_graph_handler))
         .route("/api/projects/:id/story", get(project_story_handler).post(write_project_story_handler))
-        // Projects your server suggests after Setup (`api::project_suggestions`).
-        // Saying yes makes the project; the open ones come back in GET /api/setup/meet.
-        .route("/api/project-suggestions", get(list_project_suggestions_handler))
-        .route("/api/project-suggestions/:id/accept", post(crate::api::project_suggestions::accept_handler))
-        .route("/api/project-suggestions/:id", delete(crate::api::project_suggestions::delete_handler))
-        .route("/api/project-suggestions/:id/dismiss", post(crate::api::project_suggestions::dismiss_handler))
 }
 
 
@@ -520,11 +514,6 @@ pub async fn remove_project_item_handler(
         }
         Err(e) => error_response(e),
     }
-}
-
-/// GET /api/project-suggestions — the open suggestions the Inbox lists.
-pub async fn list_project_suggestions_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::project_suggestions::list_open(state.db.pool()).await)
 }
 
 /// PUT /api/projects/reorder — put projects in the order of the supplied ids.

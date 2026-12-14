@@ -17,7 +17,6 @@
 	import IconButton from '$lib/components/IconButton.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { identityOf } from '$lib/refs/identity.svelte';
 	import { projectMenuItems } from '$lib/utils/projectActions';
@@ -56,11 +55,9 @@
 			.finally(() => (loading = false));
 	});
 
-	// A rename from the page bar or a tab reaches this page through the same
+	// A rename from the sidebar or a tab reaches this page through the same
 	// identity the tab reads.
 	const label = $derived(run ? identityOf(tab.route, { title: run.label }).title || run.label : 'Browsing');
-
-	usePageCrumbs(() => (run ? { glyph: 'wiki', crumbs: [{ label: 'Browsing' }, { label }] } : null));
 
 	function step(by: -1 | 1) {
 		const next = by < 0 ? run?.earlier : run?.later;
@@ -137,7 +134,7 @@
 	</li>
 {/snippet}
 
-<Page title={label} maxWidth="reading" actions={run ? moreButton : undefined}>
+<Page maxWidth="reading" actions={run ? moreButton : undefined}>
 	{#if loading && !run}
 		<p class="state">Opening…</p>
 	{:else if error}

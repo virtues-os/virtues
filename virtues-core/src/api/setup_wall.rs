@@ -191,29 +191,6 @@ fn is_person(name: &str, from: &str) -> bool {
     !name.trim().is_empty() && !short_code && !no_reply
 }
 
-/// A receipt for a record the model cited by its route: the kind of
-/// record, and its words cut short.
-pub(crate) fn receipt_for(route: &str, text: &str) -> Receipt {
-    Receipt { label: kind_of(route).to_string(), text: clip(text, RECEIPT_CHARS), route: route.to_string() }
-}
-
-/// What kind of record a route opens, in the words a card uses.
-pub(crate) fn kind_of(route: &str) -> &'static str {
-    let table = route.strip_prefix("/record/").and_then(|r| r.split('/').next()).unwrap_or("");
-    match table {
-        "communication_email" => "Mail",
-        "communication_message" => "Message",
-        "calendar_event" => "Calendar",
-        "activity_web_browsing" => "Safari",
-        "content_photo" => "Photo",
-        "location_visit" => "A place you went",
-        "financial_transaction" => "Bank",
-        _ if route.starts_with("/day/") => "Day page",
-        _ if route.starts_with("/person/") => "Person",
-        _ => "Record",
-    }
-}
-
 /// "Tue 6:42 pm"
 pub(crate) fn when(at: DateTime<Utc>, tz: Tz) -> String {
     at.with_timezone(&tz).format("%a %-I:%M %P").to_string()
@@ -272,15 +249,6 @@ mod tests {
         assert_eq!(s[20], 1.0);
         assert_eq!(s[9], 0.5);
         assert_eq!(s[3], 0.0);
-    }
-
-    #[test]
-    fn a_receipt_names_its_kind_of_record() {
-        assert_eq!(kind_of("/record/communication_email/e1"), "Mail");
-        assert_eq!(kind_of("/record/calendar_event/c1"), "Calendar");
-        assert_eq!(kind_of("/day/day_2030-03-05"), "Day page");
-        assert_eq!(kind_of("/somewhere"), "Record");
-        assert_eq!(receipt_for("/record/communication_email/e1", "Your fare to Lisbon is confirmed").label, "Mail");
     }
 
     #[test]

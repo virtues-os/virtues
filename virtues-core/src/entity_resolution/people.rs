@@ -187,18 +187,6 @@ async fn holder_of(db: &Database, addr: &str) -> Result<Holder> {
     })
 }
 
-/// Have you ever written to this address?
-async fn owner_wrote_to(db: &Database, addr: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM data_communication_email e \
-         CROSS JOIN LATERAL jsonb_array_elements_text(e.to_emails || e.cc_emails || e.bcc_emails) AS t(a) \
-         WHERE e.direction = 'sent' AND lower(t.a) = $1)",
-    )
-    .bind(addr)
-    .fetch_one(db.pool())
-    .await?)
-}
-
 /// A new person for an address you have had two-way contact with.
 ///
 /// The id is a hash of the address, so creating the same person twice is a
@@ -811,7 +799,9 @@ async fn resolve_and_link_email_sender(db: &Database, email_record: &EmailRecord
         }
         Holder::Several => return Ok(false),
         Holder::Nobody => {
-            if is_automated_address(&addr) || !owner_wrote_to(db, &addr).await? {
+            if is_automated_address(&addr)
+                || !crate::sessionize::threads::owner_wrote_to_any(db.pool(), std::slice::from_ref(&addr)).await?
+            {
                 return Ok(false);
             }
             create_person_for_address(db, &addr, email_record.from_name.as_deref()).await?

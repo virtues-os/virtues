@@ -13,9 +13,13 @@
 	import SwipeNav from "./SwipeNav.svelte";
 	import {
 		dndManager,
+		MENTION_DROP_ATTR,
 		type DndTabItem,
 		type ZoneId,
 	} from "$lib/stores/dndManager.svelte";
+	import { zoneTakes } from "$lib/actions/dropZone";
+	import { draggedMentionLabel, droppedMention, isMentionDrag } from "$lib/utils/projectActions";
+	import { openSite, openWebLink } from "$lib/utils/webLinks";
 	import TabContent from "./TabContent.svelte";
 	import { arrive } from "$lib/tabs/arrive";
 	import { mountedTabs, touch } from "$lib/tabs/keepAlive";
@@ -65,9 +69,21 @@
 	const overComposer = $derived(dndManager.mentionTarget !== null);
 	const mainTakesDrop = $derived(isDragging && !overComposer && sideOpen && dragFrom === "side");
 
-	// Over the main view, the dragged tab straightens to say it will be taken.
+	// A strip tab dropped on the side pane, or on the right of the main view
+	// while the pane is closed, opens beside (`moveBeside`). The zone is the
+	// side pane's width either way, so its tint shows where the tab will be.
+	let sideDropItems = $state<DndTabItem[]>([]);
+	const sideZoneId: ZoneId = { type: "split-overlay", surface: "side" };
+	const sideTakesDrop = $derived(
+		isDragging &&
+			!overComposer &&
+			dragFrom === "strip" &&
+			windowShellStore.canMoveBeside(dndManager.session?.item.id ?? ""),
+	);
+
+	// Over a pane that will take it, the dragged tab straightens to say so.
 	$effect(() => {
-		dndManager.setOverPane(mainDropItems.length > 0);
+		dndManager.setOverPane(mainDropItems.length > 0 || sideDropItems.length > 0);
 	});
 
 	const mainTab = $derived(windowShellStore.main);
@@ -409,6 +425,92 @@
 		mainDropItems = [];
 	}
 
+	function handleSideDndConsider(e: CustomEvent<DndEvent<DndTabItem>>) {
+		dndManager.handleConsider(
+			e,
+			sideZoneId,
+			(items) => {
+				sideDropItems = items;
+			},
+			sideDropItems,
+		);
+	}
+
+	async function handleSideDndFinalize(e: CustomEvent<DndEvent<DndTabItem>>) {
+		await dndManager.handleFinalize(e, sideZoneId, (items) => {
+			sideDropItems = items;
+		});
+		sideDropItems = [];
+	}
+
+	// ---------------------------------------------------------------------
+	// A row dragged from the sidebar
+	//
+	// A row (anything that drags as a mention, `setMentionDrag`) opens where
+	// it is let go, with the same zones a dragged tab lights up: on the side
+	// pane, or on the right of the main view while the pane is closed, it
+	// opens beside; on the main view it opens there. A place inside a view
+	// that takes the row keeps it: the chat composer mentions it and a
+	// project files it. The listeners run in the capture phase, so a page's
+	// editor under a zone never sees the row and draws no caret for it.
+	// ---------------------------------------------------------------------
+
+	/** The zone a dragged row is over, or null. */
+	let rowOver = $state<Surface | null>(null);
+	let rowTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function rowZone(e: DragEvent): Surface | null {
+		const data = e.dataTransfer;
+		if (!data || mobileLayout.isMobile || !isMentionDrag(e) || draggedMentionLabel() === null) return null;
+		const el = e.target instanceof Element ? e.target : null;
+		if (el && (el.closest(`[${MENTION_DROP_ATTR}]`) || zoneTakes(el, data))) return null;
+		const box = containerRef?.getBoundingClientRect();
+		if (!box) return null;
+		return e.clientX >= box.right - sidePx ? "side" : "main";
+	}
+
+	/** The cursor for a row: a link where the row allows one, as rows do. */
+	function rowEffect(data: DataTransfer): DataTransfer["dropEffect"] {
+		const allowed = data.effectAllowed.toLowerCase();
+		if (allowed === "all" || allowed === "uninitialized" || allowed.includes("link")) return "link";
+		return allowed.includes("move") ? "move" : "copy";
+	}
+
+	function overRow(e: DragEvent) {
+		const zone = rowZone(e);
+		if (zone !== rowOver) rowOver = zone;
+		clearTimeout(rowTimer);
+		if (!zone || !e.dataTransfer) return;
+		e.preventDefault();
+		e.stopPropagation();
+		e.dataTransfer.dropEffect = rowEffect(e.dataTransfer);
+		// The browser repeats dragover while the row is held still, so when
+		// they stop it has left the window or been let go.
+		rowTimer = setTimeout(() => (rowOver = null), 150);
+	}
+
+	function dropRow(e: DragEvent) {
+		const zone = rowZone(e);
+		clearTimeout(rowTimer);
+		rowOver = null;
+		if (!zone) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const row = droppedMention(e);
+		if (row) openRow(row.url, row.label, zone);
+	}
+
+	function openRow(url: string, label: string, zone: Surface) {
+		if (/^https?:\/\//.test(url)) {
+			void openSite(url, zone).then((opened) => {
+				if (!opened) void openWebLink(url);
+			});
+			return;
+		}
+		if (zone === "side") windowShellStore.openBeside(url, { label });
+		else windowShellStore.open(url, { label, focusExisting: true, surface: "main" });
+	}
+
 	// The assistant's browser_open, and "Log in to Instagram", open the Browser beside
 	// the current view (Mac).
 	onMount(() => {
@@ -428,16 +530,25 @@
 	class:in-motion={motion !== null}
 	class:settling
 	style:--right-width={frame.right}
+	ondragentercapture={overRow}
+	ondragovercapture={overRow}
+	ondropcapture={dropRow}
 >
-	<!-- The drop zone over the main view, always mounted so svelte-dnd-action
-	     registers it before a drag starts. It takes a side tab, which becomes
-	     the main item, and tints the shape of the main card while one is over
-	     it. The zone renders no children: svelte-dnd-action treats a zone's
-	     children as its items. -->
-	<div class="drag-overlays" class:visible={isDragging}>
+	<!-- The drop zones over the main view and the side pane, always mounted
+	     so svelte-dnd-action registers them before a drag starts. The main
+	     zone takes a side tab, which becomes the main item; the side zone
+	     takes a strip tab, which opens beside. Each tints its card's shape
+	     while a tab or a sidebar row is over it. A zone renders no children:
+	     svelte-dnd-action treats a zone's children as its items. -->
+	<div
+		class="drag-overlays"
+		class:visible={isDragging || rowOver !== null}
+		class:rows={rowOver !== null}
+		style:--beside-width="{sidePx}px"
+	>
 		<div
 			class="drag-overlay left"
-			class:active={mainDropItems.length > 0}
+			class:active={mainDropItems.length > 0 || rowOver === "main"}
 			role="presentation"
 			use:dndzone={{
 				items: mainDropItems,
@@ -450,6 +561,22 @@
 			}}
 			onconsider={handleMainDndConsider}
 			onfinalize={handleMainDndFinalize}
+		></div>
+		<div
+			class="drag-overlay right"
+			class:active={sideDropItems.length > 0 || rowOver === "side"}
+			role="presentation"
+			use:dndzone={{
+				items: sideDropItems,
+				type: "tab",
+				flipDurationMs: 0,
+				dragDisabled: true,
+				dropFromOthersDisabled: !sideTakesDrop,
+				dropAnimationDisabled: true,
+				dropTargetStyle: {},
+			}}
+			onconsider={handleSideDndConsider}
+			onfinalize={handleSideDndFinalize}
 		></div>
 	</div>
 
@@ -1038,7 +1165,7 @@
 		align-items: center;
 		justify-content: center;
 		pointer-events: none; /* Default: pass-through when hidden */
-		transition: background-color var(--motion-state) var(--ease-premium);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 		background: transparent;
 	}
 
@@ -1047,14 +1174,34 @@
 		pointer-events: auto;
 	}
 
-	/* The zone lies over the main card, so its tint is the card's shape. */
+	/* A row is the browser's own drag, which the container follows itself:
+	   the zones only draw, so the views under them still name the element
+	   the row is over. */
+	.drag-overlays.visible.rows .drag-overlay {
+		pointer-events: none;
+	}
+
+	/* Each zone lies over its card, so its tint is the card's shape, square
+	   at the seam as the cards are. With the side pane closed the side zone
+	   is as wide as the pane will be, so the tint shows the split to come. */
+	.drag-overlay.left {
+		border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+	}
+
 	.split-enabled .drag-overlay.left {
 		flex: none;
 		width: calc(100% - var(--right-width));
 	}
 
+	.drag-overlay.right {
+		flex: none;
+		width: var(--beside-width);
+		border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+	}
+
 	.drag-overlay.active {
-		background: color-mix(in srgb, var(--color-primary) 15%, transparent);
+		background: var(--drop-tint);
+		transition-duration: var(--motion-hover-in);
 	}
 
 	/* Without motion the cards and views change place at once, and views

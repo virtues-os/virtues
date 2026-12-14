@@ -382,7 +382,7 @@ pub async fn list_calls(pool: &PgPool, q: AiCallsQuery) -> Result<AiCallPage, sq
         .map(|s| {
             format!(
                 "%{}%",
-                s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+                crate::database::like_escaped(s)
             )
         });
     let ascending = q.dir.as_deref() == Some("asc");

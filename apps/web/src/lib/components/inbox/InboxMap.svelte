@@ -348,7 +348,7 @@
 	});
 
 	const zone = $derived(day?.zone);
-	const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' });
+	const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { timeZone: zone, hour: 'numeric', minute: '2-digit' });
 	const points = (line: Pt[]) => line.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
 	const clip = (s: string) => (s.length > 30 ? `${s.slice(0, 28).trimEnd()}…` : s);
 	const about = (h: number) => (h < 1 ? 'less than an hour' : `about ${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'}`);
@@ -475,7 +475,7 @@
 	/** The wall-clock hour, as the week's bars count hours, so a day that changes the clocks does not shift it. */
 	const nowHour = $derived(now.getHours() + now.getMinutes() / 60);
 	const usual = $derived(places[0]?.id ?? null);
-	const dayName = (date: string, o: Intl.DateTimeFormatOptions) => new Date(`${date}T12:00:00`).toLocaleDateString('en-US', o);
+	const dayName = (date: string, o: Intl.DateTimeFormatOptions) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, o);
 	const weekCols = $derived(
 		range === 'week'
 			? rangeDays.map(({ date, day: d }) => ({
@@ -497,7 +497,7 @@
 		const top = Math.max(8, ...cols.map((c) => c.hours));
 		return cols.map((c) => ({ ...c, f: c.hours / top, label: c.n === 1 || c.n % 7 === 1 || c.when === 'today' ? String(c.n) : '' }));
 	});
-	const monthName = $derived(now.toLocaleDateString('en-US', { month: 'long' }));
+	const monthName = $derived(now.toLocaleDateString(undefined, { month: 'long' }));
 
 	// ── what shows ───────────────────────────────────────────────────────
 
@@ -637,10 +637,13 @@
 				</aside>
 			{/if}
 
-			<div class="key glass">
-				<span><span class="swatch been"></span>Where you have been</span>
-				<span><span class="swatch ahead"></span>The plan ahead</span>
-			</div>
+			<!-- While a place's card is open it is what you read, and the key would sit on it in a narrow map. -->
+			{#if !card}
+				<div class="key glass">
+					<span><span class="swatch been"></span>Where you have been</span>
+					<span><span class="swatch ahead"></span>The plan ahead</span>
+				</div>
+			{/if}
 
 			{#if failed && !day}
 				<p class="notice">
@@ -917,6 +920,17 @@
 	button.place:hover,
 	button.place.on {
 		transform: translate(-50%, -50%) scale(1.4);
+	}
+	/* The dot is 12px; the press reaches 28px. */
+	button.place::after,
+	.fdot::after {
+		position: absolute;
+		inset: -8px;
+		border-radius: 50%;
+		content: '';
+	}
+	.fdot::after {
+		inset: -10px;
 	}
 
 	/* The card for the place you chose. */
@@ -1302,7 +1316,8 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.pin {
+		.pin,
+		button.place {
 			transition: none;
 		}
 	}

@@ -24,7 +24,7 @@ export const siteBuilds = new SiteBuilds();
  * building the site keeps the keyboard.
  */
 export function openSiteBeside(skillId: string, name?: string) {
-	windowShellStore.openBeside(homeRoute(skillId, 'site'), { label: name });
+	windowShellStore.openBeside(homeRoute(skillId), { label: name });
 }
 
 /**
@@ -47,6 +47,6 @@ export function showBuiltSite(skillId: string, name?: string, from?: string) {
 		return !!at && at.id === skillId;
 	});
 	if (open) windowShellStore.showTab(open.id);
-	else windowShellStore.openBesideChat(homeRoute(skillId, 'site'), { chat: from, label: name });
+	else windowShellStore.openBesideChat(homeRoute(skillId), { chat: from, label: name });
 	if (windowShellStore.focus !== focused) windowShellStore.setFocus(focused);
 }

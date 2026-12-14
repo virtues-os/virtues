@@ -11,6 +11,7 @@
 		type SkillSettingField
 	} from '$lib/api/client';
 	import { describeSchedule } from '$lib/skills/palette';
+	import { hasView } from '$lib/skills/kind';
 
 	/**
 	 * A skill's technical details: its prompt, schedule, wake-ups and notes,
@@ -177,9 +178,9 @@
 		</label>
 	{/if}
 
-	<!-- A face-only skill has no server-side run and no prompt —
-	     don't show an empty agent editor for it. -->
-	{#if isAgent || !action.has_face}
+	<!-- A skill that is only a view has no run and no prompt, so it gets
+	     no empty prompt editor. -->
+	{#if isAgent || !hasView(action)}
 		<label class="field">
 			<!-- A skill's shape comes from which fields are set, and this
 			     label is where a reader first learns which one they are

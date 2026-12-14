@@ -25,6 +25,7 @@ import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Editor
 import type { EditorView } from '@tiptap/pm/view';
 import type { MenuCommand } from '$lib/components/menuCommand';
 import type { Skill } from '$lib/api/client';
+import { hasView } from '$lib/skills/kind';
 import type { Anchor } from './anchor';
 import { glowLanded } from './drop-line';
 import { kindOfMime, mediaNode } from './media';
@@ -225,8 +226,8 @@ export function treeCommands(host: TreeCommandHost): TreeCommand[] {
 			},
 		},
 		{
-			label: 'Site',
-			keywords: ['widget', 'chart', 'embed'],
+			label: 'Skill view',
+			keywords: ['widget', 'chart', 'embed', 'site'],
 			icon: 'mynaui:grid',
 			run: (editor, range) => {
 				chain(editor, range).run();
@@ -286,14 +287,14 @@ export function insertEntity(editor: Editor, range: Range, entity: PickedEntity)
 }
 
 /**
- * The skills with a face, as commands that insert one where `at` is when
- * one is chosen: where the Skill command ran, wherever edits made while
+ * The skills with a view, as commands that insert one where `at` is when
+ * one is chosen: where the Skill view command ran, wherever edits made while
  * the list was open have moved it. If the text it was in is gone, at the
  * caret.
  */
 export function skillCommands(skills: Skill[], at: Anchor): TreeCommand[] {
 	return skills
-		.filter((a) => a.has_face)
+		.filter(hasView)
 		.map((a) => ({
 			label: a.name,
 			keywords: [a.id, ...(a.description ? [a.description.toLowerCase()] : [])],

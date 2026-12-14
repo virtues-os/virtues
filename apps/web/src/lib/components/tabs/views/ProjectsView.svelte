@@ -7,7 +7,8 @@
 	 *   Active    open projects
 	 *   Archived  projects you archived, and ones an older app marked finished
 	 *
-	 * Graph, beside the tabs, shows the same projects as a field of points.
+	 * Its two views, List and Graph, switch beside the title; the Graph shows
+	 * the same projects as a field of points.
 	 * Tasks live in Tasks. The sidebar's Projects heading opens this page. A click opens a project, J and K
 	 * walk the list, Enter opens the chosen one, F2 renames it, C makes a new
 	 * project. A row takes a dropped chat, page or pin.
@@ -41,17 +42,27 @@
 	import PillTabs from '$lib/components/PillTabs.svelte';
 	import InboxView from './InboxView.svelte';
 	import { onMount } from 'svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
+	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 
 	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
 
 	/**
 	 * The page's two views: this List, and the Graph (`?view=graph`), which
-	 * is the split page the Inbox and Tasks draw, with the Graph alone.
+	 * is the split page the Inbox draws, with the Graph alone. Both open on
+	 * the same heading, so the switch beside the title stays where it is.
 	 */
 	const graph = $derived(new URLSearchParams(tab.route.split('?')[1] ?? '').get('view') === 'graph');
-	function showGraph() {
-		windowShellStore.updateTab(tab.id, { route: '/projects?view=graph' });
+	type View = 'list' | 'graph';
+	const VIEWS: { value: View; label: string }[] = [
+		{ value: 'list', label: 'List' },
+		{ value: 'graph', label: 'Graph' },
+	];
+	function showView(v: View) {
+		windowShellStore.updateTab(tab.id, { route: v === 'graph' ? '/projects?view=graph' : '/projects' });
 	}
+	/** The Graph has no page column, so its heading takes the List's width here. */
+	const width = usePageWidth(() => (graph ? 'medium' : null));
 
 	type Filter = 'active' | 'archived';
 	const FILTERS: { value: Filter; label: string }[] = [
@@ -175,24 +186,35 @@
 {#snippet newProjectButton()}
 	<Button variant="secondary" icon="mynaui:plus" onclick={() => newProject()} tip="New project" tipKey="c">New project</Button>
 {/snippet}
+{#snippet headActions()}
+	<div class="head-actions">
+		<PillTabs value={graph ? 'graph' : 'list'} options={VIEWS} label="View" onchange={showView} />
+		{@render newProjectButton()}
+	</div>
+{/snippet}
 {#snippet heading()}
-	<!-- The page keeps its own title on the desktop too: the list reads as a
-	     page of its own, not a toolbar view. -->
 	<PageHeading
 		title="Projects"
 		description="Each project gathers the chats, pages, events and emails about one part of your life."
-		actions={newProjectButton}
+		actions={headActions}
 	/>
 {/snippet}
 
 {#if graph}
-<InboxView {tab} {active} home="threads" />
+	<!-- The phone picks the view from its top bar (InboxView). -->
+	<div class="graph-page">
+		{#if !mobileLayout.isMobile}
+			<div class="graph-head">
+				<div class="graph-column" style:max-width={width.css}>{@render heading()}</div>
+			</div>
+		{/if}
+		<div class="graph-body"><InboxView {tab} {active} home="threads" /></div>
+	</div>
 {:else}
 <Page title="Projects" maxWidth="medium" {heading}>
 
 	<div class="tools">
 		<PillTabs value={filter} options={FILTERS} label="Show" onchange={(f) => (filter = f)} />
-		<button type="button" class="vt" onclick={showGraph}>Graph</button>
 	</div>
 
 	{#if firstLoad}
@@ -296,22 +318,30 @@
 		gap: 4px;
 		margin: 24px 0 8px;
 	}
-	/* Graph is a pill like the tabs beside it. */
-	.vt {
-		height: 28px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: color var(--motion-hover-out) var(--ease-premium);
+	.head-actions {
+		display: flex;
+		align-items: center;
+		gap: 12px;
 	}
-	.vt:hover {
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
+
+	/* The Graph under the List's heading, which stands where the List's
+	   does (Page's desktop padding and column). */
+	.graph-page {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+	}
+	.graph-head {
+		flex: none;
+		padding: 48px 48px 0;
+	}
+	.graph-column {
+		margin-inline: auto;
+	}
+	.graph-body {
+		flex: 1 1 auto;
+		min-height: 0;
 	}
 
 	.rows {
@@ -411,8 +441,7 @@
 		max-width: 520px;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.row,
-		.vt {
+		.row {
 			transition: none;
 		}
 	}

@@ -89,6 +89,8 @@ pub async fn resolve_places(db: &Database, window: TimeWindow) -> Result<usize> 
 
     // 1. Resolve from location clustering
     total_resolved += resolve_location_visits(db, window).await?;
+    // Two rows that are one place, split by drift or by your own words.
+    super::place_merge::merge_same_places(db.pool()).await?;
 
     // 2. Resolve transaction merchants to organizations
     total_resolved += resolve_transaction_merchants(db, window).await?;
@@ -1139,8 +1141,10 @@ pub async fn rebuild_visits(db: &Database) -> Result<usize> {
     let unlinked = keep_one_place_per_visit(db).await?;
     let linked = link_unplaced_visits(db).await?;
     let emptied = delete_empty_places(db).await?;
+    let merged = super::place_merge::merge_same_places(db.pool()).await?.len();
     tracing::info!(
         before,
+        merged,
         after = stays.len(),
         kept = kept.len(),
         unlinked,

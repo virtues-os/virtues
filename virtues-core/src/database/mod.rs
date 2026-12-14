@@ -14,6 +14,13 @@ use crate::error::{Error, Result};
 pub mod cluster;
 pub mod restricted;
 
+/// `text` as a LIKE pattern that matches only itself. `_` and `%` are
+/// wildcards, so a search for "gpt_4" would match "gpt-4" and "gptx4" too.
+/// Use it with `ESCAPE '\'` in the query, and add your own `%` around it.
+pub fn like_escaped(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('_', "\\_").replace('%', "\\%")
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // DATABASE_URL handling
 // ─────────────────────────────────────────────────────────────────────────────

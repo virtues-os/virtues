@@ -1,25 +1,12 @@
 /**
  * The answer's page in the app (/welcome), against an invented setup pass:
- * each answer draws what it is for, and Keep makes a project.
+ * each answer draws what it is for.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { SetupMeet } from '$lib/api/client';
 import type { AnswerPage } from './answerPage';
-
-const api = vi.hoisted(() => ({
-	ApiError: class ApiError extends Error {
-		constructor(
-			readonly status: number,
-			message: string,
-		) {
-			super(message);
-		}
-	},
-	acceptProjectSuggestion: vi.fn(),
-}));
-vi.mock('$lib/api/client', () => api);
 
 const { default: MeetHome } = await import('./MeetHome.svelte');
 
@@ -39,12 +26,6 @@ function meet(over: Partial<SetupMeet> = {}): SetupMeet {
 				chart: { kind: 'bars', unit: 'hours', series: [{ label: 'No meetings', value: 7.6 }, { label: 'Meetings', value: 6.4 }] },
 			},
 		],
-		suggestions: {
-			ordinary: [
-				{ id: 's1', name: 'Half marathon training', brief: 'Saturday long runs.', evidence: [{ text: 'your messages with David', route: null }] },
-				{ id: 's2', name: 'The garden', brief: 'Seed orders and weekend planting.', evidence: [] },
-			],
-		},
 		wall: {
 			coming_up: [],
 			places: [],
@@ -63,7 +44,6 @@ function meet(over: Partial<SetupMeet> = {}): SetupMeet {
 			state: 'done',
 			first_read: null,
 			quote: null,
-			tasks: { s1: [{ id: 'k1', title: 'Book the race', from_route: '/mail/m1', from_label: 'Mail · Nov 18' }] },
 			discoveries: [{ id: 'd1', title: 'A first swim of the year', line: 'You swam at the beach on Saturday.', routes: ['/day/day_2026-11-21'] }],
 		},
 		...over,
@@ -73,19 +53,16 @@ function meet(over: Partial<SetupMeet> = {}): SetupMeet {
 let target: HTMLElement;
 let mounted: ReturnType<typeof mount> | null = null;
 const text = () => (target.textContent ?? '').replace(/\s+/g, ' ');
-const button = (label: string) => [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
 
 function open(page: AnswerPage, m = meet()) {
 	const onopen = vi.fn();
-	const onkept = vi.fn();
-	mounted = mount(MeetHome, { target, props: { meet: m, page, name: 'Sol', onopen, onkept } });
+	mounted = mount(MeetHome, { target, props: { meet: m, page, name: 'Sol', onopen } });
 	flushSync();
-	return { onopen, onkept };
+	return { onopen };
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	api.acceptProjectSuggestion.mockResolvedValue({ project_id: 'p1', route: '/project/p1' });
 	target = document.createElement('div');
 	document.body.appendChild(target);
 });
@@ -119,34 +96,6 @@ describe('MeetHome, the answer\'s page in the app', () => {
 		expect(text()).toContain('Hours asleep after days with and without calendar events, over the last two months.');
 		expect(text()).toContain('Also noticed');
 		expect(text()).toContain('A first swim of the year');
-	});
-
-	it('lists the projects found with their first task, and Keep makes one a project', async () => {
-		const { onkept } = open('threads');
-		expect([...target.querySelectorAll('.home-project-name')].map((n) => n.textContent)).toEqual([
-			'Half marathon training',
-			'The garden',
-		]);
-		expect(text()).toContain('Next · Book the race');
-		expect(text()).toContain('From your messages with David');
-		button('Keep')!.click();
-		await Promise.resolve();
-		await Promise.resolve();
-		flushSync();
-		expect(api.acceptProjectSuggestion).toHaveBeenCalledWith('s1', ['k1']);
-		expect(onkept).toHaveBeenCalled();
-		expect(button('Kept')).toBeDefined();
-	});
-
-	it('says when a project could not be kept, and offers Keep again', async () => {
-		api.acceptProjectSuggestion.mockRejectedValue(new Error('offline'));
-		open('threads');
-		button('Keep')!.click();
-		await Promise.resolve();
-		await Promise.resolve();
-		flushSync();
-		expect(text()).toContain("Your server couldn't start this project. Try again.");
-		expect([...target.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Keep')).toHaveLength(2);
 	});
 
 	it('shows what your server has read for someone who came for their data', () => {

@@ -43,6 +43,7 @@ linker_messages = "allow"
 [dependencies]
 # Shared registry
 virtues-registry = { path = "../crates/virtues-registry" }
+virtues-web-bundle = { path = "../crates/virtues-web-bundle" }
 
 # Single shared utility crate: crypto, auth, contract, db, dedup, ids, ios, ...
 virtues-helpers = { path = "../crates/virtues-helpers" }

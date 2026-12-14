@@ -2468,9 +2468,31 @@ mod tests {
     }
 
     /// Rows from before migration 0048 read as markdown pages, untouched.
+    ///
+    /// Runs in a database of its own made from template0. CI applies every
+    /// migration to template1 once, so the database `#[sqlx::test]` hands over
+    /// can already be at the current schema even with `migrations = false`.
     #[sqlx::test(migrations = false)]
-    async fn pages_from_before_the_format_read_as_markdown(pool: PgPool) {
+    async fn pages_from_before_the_format_read_as_markdown(test_pool: PgPool) {
         use crate::database::EMBEDDED_MIGRATIONS;
+        // sqlx's own names fill Postgres's 63-byte limit, so a suffix would be
+        // cut off and name the open database.
+        let name: String = sqlx::query_scalar("SELECT 'empty_' || md5(current_database())")
+            .fetch_one(&test_pool)
+            .await
+            .unwrap();
+        sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\""))
+            .execute(&test_pool)
+            .await
+            .unwrap();
+        sqlx::query(&format!("CREATE DATABASE \"{name}\" TEMPLATE template0"))
+            .execute(&test_pool)
+            .await
+            .unwrap();
+        let pool = PgPool::connect_with((*test_pool.connect_options()).clone().database(&name))
+            .await
+            .unwrap();
+
         let before = sqlx::migrate::Migrator {
             migrations: std::borrow::Cow::Owned(
                 EMBEDDED_MIGRATIONS.iter().filter(|m| m.version < 48).cloned().collect(),
@@ -2501,6 +2523,12 @@ mod tests {
             "no row was rewritten"
         );
         assert_eq!(page_format(&pool, "page_old").await.unwrap(), PageFormat::Markdown);
+
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE \"{name}\""))
+            .execute(&test_pool)
+            .await
+            .unwrap();
     }
 
     /// The table makes the states no load could open impossible: a tree

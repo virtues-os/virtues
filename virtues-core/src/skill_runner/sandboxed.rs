@@ -272,11 +272,13 @@ pub(super) async fn index_lake_folder(db: &PgPool, skill_id: &str) -> Result<usi
         .await
         .map_err(|e| Error::Other(format!("lake index task failed: {e}")))?;
 
+    // Skill names are full of underscores, so an unescaped `skills/daily_2/`
+    // would also match another skill's `skills/daily22/`.
     let known: Vec<(String, i64, serde_json::Value)> = sqlx::query_as(
         "SELECT storage_key, size_bytes, metadata FROM lake_objects \
          WHERE kind = 'skill' AND storage_key LIKE $1 || '%' ESCAPE '\\'",
     )
-    .bind(like_escaped(&prefix))
+    .bind(crate::database::like_escaped(&prefix))
     .fetch_all(db)
     .await?;
     let known: std::collections::HashMap<String, (i64, Option<i64>)> = known
@@ -326,18 +328,11 @@ pub(super) async fn index_lake_folder(db: &PgPool, skill_id: &str) -> Result<usi
         "DELETE FROM lake_objects WHERE kind = 'skill' AND storage_key LIKE $1 || '%' ESCAPE '\\' \
          AND storage_key <> ALL($2)",
     )
-    .bind(like_escaped(&prefix))
+    .bind(crate::database::like_escaped(&prefix))
     .bind(&keys)
     .execute(db)
     .await?;
     Ok(changed)
-}
-
-/// `prefix` as a LIKE pattern that matches only itself: `_` and `%` are
-/// wildcards, and skill names are full of underscores, so `skills/daily_2/`
-/// would match another skill's `skills/daily22/`.
-fn like_escaped(prefix: &str) -> String {
-    prefix.replace('\\', "\\\\").replace('_', "\\_").replace('%', "\\%")
 }
 
 /// Bytes under `dir`: every file and folder, links not followed.
