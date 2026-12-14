@@ -1119,7 +1119,8 @@ async fn forget_task_sources(tx: &mut Transaction<'_, Postgres>, routes: &[Strin
     .rows_affected())
 }
 
-/// Take the deleted records out of the runs a spoken request started: a
+/// Take the deleted records out of the runs a spoken request started, which
+/// servers still hold from when requests were read from transcripts: a
 /// request passed to one of your skills, or a question passed to the
 /// answering skill. Each run keeps the words it was given and what it
 /// replied, and names the recording they were heard in (`said_source`). The

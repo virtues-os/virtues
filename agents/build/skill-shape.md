@@ -252,10 +252,6 @@ and links you made. What bounds it:
 - its run history, which records each run and what the run made or changed;
 - `api::deletions`, which every deletion goes through, leaving a tombstone.
 
-A skill may still ask first. `suggest_task` offers a task as a suggestion in
-the Inbox, and nothing changes until you accept it
-(`virtues-core/src/tools/heard.rs`).
-
 ## The file and the server
 
 1. The server reads files at start and whenever one changes, and rebuilds

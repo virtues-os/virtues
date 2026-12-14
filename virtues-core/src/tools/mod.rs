@@ -32,9 +32,7 @@ pub(crate) mod delete_data;
 pub(crate) mod google;
 pub(crate) mod sql_query;
 pub(crate) mod sql_write;
-pub(crate) mod answers;
-pub(crate) mod heard;
-pub(crate) mod notes;
+pub(crate) mod offers;
 pub(crate) mod tasks;
 pub(crate) mod page_editor;
 mod semantic_search;
@@ -137,14 +135,11 @@ const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
     "shell",
 ];
 
-/// What a skill does with something the owner asked for: add a task, keep a
-/// note, pass a question on, or offer a task it is unsure of. Offered to a
-/// run only when its `allowed-tools` lists them. The last three only a
-/// shipped skill may list. `create_task` any skill may, and a run that lists
-/// it may add tasks: a skill that starts itself may change what its
-/// `allowed-tools` allow, and its run history says what it made.
-const REQUEST_TOOLS: &[&str] =
-    &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
+/// Tools offered to a run only when its `allowed-tools` lists them, never as
+/// part of the whole allowlist. `create_task` adds tasks: a skill that starts
+/// itself may change what its `allowed-tools` allow, and its run history says
+/// what it made.
+const LISTED_ONLY_TOOLS: &[&str] = &[tasks::CREATE_TOOL];
 
 /// `browse`, offered to a run whose file lists it and names its
 /// `websites`, and only where the server runs its own browser: a run browses
@@ -152,30 +147,6 @@ const REQUEST_TOOLS: &[&str] =
 /// Mac pane.
 fn run_may_browse() -> bool {
     crate::chromium::can_run()
-}
-
-/// The request tools only a shipped skill may list. A skill given one reads
-/// words that anyone near the phone may have said, so its run is not offered
-/// `update_skill_memory`: a note it kept would be read as instructions by
-/// every later run.
-const HEARING_TOOLS: &[&str] = &[notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
-
-/// The tool a run keeps notes for its later runs with.
-const MEMORY_TOOL: &str = "update_skill_memory";
-
-/// What a run started by something said aloud may use: the tools that read,
-/// and the one that adds rows to the skill's own tables.
-const ADD_ONLY_TOOLS: &[&str] = &["think", "sql_query", "semantic_search", "sql_write"];
-
-/// Tools for a run started by something said near the owner's phone
-/// (`heard::tell`). Anyone there may have said it, so whatever the skill's
-/// file lists, the run gets no more than [`ADD_ONLY_TOOLS`], and `sql_write`
-/// takes an INSERT alone (`ToolContext::add_only`).
-pub fn tools_for_add_only_run(allowed: Option<&[String]>) -> Vec<serde_json::Value> {
-    get_tools_for_skill(false, allowed)
-        .into_iter()
-        .filter(|t| t["function"]["name"].as_str().is_some_and(|name| ADD_ONLY_TOOLS.contains(&name)))
-        .collect()
 }
 
 /// The tools a skill's `allowed-tools` may name.
@@ -190,28 +161,18 @@ pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
 /// refuses when there is no chat to keep the file in.
 ///
 /// `allowed` is the skill's own list (`allowed-tools` in a `SKILL.md`), which
-/// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay, except
-/// that a skill that hears speech keeps no memory ([`HEARING_TOOLS`]). `None`
+/// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay. `None`
 /// gives the whole allowlist. This is the list the model is offered, and the
 /// agent loop refuses a call to a tool that was not offered.
 pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<serde_json::Value> {
     let ids: Vec<&str> = match allowed {
-        Some(list) => {
-            let hears = list.iter().any(|t| HEARING_TOOLS.contains(&t.as_str()));
-            SKILL_RUN_ALLOWED_TOOLS
-                .iter()
-                .chain(REQUEST_TOOLS)
-                .copied()
-                .filter(|id| {
-                    crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
-                })
-                .filter(|id| !(hears && *id == MEMORY_TOOL))
-                .chain(
-                    Some(crate::browse::TOOL)
-                        .filter(|b| run_may_browse() && list.iter().any(|t| t == b)),
-                )
-                .collect()
-        }
+        Some(list) => SKILL_RUN_ALLOWED_TOOLS
+            .iter()
+            .chain(LISTED_ONLY_TOOLS)
+            .copied()
+            .filter(|id| crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id))
+            .chain(Some(crate::browse::TOOL).filter(|b| run_may_browse() && list.iter().any(|t| t == b)))
+            .collect(),
         None => SKILL_RUN_ALLOWED_TOOLS.to_vec(),
     };
     let mut tools = tools_named(&ids);
@@ -568,49 +529,15 @@ mod tool_scope {
             }
             checked += 1;
         }
-        assert!(checked >= 3, "found {checked} shipped skills that start themselves");
+        assert!(checked >= 1, "found {checked} shipped skills that start themselves");
     }
 
-    /// The two shipped skills that work from what the phone heard are
-    /// offered no way to keep a note for a later run. Read from their files,
-    /// as their runs are built: the listening skill by its own list, the
-    /// answering skill as a run started by speech (`tools::answers`).
+    /// The pass that reads messages and email gives its model no tools at
+    /// all, and its code only offers tasks: someone else wrote what it reads.
     #[test]
-    fn the_skills_that_hear_speech_cannot_write_their_own_memory() {
-        let listed = |skill: &str| -> Vec<String> {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills").join(skill).join("SKILL.md");
-            let text = std::fs::read_to_string(&path).unwrap();
-            crate::skill_templates::key_value(&text, "allowed-tools").unwrap().split_whitespace().map(str::to_string).collect()
-        };
-        let listening = names(&get_tools_for_skill(false, Some(&listed("spoken-requests"))));
-        assert!(listening.contains(&"create_task".to_string()), "it is still offered its own tools");
-        assert!(!listening.contains(&MEMORY_TOOL.to_string()), "the listening run can leave itself instructions");
-
-        let answering = names(&tools_for_add_only_run(Some(&listed(answers::ANSWER_SKILL))));
-        assert_eq!(answering, ["think", "semantic_search", "sql_query"], "the answering run reads and nothing else");
-
-        // The pass that reads messages and email gives its model no tools at
-        // all, and its code only offers tasks: someone else wrote what it
-        // reads.
+    fn the_pass_over_what_other_people_wrote_has_no_tools() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/semantic-resolution/SKILL.md");
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(crate::skill_templates::key_value(&text, "allowed-tools"), None, "a run over what other people wrote has tools");
-
-        // A skill that hears nothing keeps its memory.
-        let plain = names(&get_tools_for_skill(false, Some(&["sql_query".to_string()])));
-        assert!(plain.contains(&MEMORY_TOOL.to_string()));
-    }
-
-    /// A run started by something said aloud gets the reading tools and the
-    /// one that adds rows, whatever its file lists.
-    #[test]
-    fn a_run_started_by_speech_reads_and_adds_and_nothing_else() {
-        let wide = names(&tools_for_add_only_run(None));
-        assert!(wide.contains(&"sql_write".to_string()) && wide.contains(&"sql_query".to_string()));
-        for tool in ["create_page", "edit_page", "web_search", "shell", "update_skill_memory", "skill"] {
-            assert!(!wide.contains(&tool.to_string()), "`{tool}` is offered to a run anyone could have started");
-        }
-        let allowed = vec!["sql_query".to_string(), "create_task".to_string(), "web_search".to_string()];
-        assert_eq!(names(&tools_for_add_only_run(Some(&allowed))), ["think", "sql_query"]);
     }
 }

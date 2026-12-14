@@ -184,8 +184,8 @@ A check on new data, with no model call unless a reading is high:
   has no streaks, no count toward a goal and no "days since", because someone
   in recovery may be the one reading it.
 
-An example that ships: `skills/spoken-requests/` (a prompt started by new
-data, with a gate and a limit). No skill that ships with the server has a view; the water log's view above is the
+An example that ships: `skills/semantic-resolution/` (a prompt on a
+schedule, with a gate and a limit). No skill that ships with the server has a view; the water log's view above is the
 example of one.
 
 ## For builtin (Rust) skill development

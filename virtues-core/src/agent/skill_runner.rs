@@ -68,11 +68,6 @@ async fn home_zone(pool: &PgPool) -> Option<String> {
     }
 }
 
-/// `add_only` is a run started by something said near the owner's phone
-/// (`tools::heard::tell`). Anyone there may have said it, so the run is
-/// offered only the tools that read and the one that adds rows to the
-/// skill's own tables, and that tool takes an INSERT alone.
-///
 /// `sources` is the records the run's gate handed it, by their `source`
 /// column. A tool told that something came from a record must name one of
 /// them (`ToolContext::from_this_run`).
@@ -85,7 +80,6 @@ pub async fn run_agent_loop(
     context: Option<&str>,
     run_id: &str,
     message: Option<&str>,
-    add_only: bool,
     sources: Option<Vec<String>>,
 ) -> Result<AgentLoopResult> {
     let skill_id = &action.id;
@@ -141,7 +135,6 @@ pub async fn run_agent_loop(
         // tool that reads a time of day, such as a task's `due`, reads it
         // as UTC.
         timezone: home_zone(pool).await,
-        add_only,
         run_sources: sources,
         ..Default::default()
     };
@@ -159,9 +152,7 @@ pub async fn run_agent_loop(
             system_prompt: build_skill_system_prompt(pool, prompt, context, action.memory.as_deref()).await,
             chat_id: None,
             message,
-            tools: if add_only {
-                crate::tools::tools_for_add_only_run(allowed_tools.as_deref())
-            } else {
+            tools: {
                 let mut tools = crate::tools::get_tools_for_skill(false, allowed_tools.as_deref());
                 // Its `references/` and `assets/`, when it has any.
                 tools.extend(crate::tools::use_skill::own_files_definition_for_id(skill_id));

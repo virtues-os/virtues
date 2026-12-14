@@ -450,26 +450,16 @@ async fn execute_prepared(
     // spawned task, which is the behavior we actually want here.
     let span = crate::observe::run_span(&run_id, &action.id);
     let (skill_id, taken) = (action.id.clone(), batch.clone());
-    let said = said_aloud(&trigger, payload.as_ref());
     let result = execute_prepared_inner(deps.clone(), action, run_id, trigger, payload, batch)
         .instrument(span)
         .await;
-    run_ended(&deps, &skill_id, taken.as_ref(), &result, said).await;
+    run_ended(&deps, &skill_id, taken.as_ref(), &result).await;
     result
 }
 
 /// The summary of a start skipped because the skill's last run is still
-/// going. A caller that must not drop its start waits and tries again
-/// (`tools::heard::tell`).
+/// going.
 pub const STILL_RUNNING: &str = "previous run still active";
-
-/// Whether a run was started by something said near the owner's phone and
-/// passed on by `tools::heard::tell` or `tools::answers::answer`. Anyone
-/// there may have said it, so such a run may only read and add rows to its
-/// own tables: it runs no program and starts no other skill when it ends.
-pub(crate) fn said_aloud(trigger: &str, payload: Option<&serde_json::Value>) -> bool {
-    trigger == "message" && payload.and_then(|p| p.get("said")).and_then(|v| v.as_bool()) == Some(true)
-}
 
 /// Starts that found their skill running. Each skill starts again when its
 /// run ends ([`run_ended`]). Kept in memory: after a restart the skill's own
@@ -559,10 +549,7 @@ pub async fn run_asked(deps: &RunnerDeps, skill_id: &str) -> Result<()> {
 ///   wrote at once (`watch::poll_early`).
 /// - A skill whose `after` start or change signal was skipped while this run
 ///   was going starts now.
-///
-/// `said` is a run started by speech ([`said_aloud`]). Its end starts no
-/// other skill: what anyone near the phone said starts one run.
-async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, result: &SkillRunResult, said: bool) {
+async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, result: &SkillRunResult) {
     let failed = matches!(result.status, SkillRunStatus::Failed | SkillRunStatus::BudgetExceeded);
     if let (true, Some(batch)) = (failed, batch) {
         match crate::scheduler::watch::give_back(&deps.db, skill_id, batch).await {
@@ -584,7 +571,7 @@ async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, res
         }
     }
 
-    if result.status == SkillRunStatus::Success && !said {
+    if result.status == SkillRunStatus::Success {
         let records = match &result.run_id {
             Some(run_id) => skills::run_records(&deps.db, run_id).await,
             None => Ok(0),
@@ -663,7 +650,6 @@ async fn execute_prepared_inner(
     batch: Option<Batch>,
 ) -> SkillRunResult {
     let skill_id = action.id.clone();
-    let said = said_aloud(&trigger, payload.as_ref());
 
     // What the person said, when this wake was a person saying something. The
     // exchange lives on the run — this plus `result_summary` IS the
@@ -680,14 +666,6 @@ async fn execute_prepared_inner(
     if let Some(text) = &message {
         if let Err(e) = skills::set_run_message(&deps.db, &run_id, text).await {
             tracing::warn!(skill_id, error = %e, "failed to record run message");
-        }
-    }
-    // The recording a request said aloud was heard in, so a second try at the
-    // run that heard it does not pass the same words on again
-    // (`tools::heard::tell`).
-    if let Some(source) = payload.as_ref().filter(|_| said).and_then(|p| p.get("source")).and_then(|v| v.as_str()) {
-        if let Err(e) = sqlx::query("UPDATE app_skill_runs SET said_source = $2 WHERE id = $1").bind(&run_id).bind(source).execute(&deps.db).await {
-            tracing::warn!(skill_id, error = %e, "failed to record where a spoken request was heard");
         }
     }
 
@@ -767,11 +745,6 @@ async fn execute_prepared_inner(
     // The records the gate handed the run, when its rows name them in a
     // `source` column. The run's tools may only cite these.
     let mut run_sources: Option<Vec<String>> = None;
-    // A program is not held to adding rows, so speech does not start one.
-    if said && has_command {
-        let msg = "This skill runs a program, and a request said aloud may only start a skill that reads and adds rows. Nothing ran.".to_string();
-        return fail(&deps, &run_id, &skill_id, msg).await;
-    }
     let settings_cte = crate::skill_templates::settings::gate_cte(&declared_settings, &settings.values);
     if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty()) {
         match run_sql::run(&deps.db, sql, new_rows.as_deref(), settings_cte.as_ref(), schema.as_deref()).await {
@@ -885,7 +858,6 @@ async fn execute_prepared_inner(
             ctx,
             &run_id,
             message.as_deref(),
-            said,
             run_sources.clone(),
         )
         .await;
@@ -934,8 +906,7 @@ async fn execute_prepared_inner(
                     AgentOutcome::BudgetExceeded { reason, reply } => {
                         // The model answers on the step a ceiling makes its last.
                         // That answer is the run's summary, with the reason beside
-                        // it as the error, so a caller that needs the words
-                        // (`tools::answers`) still has them.
+                        // it as the error, so the answer is kept.
                         let (summary, error) = match reply {
                             Some(reply) => (reply, Some(reason)),
                             None => (reason, None),
@@ -2307,7 +2278,7 @@ mod tests {
 
         skills::complete_run(&pool, &going.id, "success", 0, None, Some("done")).await.unwrap();
         let ended = SkillRunResult { run_id: Some(going.id), status: SkillRunStatus::Success, summary: String::new(), error: None };
-        run_ended(&deps, "again-skill", None, &ended, false).await;
+        run_ended(&deps, "again-skill", None, &ended).await;
         assert_eq!(runs_with(&pool, "again-skill", "after", "success", 1).await, 1);
     }
 
@@ -2343,7 +2314,7 @@ mod tests {
             ..crate::scheduler::watch::Batch::empty(skill.watch.clone().unwrap())
         };
         let failed = SkillRunResult { run_id: None, status: SkillRunStatus::Failed, summary: String::new(), error: None };
-        run_ended(&deps, "early-watch", Some(&batch), &failed, false).await;
+        run_ended(&deps, "early-watch", Some(&batch), &failed).await;
         let waiting: Vec<String> =
             sqlx::query_scalar("SELECT row_id FROM app_skill_taken WHERE is_waiting").fetch_all(&pool).await.unwrap();
         assert_eq!(waiting, ["ev_fresh"]);
@@ -2448,50 +2419,10 @@ mod tests {
         assert_eq!(said.as_deref(), Some("I had eggs"), "the words are on the run");
     }
 
-    /// Speech starts a run that may only read and add. A program is not
-    /// held to that, so a run marked as said aloud fails before it starts.
-    /// The program here would write a file if it ran.
+    /// A run that succeeded and wrote records starts the skills that follow
+    /// it.
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
-    async fn speech_does_not_start_a_program(pool: sqlx::PgPool) {
-        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
-        let ran = std::env::temp_dir().join(format!("virtues-said-{}", uuid::Uuid::new_v4()));
-        let command = serde_json::json!(["/bin/sh", "-c", format!("touch {}", ran.display())]).to_string();
-        sqlx::query(
-            "INSERT INTO app_skills (id, name, owner, agent, command, triggers, config) VALUES \
-               ('with_program', 'With a program', 'user', 'Log it.', $1, '[\"manual\",\"message\"]', '{}')",
-        )
-        .bind(&command)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let said = serde_json::json!({ "message": "log two glasses of water", "said": true });
-        let run = run_skill(&deps, "with_program", "message", Some(&said)).await.unwrap();
-        assert_eq!(run.status, SkillRunStatus::Failed);
-        assert!(run.error.as_deref().unwrap_or_default().contains("runs a program"), "{:?}", run.error);
-        assert!(!ran.exists(), "the program ran");
-
-        // It is not offered to the skill that hears requests.
-        let can_listen = crate::tools::heard::listeners(&pool).await.unwrap();
-        assert!(can_listen.is_empty(), "{can_listen:?}");
-    }
-
-    /// What marks a run as started by speech: a message with `said` true.
-    /// A typed message, and any other trigger carrying the mark, are not.
-    #[test]
-    fn only_a_message_marked_as_said_is_a_run_started_by_speech() {
-        let said = serde_json::json!({ "message": "log water", "said": true });
-        let typed = serde_json::json!({ "message": "log water" });
-        assert!(said_aloud("message", Some(&said)));
-        assert!(!said_aloud("message", Some(&typed)));
-        assert!(!said_aloud("message", None));
-        assert!(!said_aloud("cron", Some(&said)));
-    }
-
-    /// A run started by speech starts no other skill when it ends, though it
-    /// succeeded and wrote records. The same end from any other run does.
-    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
-    async fn a_run_started_by_speech_starts_no_skill_after_it(pool: sqlx::PgPool) {
+    async fn a_run_that_wrote_records_starts_the_skills_after_it(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, run_sql, triggers, config) VALUES \
@@ -2505,11 +2436,7 @@ mod tests {
         skills::complete_run(&pool, &run.id, "success", 1, None, Some("Logged.")).await.unwrap();
         let ended = SkillRunResult { run_id: Some(run.id), status: SkillRunStatus::Success, summary: "Logged.".into(), error: None };
 
-        run_ended(&deps, "water_log", None, &ended, true).await;
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        assert_eq!(run_count(&pool, "water_chart").await, 0, "speech started a second skill");
-
-        run_ended(&deps, "water_log", None, &ended, false).await;
+        run_ended(&deps, "water_log", None, &ended).await;
         let mut started = 0;
         for _ in 0..100 {
             started = run_count(&pool, "water_chart").await;
@@ -2518,7 +2445,7 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        assert_eq!(started, 1, "an ordinary run's end still starts what follows it");
+        assert_eq!(started, 1, "a run's end starts what follows it");
     }
 
     /// A shipped skill's code state survives reconcile. Reconcile replaces a
@@ -2872,77 +2799,6 @@ mod skill_stderr_tests {
         .await;
         step("UPDATE data_audio_session SET speaker_mode = 2", true, "a recorded conversation between two people").await;
         step("UPDATE data_audio_session SET summarized_at = now()", false, "the recording is read").await;
-    }
-
-    /// The spoken requests gate, as it ships, keeps every phone transcript
-    /// with a word in it, however short, because a request said alone in a
-    /// quiet room is short. It hands the prompt the end of the recording
-    /// before, the open projects and the open tasks added in the last hour. The prompt decides what counts, so
-    /// ordinary talk passes the gate. It runs on the reader login, so this
-    /// also proves the login may read transcripts, projects and tasks. Every
-    /// line is invented.
-    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
-    async fn the_spoken_requests_gate_keeps_phone_speech(pool: PgPool) {
-        crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
-        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("spoken-requests/SKILL.md")).unwrap();
-        let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
-        assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
-
-        let said = [
-            ("tr_a", 60, "stream_ios_microphone", "Okay so the lights are fine. Virtues, remind me to renew the parking permit on Friday."),
-            ("tr_b", 40, "stream_ios_microphone", "We should leave by six if the traffic is bad."),
-            ("tr_c", 25, "stream_ios_microphone", "Virtues, add oat milk."),
-            ("tr_d", 15, "stream_ios_microphone", "Anyway, note to self, check the tire pressure. And don’t let me forget the"),
-            ("tr_e", 10, "stream_ios_microphone", "charger. Okay."),
-            ("tr_f", 5, "stream_fathom", "Remind me to send the deck after this call, please."),
-            ("tr_g", 1, "stream_ios_microphone", " \n "),
-            ("tr_h", 3, "stream_ios_microphone", "Remind me to book the ferry for Saturday. Okay, I'll add that."),
-        ];
-        for (id, minutes_ago, table, words) in said {
-            sqlx::query(
-                "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
-                 VALUES ($1, $2, now() - make_interval(mins => $3), $1, $4, 'ios')",
-            )
-            .bind(id)
-            .bind(words)
-            .bind(minutes_ago)
-            .bind(table)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        // A live voice session ran during h, and the assistant answered it there.
-        sqlx::query("UPDATE data_communication_transcription SET metadata = '{\"voice\": true}' WHERE id = 'tr_h'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO app_projects (id, name, sort_order) VALUES ('proj_house', 'House', 0), ('proj_old', 'Old', 1)")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("UPDATE app_projects SET archived_at = now() WHERE id = 'proj_old'").execute(&pool).await.unwrap();
-        let ctx = crate::tools::ToolContext::default();
-        let made = crate::tools::tasks::create(&pool, &serde_json::json!({ "tasks": [{ "title": "Call the vet" }] }), &ctx).await;
-        assert!(made.success, "{:?}", made.error);
-
-        let new_rows = "WITH new_rows AS (SELECT * FROM data_communication_transcription) ";
-        let r = run_sql::run(&pool, &gate, Some(new_rows), None, None).await.unwrap();
-        let sources: Vec<&str> = r.rows.iter().filter_map(|row| row.get("source").and_then(|v| v.as_str())).collect();
-        assert_eq!(
-            sources,
-            [
-                "/record/communication_transcription/tr_a",
-                "/record/communication_transcription/tr_b",
-                "/record/communication_transcription/tr_c",
-                "/record/communication_transcription/tr_d",
-                "/record/communication_transcription/tr_e",
-            ],
-            "f is not from the phone, g is silence, and h was a conversation already answered"
-        );
-        let e = r.rows.iter().find(|row| row["source"] == "/record/communication_transcription/tr_e").unwrap();
-        assert!(e["end_of_previous"].as_str().unwrap().ends_with("don’t let me forget the"), "{e:?}");
-        assert_eq!(e["projects"], serde_json::json!([{ "route": "/project/proj_house", "name": "House" }]), "{e:?}");
-        assert_eq!(e["tasks_last_hour"], serde_json::json!(["Call the vet"]), "{e:?}");
     }
 
     /// The transcription gate, as it ships, starts a run only while a

@@ -99,10 +99,6 @@ pub struct ToolContext {
     /// written in. SQL tools read dates in it. A skill run has the owner's
     /// home zone here. `None` (a worker) falls back to `home_timezone`.
     pub timezone: Option<String>,
-    /// The run was started by something said near the owner's phone, which
-    /// anyone there may have said. It may only add: `sql_write` takes an
-    /// INSERT and nothing else (`tools::heard`).
-    pub add_only: bool,
     /// The records a run's gate handed it, by their `source` column, when the
     /// gate gives one. A tool that names the record it made something from
     /// must name one of these (`ToolContext::from_this_run`), so a run cannot
@@ -170,7 +166,6 @@ impl Default for ToolContext {
             own_skill: None,
             skill_run_id: None,
             timezone: None,
-            add_only: false,
             run_sources: None,
             turn: None,
             console: false,
@@ -554,7 +549,6 @@ impl ToolExecutor {
                     context.timezone.as_deref(),
                     context.skill_run_id.as_deref(),
                     schema.as_deref(),
-                    context.add_only,
                 )
                 .await
             }
@@ -581,14 +575,6 @@ impl ToolExecutor {
             super::google::CALENDAR_TOOL => Ok(super::google::calendar_event(&self._pool, &arguments, context).await),
             super::tasks::CREATE_TOOL => Ok(super::tasks::create(&self._pool, &arguments, context).await),
             super::tasks::UPDATE_TOOL => Ok(super::tasks::update(&self._pool, &arguments, context).await),
-            super::answers::ANSWER_TOOL => {
-                Ok(super::answers::answer(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
-            }
-            super::heard::SUGGEST_TOOL => Ok(super::heard::suggest(&self._pool, &arguments, context).await),
-            super::heard::TELL_TOOL => {
-                Ok(super::heard::tell(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
-            }
-            super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
             name if crate::browser::TOOLS.contains(&name) => {
                 Ok(crate::browser::run_tool(name, arguments).await)
             }
@@ -1086,6 +1072,21 @@ impl std::fmt::Debug for ToolExecutor {
 /// Live checks for read_asset against a dev box's real drive. Ignored by
 /// default — CI has neither the database nor the object store.
 ///   cargo test -p virtues --lib tools::executor::live_read_asset -- --ignored --nocapture
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    /// A run's tools may cite only the records its gate handed it; outside
+    /// such a run any record passes.
+    #[test]
+    fn a_run_cites_only_the_records_it_was_given() {
+        let given = ToolContext { run_sources: Some(vec!["/record/message_session/ms_1".into()]), ..Default::default() };
+        assert!(given.from_this_run("/record/message_session/ms_1").is_ok());
+        assert!(given.from_this_run("/record/message_session/ms_2").is_err());
+        assert!(ToolContext::default().from_this_run("/record/message_session/ms_2").is_ok());
+    }
+}
+
 #[cfg(test)]
 mod live_read_asset {
     use super::*;

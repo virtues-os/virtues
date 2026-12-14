@@ -1301,7 +1301,7 @@ mod tests {
             let handed = format!("{}\n\n---\n\n# This run\n\n{task}", system_prompt(&[]));
 
             let run_id = format!("run_eval_{}_{}", c.id, p.id);
-            let ran = crate::agent::skill_runner::run_agent_loop(&pool, &yjs, &skill, &prompt, Some(&handed), &run_id, None, false, None).await;
+            let ran = crate::agent::skill_runner::run_agent_loop(&pool, &yjs, &skill, &prompt, Some(&handed), &run_id, None, None).await;
             let (calls, input_tokens): (i64, Option<i64>) =
                 sqlx::query_as("SELECT count(*), sum(prompt_tokens)::bigint FROM app_ai_calls WHERE skill_run_id = $1")
                     .bind(&run_id)

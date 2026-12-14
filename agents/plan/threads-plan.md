@@ -148,7 +148,7 @@ is built, so what follows still describes the app.
   stores the archiving.
 - **Tracking only gates what your server says about that project.** Your
   server still raises things that belong to no tracked project, for example
-  the tasks and notes semantic resolution makes from something said aloud.
+  a task added in a voice session.
   When it raises something, it prefers what relates to a project: a
   new task or note that relates to one ranks higher, and your server proposes
   that project as its main link for the person to confirm. It adds a record
@@ -315,9 +315,7 @@ Proposed order.
     so this is a forward migration.
 30. **A proposed main link for what your server raises.** A new task or note that
     relates to an active project ranks higher in the Inbox and carries a
-    proposed main link the person confirms with one tap. Today
-    `skills/spoken-requests/SKILL.md` gives a task or a note a home in a
-    project only when the person names the project. Needs open item 6.
+    proposed main link the person confirms with one tap. Needs open item 6.
 
 ### Open after 2026-12-01
 

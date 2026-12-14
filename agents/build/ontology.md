@@ -267,7 +267,7 @@ is how fine a view is.
 | **Name resolution** | Deciding who a first name in a conversation means. A name only one person has means that person. A name several people share is scored by their ties to the people in the conversation, and a tie becomes a question. No model decides. | `sessionize/about.rs` for the scoring, `ask_who` in `sessionize/summaries.rs` for the question |
 | **Question** | A suggestion that asks the person something only they know: who a name means, or what a place is. | `app_suggestions` with the kind `who`. Place questions are in `api/place_review.rs` and are not suggestions yet. |
 | **Suggestion gate** | The one function every suggestion passes through. It refuses a repeat, a task you already have, and a task worded again from the same conversation, among other checks. | `api::suggestions::propose` |
-| **Spoken request** | Words you say to your server by name, or with "remind me". They are the only words that act without a tap: a task, a note or an answered question. | the `spoken-requests` and `answer-resolution` skills. `transcription-resolution` makes the text they read. |
+| **Spoken request** | What you ask your assistant out loud in a live voice session, which the wake phrase or the voice button opens. It runs as a chat turn, and anything that sends or deletes waits for your yes. Words in an ordinary recording never act. | `ask_virtues` in `api/voice.rs` |
 
 The order is fixed: a source's sync, then entity resolution, then
 sessionizing, then semantic resolution an hour after a conversation goes

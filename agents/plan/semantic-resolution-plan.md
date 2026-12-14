@@ -1,5 +1,18 @@
 # Semantic resolution: what you say, made into tasks, notes and answers
 
+**Retired 2026-12-14 (owner).** Requests are no longer read from
+transcripts. A request said out loud goes to the live voice agent
+([voice-agent-plan.md](voice-agent-plan.md)), which answers in the moment
+and asks before anything is sent or deleted. The transcript path acted on
+words said to other people and to other assistants, and answered questions
+a second time that had already been asked by typing or in a voice session.
+The `spoken-requests` and `answer-resolution` skills, the `add_note`,
+`answer_in_chat`, `suggest_task` and `tell_skill` tools, runs marked as said
+aloud, and transcription's wake-chunk lane are removed. The rest of this
+plan describes the transcript path as it was designed and is kept for the
+reasoning. "Messages and email" is still how `skills/semantic-resolution`
+works.
+
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
 counts as a request and the thirty-four decisions under "Decisions" are the
 project owner's; the rest is proposed. Slices 1, 3, 4, 5 and 7 and the first part of

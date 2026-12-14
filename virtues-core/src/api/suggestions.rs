@@ -1,6 +1,5 @@
 //! Suggestions: one change at a time your server offers you, from a
-//! conversation's summary (`crate::sessionize::summaries`) and from a skill
-//! that listens to what you say (`crate::tools::heard`).
+//! conversation's summary (`crate::sessionize::summaries`).
 //!
 //! A task suggestion (`task`) adds a task when you accept it. A question
 //! about a name (`who`) is answered with a choice instead ([`answer`]): who a

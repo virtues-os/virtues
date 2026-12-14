@@ -1,6 +1,4 @@
 [
-  "add_note",
-  "answer_in_chat",
   "browse",
   "browser_click",
   "browser_handoff",
@@ -33,8 +31,6 @@
   "skill",
   "sql_query",
   "sql_write",
-  "suggest_task",
-  "tell_skill",
   "think",
   "update_skill_memory",
   "update_task",

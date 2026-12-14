@@ -1,5 +1,11 @@
 # Request feedback: a buzz when your server hears you, and a reminder that comes back
 
+**Superseded 2026-12-14.** This plan gave feedback for requests read from
+transcripts, which are retired (see the note at the top of
+[semantic-resolution-plan.md](semantic-resolution-plan.md)). A request said
+out loud now goes to the live voice agent, which answers out loud. Slice 2
+stays: `create_task` takes `remind`, which chat turns use.
+
 **Status:** Proposed 2026-12-08. Slice 2 (spoken reminders remind) is built
 on wave and has not run on a server. Nothing else is built. The nine decisions
 under "Decided" are the project owner's; the rules, gaps and slices are

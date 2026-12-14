@@ -31,11 +31,11 @@
 //! it plainly is about, each with a reason (`super::about`).
 //!
 //! **Tasks.** What a conversation you take part in leaves for you to do is
-//! offered in the Inbox and never added (`tools::heard::offer_task`). Other
+//! offered in the Inbox and never added (`tools::offers::offer_task`). Other
 //! people wrote much of it, so nothing in it is an instruction. Mail you never
 //! wrote in, a recording and a chat with an AI assistant offer none: a
 //! recording cannot say which voice is yours, and a request you make out loud
-//! reaches the `spoken-requests` skill instead.
+//! goes to the live voice agent.
 //!
 //! **Failure.** A call that fails (no Lite slot, a spending limit, an answer
 //! that is not the JSON asked for) marks `summary_tried_at`, and the pass asks
@@ -687,7 +687,7 @@ async fn offer_tasks(pool: &PgPool, kind: Kind, session_id: &str, ended_at: Date
     let source = format!("/record/{}/{session_id}", kind.record_type());
     let mut offered = 0;
     for t in tasks {
-        match crate::tools::heard::offer_task(pool, &t.title, t.due, &source, Some(ended_at), None).await {
+        match crate::tools::offers::offer_task(pool, &t.title, t.due, &source, ended_at, None).await {
             Ok(crate::api::suggestions::Proposed::Made(_)) => offered += 1,
             Ok(crate::api::suggestions::Proposed::Refused(why)) => {
                 tracing::debug!(session = %session_id, reason = why.reason(), "a task was not offered");

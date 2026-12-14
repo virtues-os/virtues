@@ -91,7 +91,6 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -169,109 +168,6 @@ fn update_task_tool() -> ToolConfig {
         icon: "ri:checkbox-circle-line".to_string(),
         display_order: 47,
         is_system: false,
-    }
-}
-
-/// Keep something the owner asked to have noted: in the notes of the day it
-/// was said on, or on the Notes page of a project they named (virtues-core
-/// `tools/notes.rs`). System-only: a skill that listens for spoken requests
-/// is given it.
-fn add_note_tool() -> ToolConfig {
-    ToolConfig {
-        id: "add_note".to_string(),
-        name: "Add a note".to_string(),
-        description: "Keep a note in the day's notes".to_string(),
-        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a project they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. project: a project ref, only when they named one."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["body"],
-            "properties": {
-                "body": { "type": "string" },
-                "source": { "type": "string", "description": "The record it was said in, /record/<record_type>/<id>, from the rows you were given" },
-                "thread": { "type": "string", "description": "/project/<id>, when they named a project" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:sticky-note-line".to_string(),
-        display_order: 51,
-        is_system: true,
-    }
-}
-
-/// Have a question the owner asked out loud answered in that day's chat
-/// (virtues-core `tools/answers.rs`). System-only: a skill that listens for
-/// spoken requests is given it.
-fn answer_in_chat_tool() -> ToolConfig {
-    ToolConfig {
-        id: "answer_in_chat".to_string(),
-        name: "Answer in a chat".to_string(),
-        description: "Answer a spoken question in the day's chat".to_string(),
-        llm_description: r#"Have a question the owner asked you by name answered in that day's chat, where they will read it. Do not answer it yourself. question: what they asked, in their words. source: the record they asked it in."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["question"],
-            "properties": {
-                "question": { "type": "string" },
-                "source": { "type": "string", "description": "The record it was asked in, /record/<record_type>/<id>, from the rows you were given" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:question-answer-line".to_string(),
-        display_order: 52,
-        is_system: true,
-    }
-}
-
-/// Offer a task the owner may have asked for, as a suggestion with no project
-/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
-/// spoken requests is given it.
-fn suggest_task_tool() -> ToolConfig {
-    ToolConfig {
-        id: "suggest_task".to_string(),
-        name: "Suggest a task".to_string(),
-        description: "Offer a task you may have asked for".to_string(),
-        llm_description: r#"Offer a task when the owner may have asked for it and you are not sure: the words are unclear, or someone else may have said them. They see it in their Inbox and one tap adds it. When the request is plainly theirs, add the task with create_task instead. title: the task in their words. due: only if a day was said. source: the record it was said in."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["title", "source"],
-            "properties": {
-                "title": { "type": "string" },
-                "due": { "type": "string", "description": "Only if said: 2026-10-23, owner's time" },
-                "source": { "type": "string", "description": "The record it was said in, /record/<record_type>/<id>, from the rows you were given" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:lightbulb-line".to_string(),
-        display_order: 53,
-        is_system: true,
-    }
-}
-
-/// Pass a request the owner said out loud to one of their own skills
-/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
-/// spoken requests is given it.
-fn tell_skill_tool() -> ToolConfig {
-    ToolConfig {
-        id: "tell_skill".to_string(),
-        name: "Tell a skill".to_string(),
-        description: "Pass a spoken request to one of your skills".to_string(),
-        llm_description: r#"Pass something the owner asked you for by name to one of their own skills, such as "log two glasses of water" to their water log. Call it with no skill to see the skills that can take a request. Call it with skill and request to start that skill with their words. Only when one plainly fits."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "skill": { "type": "string", "description": "One of the listed skills. Leave out to list them" },
-                "request": { "type": "string", "description": "What they asked for, in their words, without your name" },
-                "source": { "type": "string", "description": "The record it was heard in, /record/<record_type>/<id>" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:mic-line".to_string(),
-        display_order: 54,
-        is_system: true,
     }
 }
 
