@@ -86,14 +86,14 @@ const FOLLOWERS: &[&str] = &[
      WHERE n.key = 'skill:' || a.former_id \
        AND NOT (n.kind = 'raised' AND EXISTS ( \
            SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'skill:' || a.id))",
-    // A pinned site at an address from before the rename to skills,
-    // `/applet/<id>` with anything after the id, opens at `/site/<id>`; the
-    // page moves itself to the word for its kind. A former id gives the
-    // current one, and a pin already at that address is kept instead.
-    // Two old pins can name one site; only the earliest moves, so the
+    // A pinned skill at an address from before the rename to skills,
+    // `/applet/<id>` with anything after the id, opens at `/skill/<id>`; the
+    // page of a server task moves itself to its own word. A former id gives
+    // the current one, and a pin already at that address is kept instead.
+    // Two old pins can name one skill; only the earliest moves, so the
     // update never breaks the pins' unique url.
     "WITH m AS ( \
-         SELECT p.id, '/site/' || coalesce(s.id, o.old) AS target, \
+         SELECT p.id, '/skill/' || coalesce(s.id, o.old) AS target, \
                 row_number() OVER (PARTITION BY coalesce(s.id, o.old) ORDER BY p.pinned_at, p.id) AS n \
            FROM app_pins p \
            CROSS JOIN LATERAL (SELECT split_part(split_part(substr(p.url, 9), '/', 1), '?', 1) AS old) o \
@@ -102,18 +102,50 @@ const FOLLOWERS: &[&str] = &[
      UPDATE app_pins p SET url = m.target FROM m \
       WHERE p.id = m.id AND m.n = 1 \
         AND NOT EXISTS (SELECT 1 FROM app_pins x WHERE x.url = m.target)",
-    // The Sites icon under its name before the rename, which the icon picker
+    // A pin at `/site/<name>`, the address a skill with a view had, moves to
+    // `/skill/<name>` with whatever follows the name. Where the new address
+    // is already pinned the old pin stays as it is: `/site/` still opens,
+    // and the app counts a skill pinned under either address.
+    "UPDATE app_pins p SET url = '/skill/' || substr(p.url, 7) \
+      WHERE starts_with(p.url, '/site/') \
+        AND NOT EXISTS (SELECT 1 FROM app_pins x WHERE x.url = '/skill/' || substr(p.url, 7))",
+    // The Skills icon under its name before the rename, which the icon picker
     // saved on a page, a pin or a chat.
     "UPDATE app_pages SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
     "UPDATE app_pins SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
     "UPDATE app_chats SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
-    // A site chosen as the background, for always and for today.
+    // A skill's view chosen as the background is stored as `view/<name>`.
+    // An older web build writes `site:<name>`, and before the rename to
+    // skills the name was the former id. The setting is `background`, and
+    // today's choice is an object whose `setting` names the background.
+    // The former ids go first, so the statements after them see names.
     "UPDATE app_assistant_profile p \
-     SET ui_preferences = jsonb_set(p.ui_preferences, '{background}', to_jsonb('site:' || a.id)) \
+     SET ui_preferences = jsonb_set(p.ui_preferences, '{background}', to_jsonb('view/' || a.id)) \
      FROM app_skills a WHERE p.ui_preferences->>'background' = 'site:' || a.former_id",
     "UPDATE app_assistant_profile p \
-     SET ui_preferences = jsonb_set(p.ui_preferences, '{background_today}', to_jsonb('site:' || a.id)) \
-     FROM app_skills a WHERE p.ui_preferences->>'background_today' = 'site:' || a.former_id",
+     SET ui_preferences = jsonb_set(p.ui_preferences, '{background_today,setting}', to_jsonb('view/' || a.id)) \
+     FROM app_skills a WHERE p.ui_preferences->'background_today'->>'setting' = 'site:' || a.former_id",
+    "UPDATE app_assistant_profile \
+     SET ui_preferences = jsonb_set(ui_preferences, '{background}', \
+         to_jsonb('view/' || substr(ui_preferences->>'background', 6))) \
+     WHERE starts_with(ui_preferences->>'background', 'site:')",
+    "UPDATE app_assistant_profile \
+     SET ui_preferences = jsonb_set(ui_preferences, '{background_today,setting}', \
+         to_jsonb('view/' || substr(ui_preferences->'background_today'->>'setting', 6))) \
+     WHERE starts_with(ui_preferences->'background_today'->>'setting', 'site:')",
+    // The same in each saved look. One statement rebuilds the list, so the
+    // looks keep their order. The `CASE` keeps `jsonb_array_elements` from
+    // a `looks` that is not a list, which it would refuse.
+    "UPDATE app_assistant_profile p \
+     SET ui_preferences = jsonb_set(p.ui_preferences, '{looks}', ( \
+         SELECT jsonb_agg(CASE WHEN starts_with(e.look->>'background', 'site:') \
+                               THEN jsonb_set(e.look, '{background}', to_jsonb('view/' || substr(e.look->>'background', 6))) \
+                               ELSE e.look END ORDER BY e.n) \
+           FROM jsonb_array_elements(p.ui_preferences->'looks') WITH ORDINALITY AS e(look, n))) \
+     WHERE EXISTS ( \
+         SELECT 1 FROM jsonb_array_elements( \
+             CASE WHEN jsonb_typeof(p.ui_preferences->'looks') = 'array' THEN p.ui_preferences->'looks' ELSE '[]'::jsonb END) AS l(look) \
+          WHERE starts_with(l.look->>'background', 'site:'))",
 ];
 
 /// Move every row still under a former id to its id, recording the former
@@ -306,12 +338,104 @@ mod tests {
         };
         assert_eq!(one("SELECT skill_id FROM app_skill_runs WHERE id = 'run_1'").await, "water-log");
         assert_eq!(one("SELECT skill_id FROM app_skill_schema_migrations").await, "water-log");
-        assert_eq!(one("SELECT url FROM app_pins").await, "/site/water-log");
+        assert_eq!(one("SELECT url FROM app_pins").await, "/skill/water-log");
         assert_eq!(one("SELECT key FROM app_note_dismissals").await, "skill:google-gmail-sync.cred_1a2b");
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
-        assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");
+        assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "view/water-log");
         assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");
 
         assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 0, "a second pass moves nothing");
+    }
+
+    /// A pin at `/site/`, a `site:` background, today's choice and the saved
+    /// looks move to the current spellings, with the looks in their order,
+    /// and a second pass leaves all of it as it is.
+    #[sqlx::test]
+    async fn a_site_pin_background_and_looks_are_rewritten_once(pool: PgPool) {
+        for (id, url) in [
+            ("pin_1", "/site/water-log"),
+            ("pin_2", "/site/tide-notes/options?panel=history"),
+            // Already pinned at the new address, so the old pin stays.
+            ("pin_3", "/site/garden-plan"),
+            ("pin_4", "/skill/garden-plan"),
+            // A web page and another kind of page are not skills' addresses.
+            ("pin_5", "https://example.com/site/elsewhere"),
+            ("pin_6", "/page/page_1"),
+        ] {
+            sqlx::query("INSERT INTO app_pins (id, url) VALUES ($1, $2)").bind(id).bind(url).execute(&pool).await.unwrap();
+        }
+        sqlx::query(
+            r#"UPDATE app_assistant_profile SET ui_preferences = '{
+                "background": "site:water-log",
+                "background_today": {"setting": "site:water-log", "day": 20800, "address": "watercolors/forest/oak"},
+                "looks": [
+                    {"id": "garden", "name": "Garden", "background": "site:garden-plan", "theme": "light"},
+                    {"id": "paper", "name": "Paper", "background": "plain"},
+                    {"id": "evening", "name": "Evening", "background": "watercolors/forest"},
+                    {"id": "tides", "name": "Tides", "background": "site:tide-notes"}
+                ],
+                "glass": "low"
+            }'::jsonb"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let pins = || {
+            let pool = pool.clone();
+            async move { sqlx::query_scalar::<_, String>("SELECT url FROM app_pins ORDER BY id").fetch_all(&pool).await.unwrap() }
+        };
+        let prefs = || {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, serde_json::Value>("SELECT ui_preferences FROM app_assistant_profile").fetch_one(&pool).await.unwrap()
+            }
+        };
+
+        move_to_names(&pool, &[]).await.unwrap();
+
+        assert_eq!(
+            pins().await,
+            [
+                "/skill/water-log",
+                "/skill/tide-notes/options?panel=history",
+                "/site/garden-plan",
+                "/skill/garden-plan",
+                "https://example.com/site/elsewhere",
+                "/page/page_1",
+            ]
+        );
+        let after = prefs().await;
+        assert_eq!(
+            after,
+            serde_json::json!({
+                "background": "view/water-log",
+                "background_today": { "setting": "view/water-log", "day": 20800, "address": "watercolors/forest/oak" },
+                "looks": [
+                    { "id": "garden", "name": "Garden", "background": "view/garden-plan", "theme": "light" },
+                    { "id": "paper", "name": "Paper", "background": "plain" },
+                    { "id": "evening", "name": "Evening", "background": "watercolors/forest" },
+                    { "id": "tides", "name": "Tides", "background": "view/tide-notes" },
+                ],
+                "glass": "low",
+            })
+        );
+
+        let pinned = pins().await;
+        move_to_names(&pool, &[]).await.unwrap();
+        assert_eq!(pins().await, pinned, "a second pass moves no pin");
+        assert_eq!(prefs().await, after, "a second pass changes no setting");
+    }
+
+    /// Preferences in a shape the app does not write are left as they are:
+    /// `looks` that is not a list, and today's choice that is not an object.
+    #[sqlx::test]
+    async fn preferences_in_another_shape_are_left_alone(pool: PgPool) {
+        let odd = serde_json::json!({ "looks": { "background": "site:water-log" }, "background_today": "site:water-log", "background": 7 });
+        sqlx::query("UPDATE app_assistant_profile SET ui_preferences = $1").bind(&odd).execute(&pool).await.unwrap();
+        move_to_names(&pool, &[]).await.unwrap();
+        let after: serde_json::Value =
+            sqlx::query_scalar("SELECT ui_preferences FROM app_assistant_profile").fetch_one(&pool).await.unwrap();
+        assert_eq!(after, odd);
     }
 }

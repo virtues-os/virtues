@@ -13,11 +13,15 @@
 import type { Skill } from '$lib/api/client';
 import { homeRoute, optionsRoute } from './routes';
 
-type Viewed = Pick<Skill, 'has_face'>;
+type Viewed = Pick<Skill, 'has_face' | 'has_view'>;
 type Kinded = Pick<Skill, 'kind'>;
 
-/** Whether it has a view: its own screen, which its page opens to. */
-export const hasView = (a: Viewed): boolean => a.has_face;
+/**
+ * Whether it has a view: its own screen, which its page opens to. A server
+ * at API version 28 or above sends `has_view`. An older one sends only
+ * `has_face`, the same fact under its earlier name.
+ */
+export const hasView = (a: Viewed): boolean => a.has_view ?? a.has_face;
 
 /** Whether it is one of your server's tasks, which Settings lists. */
 export const isServerTask = (a: Kinded): boolean => a.kind === 'server_task';

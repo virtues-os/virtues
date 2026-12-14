@@ -426,6 +426,7 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                         "next_due_at": next_due_at,
                         "last_slot_at": last_slot_at,
                         "has_face": has_face,
+                        "has_view": has_face,
                         "pulse": pulse,
                         "last_success_summary": last_success_summary,
                         "last_success_page": last_success_page,
@@ -605,6 +606,7 @@ async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Sk
         "next_due_at": action.next_due_at,
         "last_slot_at": action.last_slot_at,
         "has_face": has_view,
+        "has_view": has_view,
         "has_override": action.has_override,
         "override_notes": crate::skill_templates::override_notes(&action.id),
         "settings": settings,
@@ -664,7 +666,8 @@ pub async fn patch_skill_handler(
     let skill = crate::scheduler::skills::update_skill(pool, &skill_id, &patch).await?;
     // The row as it serializes, with the detail's fields over it. The app
     // replaces the skill it holds with this reply, so a reply without
-    // `has_face` or `kind` would turn a site's page into a list of runs.
+    // `has_view` or `kind` would turn the page of a skill with a view into a
+    // list of runs.
     let mut reply = serde_json::to_value(&skill).map_err(|e| Error::Other(e.to_string()))?;
     if let (Some(row), serde_json::Value::Object(detail)) = (reply.as_object_mut(), skill_detail(pool, &skill).await?) {
         row.extend(detail);

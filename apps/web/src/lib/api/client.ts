@@ -435,7 +435,7 @@ export type SkillOrigin = 'source' | 'system' | 'user' | 'ai';
 /**
  * What the server calls a skill's row. The app asks only whether it is
  * `server_task` (`isServerTask` in lib/skills/kind.ts). `site` is what the
- * server sends for a skill with a view, which the app reads from `has_face`.
+ * server sends for a skill with a view, which the app reads through `hasView`.
  */
 export type SkillKind = 'site' | 'server_task' | 'skill';
 
@@ -486,8 +486,10 @@ export interface Skill {
 	 *  skipped. Not the same as the last run's `started_at`: a catch-up run at
 	 *  07:12 handles the 06:00 slot. */
 	last_slot_at: string | null;
-	/** Whether the skill has a view (`view.html`, or the older `face/` folder). Read it through `hasView`. */
+	/** Whether the skill has a view (`view.html`, or the older `face/` folder), as every server sends it. Read it through `hasView`. */
 	has_face: boolean;
+	/** The same fact under its current name, from a server at API version 28 or above. Read it through `hasView`. */
+	has_view?: boolean;
 	/** The named keys the skill declares (`secrets` in its manifest), each
 	 *  with whether the owner has set it. Names only. On the one-skill
 	 *  response; absent from list rows and from boxes older than the field. */

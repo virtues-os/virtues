@@ -1,6 +1,6 @@
 # A site becomes a skill with a view
 
-**Status:** Decided 2026-12-13. Slices 1 to 3 are built on `wave`
+**Status:** Decided 2026-12-13. Slices 1 to 4 are built on `wave`
 (2026-12-14) and the other slices are not. The owner asked for the plan
 that day ("Write the plan") and answered its eight decisions the same day.
 Three independent reviews then checked the plan against the code, and this
@@ -452,7 +452,8 @@ proves it.
    [backgrounds.md](../build/backgrounds.md) and
    [design.md](../build/design.md). Add skill and view to
    [ontology.md](../build/ontology.md), which has no entry for either.
-4. **The server's side.** `has_view` and the next `API_VERSION`, `/skill/{id}` in
+4. **The server's side.** Built 2026-12-14, with `API_VERSION` 28.
+   `has_view` and the next `API_VERSION`, `/skill/{id}` in
    `api/attention.rs`, and the `FOLLOWERS` statements for pins, the
    background and saved looks. The web reads both background spellings, in
    the setting and inside a saved look, writes `view/<name>`, and matches

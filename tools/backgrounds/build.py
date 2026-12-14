@@ -443,6 +443,10 @@ def main() -> None:
     bad = sorted({n for n in names if not re.fullmatch(r"[a-z0-9-]{1,64}", n)})
     if bad:
         sys.exit("names must be lowercase letters, digits and hyphens, at most 64 characters: " + ", ".join(bad))
+    # `view/<name>` is the setting for a skill's view, so the apps and the
+    # server refuse a style with this id (`is_style_id` in api/backgrounds.rs).
+    if args.style == "view":
+        sys.exit("a style cannot be named view: view/<name> is the setting for a skill's view")
 
     jobs = [
         (str(path), str(out), col, theme, name)

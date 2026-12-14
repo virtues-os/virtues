@@ -235,7 +235,7 @@ fn failed_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String,
                 Some(why) => format!("{why}. Open it to see what happened."),
                 None => "Open it to see what happened.".into(),
             },
-            route: format!("/site/{id}"),
+            route: format!("/skill/{id}"),
         });
     }
 }
@@ -286,7 +286,7 @@ fn new_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, St
             kind: "skill_new",
             title,
             body,
-            route: format!("/site/{id}"),
+            route: format!("/skill/{id}"),
         });
     }
 }
@@ -861,7 +861,7 @@ mod tests {
             ("evening-notes".into(), "Evening notes".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
             ("garden".into(), "Garden".into(), "run_3".into(), None, Some("The tomatoes are ready.\nAnd more.".into())),
         ]);
-        assert_eq!(items[0].route, "/site/tides");
+        assert_eq!(items[0].route, "/skill/tides");
         assert_eq!(items[0].body, "its SQL failed: relation does not exist. Open it to see what happened.");
         assert_eq!(items[1].title, "Evening notes wrote Tuesday, 3 March");
         assert_eq!((items[2].title.as_str(), items[2].body.as_str()), ("Garden has something for you", "The tomatoes are ready."));

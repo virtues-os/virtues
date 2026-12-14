@@ -9,7 +9,7 @@ server is in [privacy-boundary.md](privacy-boundary.md).
 ## The model
 
 ```
-setting  = '' | plain | site:<skill id> | style | style/collection | style/collection/picture
+setting  = '' | plain | view/<skill id> | style | style/collection | style/collection/picture
 file     = picture × appearance (Light or Dark)
 ```
 
@@ -22,9 +22,13 @@ file     = picture × appearance (Light or Dark)
   a Dark version, or its renderer derives one: an image pack with one
   version marks its dark version `dim`, and a drawn style draws in the
   theme's ink.
-- **`site:<skill id>`** makes a skill's view the background. A new chat
+- **`view/<skill id>`** makes a skill's view the background. A new chat
   in the main view draws it behind itself (ChatView); `Background.svelte`
-  draws nothing for it.
+  draws nothing for it. No style may be named `view`: the server skips a
+  style folder with that id and `tools/backgrounds/build.py` refuses to
+  build one. `site:<skill id>` is the earlier spelling. The app still
+  reads it, and the server rewrites a stored one when it starts
+  (`FOLLOWERS` in `skill_templates/former_ids.rs`).
 
 The setting is stored in `ui_preferences.background`, so every device shows
 the same picture. `''` shows Watercolors, changing daily (`DEFAULT_STYLE` in
