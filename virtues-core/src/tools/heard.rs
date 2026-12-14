@@ -248,9 +248,23 @@ pub(crate) async fn offer_task(
         sentence: sentence(source, said_at.map(|at| at.with_timezone(&zone)), title),
         evidence,
         payload: Payload { title: Some(title.to_string()), due_on, ..Default::default() },
-        until: Some(said_at.unwrap_or_else(chrono::Utc::now) + chrono::Duration::days(WINDOW_DAYS)),
+        until: Some(offer_ends(said_at.unwrap_or_else(chrono::Utc::now), due_on, zone)),
     };
     suggestions::propose(pool, new).await
+}
+
+/// When an offered task leaves the Inbox: a week after the words were said,
+/// or at the end of its due day in `zone` if that comes first. Adding a task
+/// whose day has passed would only make a late task.
+fn offer_ends(said_at: chrono::DateTime<chrono::Utc>, due_on: Option<NaiveDate>, zone: chrono_tz::Tz) -> chrono::DateTime<chrono::Utc> {
+    use chrono::TimeZone;
+    let week = said_at + chrono::Duration::days(WINDOW_DAYS);
+    let day_ends = due_on
+        .and_then(|day| day.succ_opt())
+        .and_then(|next| next.and_hms_opt(0, 0, 0))
+        .and_then(|midnight| zone.from_local_datetime(&midnight).earliest())
+        .map(|at| at.with_timezone(&chrono::Utc));
+    day_ends.map_or(week, |ends| ends.min(week))
 }
 
 /// The suggestion's sentence, written here from the record and never by the
@@ -289,6 +303,23 @@ mod tests {
         );
         assert_eq!(sentence("/record/message_session/ms_1", Some(at), "Send Nick the slides"), "A possible task from your messages: Send Nick the slides");
         assert_eq!(sentence("/record/email_session/es_1", None, "Reply to David"), "A possible task from your email: Reply to David");
+    }
+
+    /// An offer ends at the end of its due day when that comes before the
+    /// week is up, in the run's timezone, and a week after it was said
+    /// otherwise.
+    #[test]
+    fn an_offered_task_ends_with_its_due_day() {
+        let said = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2030, 1, 3, 17, 40, 0).unwrap();
+        let chicago: chrono_tz::Tz = "America/Chicago".parse().unwrap();
+        let day = |d| NaiveDate::from_ymd_opt(2030, 1, d);
+        // Due Saturday the 5th: gone at midnight Chicago time, 06:00 UTC on the 6th.
+        assert_eq!(offer_ends(said, day(5), chicago).to_rfc3339(), "2030-01-06T06:00:00+00:00");
+        // Due after the week is up, or with no day: the week decides.
+        assert_eq!(offer_ends(said, day(20), chicago), said + chrono::Duration::days(WINDOW_DAYS));
+        assert_eq!(offer_ends(said, None, chicago), said + chrono::Duration::days(WINDOW_DAYS));
+        // Due before it was said: already over.
+        assert!(offer_ends(said, day(1), chicago) < said);
     }
 
     async fn heard(pool: &PgPool, id: &str, text: &str) {
