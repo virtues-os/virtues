@@ -24,6 +24,8 @@ people and agents building Virtues. Pages here are written for the people
   newest first in the manifest. virtues.com/changelog redirects to the first
   one, so a new note goes at the top of its section. Write each from the
   commits between tags, and leave out fixes to bugs no stable release had.
+  `release-server.yml` refuses a stable tag whose page is missing or not
+  listed first, so write the page before tagging.
 - **Follow the website's `DESIGN.md`.** Keep pages short,
   specific and technical, and get the facts right. Wording follows the
   Virtues Copy Guide, and page structure follows "How pages are shaped" below.
