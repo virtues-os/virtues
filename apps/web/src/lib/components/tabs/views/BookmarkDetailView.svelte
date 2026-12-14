@@ -117,7 +117,7 @@
 	const modelName = (m: string | null) => m?.split('/').pop() ?? null;
 </script>
 
-<Page title={bookmark ? crumbOf(bookmark) : 'Bookmark'} maxWidth="medium">
+<Page maxWidth="medium">
 	{#if loading}
 		<p class="state">Opening…</p>
 	{:else if error}

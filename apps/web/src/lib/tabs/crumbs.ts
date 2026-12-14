@@ -1,17 +1,16 @@
 /**
- * Where a tab's page is: the room it sits in, then the page. The action
- * toolbar shows only the last segment, the page's name; a segment with
- * `choices` (the Inbox's views) makes that name a menu.
+ * Where a tab's page is: the room it sits in, then the page.
  *
  * Derived from the route and the sidebar's own lists (`sidebar/modes.ts`),
  * so a page is placed where the sidebar puts it. A view that knows more,
  * such as the project a chat is filed in, publishes its own path with
- * `paneActions.setCrumbs`.
+ * `paneActions.setCrumbs`, and Recents reads the project from it
+ * (`itemProject.ts`).
  *
- * The parents show only when asked for: clicking the page's name opens
- * `pathMenuItems`, the parents top down and the page last, and the line
- * above a page's heading (`PageParent`) names the nearest parent and opens
- * the same menu.
+ * The window's header names nothing. A wiki page and a task draw the line
+ * above their heading (`PageParent`), which names the nearest parent and
+ * opens `pathMenuItems`, the parents top down and the page last. The phone
+ * draws a wiki page's whole path (`WikiCrumbs`).
  */
 
 import { SETTINGS_MODE, STORAGE_MODE, WIKI_MODE, rowForRoute, type ModeRow } from '$lib/sidebar/modes';
@@ -22,11 +21,7 @@ export interface Crumb {
 	label: string;
 	/** The segment's own page. The last one has none. */
 	route?: string;
-	/** Choices a view gives its page segment, such as the Inbox's views. */
-	menu?: CrumbMenu;
 }
-
-export type CrumbMenu = { kind: 'choices'; items: () => ContextMenuItem[] };
 
 export const projectsCrumb = (): Crumb => ({ label: 'Projects', route: '/projects' });
 
@@ -42,8 +37,7 @@ export interface CrumbPath {
 	 *  the page's name is the tab's (a chat's). */
 	withoutPage?: boolean;
 	/** The page opens on a picture drawn edge to edge from the pane's top
-	 *  (a day's cover). The action toolbar lies over the picture, and names
-	 *  the page all the time, because the heading sits below the picture. */
+	 *  (a day's cover). The action toolbar lies over the picture. */
 	overCover?: boolean;
 }
 
@@ -139,25 +133,14 @@ export function parentsOf(path: CrumbPath): Crumb[] {
 	return path.withoutPage ? path.crumbs : path.crumbs.slice(0, -1);
 }
 
-/** Whether any segment above the page is a page you can open. */
-export function hasParentPages(path: CrumbPath): boolean {
-	return parentsOf(path).some((c) => !!c.route);
-}
-
 /**
  * Where a page lives, as a menu: the parents you can open, top down, then
- * the page itself, checked. `rename` adds the page's Rename after it.
+ * the page itself, checked.
  */
-export function pathMenuItems(
-	path: CrumbPath,
-	page: string,
-	open: (route: string) => void,
-	rename?: () => void,
-): ContextMenuItem[] {
+export function pathMenuItems(path: CrumbPath, page: string, open: (route: string) => void): ContextMenuItem[] {
 	const items: ContextMenuItem[] = parentsOf(path).flatMap((c, i) =>
 		c.route ? [{ id: `path-${i}`, label: c.label, action: () => open(c.route!) }] : [],
 	);
-	items.push({ id: 'path-page', label: page, checked: true, dividerAfter: !!rename });
-	if (rename) items.push({ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: rename });
+	items.push({ id: 'path-page', label: page, checked: true });
 	return items;
 }

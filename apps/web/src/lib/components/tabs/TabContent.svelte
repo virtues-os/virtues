@@ -6,6 +6,8 @@
 	import { reloadApp } from "$lib/reload";
 	import Button from "$lib/components/Button.svelte";
 	import ActionToolbar from "./ActionToolbar.svelte";
+	import PinBar from "./PinBar.svelte";
+	import { pinBarShown } from "$lib/pins/pinView";
 	import { provideTabId } from "$lib/stores/paneActions.svelte";
 	import { providePageKind, kindOf, pageWidth } from "$lib/stores/pageWidth.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
@@ -96,6 +98,7 @@
 >
 	{#if !mobileLayout.isMobile}
 		<ActionToolbar {tab} />
+		{#if pinBarShown(tab.id)}<PinBar {tab} />{/if}
 	{/if}
 	<div class="tab-body">
 		{#if ViewComponent}

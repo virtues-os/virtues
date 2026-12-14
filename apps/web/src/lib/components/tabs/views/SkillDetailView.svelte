@@ -60,8 +60,8 @@
 	 */
 	let { tab }: { tab: Tab; active: boolean } = $props();
 
-	// On the desktop the skill's name is in the tab's action toolbar and its
-	// controls sit at the toolbar's end; the phone keeps both in the header.
+	// On the desktop the skill's controls sit at the end of the tab's action
+	// toolbar; the phone keeps them in the header, beside the name.
 	const toolbar = usePageActions(() => headActions);
 
 	// A skill with a prompt runs it on a model slot (skill_runner.rs),
@@ -626,7 +626,7 @@
 						{/if}
 						{#if !onePage}
 							<h1 class="title" data-page-heading>Options</h1>
-						{:else if !toolbar.inToolbar}
+						{:else}
 							<h1 class="title" data-page-heading>{action.name}</h1>
 						{/if}
 						{#if action.description}<p class="status">{action.description}</p>{/if}
@@ -677,7 +677,7 @@
 				<header class="head">
 					<span class="glyph" aria-hidden="true"><AtlasIcon name={skillGlyph(action)} size={20} bare /></span>
 					<div class="title-block">
-						{#if !toolbar.inToolbar}<h1 class="title" data-page-heading>{action.name}</h1>{/if}
+						<h1 class="title" data-page-heading>{action.name}</h1>
 						<p class="status">{status}</p>
 					</div>
 					<!-- One title block, the icons centred on it, the switch last. -->

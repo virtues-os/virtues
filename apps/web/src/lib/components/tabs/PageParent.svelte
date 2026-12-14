@@ -1,9 +1,8 @@
 <!--
 	The line above a page's heading: the nearest page this one sits under,
 	such as the project a task is filed in or the year a day falls in. Click
-	it for the whole path (`pathMenuItems`), the same menu the action
-	toolbar's name opens once the heading has scrolled away. It draws
-	nothing when no page above this one can be opened.
+	it for the whole path (`pathMenuItems`). It draws nothing when no page
+	above this one can be opened.
 -->
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";

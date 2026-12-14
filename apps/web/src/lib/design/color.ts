@@ -28,7 +28,8 @@ export function parseColor(str: string): RGBA | null {
 	return null;
 }
 
-function luminance(c: RGBA): number {
+/** WCAG 2.1 relative luminance, 0 for black to 1 for white. */
+export function luminance(c: RGBA): number {
 	const f = (v: number) => {
 		const s = Math.min(255, Math.max(0, v)) / 255;
 		return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);

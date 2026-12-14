@@ -29,6 +29,14 @@ const EXTENSIONS_KEY = 'virtues-web-extensions';
 const LAUNCHED_KEY = 'virtues-web-launched';
 /** The most pages kept in the list. Older ones close. */
 const MAX_PAGES = 60;
+/** A page's color as the core sends it: `#rrggbb`, or "" for none. */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+/**
+ * How long a page keeps its color after its site changes or it names none.
+ * The next page's color usually arrives within it, so two colored sites
+ * fade from one to the other with no flash of the card's paper between.
+ */
+const COLOR_HOLD_MS = 400;
 
 export interface WebPage {
 	id: string;
@@ -49,6 +57,9 @@ export interface WebPage {
 	/** The page's own icon, as a PNG data address the core sends after a
 	 *  load, or null until it has. Its tab and row show it in place of the globe. */
 	icon: string | null;
+	/** The color the page names for itself (its `theme-color`), as `#rrggbb`,
+	 *  or null when it names none. Its tab and header take it (`tabs/pageTint`). */
+	color: string | null;
 }
 
 /**
@@ -97,6 +108,8 @@ class WebPagesStore {
 	/** The page whose link ⇧⌘C just copied, while its address says so. */
 	copied = $state<string | null>(null);
 	#copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Each page's pending loss of its color (`COLOR_HOLD_MS`). */
+	#colorTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	/** Answers to `history`, by page. */
 	#historyWaits = new Map<string, (lists: { back: WebHistoryItem[]; forward: WebHistoryItem[] } | null) => void>();
 	/** The last find result for each page. */
@@ -212,6 +225,7 @@ class WebPagesStore {
 			errorUrl: null,
 			loaded: false,
 			icon: null,
+			color: null,
 		};
 		this.#trim();
 		this.#save();
@@ -225,6 +239,11 @@ class WebPagesStore {
 	/** The icon of the page at a `/web/<id>` route, once the core has sent it. */
 	iconOf(route: string): string | null {
 		return this.get(webPageId(route))?.icon ?? null;
+	}
+
+	/** The color the page at a `/web/<id>` route names for itself, once the core has sent it. */
+	colorOf(route: string): string | null {
+		return this.get(webPageId(route))?.color ?? null;
 	}
 
 	/** The open pages, most recently seen first. */
@@ -357,7 +376,24 @@ class WebPagesStore {
 	 * so the item behind it comes to the front: for a page a link opened,
 	 * the page that opened it.
 	 */
+	/** A new color takes over at once; losing one waits `COLOR_HOLD_MS`. */
+	#setColor(id: string, color: string | null): void {
+		clearTimeout(this.#colorTimers.get(id));
+		this.#colorTimers.delete(id);
+		const apply = () => {
+			this.#colorTimers.delete(id);
+			const page = this.pages[id];
+			if (!page || page.color === color) return;
+			page.color = color;
+			this.#save();
+		};
+		if (color) apply();
+		else this.#colorTimers.set(id, setTimeout(apply, COLOR_HOLD_MS));
+	}
+
 	#forget(id: string): void {
+		clearTimeout(this.#colorTimers.get(id));
+		this.#colorTimers.delete(id);
 		delete this.pages[id];
 		this.prompts = this.prompts.filter((p) => p.id !== id);
 		this.#save();
@@ -389,8 +425,13 @@ class WebPagesStore {
 			case 'page': {
 				const page = this.pages[e.id];
 				if (!page) return;
-				// Another site's icon would be wrong: the globe shows until the new one arrives.
-				if (e.url && siteOf(e.url) !== siteOf(page.url)) page.icon = null;
+				// Another site's icon would be wrong: the globe shows until the new
+				// one arrives. Its color goes a moment later, unless the new
+				// site's comes first.
+				if (e.url && siteOf(e.url) !== siteOf(page.url)) {
+					page.icon = null;
+					this.#setColor(e.id, null);
+				}
 				if (e.url) page.url = e.url;
 				page.title = e.title;
 				page.loading = e.loading;
@@ -408,6 +449,13 @@ class WebPagesStore {
 			case 'visit': {
 				const page = this.pages[e.id];
 				if (page) page.loaded = true;
+				return;
+			}
+			case 'color': {
+				const page = this.pages[e.id];
+				// A color that arrives after the page went on to another site is dropped.
+				if (!page || siteOf(e.url) !== siteOf(page.url)) return;
+				this.#setColor(e.id, HEX_COLOR.test(e.color) ? e.color : null);
 				return;
 			}
 			case 'icon': {
@@ -437,6 +485,7 @@ class WebPagesStore {
 					errorUrl: null,
 					loaded: false,
 					icon: null,
+					color: null,
 				};
 				this.#trim();
 				this.#save();
@@ -560,6 +609,7 @@ class WebPagesStore {
 					errorUrl: null,
 					loaded: false,
 					icon: typeof p.icon === 'string' && p.icon.startsWith('data:image/') ? p.icon : null,
+					color: typeof p.color === 'string' && HEX_COLOR.test(p.color) ? p.color : null,
 				};
 			}
 		} catch {
@@ -568,7 +618,7 @@ class WebPagesStore {
 	}
 
 	#save(): void {
-		const rows = this.list.map(({ id, url, title, seenAt, icon }) => ({ id, url, title, seenAt, icon }));
+		const rows = this.list.map(({ id, url, title, seenAt, icon, color }) => ({ id, url, title, seenAt, icon, color }));
 		try {
 			localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
 		} catch {

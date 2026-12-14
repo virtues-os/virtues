@@ -39,8 +39,7 @@
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
 	import PillTabs from '$lib/components/PillTabs.svelte';
-	import { usePageActions, usePageCrumbs } from '$lib/stores/paneActions.svelte';
-	import { crumbsForRoute } from '$lib/tabs/crumbs';
+	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { fade, slide } from '$lib/utils/transitions';
 	import { readCapture } from '$lib/tasks/capture';
 	import { inComposition } from '$lib/utils/ime';
@@ -134,19 +133,16 @@
 		graph: 'mynaui:git-branch',
 		map: 'mynaui:map',
 	};
-	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', threads: 'Projects' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
 	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
-	const homeLabel = HOME_LABEL[at];
-	/** A home with one view has no view menu. The Projects page's menu also holds its List. */
+	/** A home with one view has no view menu. On the phone the Projects page's menu also holds its List. */
 	const pickView = at === 'threads' || VIEWS.length > 1;
 	/**
-	 * The Inbox's views sit side by side in the list's head, each an icon,
-	 * so the page bar names no view there. The phone keeps the menu.
+	 * The Inbox's views sit side by side in the list's head, each an icon.
+	 * The phone keeps the menu.
 	 */
 	const viewOptions = VIEWS.map((v) => ({ value: v.id, label: v.label, icon: VIEW_ICON[v.id] }));
-	const viewInBar = at === 'threads';
 	const homeRoute = `/${at}`;
 	/** Where this home keeps a choice on your server: `inbox_arrange`, `threads_arrange`, and so on. */
 	const pref = (name: string) => `${at}_${name}`;
@@ -1342,25 +1338,13 @@
 		});
 	}
 	/**
-	 * The Projects page's path names the view, and the view's segment opens
-	 * the view menu: "Projects / Graph". The Inbox picks its view in the
-	 * list's head (`viewSwitch`).
-	 */
-	const crumbs = usePageCrumbs(() => ({
-		glyph: crumbsForRoute(homeRoute, homeLabel).glyph,
-		crumbs: [
-			{ label: homeLabel, route: homeRoute },
-			...(viewInBar ? [{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices' as const, items: viewItems } }] : []),
-		],
-	}));
-	/**
 	 * The page bar's right end holds the page's controls, so no second bar
 	 * runs under it: for what is open on the right, back to the calendar,
 	 * previous, next and open on its own; for the list, search, arrange and
 	 * New. On the phone they go to the top bar beside the menu button: the
 	 * view menu and the list's controls.
 	 */
-	usePageActions(() => (phone ? phoneControls : pageControls), { phone: true });
+	const pageBar = usePageActions(() => (phone ? phoneControls : pageControls), { phone: true });
 	/** Each view. On the Projects page the List is ProjectsView's own, so it leads the menu. */
 	const viewItems = (): ContextMenuItem[] => [
 		...(at === 'threads'
@@ -1539,26 +1523,21 @@
 			</div>
 		</div>
 	{/if}
-	<!-- A phone shows no title: the lit door says where you are, and the
-	     view menu's bar starts the page. -->
-	<Page title={phone ? undefined : homeLabel} maxWidth="none" padding="none" scrollable={false} class="flex flex-col md:flex-row">
+	<!-- No title: the lit door says where you are, and the list's head
+	     starts the page. The Projects page draws its own above the Graph
+	     (ProjectsView). -->
+	<Page maxWidth="none" padding="none" scrollable={false} class="flex flex-col md:flex-row">
 		<div
 			class="main"
 			class:adds={addShown}
 			class:list={listLeft && wide && !atEmpty}
 			style:flex-basis={listLeft && wide && listW && !atEmpty ? `${listShown}px` : undefined}
 		>
-			<!-- A view drawn outside a tab has no page bar, so the view menu and
-			     the list's controls keep a bar of their own there. The phone
-			     puts them in its top bar. -->
-			{#if !crumbs.inToolbar && !phone}
+			<!-- A view drawn outside a tab has no page bar, so the list's
+			     controls keep a bar of their own there. The phone puts them in
+			     its top bar. -->
+			{#if !pageBar.inToolbar && !phone}
 				<div class="bar">
-					{#if viewInBar}
-						<Button variant="ghost" class="viewpick" haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
-							{VIEWS.find((v) => v.id === view)?.label}
-							<Icon icon="mynaui:chevron-down" width="14" />
-						</Button>
-					{/if}
 					<span class="acts">{@render listControls()}</span>
 				</div>
 			{/if}

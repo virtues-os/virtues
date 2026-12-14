@@ -9,9 +9,9 @@
 		tab: Tab;
 		/**
 		 * `flex` tabs share the row equally. `icon` shows the icon alone (a
-		 * compact side tab, a door). `fixed` is a pin's set width.
+		 * compact side tab, a door).
 		 */
-		size?: "flex" | "icon" | "fixed";
+		size?: "flex" | "icon";
 		/** Whether the tab has a ×. */
 		closable?: boolean;
 		/** A name in place of the thing's own, as a door's. */
@@ -20,6 +20,17 @@
 		glyph?: string;
 		/** A mark on the icon's corner without a count, as the Inbox's dot. */
 		dot?: boolean;
+	}
+
+	// The tab you are on in tabs on top is drawn in `--tab-paper`. As a
+	// registered color it can fade, and the tab's feet, which draw it in a
+	// gradient, fade with it (the joined tab's paint effect below).
+	if (typeof CSS !== "undefined" && "registerProperty" in CSS) {
+		try {
+			CSS.registerProperty({ name: "--tab-paper", syntax: "<color>", inherits: true, initialValue: "transparent" });
+		} catch {
+			// Registered already: a hot reload runs this again.
+		}
 	}
 </script>
 
@@ -49,10 +60,11 @@
 	import { tabGlyph } from "$lib/tabs/tabGlyph";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
+	import { tabTint } from "$lib/tabs/pageTint";
 	import { routeToEntityId } from "$lib/utils/urlUtils";
 	import ThinkingMark from "$lib/components/ThinkingMark.svelte";
 	import TabHoverCard, { type TabCardAction } from "./TabHoverCard.svelte";
-	import { cubicBezier, easePremium, motionMs } from "$lib/utils/motion";
+	import { cubicBezier, easePremium, motionMs, tokenString } from "$lib/utils/motion";
 
 	let {
 		items,
@@ -65,6 +77,7 @@
 		dragDisabled = false,
 		takesDrops = true,
 		fadeEdges = false,
+		joined = false,
 		onselect,
 		onclose,
 		onmenu,
@@ -87,6 +100,12 @@
 		takesDrops?: boolean;
 		/** A row that scrolls fades out at the edge it can scroll toward. */
 		fadeEdges?: boolean;
+		/**
+		 * The row stands on the card under it (tabs on top), and the tab you
+		 * are on joins that card: it takes the card's paper, or its web
+		 * page's own color, in place of the glass.
+		 */
+		joined?: boolean;
 		onselect: (id: string) => void;
 		onclose?: (id: string) => void;
 		onmenu?: (e: MouseEvent, id: string) => void;
@@ -357,6 +376,36 @@
 	 */
 	let scroller = $state<HTMLElement | null>(null);
 
+	/**
+	 * When the page on the tab you are on changes its color, or loses it,
+	 * the joined tab fades from the old paper to the new one over the time
+	 * the header under it takes (ActionToolbar). Switching tabs changes it
+	 * at once, as a browser does, so only a change on the same tab fades.
+	 */
+	let painted: { id: string; paper: string } | null = null;
+	$effect(() => {
+		if (!joined) return;
+		const id = activeId;
+		const row = items.find((r) => r.id === id);
+		// Read for the dependency: a new color, or a page with none.
+		void (row && webPages.colorOf(row.tab.route));
+		untrack(() => {
+			const el = id ? scroller?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`) : null;
+			if (!el || !id) {
+				painted = null;
+				return;
+			}
+			const paper = getComputedStyle(el).getPropertyValue("--tab-paper").trim();
+			if (painted?.id === id && painted.paper !== paper && !reducedMotion()) {
+				el.animate(
+					{ "--tab-paper": [painted.paper, paper] } as PropertyIndexedKeyframes,
+					{ duration: motionMs("--motion-layout", 300), easing: tokenString("--ease-premium", "ease-out") },
+				);
+			}
+			painted = { id, paper };
+		});
+	});
+
 	/** Whether the row can scroll toward its start or its end (`fadeEdges`). */
 	let canScrollBack = $state(false);
 	let canScrollOn = $state(false);
@@ -512,6 +561,7 @@
 	class:compact
 	class:fade-back={fadeEdges && canScrollBack}
 	class:fade-on={fadeEdges && canScrollOn}
+	class:joined
 	bind:this={scroller}
 	role="tablist"
 	aria-label={label}
@@ -539,16 +589,23 @@
 		{@const glyph = row.glyph ?? tabGlyph(tab)}
 		{@const chatId = chatOf(tab)}
 		{@const title = titleOf(row)}
+		{@const tint = joined ? tabTint(tab.route) : null}
 		<div
 			class="tab"
 			class:active={row.id === activeId}
-			class:lq={row.id === activeId}
+			class:lq={row.id === activeId && !joined}
+			class:tinted={!!tint && row.id === activeId}
+			class:edged={!!tint?.edge}
 			class:only={dndItems.length === 1}
 			class:active-in-active-pane={row.id === activeId && activeInPane}
 			class:pinned={row.size === "icon"}
-			class:fixed={row.size === "fixed"}
 			class:renaming={row.id === renamingId}
 			data-tab-id={row.id}
+			style:--tint-paper={tint?.paper}
+			style:--tint-ink={tint?.ink}
+			style:--tint-muted={tint?.muted}
+			style:--tint-hover={tint?.hover}
+			style:--tint-press={tint?.press}
 			data-tip={row.size === "icon" && row.title ? title : undefined}
 			animate:flip={{ duration: FLIP_DURATION_MS }}
 			in:unfold
@@ -788,10 +845,13 @@
 	   takes the accent edge (SplitContainer sets .tab-docking). The library
 	   copies the source's computed styles inline, hence !important. */
 	:global(.tab.tab-lifted) {
-		background: var(--color-page) !important;
+		/* A tab whose web page has a color (tabs on top) keeps it in the air. */
+		background: var(--tint-paper, var(--color-page)) !important;
 		border-color: transparent !important;
 		border-radius: var(--radius-lg) !important;
-		color: var(--color-foreground) !important;
+		color: var(--tint-ink, var(--color-foreground)) !important;
+		/* The tab you are on stands taller to join the card; in the air it is a pill like the rest. */
+		height: var(--strip-tab-h, 28px) !important;
 		opacity: 1 !important;
 		/* design-ok: a dragged tab floats above the window; the shadow is its lift */
 		box-shadow: inset 0 0 0 1px var(--card-edge), 0 10px 24px -8px rgb(0 0 0 / 0.28), 0 2px 6px -2px rgb(0 0 0 / 0.12) !important;
@@ -868,10 +928,115 @@
 		gap: 0;
 	}
 
-	/* A pin on the top strip: a set width, whatever the row's room. */
-	.tab.fixed {
-		flex: 0 0 var(--tab-fixed, 124px);
-		width: var(--tab-fixed, 124px);
+	/* Tabs on top (TabStrip, which sets `--joined-tab-h` and `--tab-foot`):
+	   the row stands on the main card's top edge, and the tab you are on
+	   joins the card. It takes the card's paper, or its web page's own
+	   color (`tabs/pageTint`), with the card's edge on its top and sides,
+	   and its foot curves out into the card's top edge, as a browser tab's
+	   does. It has no glass, lift or press of its own: it is the card's top.
+	   The tabs you are not on keep their pill, level with its middle. */
+	.tabs-scroll.joined {
+		align-items: flex-end;
+		/* Room for the feet, which reach past the tab's sides. */
+		padding: 0 var(--tab-foot);
+		margin: 0 calc(-1 * var(--tab-foot));
+		scroll-padding-inline: var(--tab-foot);
+	}
+
+	/* The tab you are on reaches 1px into the card, over its top edge
+	   (TabStrip), so the pills stand that much higher. */
+	.joined .tab {
+		margin-bottom: var(--strip-lift);
+	}
+
+	.joined .tab:not(.pinned) {
+		flex-basis: 172px;
+		width: 172px;
+	}
+
+	/* A short line between two tabs you are not on, in the gap between
+	   them. It goes while either one shows its hover. */
+	.joined .tab:not(.active):not(.pinned) + .tab:not(.active):not(.pinned)::before {
+		content: "";
+		position: absolute;
+		left: -2.5px;
+		top: 50%;
+		width: 1px;
+		height: 14px;
+		transform: translateY(-50%);
+		background: var(--color-border);
+		pointer-events: none;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.joined .tab:hover + .tab::before,
+	.joined .tab:hover::before {
+		opacity: 0;
+	}
+
+	.joined .tab.active {
+		--tab-edge: var(--card-edge);
+		--tab-paper: var(--tint-paper, var(--color-page));
+		z-index: 1;
+		height: calc(var(--joined-tab-h) + 1px);
+		margin-bottom: 0;
+		border-radius: var(--radius-md) var(--radius-md) 0 0;
+		background-color: var(--tab-paper);
+		/* design-ok: the card's 1px edge, carried up the tab's sides and top */
+		box-shadow:
+			inset 1px 0 var(--tab-edge),
+			inset -1px 0 var(--tab-edge),
+			inset 0 1px var(--tab-edge);
+	}
+
+	.joined .tab.active:active {
+		transform: none;
+	}
+
+	/* The page's color is the tab's outline; the card's edge would draw a
+	   gray line around it. A color near black or white keeps the edge, as
+	   the card does, or the tab would melt into the desk (`tint.edge`). */
+	.joined .tab.active.tinted {
+		--tab-edge: var(--tab-paper);
+	}
+
+	.joined .tab.active.tinted.edged {
+		--tab-edge: var(--card-edge);
+	}
+
+	/* Ink, hover and press on the page's color. */
+	.tab.tinted {
+		--color-foreground: var(--tint-ink);
+		--color-foreground-muted: var(--tint-muted);
+		--hover-bg: var(--tint-hover);
+		--press-bg: var(--tint-press);
+	}
+
+	/* Each foot is a square beside the tab's base, in the tab's paper
+	   outside a quarter circle, with the edge along the curve. It also
+	   covers the tab's side edge where the tab meets the card. The circle's
+	   middle sits half a pixel in and up, so its edge runs on from the
+	   middle of the tab's side edge into the middle of the card's. */
+	.joined .tab.active::before,
+	.joined .tab.active::after {
+		content: "";
+		position: absolute;
+		bottom: 0;
+		width: calc(var(--tab-foot) + 1px);
+		height: var(--tab-foot);
+		pointer-events: none;
+		--foot: transparent calc(var(--tab-foot) - 0.5px), var(--tab-edge) calc(var(--tab-foot) - 0.5px),
+			var(--tab-edge) calc(var(--tab-foot) + 0.5px), var(--tab-paper) calc(var(--tab-foot) + 0.5px);
+	}
+
+	.joined .tab.active::before {
+		left: calc(-1 * var(--tab-foot));
+		background: radial-gradient(circle at 0.5px -0.5px, var(--foot));
+	}
+
+	.joined .tab.active::after {
+		right: calc(-1 * var(--tab-foot));
+		background: radial-gradient(circle at calc(100% - 0.5px) -0.5px, var(--foot));
 	}
 
 	:global(.tab-icon) {

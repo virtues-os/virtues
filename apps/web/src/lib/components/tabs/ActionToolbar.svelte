@@ -8,17 +8,10 @@
 	 * the window's top row (the sidebar's first row and the side pane's
 	 * strip stand on its line). The left end moves the window back and
 	 * forward; with the sidebar hidden, the Mac app's traffic lights and the
-	 * icon that shows the sidebar come first. The middle names the page all
-	 * the time, after the project it is filed in: "Half marathon › Shoes for
-	 * the long runs". The name is the last segment of the page's path
-	 * (`tabs/crumbs.ts`, or the path a view publishes with
-	 * `paneActions.setCrumbs`), or the tab's name when the path leaves the
-	 * page out. The project is the path's project segment, or else the
-	 * project holding the page (`projectStore.holding`). Click the name to
-	 * see where the page lives (`pathMenuItems`: its parents, then the page,
-	 * then Rename); double-click it to rename in place, right-click for its
-	 * actions. A view that gives its page `choices` (the Inbox's views) makes
-	 * the name their menu instead. The right end holds the page's status
+	 * icon that shows the sidebar come first. The header names nothing, as a
+	 * chat app's does not: the page names itself at its top, and its row is
+	 * lit in Recents. The middle is empty and moves the window in the Mac
+	 * app. The right end holds the page's status
 	 * mark (`usePageStatus`), then what the page lets you do: the controls a
 	 * view hands over with `usePageActions`, then the buttons it publishes
 	 * with `paneActions.set`, two inline and the rest behind a `···`, then
@@ -64,18 +57,11 @@
 	import { canPin, pinMenuItem } from "$lib/pins/pinAction";
 	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
 	import { onScene } from "$lib/backgrounds/onScene.svelte";
-	import { crumbsForRoute, hasParentPages, pathMenuItems } from "$lib/tabs/crumbs";
-	import { projectOf } from "$lib/tabs/itemProject";
-	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
-	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
-	import { identityOf, ownedRef, renameRef } from "$lib/refs/identity.svelte";
+	import { identityOf } from "$lib/refs/identity.svelte";
 	import type { Tab } from "$lib/tabs/types";
-	import { tabGlyph } from "$lib/tabs/tabGlyph";
-	import { isEmoji } from "$lib/utils/iconHelpers";
-	import { portal } from "$lib/actions/portal";
-	import { dndManager } from "$lib/stores/dndManager.svelte";
-	import { mentionableUrl, targetForTab } from "$lib/utils/projectActions";
 	import { webPageId, webPages } from "$lib/stores/webPages.svelte";
+	import { tintOf } from "$lib/tabs/pageTint";
+	import { pinBarShown } from "$lib/pins/pinView";
 	import { quintOut } from "svelte/easing";
 	import { motionMs } from "$lib/utils/motion";
 
@@ -94,6 +80,11 @@
 	);
 	/** A web page steps through its own site's history before the shell's. */
 	const web = $derived(tab.type === "web" ? webPages.get(webPageId(tab.route)) : undefined);
+	/** In tabs on top, a web page's header takes the page's own color, as
+	 *  its tab above does (TabRow's `joined`), so the two read as one. */
+	const tint = $derived(
+		sidebarState.tabsShown && surface === "main" && !onPicture && web ? tintOf(web.color) : null,
+	);
 	/** A failed load over a page that had opened: Back puts its message
 	 *  away and shows that page again. */
 	const backClears = $derived(!!web?.error && !web.loading && web.loaded);
@@ -142,42 +133,14 @@
 		if (!id || !(await showWebHistory(el, id, dir))) holdOpened = false;
 	}
 
-	// The page's name as its tab shows it (WindowTabBar's `tabLook`).
+	/** The page's name as its tab shows it, for Pin. */
 	const title = $derived(identityOf(tab.route, { title: tab.label, icon: null, color: null }).title);
-	const path = $derived(paneActions.crumbsFor(tab.id) ?? crumbsForRoute(tab.route, title));
-	const page = $derived(path.withoutPage ? undefined : path.crumbs.at(-1));
-	/** The views a page offers on its name (the Inbox's), and then the name
-	 *  is the segment before the view's. */
-	const choices = $derived(page?.menu);
-	const name = $derived((choices ? path.crumbs.at(-2)?.label : page?.label) ?? title);
 
-	/**
-	 * The project the page is filed in, named before it (`tabs/itemProject`).
-	 * A project's own page names only itself.
-	 */
-	const project = $derived(tab.route.startsWith("/project/") ? null : projectOf(tab.route, path.crumbs));
-
-	// Only a thing with a name of its own renames here, through the same
-	// path as the tab and the sidebar (`renameRef`), so they all move together.
-	const renamable = $derived(!!ownedRef(tab.route) && !choices);
-	/** The name opens a menu: the page's views, or the pages above it. */
-	const menu = $derived(!!choices || hasParentPages(path));
-	/** The name being typed, while the name is a field. */
-	let draft = $state<string | null>(null);
-
-	function startRename() {
-		if (renamable) draft = name;
-	}
-
-	function commitRename() {
-		const next = draft?.trim();
-		draft = null;
-		if (!next || next === name) return;
-		void renameRef(tab.route, next);
-	}
-
-	/** The page opens on a cover drawn under the bar (`CrumbPath.overCover`). */
-	const over = $derived(!!path.overCover);
+	/** The page opens on a cover drawn under the bar (`CrumbPath.overCover`).
+	 *  With the pins bar under it (PinBar), the bar stands above the cover
+	 *  with the pins, since the pins bar takes room. */
+	const pinsUnder = $derived(pinBarShown(tab.id));
+	const over = $derived(!!paneActions.crumbsFor(tab.id)?.overCover && !pinsUnder);
 
 	/** Whether the view under the bar has scrolled, so content passes under it. */
 	let scrolled = $state(false);
@@ -208,22 +171,6 @@
 		};
 	}
 
-	function renameKeydown(e: KeyboardEvent) {
-		if (e.key === "Enter") {
-			e.preventDefault();
-			commitRename();
-		} else if (e.key === "Escape") {
-			e.preventDefault();
-			draft = null;
-		}
-	}
-
-	// Selecting the name lets you type over it.
-	function focusAndSelect(node: HTMLInputElement) {
-		node.focus();
-		node.select();
-	}
-
 	// ── The left end ──────────────────────────────────────────────────────
 	// With the sidebar hidden the main header starts at the window's air,
 	// under the Mac app's traffic lights, so it leaves them their room
@@ -243,8 +190,8 @@
 	/**
 	 * The show-sidebar, Search and New icons come and go with the sidebar:
 	 * the row opens to their width and they fade in, on the sidebar's
-	 * timing (themes.css, --motion-sidebar), so Back, Forward and the
-	 * page's name slide aside instead of jumping.
+	 * timing (themes.css, --motion-sidebar), so Back and Forward slide
+	 * aside instead of jumping.
 	 */
 	function lead(node: HTMLElement) {
 		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return { duration: 0 };
@@ -288,106 +235,6 @@
 	const INLINE_ACTION_LIMIT = 2;
 	const inlineActions = $derived(actions.slice(0, INLINE_ACTION_LIMIT));
 	const overflowActions = $derived(actions.slice(INLINE_ACTION_LIMIT));
-
-	/** Whether the name's menu is open. */
-	let menuOpen = $state(false);
-
-	// ── Dragging the name ─────────────────────────────────────────────────
-	// The main header's name drags as a side tab does: onto a project row to
-	// file the item, or onto a composer to mention it (dndManager.liftName).
-	// It dims while it is in the air, and a pill with the item's icon and
-	// name follows the pointer. A press that moves less than this is a
-	// click, which opens the name's menu as before.
-
-	const LIFT_PX = 4;
-	const liftable = $derived(!inSide && (!!targetForTab(tab) || !!mentionableUrl(tab.route)));
-	const liftedHere = $derived(dndManager.lifted?.tab.id === tab.id);
-
-	/** Ends a press on the name; `land` false cancels a drag in the air. */
-	let endPress: ((land: boolean) => void) | null = null;
-
-	function pressName(e: PointerEvent) {
-		if (e.button !== 0 || !liftable || draft !== null) return;
-		endPress?.(false);
-		const x0 = e.clientX;
-		const y0 = e.clientY;
-		let lifted = false;
-		const move = (m: PointerEvent) => {
-			if (!lifted) {
-				if (Math.hypot(m.clientX - x0, m.clientY - y0) < LIFT_PX) return;
-				lifted = true;
-				contextMenu.hide();
-				dndManager.liftName(tab, m.clientX, m.clientY);
-			}
-			dndManager.moveName(m);
-		};
-		const up = () => endPress?.(true);
-		const cancel = () => endPress?.(false);
-		const escape = (k: KeyboardEvent) => {
-			if (k.key !== "Escape" || !lifted) return;
-			k.preventDefault();
-			k.stopPropagation();
-			cancel();
-		};
-		endPress = (land) => {
-			endPress = null;
-			window.removeEventListener("pointermove", move);
-			window.removeEventListener("pointerup", up);
-			window.removeEventListener("pointercancel", cancel);
-			window.removeEventListener("keydown", escape, { capture: true });
-			if (!lifted) return;
-			dndManager.dropName(land);
-			// The click that ends a drag does not open the name's menu.
-			const swallow = (c: MouseEvent) => {
-				c.stopPropagation();
-				c.preventDefault();
-			};
-			window.addEventListener("click", swallow, { capture: true, once: true });
-			setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
-		};
-		window.addEventListener("pointermove", move);
-		window.addEventListener("pointerup", up);
-		window.addEventListener("pointercancel", cancel);
-		window.addEventListener("keydown", escape, { capture: true });
-	}
-
-	// A drag never outlives its header: unmounted mid-drag, it is cancelled.
-	$effect(() => () => endPress?.(false));
-
-	function showMenu(e: MouseEvent) {
-		const items = choices
-			? choices.items()
-			: pathMenuItems(path, name, (route) => windowShellStore.open(route, { surface }), renamable ? startRename : undefined);
-		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		contextMenu.show({ x: rect.left, y: rect.bottom }, items, {
-			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-			placement: "bottom-start",
-		});
-		menuOpen = true;
-	}
-
-	// A double-click opens the menu on its first click; the rename wins.
-	function renameFromMenu() {
-		if (!renamable) return;
-		contextMenu.hide();
-		startRename();
-	}
-
-	// The menu closes on its own terms: a choice, a click elsewhere, Escape.
-	$effect(() => {
-		if (!contextMenu.visible) menuOpen = false;
-	});
-
-	/** The page's own actions, on the name's right-click. */
-	function showPageMenu(e: MouseEvent) {
-		if (!renamable) return;
-		e.preventDefault();
-		const items: ContextMenuItem[] = [
-			{ id: "rename", label: "Rename", icon: "mynaui:edit", action: startRename },
-			...getProjectMenuItems(tab.route, title),
-		];
-		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
-	}
 
 	const declared = $derived(pageWidth.declaredFor(tab.id));
 	const width = $derived(declared ? pageWidth.widthFor(declared.kind, declared.initial, declared.sheet) : undefined);
@@ -518,6 +365,13 @@
 	class:idle
 	class:scrolled
 	class:over
+	class:tinted={!!tint}
+	class:above-pins={pinsUnder}
+	style:--tint-paper={tint?.paper}
+	style:--tint-ink={tint?.ink}
+	style:--tint-muted={tint?.muted}
+	style:--tint-hover={tint?.hover}
+	style:--tint-press={tint?.press}
 	role="toolbar"
 	aria-label={inSide ? "Side page" : "Page"}
 	data-tauri-drag-region={inSide ? undefined : true}
@@ -664,55 +518,7 @@
 			{@render paneToggle()}
 		</div>
 	{:else if !onPicture}
-		<div class="page-name" data-tauri-drag-region>
-			{#if project}
-				<button
-					class="name crumb"
-					use:fadeWhenClipped={project.label}
-					onclick={() => windowShellStore.open(project.route, { label: project.label, surface })}
-					data-tip="Open the project"><span class="name-text">{project.label}</span></button
-				>
-				<Icon icon="mynaui:chevron-right" width="12" class="crumb-sep" aria-hidden="true" />
-			{/if}
-			{#if draft !== null}
-				<span class="rename-sizer name-field" data-value={draft}>
-					<input
-						class="name rename"
-						size="1"
-						bind:value={draft}
-						onkeydown={renameKeydown}
-						onblur={commitRename}
-						aria-label="Name"
-						use:focusAndSelect
-					/>
-				</span>
-			{:else if menu}
-				<button
-					class="name choices"
-					class:open={menuOpen}
-					class:lifted={liftedHere}
-					aria-haspopup="menu"
-					aria-expanded={menuOpen}
-					use:fadeWhenClipped={name}
-					onpointerdown={pressName}
-					onclick={showMenu}
-					ondblclick={renameFromMenu}
-					oncontextmenu={showPageMenu}>{#if over}<AtlasIcon name={path.glyph} size={14} bare />{/if}<span class="name-text">{name}</span><Icon icon="mynaui:chevron-down" width="12" class="name-chev" /></button
-				>
-			{:else}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<span
-					class="name"
-					class:renamable
-					class:lifted={liftedHere}
-					aria-current="page"
-					use:fadeWhenClipped={name}
-					onpointerdown={pressName}
-					ondblclick={startRename}
-					oncontextmenu={showPageMenu}><span class="name-text">{name}</span></span
-				>
-			{/if}
-		</div>
+		<div class="spacer" data-tauri-drag-region></div>
 
 		<div class="actions">
 			{#if status}
@@ -788,16 +594,6 @@
 	</button>
 {/snippet}
 
-<!-- The name in the air: its item's icon and name on a small pill under
-     the pointer. -->
-{#if liftedHere && dndManager.lifted}
-	{@const glyph = tabGlyph(tab)}
-	<div class="name-pill" use:portal style:left="{dndManager.lifted.x}px" style:top="{dndManager.lifted.y}px" aria-hidden="true">
-		{#if isEmoji(glyph)}<span class="name-pill-emoji">{glyph}</span>{:else}<Icon icon={glyph} width="14" />{/if}
-		<span class="name-pill-text">{name}</span>
-	</div>
-{/if}
-
 <style>
 	/* The main header is the window's top row, as tall as the sidebar's
 	   first row and the side pane's strip (`MAIN_HEADER_PX`), with a rule
@@ -813,10 +609,14 @@
 		height: var(--bar-h);
 		padding: 0 12px;
 		border-bottom: 1px solid var(--color-border);
-		/* How strongly the bar's contents show. Every child takes it, the
-		   page's name included, so they fade as one. */
+		/* How strongly the bar's contents show. Every child takes it, so
+		   they fade as one. */
 		--bar-ink: 1;
-		transition: border-bottom-color var(--motion-layout) var(--ease-premium);
+		/* A web page's color (`.tinted`) fades in, out and between pages on
+		   the same clock as its tab (TabRow). */
+		transition:
+			border-bottom-color var(--motion-layout) var(--ease-premium),
+			background-color var(--motion-layout) var(--ease-premium);
 	}
 
 	.action-toolbar.side {
@@ -860,6 +660,50 @@
 
 	.action-toolbar.idle {
 		--bar-ink: 0.4;
+	}
+
+	/* A web page's own color (`tint`). The bar keeps the app's colors on
+	   itself and hands the page's ink to what stands on it, so the address
+	   box's list, which floats over the page, can take the app's back. */
+	.action-toolbar.tinted {
+		--app-foreground: var(--color-foreground);
+		--app-foreground-muted: var(--color-foreground-muted);
+		--app-foreground-subtle: var(--color-foreground-subtle);
+		--app-hover-bg: var(--hover-bg);
+		--app-press-bg: var(--press-bg);
+		--app-surface-elevated: var(--surface-elevated);
+		background-color: var(--tint-paper);
+		border-bottom-color: transparent;
+	}
+
+	/* The pins bar under the header draws the rule (PinBar). */
+	.action-toolbar.above-pins {
+		border-bottom-color: transparent;
+	}
+
+	.action-toolbar.tinted > * {
+		--color-foreground: var(--tint-ink);
+		--color-foreground-muted: var(--tint-muted);
+		--color-foreground-subtle: var(--tint-muted);
+		--hover-bg: var(--tint-hover);
+		--press-bg: var(--tint-press);
+		/* The address box and the site's questions are a wash of the ink. */
+		--surface-elevated: var(--tint-hover);
+	}
+
+	/* The line of a page's load, in the ink, since the accent can vanish
+	   into the page's color. */
+	.action-toolbar.tinted :global(.progress-rail) {
+		--color-primary: var(--tint-muted);
+	}
+
+	.action-toolbar.tinted :global(.suggest) {
+		--color-foreground: var(--app-foreground);
+		--color-foreground-muted: var(--app-foreground-muted);
+		--color-foreground-subtle: var(--app-foreground-subtle);
+		--hover-bg: var(--app-hover-bg);
+		--press-bg: var(--app-press-bg);
+		--surface-elevated: var(--app-surface-elevated);
 	}
 
 	.action-toolbar.idle:hover {
@@ -908,20 +752,11 @@
 		margin-left: -8px;
 	}
 
-	/* The page's name: the bar's middle, after its project. */
-	.page-name {
+	/* The bar's empty middle, which moves the window. */
+	.spacer {
 		flex: 1;
 		min-width: 0;
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		height: 32px;
-		font-size: 13px;
-	}
-
-	.page-name :global(.crumb-sep) {
-		flex: none;
-		color: var(--color-foreground-muted);
+		height: 100%;
 	}
 
 	/* The side toolbar's status: a line of text after Back and Forward. */
@@ -943,152 +778,6 @@
 	.side-status .status.runnable {
 		padding: 0 6px;
 		margin-left: -6px;
-	}
-
-	/* A long name fades over its last 24px, as a tab's does. */
-	.name {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		min-width: 0;
-		max-width: 100%;
-		height: 24px;
-		padding: 0 6px;
-		border: none;
-		border-radius: var(--radius-sm);
-		background: none;
-		font: inherit;
-		font-weight: 400;
-		color: var(--color-foreground);
-		white-space: nowrap;
-	}
-
-	.name-text {
-		min-width: 0;
-		overflow: hidden;
-	}
-
-	.name:global(.clipped) .name-text {
-		mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
-	}
-
-	.name.renamable {
-		cursor: text;
-	}
-
-	/* A press on the name may become a drag, so it selects no text. */
-	.page-name .name {
-		-webkit-user-select: none;
-		user-select: none;
-	}
-
-	/* Lifted, the name dims in place while its pill follows the pointer
-	   (design.md, Drag and drop). */
-	.page-name .name:not(.crumb) {
-		transition: opacity var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.name.lifted {
-		opacity: var(--drag-source-opacity);
-		transition-duration: var(--motion-hover-in);
-	}
-
-	/* The pill a dragged name leaves the header as: lifted off the window
-	   as a dragged side tab is (WindowTabBar's .tab-lifted), small, and
-	   just below and right of the pointer so the pointer still sees what
-	   it is over. */
-	.name-pill {
-		position: fixed;
-		z-index: var(--z-tooltip);
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		max-width: 240px;
-		height: 28px;
-		padding: 0 12px;
-		border-radius: var(--radius-lg);
-		background: var(--color-page);
-		/* design-ok: a dragged name floats above the window; the shadow is its lift */
-		box-shadow: inset 0 0 0 1px var(--card-edge), 0 10px 24px -8px rgb(0 0 0 / 0.28), 0 2px 6px -2px rgb(0 0 0 / 0.12);
-		color: var(--color-foreground);
-		font-size: 13px;
-		white-space: nowrap;
-		pointer-events: none;
-		transform: translate(10px, 10px) rotate(-2deg);
-	}
-
-	.name-pill-text {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
-	/* The project before the name is a way there, in a quieter ink. */
-	.name.crumb {
-		flex: 0 1 auto;
-		max-width: 40%;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition:
-			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.name.crumb:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-
-	.name.crumb:active {
-		background: var(--press-bg);
-		transition-duration: var(--motion-press);
-	}
-
-	/* A name that switches its page (the Inbox's views) is a button with a
-	   chevron, and stays lit while its menu is open. */
-	.name.choices {
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.name.choices :global(.name-chev) {
-		flex: none;
-		color: var(--color-foreground-muted);
-	}
-
-	.name.choices:hover,
-	.name.choices.open {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
-	}
-
-	.name.choices:active {
-		background: var(--press-bg);
-		transition-duration: var(--motion-press);
-	}
-
-	/* The name as a field, in the same look as a renaming tab or sidebar
-	   row (app.css). It keeps the name's type and padding, and the sizer
-	   keeps it as wide as the name, so nothing jumps when it opens. The
-	   sizer's hidden copy takes the same padding and weight. */
-	.name-field {
-		flex: none;
-		max-width: 100%;
-	}
-
-	.name-field::after {
-		padding: 0 6px;
-		font-weight: 400;
-	}
-
-	.name.rename {
-		min-width: 4ch;
-		max-width: none;
-		background: var(--rename-fill);
-		caret-color: var(--color-primary);
-		outline: 1px solid var(--rename-edge);
-		outline-offset: -1px;
 	}
 
 	.actions {
@@ -1232,9 +921,7 @@
 	@media (prefers-reduced-motion: reduce) {
 		.action,
 		.action-toolbar.over,
-		.lead,
-		.name.crumb,
-		.name.choices {
+		.lead {
 			transition: none;
 		}
 		.action:active:not(:disabled) {

@@ -6,12 +6,12 @@
 	path reads the same as the sidebar. The last part is the page itself and
 	is not a link.
 
-	On the desktop the path goes to the tab's action toolbar (usePageCrumbs),
-	which names the page and opens the path as a menu, and this draws the
-	line above the heading (PageParent): the nearest parent, which opens the
-	same menu. On the phone it draws the breadcrumb: the day page puts it in
-	its own bar, on the line with the day's controls, and pages without a
-	bar pass `bar` to get a row of the same height.
+	On the desktop this draws the line above the heading (PageParent): the
+	nearest parent, which opens the whole path as a menu. On the phone it
+	draws the breadcrumb: the day page puts it in its own bar, on the line
+	with the day's controls, and pages without a bar pass `bar` to get a row
+	of the same height. Either way the path is published (usePageCrumbs) for
+	the toolbar, which lies over a cover.
 -->
 <script lang="ts">
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -23,15 +23,15 @@
 		/** Below Wiki: the parents with their hrefs, then the page. */
 		path: Crumb[];
 		bar?: boolean;
-		/** The page opens on a cover under the toolbar (`CrumbPath.overCover`):
-		 *  the toolbar names the page, and no line is drawn here. */
+		/** The page opens on a cover under the toolbar (`CrumbPath.overCover`),
+		 *  and no line is drawn here. */
 		overCover?: boolean;
 	}
 
 	let { path, bar = false, overCover = false }: Props = $props();
 
 	const full = $derived<CrumbPath>({ glyph: "wiki", crumbs: [wikiCrumb(), ...path], overCover });
-	const toolbar = usePageCrumbs(() => full);
+	const where = usePageCrumbs(() => full);
 
 	// A plain link changes the browser's URL and leaves the tab where it was,
 	// so a click moves the tab itself, the way the day page steps between
@@ -43,7 +43,7 @@
 	}
 </script>
 
-{#if !toolbar.inToolbar}
+{#if !where.desktop}
 	{#if bar}
 		<div class="crumb-bar">{@render crumbs()}</div>
 	{:else}
