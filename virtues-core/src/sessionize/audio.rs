@@ -558,7 +558,7 @@ mod tests {
     /// narrative into the transcript content of real sessions.
     ///
     /// The suppression is in the SELECT, so only a DB-backed test proves it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_silent_chunk_contributes_no_prose(pool: sqlx::PgPool) {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
         let at = |h: u32, m: u32| {
@@ -630,7 +630,7 @@ mod tests {
         .expect("insert chunk");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_cut_by_an_older_rule_is_cut_again_and_keeps_its_ids(pool: sqlx::PgPool) {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
         let at = |h: u32, m: u32| date.and_hms_opt(h, m, 0).unwrap().and_utc();
@@ -667,7 +667,7 @@ mod tests {
             .expect("read sessions")
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_audio_session_keeps_its_id_through_a_re_cut(pool: sqlx::PgPool) {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
         let at = |h: u32, m: u32| date.and_hms_opt(h, m, 0).unwrap().and_utc();

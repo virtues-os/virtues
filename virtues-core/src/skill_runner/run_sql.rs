@@ -137,7 +137,7 @@ mod tests {
         assert!(text.contains("first 1 of 250 rows"), "{text}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn it_returns_rows_and_counts_them(pool: sqlx::PgPool) {
         let r = run(&pool, "select g as n from generate_series(1, 250) g", None, None, None).await.unwrap();
         assert_eq!(r.total, 250);
@@ -153,7 +153,7 @@ mod tests {
     /// A gate reads the skill's settings as a one-row table beside
     /// `new_rows`, with each value bound, so text with a quote in it is
     /// read as text.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_gate_reads_its_settings_beside_new_rows(pool: sqlx::PgPool) {
         let declared = crate::skill_templates::settings::parse("most (number 1-10, 2), word (text)").unwrap();
         let values = crate::skill_templates::settings::resolve(&declared, Some(&serde_json::json!({ "word": "it's; select 1" }))).values;

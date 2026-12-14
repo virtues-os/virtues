@@ -693,7 +693,7 @@ mod tests {
     /// 45 minutes longer than nights from December to February: the season
     /// rule finds it, named by months. A single summer and winter is not
     /// enough (the bedtime test covers why).
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_planted_summer_gap_is_found_by_month(pool: PgPool) {
         let first = now().with_timezone(&TZ).date_naive() - Duration::days(2 * 365 + 60);
         seed_nights_from(&pool, first, 2 * 365 + 60, |i, day| {
@@ -711,7 +711,7 @@ mod tests {
 
     /// Nights before an early entry run 40 minutes short: a gap the early
     /// rule finds, and only that rule.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_planted_gap_before_early_entries_is_found(pool: PgPool) {
         seed_nights(&pool, |i, day| {
             let (bed, wake) = ordinary(i);
@@ -752,7 +752,7 @@ mod tests {
 
     /// The same entries and late messages over nights they don't change:
     /// nothing is said.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn no_difference_returns_nothing(pool: PgPool) {
         seed_nights(&pool, |i, _| ordinary(i)).await;
         seed_entries(&pool, &calendar_year()).await;
@@ -770,7 +770,7 @@ mod tests {
 
     /// Bedtime moves an hour and a quarter later from a Monday in January
     /// and stays there: the rule names that week.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_lasting_bedtime_move_is_found_with_its_week(pool: PgPool) {
         let moved = NaiveDate::from_ymd_opt(2030, 1, 7).unwrap();
         seed_nights(&pool, |i, day| {
@@ -794,7 +794,7 @@ mod tests {
     /// Weeknights after a message sent past midnight start late and run
     /// short; with the early-entry gap and a bedtime move also planted,
     /// only the two strongest are shown.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn late_messages_are_found_and_at_most_two_are_shown(pool: PgPool) {
         let is_late = |i: i64, day: NaiveDate| is_weeknight(day) && i % 4 == 1;
         seed_nights(&pool, move |i, day| {

@@ -817,7 +817,7 @@ mod tests {
     /// The assistant reads the record as `virtues_view_reader`. Every
     /// `data_*` and `wiki_*` relation must be readable to it after the boot
     /// sweep, and after a second sweep, which is what every later boot runs.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_record_table_is_readable_after_the_grant_sweep(pool: sqlx::PgPool) {
         for _ in 0..2 {
             ensure_skill_db_grants(&pool).await.expect("grant sweep");
@@ -871,7 +871,7 @@ mod tests {
     /// A view's SQL cannot return to the server's role. Under a `SET ROLE`
     /// drop, `set_config('role', session_user, true)` inside the query
     /// switched back, and the rest of the query read `app_*` tables.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn view_sql_cannot_return_to_the_server_role(pool: sqlx::PgPool) {
         ensure_skill_db_grants(&pool).await.expect("grant sweep");
         crate::database::restricted::ensure_logins(&pool).await;
@@ -883,7 +883,7 @@ mod tests {
 
     /// A view names its own skill's tables without the schema, and still
     /// reads the record's tables, which are in `public`.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_view_names_its_own_tables_without_the_schema(pool: sqlx::PgPool) {
         sqlx::query("CREATE SCHEMA skill_water_log").execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE skill_water_log.drinks (ml integer)").execute(&pool).await.unwrap();

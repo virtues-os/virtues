@@ -447,7 +447,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_app_that_cannot_send_fails_only_what_is_due(pool: PgPool) {
         let due = enqueue(&pool, message(Utc::now() - chrono::Duration::seconds(1))).await.unwrap();
         let later = enqueue(&pool, message(Utc::now() + chrono::Duration::minutes(5))).await.unwrap();
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(get(&pool, &later.id).await.unwrap().unwrap().state, "pending");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_cancel_lands_only_before_the_send(pool: PgPool) {
         let m = enqueue(&pool, message(Utc::now() + chrono::Duration::seconds(5))).await.unwrap();
         assert_eq!(m.state, "pending");
@@ -475,7 +475,7 @@ mod tests {
         assert!(cancel(&pool, "outbox_none").await.unwrap().is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_owners_own_message_settles_the_send(pool: PgPool) {
         let m = enqueue(&pool, message(Utc::now() - chrono::Duration::seconds(30))).await.unwrap();
         sqlx::query("UPDATE app_message_outbox SET state = 'sent', sent_at = now() - interval '20 seconds' WHERE id = $1")
@@ -504,7 +504,7 @@ mod tests {
         assert!(settled.delivered_at.is_some());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_message_of_files_alone_settles_on_its_attachment(pool: PgPool) {
         let mut only_files = message(Utc::now() - chrono::Duration::seconds(30));
         only_files.body = "";
@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(get(&pool, &m.id).await.unwrap().unwrap().state, "delivered");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_text_arriving_says_nothing_about_the_photo(pool: PgPool) {
         let mut with_photo = message(Utc::now() - chrono::Duration::seconds(30));
         with_photo.attachments = json!([{ "ref": "/drive/dr_x", "filename": "a.png", "mime_type": "image/png", "size_bytes": 1 }]);
@@ -567,14 +567,14 @@ mod tests {
         assert!(settled.error.unwrap().contains("attachment"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_reference_to_nothing_is_refused_before_anything_queues(pool: PgPool) {
         assert!(attachment(&pool, "/drive/dr_none").await.is_err());
         assert!(attachment(&pool, "/api/messages/none/attachments/0").await.is_err());
         assert!(attachment(&pool, "/api/messages/none/attachments/x").await.is_err());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_message_chat_db_could_not_deliver_fails(pool: PgPool) {
         let m = enqueue(&pool, message(Utc::now() - chrono::Duration::seconds(30))).await.unwrap();
         sqlx::query("UPDATE app_message_outbox SET state = 'sent', sent_at = now() - interval '20 seconds' WHERE id = $1")

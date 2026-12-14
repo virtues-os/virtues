@@ -1672,7 +1672,7 @@ mod tests {
 
     /// A sign-in through virtues-api becomes a credential with no Google
     /// token in it, and storing the same list again adds nothing.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_connection_from_virtues_api_becomes_a_credential_once(pool: PgPool) {
         ensure_test_key();
         let listed = [api_connection("c-1", "nick@example.com", "active"), api_connection("c-2", "david@example.com", "needs_reauth")];
@@ -1692,7 +1692,7 @@ mod tests {
 
     /// An Outlook sign-in through virtues-api becomes an Outlook credential,
     /// and a Google credential for the same address is left alone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_outlook_connection_is_stored_under_outlook(pool: PgPool) {
         ensure_test_key();
         let google = [api_connection("c-g", "nick@example.com", "active")];
@@ -1713,7 +1713,7 @@ mod tests {
     /// Signing in again to an address that already has a credential holding
     /// Google's own tokens moves that credential over, id and all, so its
     /// skills and cursors carry on. Another address gets its own row.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_direct_credential_for_the_same_address_moves_over(pool: PgPool) {
         ensure_test_key();
         let direct = store_grant(&pool, "google", None, &email_grant("at-direct", Some("nick@example.com"))).await.unwrap();
@@ -1730,7 +1730,7 @@ mod tests {
     /// still shows as working early in a lapse, so the owner reaches the
     /// direct sign-in through the button that adds an account. Another
     /// address, or a grant that names no account, still adds a row.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_fresh_sign_in_to_a_held_account_repairs_it(pool: PgPool) {
         ensure_test_key();
         let listed = [api_connection("c-1", "nick@example.com", "active")];
@@ -1779,7 +1779,7 @@ mod tests {
     /// one credential on the last connection listed, with the others listed
     /// as stale. A credential for each would sync the same mailbox and
     /// calendars once per credential.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn several_connections_for_one_address_become_one_credential(pool: PgPool) {
         ensure_test_key();
         let listed = [
@@ -1809,7 +1809,7 @@ mod tests {
 
     /// Reconnecting a connection whose sign-in had ended marks its
     /// credential active again without adding one.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn reconnecting_an_ended_connection_revives_its_credential(pool: PgPool) {
         ensure_test_key();
         let listed = [api_connection("c-1", "nick@example.com", "active")];
@@ -1831,7 +1831,7 @@ mod tests {
     /// credential used stays at virtues-api until a subscription is live, so
     /// the credential remembers it, and a later listing that still shows it
     /// neither moves the credential back nor adds one.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_direct_sign_in_after_a_lapse_leaves_the_old_connection_alone(pool: PgPool) {
         ensure_test_key();
         let listed = [api_connection("c-1", "nick@example.com", "active")];
@@ -1874,7 +1874,7 @@ mod tests {
 
     /// A renewal undoes the subscription mark on a credential that still
     /// uses virtues-api, and leaves other marks alone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_renewal_clears_the_subscription_mark(pool: PgPool) {
         ensure_test_key();
         let listed = [api_connection("c-1", "nick@example.com", "active"), api_connection("c-2", "david@example.com", "active")];
@@ -1897,7 +1897,7 @@ mod tests {
         assert_eq!(api_row(&pool, ended).await.0, "reauth_required");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_reconnect_repairs_the_row_it_was_started_from(pool: PgPool) {
         ensure_test_key();
         let id = store_grant(&pool, "google", None, &grant("at-first", Some(3600))).await.unwrap();
@@ -1929,7 +1929,7 @@ mod tests {
         assert!(fresh, "the expiry fields describe the new grant");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_disconnected_row_stays_disconnected(pool: PgPool) {
         ensure_test_key();
         let id = store_grant(&pool, "google", None, &grant("at-first", Some(3600))).await.unwrap();
@@ -1962,7 +1962,7 @@ mod tests {
         assert_eq!(row(&pool, &added).await.0, "active");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_reconnect_stays_within_its_source(pool: PgPool) {
         ensure_test_key();
         let strava = store_grant(&pool, "strava", None, &grant("at-strava", Some(3600))).await.unwrap();
@@ -1981,7 +1981,7 @@ mod tests {
         assert_eq!(secrets["access_token"], "at-strava", "the other source's row is untouched");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn connecting_and_new_secrets_count_as_a_use(pool: PgPool) {
         ensure_test_key();
         let oauth = store_grant(&pool, "google", None, &grant("at-first", Some(3600))).await.unwrap();
@@ -2011,7 +2011,7 @@ mod tests {
         assert!(last_seen_recently(&pool, &pasted).await, "a pasted reconnect");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_reconnect_to_another_account_adds_a_row(pool: PgPool) {
         ensure_test_key();
         let strava = store_grant(&pool, "strava", None, &athlete_grant("at-first", 101)).await.unwrap();
@@ -2051,7 +2051,7 @@ mod tests {
         assert_eq!(same, notion);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_google_reconnect_to_another_address_adds_a_row(pool: PgPool) {
         ensure_test_key();
         let nick = store_grant(&pool, "google", None, &email_grant("at-first", Some("nick@example.com")))
@@ -2247,7 +2247,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_looked_up_address_names_the_row_and_keeps_accounts_apart(pool: PgPool) {
         ensure_test_key();
         let google = Google::answering(
@@ -2301,7 +2301,7 @@ mod tests {
         assert_eq!(secrets["access_token"], "at-second");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_failed_lookup_leaves_the_email_out_and_repairs_the_row(pool: PgPool) {
         ensure_test_key();
         let nick = store_grant(&pool, "google", None, &email_grant("at-first", Some("nick@example.com")))
@@ -2358,7 +2358,7 @@ mod tests {
         assert!(metadata(&pool, &added).await.get("email").is_none());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn relinking_works_on_a_box_key_an_older_release_revoked(pool: PgPool) {
         ensure_test_key();
         let id = finalize_apikey_credential(

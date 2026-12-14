@@ -387,7 +387,7 @@ mod tests {
 
     /// Each transaction is logged in as its role, not dropped into it, so
     /// there is no higher role for the SQL to return to.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn each_login_is_its_own_session_user(pool: PgPool) {
         ensure_logins(&pool).await;
         for login in Login::ALL {
@@ -405,7 +405,7 @@ mod tests {
     /// fix, and the SQL never runs on the main pool. The main pool here
     /// points at a database that does not exist, so the login's connect fails
     /// whatever `pg_hba.conf` allows, and a fallback would fail differently.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_box_refuses_when_the_login_does_not_connect(pool: PgPool) {
         let missing = (*pool.connect_options()).clone().database("virtues_no_such_database");
         let main = PgPoolOptions::new().connect_lazy_with(missing);
@@ -429,7 +429,7 @@ mod tests {
     /// `has_table_privilege` counts only inherited privileges, and since PG16
     /// a membership granted `WITH INHERIT FALSE` still lets the login
     /// `SET ROLE` to its role. `pg_has_role(.., 'MEMBER')` counts both.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn neither_login_has_a_privilege_on_secret_tables(pool: PgPool) {
         for _ in 0..2 {
             crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
@@ -474,7 +474,7 @@ mod tests {
     /// session user is the login itself, so there is no higher role to return
     /// to, and `SET ROLE` to the server's role is refused. Run as a box runs
     /// it, with no fallback.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn neither_login_reaches_credentials_by_resetting_its_role(pool: PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         ensure_logins(&pool).await;

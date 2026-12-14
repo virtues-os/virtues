@@ -420,7 +420,7 @@ mod tests {
 
     /// The caller goes away while atlas is answering. Atlas has already made
     /// the key, so it must still be stored.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_dropped_poll_still_stores_the_key(pool: PgPool) {
         ensure_test_key();
         // Atlas answers only once the caller has gone.
@@ -462,7 +462,7 @@ mod tests {
         assert_eq!(stored.as_deref(), Some("key-late"));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn ready_stores_the_key_before_it_says_ready(pool: PgPool) {
         ensure_test_key();
         inject_grant(&pool, "device-code-example").await.unwrap();
@@ -476,7 +476,7 @@ mod tests {
     /// The in-flight row can outlive a stored key: the clear fails, the
     /// server stops before it, or another process polls the same link. The
     /// next poll hears `claimed` and must still say Ready.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn claimed_after_the_key_was_stored_is_ready(pool: PgPool) {
         ensure_test_key();
         inject_grant(&pool, "device-code-example").await.unwrap();
@@ -493,7 +493,7 @@ mod tests {
     /// Atlas hands the key out once. A poll that hears `claimed` with no
     /// record that this link's key was stored means the key never reached
     /// the vault, so the box must not say it is linked.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn claimed_without_a_stored_key_starts_over(pool: PgPool) {
         ensure_test_key();
         inject_grant(&pool, "device-code-example").await.unwrap();
@@ -508,7 +508,7 @@ mod tests {
     /// old one is still on the box, and atlas may have rotated it out. Holding
     /// some key, or a record for an earlier link, is not proof that this link
     /// worked.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_older_key_does_not_make_a_lost_link_ready(pool: PgPool) {
         ensure_test_key();
         inject_grant(&pool, "device-code-older").await.unwrap();

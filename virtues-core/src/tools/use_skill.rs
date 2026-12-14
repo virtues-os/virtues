@@ -236,7 +236,7 @@ mod tests {
     /// skill tool's setup sends chat to, and about-virtues, which chat's
     /// prompt tells it to load when asked about the app; deep research and
     /// the code skills are not. A loaded prompt has its settings filled in.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn chat_lists_the_shipped_skills_the_assistant_may_load(pool: sqlx::PgPool) {
         let def = definition().expect("shipped skills are loadable");
         let names = def["function"]["parameters"]["properties"]["name"]["enum"].as_array().unwrap().clone();

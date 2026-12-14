@@ -4080,7 +4080,7 @@ mod tests {
     /// the held doc (and the editor through its broadcast), not a second doc
     /// loaded from the database that the editor never sees and later saves
     /// over.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_write_reaches_the_doc_an_open_editor_holds_after_eviction(pool: PgPool) {
         let page_id = saved_page(&pool, "First line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4114,7 +4114,7 @@ mod tests {
     /// The external-rewrite rule still holds for a doc found through the held
     /// map: `yjs_state IS NULL` means something wrote the page through the
     /// pool, and the database wins.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_held_doc_still_yields_to_a_rewrite_outside_the_crdt(pool: PgPool) {
         let page_id = saved_page(&pool, "Old prose.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4133,7 +4133,7 @@ mod tests {
     }
 
     /// A write against text the page no longer says changes nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_stale_write_is_refused_and_changes_nothing(pool: PgPool) {
         let page_id = saved_page(&pool, "What the page says.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4224,7 +4224,7 @@ mod tests {
     /// The owner types, and a machine edit lands inside the debounce. The
     /// machine's state carries the typing, so it replaces the queued one:
     /// when the debounce runs out, the older state is not saved over it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_machine_edit_is_not_saved_over_by_the_typing_queued_before_it(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4251,7 +4251,7 @@ mod tests {
     /// CRDT state for, and even after a write through the pool), the version
     /// the caller cuts holds it, and the save loop lands it once the database
     /// takes writes again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_write_that_could_not_be_saved_stays_on_the_page_until_it_is(pool: PgPool) {
         let page_id = unsaved_page(&pool, "The old page.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4293,7 +4293,7 @@ mod tests {
     /// while an editor's first save waits out the debounce. Another reader in
     /// that window keeps the editor's doc, whether the editor typed or only
     /// opened the page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_editors_doc_is_kept_while_its_first_save_waits(pool: PgPool) {
         let page_id = unsaved_page(&pool, "Old prose.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4320,7 +4320,7 @@ mod tests {
 
     /// A doc built from `content`, holding nothing unsaved, still yields to a
     /// later write through the pool: that is a rewrite outside the CRDT.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_rewritten_through_the_pool_is_read_again(pool: PgPool) {
         let page_id = unsaved_page(&pool, "Old prose.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4340,7 +4340,7 @@ mod tests {
     /// A caller that finds its doc already replaced takes the replacement
     /// rather than retiring it, so two readers of a rewritten page end on one
     /// doc.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_doc_already_replaced_is_not_retired_again(pool: PgPool) {
         let page_id = unsaved_page(&pool, "Prose.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4360,7 +4360,7 @@ mod tests {
     /// caller retired that doc (a rewrite outside the CRDT) and loaded the
     /// page again, takes the replacement rather than the retired doc that no
     /// other writer reaches.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_caller_whose_doc_was_replaced_meanwhile_takes_the_replacement(pool: PgPool) {
         let page_id = saved_page(&pool, "Prose.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4392,7 +4392,7 @@ mod tests {
     /// database round trip, before it queues the state. A machine edit that
     /// lands and is saved in between is not saved over by that older state,
     /// whether the machine edit's state already left the queue...
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_keystroke_queued_late_is_not_saved_over_a_machine_edit(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4418,7 +4418,7 @@ mod tests {
     }
 
     /// ...or is still waiting there because the database refused it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_keystroke_queued_late_does_not_replace_a_machine_edit_waiting_to_save(
         pool: PgPool,
     ) {
@@ -4450,7 +4450,7 @@ mod tests {
     /// nothing else holding it (moka dropped it, no editor is open): a
     /// reader finds that doc and its text, not one rebuilt from what the
     /// database still says.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_doc_whose_save_is_pending_outlives_eviction(pool: PgPool) {
         let page_id = saved_page(&pool, "The old page.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4540,7 +4540,7 @@ mod tests {
 
     /// `apply_text_edit` finds by `str::find` and edits at that byte offset,
     /// so a match after, or inside, multi-byte text lands exactly.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_find_replace_lands_exactly_in_non_ascii_text(pool: PgPool) {
         let page_id = saved_page(&pool, MIXED).await;
         let yjs = YjsState::new(pool.clone());
@@ -4575,7 +4575,7 @@ mod tests {
         assert_eq!(stored(&pool, &page_id).await.0, whole);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_word_diff_lands_exactly_in_non_ascii_text(pool: PgPool) {
         let page_id = saved_page(&pool, MIXED).await;
         let yjs = YjsState::new(pool.clone());
@@ -4585,7 +4585,7 @@ mod tests {
         assert_eq!(stored(&pool, &page_id).await.0, MIXED_REVISED);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_line_replace_lands_exactly_in_non_ascii_text(pool: PgPool) {
         let page_id = saved_page(&pool, MIXED_REVISED).await;
         let yjs = YjsState::new(pool.clone());
@@ -4751,7 +4751,7 @@ mod tests {
 
     /// A page whose saved state yrs 0.18 wrote loads through the cache, takes
     /// a server edit, and saves a state and text that agree.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_saved_by_yrs_0_18_loads_edits_and_saves(pool: PgPool) {
         let (_, state, text) = legacy!("non-ascii");
         let page_id = unsaved_page(&pool, "").await;
@@ -5022,7 +5022,7 @@ mod tests {
         t.insert(txn, 0, typed);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_client_below_a_tree_pages_contract_is_refused(pool: PgPool) {
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
         let yjs = YjsState::new(pool.clone());
@@ -5043,7 +5043,7 @@ mod tests {
         assert_eq!(first_paragraph(&current.doc), "Hello");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_update_outside_the_contract_is_refused_before_anyone_sees_it(pool: PgPool) {
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
         let yjs = YjsState::new(pool.clone());
@@ -5108,7 +5108,7 @@ mod tests {
     /// `javascript:` link, locking every editor out of the page as they did.
     /// The update is not applied (its client is asked to sync instead); the
     /// server's write and the next editor's keystroke land as ever.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_update_waiting_on_an_item_the_page_lacks_is_not_applied(pool: PgPool) {
         use yrs::{Text, XmlElementPrelim, XmlFragment, XmlTextPrelim};
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
@@ -5181,7 +5181,7 @@ mod tests {
     /// the keystroke reaches the server first, waiting on them. The socket
     /// stays open and asks for a sync, and once the device's sync lands,
     /// both edits are on the page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_keystroke_ahead_of_a_reconnects_offline_edits_lands_with_them(pool: PgPool) {
         use yrs::{Text, XmlFragment, XmlOut};
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
@@ -5280,7 +5280,7 @@ mod tests {
     /// (the two traded a check of the whole page back and forth), and asks
     /// again once the page changes: when another client brings the missed
     /// keystroke, the device's edits land with it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_client_whose_answer_waits_is_asked_again_once_the_page_changes(pool: PgPool) {
         use yrs::{Text, XmlFragment, XmlOut};
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
@@ -5336,7 +5336,7 @@ mod tests {
     /// A saved tree holding what the contract refuses (content that reached
     /// it past the socket's check) is put back inside the contract when the
     /// page is opened: no editor is served it, and its text stays.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_saved_tree_outside_the_contract_is_put_back_when_opened(pool: PgPool) {
         use yrs::{Text, XmlElementPrelim, XmlFragment, XmlTextPrelim};
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
@@ -5450,7 +5450,7 @@ mod tests {
     /// cannot read the new name, and its editor would delete the block for
     /// every device, so that client is closed and the block is kept. The
     /// stamp is saved with the write-back, so a restart closes it too.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_written_back_under_a_new_name_closes_the_client_at_its_old_stamp(pool: PgPool) {
         let version = this_contract();
         let older = version - 1;
@@ -5479,7 +5479,7 @@ mod tests {
     /// Text written into a `content` root and deleted again in one update
     /// leaves that root empty, and in the document for good. It is refused
     /// all the same.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_update_that_writes_a_text_root_and_empties_it_is_refused(pool: PgPool) {
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
         let yjs = YjsState::new(pool.clone());
@@ -5531,7 +5531,7 @@ mod tests {
     /// The blocks decide whether a state is a tree, not whether a `content`
     /// text is there: such a page saves its export, its versions read as
     /// trees, and putting one back puts back its blocks.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tree_whose_document_holds_a_text_root_is_read_saved_and_restored_as_a_tree(pool: PgPool) {
         const HTML: &str = "<h2>Trip</h2><p>Lunch with Nick.</p><p>Book seats.</p>";
         const EXPORT: &str = "## Trip\n\nLunch with Nick.\n\nBook seats.\n";
@@ -5585,7 +5585,7 @@ mod tests {
 
     /// A version that holds nothing is not put back over a block page: it
     /// would leave one empty paragraph where every block was.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_empty_version_is_not_put_back_over_a_block_page(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "## Trip\n\nLunch with Nick.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5599,7 +5599,7 @@ mod tests {
         assert_eq!(texts(&yjs.read_tree(&page_id).await.unwrap()), ["Trip", "Lunch with Nick."]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_client_newer_than_the_server_reads_but_does_not_write(pool: PgPool) {
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
         let yjs = YjsState::new(pool.clone());
@@ -5617,7 +5617,7 @@ mod tests {
         assert_eq!(first_paragraph(&held.read().await.doc), "Hello");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn raising_a_pages_contract_closes_the_clients_below_it(pool: PgPool) {
         let page_id = saved_page(&pool, "Some notes.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5665,7 +5665,7 @@ mod tests {
     /// the shared document what its schema cannot read (a mark it lacks
     /// takes the whole run of text with it), is closed, never sent the edit.
     /// Opening the page, which changes nothing, raises nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_newer_clients_edit_raises_the_page_before_an_older_client_reads_it(pool: PgPool) {
         let version = this_contract();
         let older = version - 1;
@@ -5746,7 +5746,7 @@ mod tests {
     /// device whose edit arrives second can never send another, so it is
     /// not refused. The server repairs the list away and every device
     /// follows.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn edits_that_merge_into_an_empty_list_are_taken_and_repaired(pool: PgPool) {
         let page_id = tree_page(
             &pool,
@@ -5784,7 +5784,7 @@ mod tests {
     /// socket closed and its stored copy, with every edit it had not synced,
     /// was cleared. Taken: the server takes the deletion off those words,
     /// every device follows, and the page is saved inside the contract.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_suggestion_pasted_inside_a_suggested_deletion_is_taken_and_repaired(pool: PgPool) {
         use yrs::types::Attrs;
         use yrs::{Any, Text, XmlFragment, XmlOut, XmlTextRef};
@@ -5855,7 +5855,7 @@ mod tests {
     /// list with it, if the merge reaches it before the server's repair: so
     /// every device hears the edit and its repair together, and never holds
     /// the merge.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_edit_and_its_repair_are_relayed_as_one(pool: PgPool) {
         use yrs::{XmlFragment, XmlOut};
         let page_id = tree_page(
@@ -5900,7 +5900,7 @@ mod tests {
     /// A markdown page has no `meta`, and its clients may not write one: the
     /// stamp would decide, when the page is next loaded, that every shipped
     /// client is too old for it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_page_refuses_a_stamp_a_client_writes(pool: PgPool) {
         let page_id = saved_page(&pool, "Some notes.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5970,7 +5970,7 @@ mod tests {
     /// makes every later encode of the doc panic, every save and every sync;
     /// in place, the saved state does not load. Such an update is dropped,
     /// or refused on a tree page, and the page keeps taking edits and saving.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_update_holding_what_yrs_cannot_encode_again_is_turned_away(pool: PgPool) {
         let page_id = saved_page(&pool, "Some notes.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6134,7 +6134,7 @@ mod tests {
         state[..state.len() / 2].to_vec()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tree_page_that_cannot_load_is_not_opened(pool: PgPool) {
         // The table refuses a tree row without its document; the load is the
         // backstop for a database that lost the constraint.
@@ -6198,7 +6198,7 @@ mod tests {
 
     /// A markdown row whose state carries a stamp (a page raised to a
     /// contract, its text still a Y.Text) loads as markdown.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_stamped_markdown_page_loads_as_markdown(pool: PgPool) {
         let page_id = saved_page(&pool, "Some notes.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6223,7 +6223,7 @@ mod tests {
     /// are markdown the page does not hold, refuses a tree page itself,
     /// under the lock, before it writes anything. A writer's whole page is
     /// written as blocks (`write_draft`), and readers get the export.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_find_replace_refuses_a_tree_page_and_readers_get_its_export(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "## Plan\n\nFirst line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6256,7 +6256,7 @@ mod tests {
     }
 
     /// An editor's keystroke on a tree page saves the export as `content`.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_keystroke_on_a_tree_page_saves_its_export(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Lunch with [@Nick](/person/person_1).\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6278,7 +6278,7 @@ mod tests {
 
     /// Opening a tree page sends an update that changes nothing, and nothing
     /// is saved for it: the row's `updated_at` stays where it was.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn opening_a_tree_page_saves_nothing(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Lunch with [@Nick](/person/person_1).\n").await;
         let updated_at = |pool: PgPool, page_id: String| async move {
@@ -6343,7 +6343,7 @@ mod tests {
     /// When a page changes format, an editor still bound to its old doc is
     /// closed, since nothing it types there is saved, and what it typed on
     /// its way out does not push the new doc's change out of the save queue.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_that_changes_format_closes_its_old_editors(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6388,7 +6388,7 @@ mod tests {
     /// A doc with a keystroke still unsaved is retired all the same once its
     /// page has moved to the other format: handed out, it would take every
     /// new editor and tool call onto the old format.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unsaved_doc_is_not_handed_out_after_its_page_changes_format(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6405,7 +6405,7 @@ mod tests {
         assert_eq!(yjs.read_text(&page_id).await.unwrap(), "Your line, as blocks.\n");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_save_whose_format_changed_is_dropped_and_the_doc_retired(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6447,7 +6447,7 @@ mod tests {
         assert!(matches!(err, SaveError::FormatChanged), "{err}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_edit_lands_reaches_editors_and_is_saved(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "## Plan\n\nLunch on Friday.\n\nOld line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6484,7 +6484,7 @@ mod tests {
         assert_eq!(saved_state(&pool, &page_id).await.unwrap(), after.state);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refused_block_edit_writes_and_relays_nothing(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "First.\n\nSecond.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6530,7 +6530,7 @@ mod tests {
 
     /// A page a newer server wrote (stamped above this one's contract) is
     /// not edited here: this server cannot check what it holds.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_stamped_above_the_servers_contract_is_not_edited(pool: PgPool) {
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
         let newer = {
@@ -6572,7 +6572,7 @@ mod tests {
     /// page or binding a socket does, serves it as it is: putting it back
     /// would delete those nodes and save the deletion, which no later
     /// server could undo.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_stamped_above_the_servers_contract_is_opened_as_it_is(pool: PgPool) {
         use yrs::{Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
         let page_id = tree_page(&pool, "<p>Keep me</p><p>Second</p>").await;
@@ -6630,7 +6630,7 @@ mod tests {
 
     /// Appending markdown is a write like an edit: a page this server cannot
     /// check is not written to, and nothing is saved over it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn markdown_is_not_appended_to_a_page_stamped_above_the_servers_contract(pool: PgPool) {
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
         let newer = {
@@ -6668,7 +6668,7 @@ mod tests {
     }
 
     /// A block edit whose save fails is on the page all the same.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_edit_that_could_not_be_saved_is_still_made(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Coffee.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6692,7 +6692,7 @@ mod tests {
     /// The owner types in a paragraph after the model read it. The model's
     /// edit to other words of it merges with theirs; its edit to the same
     /// words is refused, with the page as it is now.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_edit_merges_with_typing_in_other_words_and_refuses_the_same(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Lunch on Friday.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6749,7 +6749,7 @@ mod tests {
         assert_eq!(texts(&tree), ["Long Lunch on late Saturday."]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn appending_markdown_to_a_tree_page_adds_blocks_at_the_end(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "## Plan\n\nFirst.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6786,7 +6786,7 @@ mod tests {
     /// Text sent into a page (a PDF's highlight) makes no suggestion, in
     /// the contract's tags written raw or in CriticMarkup: those are the
     /// page owner's to make, so the text comes in accepted.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn appended_markdown_makes_no_suggestion(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "First.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6808,7 +6808,7 @@ mod tests {
     /// shares keeps its Yjs items, so a keystroke an editor made in it before
     /// the write, and sends after, still lands. Every open editor receives
     /// the write, and it is saved at once.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tree_is_replaced_block_by_block_and_typing_beside_it_survives(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "First.\n\nSecond.\n\nThird.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6866,7 +6866,7 @@ mod tests {
 
     /// Putting a version back writes the server's own tree, which no write's
     /// 4 MiB bounds: a long page cleared to one line is put back whole.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_long_page_cleared_is_put_back_whole(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Cleared.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6891,7 +6891,7 @@ mod tests {
     /// A page from another origin gets no socket: through the desktop's
     /// loopback splice it would otherwise read the page as the owner. The
     /// app's own pages, and clients that send no Origin, connect.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_from_another_origin_gets_no_socket(pool: PgPool) {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let page_id = tree_from_markdown(&pool, "Lunch.\n").await;
@@ -6924,7 +6924,7 @@ mod tests {
     /// its restore point is the owner's: the restore writes over its block,
     /// and a version of the owner's own keeps it, between the restore point
     /// and "Put back".
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn typing_that_lands_during_a_restore_is_kept_as_a_version(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Lunch.\n\nTea.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6997,7 +6997,7 @@ mod tests {
 
     /// Every reader of a snapshot reads a tree's export, a History room
     /// diffing versions included.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn snapshot_readers_read_a_trees_export(pool: PgPool) {
         let o = virtues_document::parse_markdown("## Plan\n\nLunch with [@Nick](/person/person_1).\n");
         let tree = virtues_document::doc_from_nodes(o.nodes);
@@ -7064,7 +7064,7 @@ mod tests {
 
     /// A client that joins late is sent the carets already on the page at
     /// once, and a closed socket's caret is taken down for everyone left.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn carets_reach_late_joiners_and_leave_with_their_socket(pool: PgPool) {
         let page_id = tree_page(&pool, "<p>Hello</p>").await;
         let yjs = YjsState::new(pool.clone());
@@ -7117,7 +7117,7 @@ mod tests {
     /// its tab opens the page again as blocks. A markdown binding from an
     /// app that knows block pages, reconnecting later, is told the page was
     /// converted; an app from before block pages, that it needs updating.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn moving_a_page_to_blocks_closes_the_editor_open_on_it(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7143,7 +7143,7 @@ mod tests {
     /// Typing still inside the save debounce when the page moves is in its
     /// blocks: the move writes the queued save first. A keystroke the old
     /// doc is sent after the move is refused, and never saved over them.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn typing_queued_before_the_move_is_in_the_blocks(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7173,7 +7173,7 @@ mod tests {
     /// blocks. The append had the page's markdown doc in hand when the move
     /// took it and retired it: written into that doc, the append was
     /// answered as made, and no save of a retired doc lands.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_append_holding_the_markdown_doc_as_the_page_moves_lands_in_its_blocks(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7193,7 +7193,7 @@ mod tests {
     /// The flip writes nothing over typing its doc holds that the database
     /// lacks, nor over a page written after the caller read it; read again,
     /// the page moves, once.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_move_over_a_change_it_did_not_read_writes_nothing(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7225,7 +7225,7 @@ mod tests {
     /// A writer's whole page leaves every block it shows as the page has it
     /// alone: its Yjs items stay, so a keystroke an editor typed into one
     /// before the write, and sent after it, still lands.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_writers_markdown_keeps_unchanged_blocks_and_their_items(pool: PgPool) {
         let before = "First.\n\nSecond.\n\nThird.\n";
         let page_id = tree_from_markdown(&pool, before).await;
@@ -7261,7 +7261,7 @@ mod tests {
     /// leaves its block alone; one that writes that block otherwise, or
     /// drops it, is refused with nothing written; and a suggestion the
     /// writer brings of its own is written as accepted.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_writer_leaves_the_owners_suggestion_alone(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Lunch at noon.\n\nTea later.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7301,7 +7301,7 @@ mod tests {
     /// A paragraph a writer changed a little is patched where it changed:
     /// it keeps its id, and an editor's keystroke in it from before the write
     /// lands beside the new words.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_lightly_revised_paragraph_keeps_its_id_and_an_open_editors_keystroke(pool: PgPool) {
         let before = "You had lunch with Nick by the river at noon.\n\nTea later.\n";
         let page_id = tree_from_markdown(&pool, before).await;
@@ -7334,7 +7334,7 @@ mod tests {
     /// A tree write checks the page's export against what the writer read,
     /// under the lock it writes under: a page that moved since is refused,
     /// with nothing written.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tree_write_from_a_stale_read_is_refused(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Lunch.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7356,7 +7356,7 @@ mod tests {
 
     /// Markdown the contract refuses makes no draft, and the page is left
     /// as it is.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn markdown_the_converter_refuses_writes_nothing(pool: PgPool) {
         let page_id = tree_from_markdown(&pool, "Lunch.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7374,7 +7374,7 @@ mod tests {
 
     /// A draft is made for the page's format; once the page has moved to the
     /// other one, writing it is refused as stale, to be made again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_draft_made_for_the_other_format_is_stale(pool: PgPool) {
         let page_id = saved_page(&pool, "Your line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -7440,7 +7440,7 @@ mod tests {
     /// built, once however many loads race for it: one document under one
     /// lineage, the page as it was kept once, `updated_at` where it was, the
     /// export as `content`, and the edition moved with it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unborn_article_moves_once_under_concurrent_loads(pool: PgPool) {
         let draft = "You met Nick at the R&B night.\n\nYou walked home.\n";
         let export = "You met Nick at the R\\&B night.\n\nYou walked home.\n";
@@ -7486,7 +7486,7 @@ mod tests {
 
     /// An article held back from blocks stays markdown, as it was: nothing
     /// written, nothing kept, and it opens as markdown.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_first_open_held_back_stays_markdown(pool: PgPool) {
         let draft = HELD_BACK;
         let (article_id, page_id) = article(&pool, "person_1", draft).await;
@@ -7510,7 +7510,7 @@ mod tests {
 
     /// An article its first open held back is converted once: loaded again
     /// it opens as markdown without converting, until the page changes.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_first_open_held_back_is_not_converted_on_every_load(pool: PgPool) {
         let (article_id, page_id) = article(&pool, "person_1", HELD_BACK).await;
         let yjs = YjsState::with_tree_articles(pool.clone(), true);
@@ -7540,7 +7540,7 @@ mod tests {
     /// An article whose edition could not be read this time (the database
     /// refusing the read) stays markdown for this open only: the next load
     /// tries the move again, and it moves once the read succeeds.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_first_open_whose_edition_was_not_read_is_tried_again(pool: PgPool) {
         let (_, page_id) = article(&pool, "person_1", "You met Nick at the R&B night.\n").await;
         let yjs = YjsState::with_tree_articles(pool.clone(), true);
@@ -7580,7 +7580,7 @@ mod tests {
     /// Narration that writes the page between a first open's read and its
     /// flip makes the flip miss: the copy it kept is dropped, and the page
     /// is read again and moves as narration left it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn narration_between_read_and_move_is_read_again(pool: PgPool) {
         let (article_id, page_id) = article(&pool, "person_1", "The first draft.\n").await;
         let yjs = YjsState::with_tree_articles(pool.clone(), true);
@@ -7625,7 +7625,7 @@ mod tests {
     /// before it writes) rolls the flip back: the page stays markdown, the
     /// copy kept for the move is dropped, and the new edition stands, never
     /// written over by the old one rebased.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_edition_recorded_between_read_and_flip_rolls_the_flip_back(pool: PgPool) {
         let (article_id, page_id) = article(&pool, "person_1", "The first draft.\n").await;
         let (content, read_at): (String, chrono::DateTime<chrono::Utc>) =
@@ -7678,7 +7678,7 @@ mod tests {
     /// the same markdown again changes nothing on it, every block keeping its
     /// items; and one adding a sentence changes the one block. One whose
     /// source note runs onto a second line stays markdown.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_article_shape_moves_and_a_writer_leaves_its_blocks(pool: PgPool) {
         #[derive(serde::Deserialize)]
         struct Shape {
@@ -7725,7 +7725,7 @@ mod tests {
     /// An editor binding an article's markdown, from an app that knows block
     /// pages, opens an article nobody had opened, and its own open moves it:
     /// it is told the page was converted, and opens it again as blocks.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_binding_that_moves_an_article_is_told_to_open_it_again(pool: PgPool) {
         let (_, page_id) = article(&pool, "person_1", "You walked home.\n").await;
         let yjs = YjsState::with_tree_articles(pool.clone(), true);

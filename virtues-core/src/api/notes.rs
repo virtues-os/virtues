@@ -543,7 +543,7 @@ mod tests {
     /// Overlapping events in two projects make one note about both, a task
     /// due soon with nothing set aside makes another, and "Not now" sets a
     /// note aside until its condition changes.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn notes_come_from_clashes_and_unplanned_tasks(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_projects (id, name) VALUES ('nb_hall', 'Repaint the hallway'), ('nb_trip', 'Plan the trip'), ('nb_tax', 'Tax paperwork')",
@@ -645,7 +645,7 @@ mod tests {
     /// raised then, ahead of the set-aside line; a key for no note gets no
     /// line; and the page is told the home zone, or UTC when the stored one
     /// names no zone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn raised_is_recorded_by_writes_and_the_zone_is_real(pool: PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_a', 'Garden plan'), ('nb_b', 'Book club')")
             .execute(&pool)

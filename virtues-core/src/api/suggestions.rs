@@ -922,7 +922,7 @@ mod tests {
     /// A second read of a conversation words its task differently. The gate
     /// refuses it, also once you set the first aside; another task from the
     /// same conversation, and the same words from another record, pass.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_already_offered_from_a_record_is_not_offered_again(pool: PgPool) {
         let from = |route: &str, title: &str| NewSuggestion {
             kind: Kind::Task,
@@ -947,7 +947,7 @@ mod tests {
     /// A task may be suggested with no project. Your server never suggests
     /// filing a record or archiving a project: neither kind exists, and the
     /// table takes neither.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_may_have_no_project_and_filing_and_archiving_are_never_suggested(pool: PgPool) {
         for word in ["file", "archive"] {
             assert_eq!(Kind::parse(word), None, "your server never suggests {word}");
@@ -996,7 +996,7 @@ mod tests {
     /// that named the name to be read again, apart from one the person
     /// chosen takes part in. "Someone else" writes nothing.
     /// Every name is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_question_about_a_name_is_answered_with_a_choice(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, \
@@ -1045,7 +1045,7 @@ mod tests {
 
     /// A question withdraws itself once the name already means someone with
     /// that person. Every name is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_question_settled_elsewhere_withdraws_itself(pool: PgPool) {
         let Proposed::Made(id) = propose(&pool, who("Theo")).await.unwrap() else { panic!("asked") };
         sqlx::query(
@@ -1067,7 +1067,7 @@ mod tests {
         assert_ne!(key(Kind::Task, Some("nb_1"), "Reply to Maya"), key(Kind::Who, Some("nb_1"), "Reply to Maya"));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_suggestion_set_aside_is_never_made_again(pool: PgPool) {
         project(&pool, "nb_sp").await;
         let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
@@ -1082,7 +1082,7 @@ mod tests {
 
     /// A deleted suggestion keeps none of its words and is not made again,
     /// in the same words or, from the same record, in others.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deleted_suggestion_keeps_no_words_and_is_never_made_again(pool: PgPool) {
         project(&pool, "nb_sp").await;
         let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
@@ -1109,7 +1109,7 @@ mod tests {
         assert!(matches!(delete(&pool, &id).await, Err(Error::NotFound(_))), "a second delete finds nothing");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn one_suggestion_per_project_per_day(pool: PgPool) {
         project(&pool, "nb_sp").await;
         assert!(matches!(propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap(), Proposed::Made(_)));
@@ -1117,7 +1117,7 @@ mod tests {
         assert_eq!(second, Proposed::Refused(Refused::DailyLimit));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_gate_refuses_what_it_cannot_stand_behind(pool: PgPool) {
         project(&pool, "nb_sp").await;
         let mut bare = task("nb_sp", "Reply to Maya");
@@ -1135,7 +1135,7 @@ mod tests {
         assert_eq!(propose(&pool, task("nb_sp", "reply to maya")).await.unwrap(), Proposed::Refused(Refused::HaveTask));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn accepting_a_task_suggestion_adds_the_task_to_the_project(pool: PgPool) {
         project(&pool, "nb_sp").await;
         let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
@@ -1153,7 +1153,7 @@ mod tests {
 
     /// A suggestion leaves on its own once life settles it, with the reason,
     /// and stays while it still applies.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_suggestion_withdraws_itself_once_life_settles_it(pool: PgPool) {
         for id in ["nb_task", "nb_end", "nb_wait"] {
             project(&pool, id).await;

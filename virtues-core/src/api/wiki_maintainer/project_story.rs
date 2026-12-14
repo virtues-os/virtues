@@ -1031,7 +1031,7 @@ mod tests {
 
     /// A project's links become a run's records: oldest first, each with its
     /// kind, its day and its own words, and the page it opens on.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_reads_the_records_filed_in_the_project(pool: PgPool) {
         use crate::api::{project_records, projects};
 
@@ -1113,7 +1113,7 @@ mod tests {
         assert_ne!(fingerprint(&pool, &p.id).await.unwrap(), fingerprint(&pool, &empty.id).await.unwrap());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_story_from_the_agent_phase_is_checked_against_its_hand_over(pool: PgPool) {
         use crate::api::{project_records, projects};
 
@@ -1223,7 +1223,7 @@ mod tests {
     /// A request for a project's story is taken whether or not the project has
     /// a story, since it asks for a revision too, and a deleted project's
     /// request is removed.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_request_for_a_story_is_taken_until_the_story_is_written(pool: PgPool) {
         use crate::api::projects;
         let p = projects::create_project(

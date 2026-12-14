@@ -305,7 +305,7 @@ mod tests {
     /// index rows and links, and writes no tombstone, so the same instance
     /// can be stored again when it is near. Past instances, near ones and
     /// events that happen once stay.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn far_instances_of_a_series_are_trimmed_and_can_return(pool: PgPool) {
         stored(&pool, "ev_far", "google_calendar", "far", Some("cal:standup"), "400 days").await;
         stored(&pool, "ev_near", "google_calendar", "near", Some("cal:standup"), "7 days").await;
@@ -331,7 +331,7 @@ mod tests {
 
     /// Phone events that share an EventKit identifier are one series. An
     /// event whose identifier no other event has is left as it is.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn phone_events_with_one_identifier_are_a_series(pool: PgPool) {
         let table = virtues_helpers::ios::EVENTKIT_STREAM_TABLE;
         stored(&pool, "a", table, "AB12:CD_34_2026-12-07T15:00:00Z", None, "4 days").await;

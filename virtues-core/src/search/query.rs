@@ -947,7 +947,7 @@ pub(crate) fn parse_date_filter(raw: &str) -> Option<chrono::DateTime<chrono::Ut
 mod entity_filter_tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_subjects_own_article_survives_its_entity_filter(pool: PgPool) {
         for sql in [
             "INSERT INTO app_pages (id, title, kind, content)

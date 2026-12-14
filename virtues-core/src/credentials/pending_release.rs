@@ -224,7 +224,7 @@ mod tests {
         crate::virtues_api::renew::store_api_key(db, "vk-example").await.unwrap();
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_released_grant_is_forgotten(pool: PgPool) {
         ensure_test_key();
         link_box(&pool).await;
@@ -236,7 +236,7 @@ mod tests {
     }
 
     /// Refused or unreachable, the grant is kept and asked for again.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refused_grant_is_kept_and_tried_again(pool: PgPool) {
         ensure_test_key();
         link_box(&pool).await;
@@ -252,7 +252,7 @@ mod tests {
 
     /// A grant refused as another account's is still kept, but it does not
     /// count as this account's. One refused for any other reason does.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_grant_refused_as_another_accounts_is_not_counted(pool: PgPool) {
         ensure_test_key();
         link_box(&pool).await;
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(kept_count(&pool).await.unwrap(), 1);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unlinked_box_keeps_the_grant_and_asks_nobody(pool: PgPool) {
         ensure_test_key();
         keep(&pool, "cred_bank", "plaid", &bank("at-example")).await.unwrap();
@@ -279,7 +279,7 @@ mod tests {
     /// A daily try that lands between keeping the grant and emptying the
     /// credential neither ends the still-connected bank nor drops the kept
     /// token, which the disconnect then releases.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_grant_still_in_use_is_kept_and_not_released(pool: PgPool) {
         ensure_test_key();
         link_box(&pool).await;
@@ -298,7 +298,7 @@ mod tests {
 
     /// Disconnect, connect another bank under the same credential, disconnect
     /// again: both old banks are released, and a connected one is not.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn each_bank_under_one_credential_is_released(pool: PgPool) {
         ensure_test_key();
         link_box(&pool).await;

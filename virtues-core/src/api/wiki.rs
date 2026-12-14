@@ -1297,7 +1297,7 @@ mod tests {
     /// The gloss is about the page's day, not today: what came after the day
     /// never shows, the day itself is not "before", and a tapback or a deleted
     /// message is not contact.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn person_gloss_counts_messages_up_to_the_day(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_t1', 'Nick')")
             .execute(&pool)
@@ -1337,7 +1337,7 @@ mod tests {
 
     /// The bond is the owner's own words and wins; a category stands in when
     /// there is no bond; blank is nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn person_gloss_says_how_you_know_them(pool: PgPool) {
         sqlx::query(
             "INSERT INTO wiki_people (id, name, bond, relationship_category) VALUES
@@ -1358,7 +1358,7 @@ mod tests {
     }
 
     /// The card's picture is the person's own; blank is none.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn person_gloss_carries_the_picture(pool: PgPool) {
         sqlx::query(
             "INSERT INTO wiki_people (id, name, picture) VALUES
@@ -1377,7 +1377,7 @@ mod tests {
 
     /// Marking a row an animal sticks, and an edit that leaves the field out
     /// leaves it alone.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_person_row_can_be_marked_an_animal(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_r', 'Rufus')").execute(&pool).await.unwrap();
         let req = |v: serde_json::Value| -> UpdateWikiPersonRequest { serde_json::from_value(v).unwrap() };
@@ -1394,7 +1394,7 @@ mod tests {
     /// contacts ingest from replacing it; removing one stores none, also
     /// marked the owner's, and an edit that leaves the picture out touches
     /// neither.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_owner_picture_is_theirs_and_so_is_removing_it(pool: PgPool) {
         sqlx::query(
             r#"INSERT INTO wiki_people (id, name, picture, metadata) VALUES
@@ -1469,7 +1469,7 @@ mod tests {
 
     /// A place is new on the day of its earliest visit, named only when
     /// someone named it; a place visited before is not new.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn day_firsts_finds_places_visited_for_the_first_time(pool: PgPool) {
         place(&pool, "place_home", "Home", true).await;
         place(&pool, "place_museum", "The Ashgrove Museum", true).await;
@@ -1503,7 +1503,7 @@ mod tests {
 
     /// A person is new on the day of their earliest message, and only if they
     /// wrote that day: a message you sent first is not one "from" them.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn day_firsts_finds_people_messaging_for_the_first_time(pool: PgPool) {
         sqlx::query(
             "INSERT INTO wiki_people (id, name) VALUES

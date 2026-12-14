@@ -1100,7 +1100,7 @@ mod sql_console_tests {
     use std::sync::Arc;
     use tower::Service;
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_sql_console_needs_the_owner_proof(pool: sqlx::PgPool) {
         let mac = virtues_iroh::SecretKey::from_bytes(&[43; 32]);
         sqlx::query(
@@ -1145,7 +1145,7 @@ mod sql_console_tests {
     /// A skill answers at `/api/skills/:id`, under its id or the id it had
     /// before ids were names, the list at `/api/skills` and the `/` menu at
     /// its own path; nothing answers under the old paths.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_skill_answers_at_its_path_and_the_menu_at_its_own(pool: sqlx::PgPool) {
         let mac = virtues_iroh::SecretKey::from_bytes(&[44; 32]);
         sqlx::query(
@@ -1200,7 +1200,7 @@ mod sql_console_tests {
     /// The list says what each skill's latest run left: what it said, and
     /// the page it wrote. A run that wrote a page and said nothing counts,
     /// a failed run and a deleted page do not.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_list_says_what_a_skill_last_made(pool: sqlx::PgPool) {
         let mac = virtues_iroh::SecretKey::from_bytes(&[45; 32]);
         sqlx::query(

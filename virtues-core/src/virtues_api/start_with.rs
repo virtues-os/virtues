@@ -76,7 +76,7 @@ mod tests {
         reqwest::Client::builder().no_proxy().build().unwrap()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn it_sends_the_answer_then_null_once_cleared(pool: PgPool) {
         let http = http();
         let (url, seen) = atlas_recording(200).await;
@@ -90,7 +90,7 @@ mod tests {
         assert_eq!(seen.lock().unwrap().take(), Some(json!({ "api_key": "vk-example", "start_with": null })));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refusal_from_atlas_is_an_error(pool: PgPool) {
         let (url, _seen) = atlas_recording(401).await;
         let sent = send(&pool, &http(), &url, "vk-example").await;

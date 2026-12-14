@@ -907,7 +907,7 @@ mod tests {
         assert_eq!(collecting_kind(true, true), Some("collecting"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn first_source_flips_on_cloud_credential_only(pool: sqlx::PgPool) {
         let done = |s: &SetupState, id: &str| {
             s.onboarding

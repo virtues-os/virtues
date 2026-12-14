@@ -1518,7 +1518,7 @@ mod tests {
     /// Someone who first wrote years ago and wrote lately has been around;
     /// someone new, someone gone quiet and you yourself have not. Shown in
     /// name order with the year it started.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn people_who_have_been_around(pool: PgPool) {
         sqlx::query(
             "INSERT INTO wiki_people (id, name, handles) VALUES \
@@ -1567,7 +1567,7 @@ mod tests {
 
     /// With too few written days the skill never starts, so nothing is
     /// left open and no run is made.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn too_few_days_start_no_skill(pool: PgPool) {
         meet_row(&pool, "done", false).await;
         discover(&pool, chrono_tz::UTC).await.unwrap();
@@ -1582,7 +1582,7 @@ mod tests {
 
     /// A run a restart cut off is ended, not run again, so the pass can
     /// finish.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_skill_run_cut_off_by_a_restart_ends(pool: PgPool) {
         meet_row(&pool, "done", true).await;
         discover(&pool, chrono_tz::UTC).await.unwrap();
@@ -1593,7 +1593,7 @@ mod tests {
     }
 
     /// A compose step that was skipped starts no skill.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_skipped_compose_starts_no_skill(pool: PgPool) {
         meet_row(&pool, "skipped", false).await;
         discover(&pool, chrono_tz::UTC).await.unwrap();

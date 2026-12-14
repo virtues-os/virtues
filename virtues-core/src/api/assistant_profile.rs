@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(req.standard_model_id, Some(Some("x/z".to_string())));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_server_calls_its_assistant_ada(pool: PgPool) {
         assert_eq!(get_assistant_name(&pool).await.unwrap(), DEFAULT_ASSISTANT_NAME);
         let (stored,): (Option<String>,) =

@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(link_for(Some("https://l.example/"), Some("not-a-key"), "tok"), None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn share_update_revoke(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
@@ -1232,7 +1232,7 @@ mod tests {
         assert_eq!(list(&pool).await.unwrap().len(), 2);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_live_link_answers_only_its_approved_queries(pool: PgPool) {
         use virtues_door::core::CoreRequest;
         let dir = tempfile::tempdir().unwrap();
@@ -1256,7 +1256,7 @@ mod tests {
         assert!(!answer(&pool, ask(&approved.key)).await.ok, "a revoked link answers nothing");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_restored_database_rebuilds_its_bundles(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
@@ -1290,7 +1290,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_door_key_is_minted_once_and_kept(pool: PgPool) {
         ensure_vault_key();
         let a = door_key(&pool).await.unwrap();
@@ -1302,7 +1302,7 @@ mod tests {
 
     /// A database with no links mints its own key, even with an earlier
     /// database's key file on the disk, as after a reset or a resale.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_fresh_database_ignores_a_leftover_key_file(pool: PgPool) {
         ensure_vault_key();
         let dir = tempfile::tempdir().unwrap();
@@ -1317,7 +1317,7 @@ mod tests {
 
     /// A database that shared links before the key moved into it adopts the
     /// key file its door made, so those links keep working.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_database_with_links_adopts_its_doors_key_file(pool: PgPool) {
         ensure_vault_key();
         let dir = tempfile::tempdir().unwrap();

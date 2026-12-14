@@ -576,7 +576,7 @@ mod tests {
     /// name must not settle introductions. Only the name the person gave to be
     /// called by does, and the birth date is no longer part of it (it moved to
     /// the timeline step).
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_the_preferred_name_settles_introductions(pool: PgPool) -> sqlx::Result<()> {
         std::env::remove_var("VIRTUES_DEV_SKIP_SETUP");
         sqlx::query("INSERT INTO app_user_profile DEFAULT VALUES")
@@ -614,7 +614,7 @@ mod tests {
     /// One credential used to close the step on its own, so someone who
     /// meant to add three had the walk move on after the first. The person
     /// says when they are finished; the button is what says it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn integrations_close_when_the_person_says_so(pool: PgPool) -> sqlx::Result<()> {
         std::env::remove_var("VIRTUES_DEV_SKIP_SETUP");
         sqlx::query("INSERT INTO app_user_profile DEFAULT VALUES")
@@ -654,7 +654,7 @@ mod tests {
 
     /// Drawing chapters settles the timeline and leaves the interview open:
     /// they are two steps, and only the document settles the interview.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn drawn_chapters_settle_the_timeline_not_the_interview(
         pool: PgPool,
     ) -> sqlx::Result<()> {
@@ -722,7 +722,7 @@ mod tests {
 
     /// A fresh box: no key, no BYO, no name, nothing flowing, no document.
     /// Everything open, and nothing locked.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn fresh_box_has_everything_open(pool: PgPool) -> sqlx::Result<()> {
         // The dev skip would mark the account done and defeat the test.
         std::env::remove_var("VIRTUES_DEV_SKIP_SETUP");
@@ -744,7 +744,7 @@ mod tests {
         Ok(())
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn skip_is_the_only_stored_state(pool: PgPool) -> sqlx::Result<()> {
         sqlx::query("INSERT INTO app_user_profile DEFAULT VALUES")
             .execute(&pool)
@@ -773,7 +773,7 @@ mod tests {
     /// devices step used to read a `credentials.device_id` that never existed
     /// and a `sources` table that doesn't either, so this read "skipped" and
     /// named nothing on every box.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn devices_alone_close_the_step_and_are_named(pool: PgPool) -> sqlx::Result<()> {
         std::env::remove_var("VIRTUES_DEV_SKIP_SETUP");
         sqlx::query("INSERT INTO app_user_profile DEFAULT VALUES")

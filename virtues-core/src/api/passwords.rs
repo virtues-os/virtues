@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(label(Some("Work mail"), "example.com"), "Work mail");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_login_is_saved_listed_edited_and_removed(pool: PgPool) {
         ensure_test_key();
         let made = create(&pool, input("example.com/sign-in", "nick@example.com", Some("first-pass")))
@@ -296,7 +296,7 @@ mod tests {
     /// A login sealed under another key, as after a restore that kept the
     /// box's own key, is listed as unreadable beside the good ones, and the
     /// owner can still remove it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn one_unreadable_login_does_not_hide_the_rest(pool: PgPool) {
         use base64::Engine;
         ensure_test_key();
@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(list(&pool).await.unwrap(), vec![good]);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn logins_never_reach_other_kinds(pool: PgPool) {
         ensure_test_key();
         crate::secrets::put(&pool, crate::secrets::Kind::Env, "EXAMPLE_KEY", "v", &serde_json::json!({}))

@@ -430,7 +430,7 @@ mod tests {
     /// is blind to it because `sqlx::query_as` is untyped. The empty case is
     /// included on purpose: the aggregate's type is fixed at plan time, so a
     /// box with no calls yet fails in exactly the same way.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn spend_readers_decode_sums_as_i64(pool: PgPool) {
         let since = chrono::Utc::now() - chrono::Duration::days(30);
 
@@ -500,7 +500,7 @@ mod tests {
 
     /// Calls are counted per model and role, with a row of their own for
     /// calls that carry no role, and nothing from before the window.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn calls_are_counted_per_model_and_role(pool: PgPool) {
         let since = chrono::Utc::now() - chrono::Duration::days(1);
         assert!(calls_by_role(&pool, since).await.unwrap().is_empty());
@@ -542,7 +542,7 @@ mod tests {
     /// A model's role is the one slot using it: the owner's pin when a slot
     /// has one, else the slot's default. A model two slots use, or none, has
     /// no role to name.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_models_role_is_the_one_slot_using_it(pool: PgPool) {
         use crate::api::model_catalog::model_for_slot;
         let standard = model_for_slot(ModelSlot::Standard);

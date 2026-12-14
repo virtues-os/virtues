@@ -152,7 +152,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_relates_links_then_its_project_then_a_person(pool: PgPool) {
         garden(&pool).await;
         assert_eq!(
@@ -170,20 +170,20 @@ mod tests {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_relates_the_chat_that_cites_it_and_its_project(pool: PgPool) {
         garden(&pool).await;
         assert_eq!(routes(&pool, "/page/pg_beds").await, vec!["/chat/c_plan", "/chat/c_seeds"]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_project_relates_its_members_and_a_person_what_names_them(pool: PgPool) {
         garden(&pool).await;
         assert_eq!(routes(&pool, "/project/nb_garden").await, vec!["/chat/c_plan", "/chat/c_seeds", "/page/pg_beds"]);
         assert_eq!(routes(&pool, "/person/pe_david").await, vec!["/chat/c_plan", "/page/pg_david"]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_refs_follow_edits_and_deletions(pool: PgPool) {
         garden(&pool).await;
         run(&pool, "UPDATE app_pages SET content = 'Nothing linked now.' WHERE id = 'pg_notes'").await;
@@ -195,7 +195,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_route_with_no_item_has_nothing_related(pool: PgPool) {
         garden(&pool).await;
         assert!(routes(&pool, "/inbox").await.is_empty());
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(routes(&pool, "/page/pg_beds?view=1").await, vec!["/chat/c_plan", "/chat/c_seeds"]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_links_to_app_routes_are_kept(pool: PgPool) {
         let refs: Vec<String> = sqlx::query_scalar("SELECT r FROM app_text_refs_in($1) AS r ORDER BY r")
             .bind(

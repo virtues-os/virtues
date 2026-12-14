@@ -627,7 +627,7 @@ mod tests {
             .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn new_rows_wait_until_a_run_takes_them_once(pool: PgPool) {
         skill(&pool, "new").await;
         event(&pool, "ev_old", 600, 60).await;
@@ -670,7 +670,7 @@ mod tests {
     /// poll that reaches it later leaves it out. A row written before the
     /// early take that only shows up afterwards, as a late commit does, is
     /// still taken by the ordinary poll.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_row_taken_early_is_not_handed_over_twice(pool: PgPool) {
         skill(&pool, "new").await;
         set_watched_through(&pool, 10).await;
@@ -699,7 +699,7 @@ mod tests {
     }
 
     /// A failed run's rows go to the next run, three runs at most.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_failed_run_gives_its_rows_back_three_times_at_most(pool: PgPool) {
         skill(&pool, "new").await;
         set_watched_through(&pool, 10).await;
@@ -723,7 +723,7 @@ mod tests {
     }
 
     /// A `before` trigger's rows are about a moment, so a failed run keeps them.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_a_new_trigger_gives_rows_back(pool: PgPool) {
         skill(&pool, "before").await;
         set_watched_through(&pool, 10).await;
@@ -742,7 +742,7 @@ mod tests {
         assert_eq!(b.cte().unwrap(), "WITH new_rows AS (SELECT * FROM data_calendar_event WHERE (false) OR id IN ('a', 'o''b')) ");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn new_passes_over_a_backfill_of_old_history(pool: PgPool) {
         skill(&pool, "new").await;
         set_watched_through(&pool, 10).await;
@@ -751,7 +751,7 @@ mod tests {
         assert!(!due(&pool, &skills::get_skill(&pool, "w").await.unwrap()).await.unwrap());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn before_wakes_when_the_start_comes_into_range(pool: PgPool) {
         skill(&pool, "before").await;
         set_watched_through(&pool, 10).await;
@@ -769,7 +769,7 @@ mod tests {
         assert_eq!(ids, ["ev_soon"]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_running_skill_or_one_at_its_limit_lets_rows_wait(pool: PgPool) {
         skill(&pool, "new").await;
         set_watched_through(&pool, 10).await;

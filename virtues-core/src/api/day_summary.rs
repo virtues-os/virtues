@@ -3133,7 +3133,7 @@ mod queue_tests {
     /// still see that night. Narrated, parked and cooling-off days drop out;
     /// a day whose backoff has elapsed comes back; `before` itself is never
     /// offered.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn catchup_candidates_are_due_un_narrated_days_oldest_first(pool: PgPool) {
         collecting_for_a_long_time(&pool).await;
         let before = d(2026, 9, 9);
@@ -3184,7 +3184,7 @@ mod queue_tests {
     /// (the chain's own segmenter gate does that, and yesterday is the one day
     /// worth trying even when its collectors are still landing), so every
     /// difference between running and skipping yesterday is in here.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn day_is_due_matches_the_queue_on_one_day(pool: PgPool) {
         let date = d(2026, 9, 8);
 
@@ -3221,7 +3221,7 @@ mod queue_tests {
 
     /// The queue and the freshest day's check must not drift: a date the queue
     /// would offer is a date `day_is_due` calls due, and the reverse.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn day_is_due_agrees_with_the_queue(pool: PgPool) {
         collecting_for_a_long_time(&pool).await;
         let before = d(2026, 9, 9);
@@ -3252,7 +3252,7 @@ mod queue_tests {
     /// An empty scratch database has no evidence for any day, so the queue
     /// offers nothing — the SQL alone offers ninety candidates, and every one
     /// must be refused by the same gate the segmenter applies.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn next_catchup_day_refuses_days_without_evidence(pool: PgPool) {
         collecting_for_a_long_time(&pool).await;
         let got = next_catchup_day(&pool, d(2026, 9, 9)).await.unwrap();
@@ -3263,7 +3263,7 @@ mod queue_tests {
     /// began collecting. An import fills years of days with messages and
     /// calendar entries, and catch-up would otherwise write up every one of
     /// them inside its horizon without anyone asking.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn catchup_never_reaches_before_collection_began(pool: PgPool) {
         let before = d(2026, 9, 9);
 
@@ -3297,7 +3297,7 @@ mod queue_tests {
 
     /// A server that began collecting today offers the fortnight before it
     /// and nothing older, whatever the horizon would allow.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_server_offers_only_the_fortnight_before_it(pool: PgPool) {
         let today = chrono::Utc::now().date_naive();
         pair_device(&pool, "dev_phone", Some("ios"), today, false).await;
@@ -3307,7 +3307,7 @@ mod queue_tests {
         assert_eq!(c.last(), Some(&(today - chrono::Duration::days(1))));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn record_narration_attempt_counts_and_creates_the_row(pool: PgPool) {
         let date = d(2026, 8, 24);
         assert_eq!(record_narration_attempt(&pool, date).await.unwrap(), 1);
@@ -3350,7 +3350,7 @@ mod queue_tests {
     /// A re-cut replaces the old auto events, spares the one the owner edited
     /// even when the new cut lands on exactly its span (same content-addressed
     /// id), and reports only what it actually created.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn store_replaces_auto_events_and_spares_the_owners(pool: PgPool) {
         let date = d(2026, 8, 25);
         let day = get_or_create_day(&pool, date).await.unwrap();
@@ -3436,7 +3436,7 @@ mod dossier_tests {
     /// showed only the plan.
     /// Both corrections have to reach the prompt or the detective cannot possibly
     /// get this right — it can only reason about lines it is given.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn dossier_carries_device_presence_and_calendar_provenance(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 5, 14).unwrap();
         let (start_str, end_str) = day_boundaries_utc(date, Some("UTC"));
@@ -3524,7 +3524,7 @@ mod dossier_tests {
     ///
     /// And the line carries no counts: "three with Sam (1 sent, 2 received)"
     /// came back in summaries as "a few incoming messages".
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn dossier_carries_message_bursts_with_text_and_time(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 7, 27).unwrap();
         let (start_str, end_str) = day_boundaries_utc(date, Some("UTC"));
@@ -3690,7 +3690,7 @@ mod dossier_tests {
     /// in words. Each of these reached the day page as written: the owner
     /// listed as a companion, a visit logged at its bare coordinates, a move
     /// given in kilometers at so many km/h.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn dossier_names_you_and_only_named_places(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 7, 28).unwrap();
         let (start_str, end_str) = day_boundaries_utc(date, Some("UTC"));
@@ -3802,7 +3802,7 @@ mod dossier_tests {
 
     /// A forced re-cut forgets the fingerprint, and a day with too little in it
     /// stops before any model call — every step's SQL runs against the schema.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_recut_of_a_thin_day_makes_no_model_call(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 7, 29).unwrap();
         get_or_create_day(&pool, date).await.unwrap();
@@ -3833,7 +3833,7 @@ mod dossier_tests {
     /// `narrated_at` read, the page guards and every query the writer
     /// assembles from, and must come back `NotEnough` before any model call,
     /// never `Err`.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn narrate_day_sql_matches_schema(pool: sqlx::PgPool) {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 8, 25).unwrap();
         let out = narrate_day(&pool, date)
@@ -3863,7 +3863,7 @@ mod dossier_tests {
     /// A page nobody has opened takes each new draft, and the draft is
     /// recorded as what the server last wrote, so a later difference between
     /// the two says somebody changed the page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_nobody_opened_takes_the_new_draft(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 8, 24).unwrap();
         let day = get_or_create_day(&pool, date).await.unwrap();
@@ -3898,7 +3898,7 @@ mod dossier_tests {
     /// copies of its text. Opening a page once is enough to make it so, so
     /// the page is kept, and the owner's Rewrite this page is the write that
     /// goes through the CRDT.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_opened_page_is_never_written_through_the_pool(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 8, 26).unwrap();
         let day = get_or_create_day(&pool, date).await.unwrap();
@@ -3930,7 +3930,7 @@ mod dossier_tests {
     /// edition was not recorded reads as holding the owner's edits. Here the
     /// stamp is refused, and neither a first page nor a replacement may land
     /// without it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_lands_with_its_edition_and_stamp_or_not_at_all(pool: PgPool) {
         let first = NaiveDate::from_ymd_opt(2026, 8, 27).unwrap();
         let first_day = get_or_create_day(&pool, first).await.unwrap();
@@ -3973,7 +3973,7 @@ mod dossier_tests {
     /// happened: narration is a first draft of the whole page, and the day
     /// is excluded from the editor that diffs its output against the live
     /// text.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_someone_has_written_in_is_not_redrafted_over(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 8, 28).unwrap();
         let day = get_or_create_day(&pool, date).await.unwrap();
@@ -4013,7 +4013,7 @@ mod dossier_tests {
 
     /// Every refusal narration can make before writing costs no model call,
     /// and only a day that has its page is stamped.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn narration_refuses_before_any_model_call(pool: PgPool) {
         let stamped = |date: NaiveDate| {
             let pool = pool.clone();
@@ -4080,7 +4080,7 @@ mod dossier_tests {
     /// The setup pass's write by explicit date: a day without substance is
     /// skipped before any model call and left unstamped, and a day that has
     /// a page keeps it, also the unopened draft narration would replace.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_requested_day_is_written_once_and_only_with_substance(pool: PgPool) {
         let narrated_at = |date: NaiveDate| {
             let pool = pool.clone();
@@ -4142,7 +4142,7 @@ mod dossier_tests {
 
     /// A day has one writer at a time, across connections, and a writer that
     /// goes away without a word lets the day go.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_has_one_writer_at_a_time(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 8, 29).unwrap();
         let first = try_lock_day(&pool, date).await.unwrap().expect("a free day");
@@ -4277,7 +4277,7 @@ mod dossier_tests {
     /// The rewrite replaces the page, keeps the old one where putting it back
     /// undoes the rewrite, credits the change to the server, and leaves the
     /// owner's notes alone.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_rewrite_replaces_the_page_and_keeps_the_old_one(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 1).unwrap();
         let (yjs, page) = rewritable_day(&pool, date).await;
@@ -4384,7 +4384,7 @@ mod dossier_tests {
     /// outside the editor. Taken for one, the next read rebuilds the doc from
     /// the old text, the rewrite's version holds the OLD page, and the first
     /// editor to open it saves the old page over the new one.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_rewrite_that_could_not_be_saved_yet_is_kept(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
         let (yjs, page) = rewritable_day(&pool, date).await;
@@ -4436,7 +4436,7 @@ mod dossier_tests {
 
     /// FAIL CLOSED: a rewrite that cannot keep the page as it was does not
     /// replace it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_rewrite_that_cannot_keep_the_old_page_changes_nothing(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 2).unwrap();
         let (yjs, page) = rewritable_day(&pool, date).await;
@@ -4470,7 +4470,7 @@ mod dossier_tests {
 
     /// A page that changed while the server was writing is left as it is,
     /// with nothing cut.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_that_changed_while_writing_is_left_as_it_is(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 3).unwrap();
         let (yjs, page) = rewritable_day(&pool, date).await;
@@ -4503,7 +4503,7 @@ mod dossier_tests {
     }
 
     /// A draft too thin to stand for the day is refused, page untouched.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_thin_draft_is_refused(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 5).unwrap();
         let (yjs, page) = rewritable_day(&pool, date).await;
@@ -4527,7 +4527,7 @@ mod dossier_tests {
     /// With their consent the rewrite replaces the owner's words, and clears
     /// their stamp, unless an edit landed after the write: that one is on the
     /// new page, and the next rewrite asks again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_owners_stamp_is_cleared_only_when_nothing_newer_landed(pool: PgPool) {
         for (date, stamp, kept) in [
             (NaiveDate::from_ymd_opt(2026, 9, 6).unwrap(), "now() - interval '1 day'", false),
@@ -4555,7 +4555,7 @@ mod dossier_tests {
     }
 
     /// What counts as the owner's words on a day page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn what_counts_as_your_edits(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 8).unwrap();
         let (_yjs, page) = rewritable_day(&pool, date).await;
@@ -4608,7 +4608,7 @@ mod dossier_tests {
     /// Every refusal the rewrite can make before writing costs no model
     /// call; with consent, a day with nothing in its record goes as far as
     /// the writer, which finds too little and calls nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_rewrite_is_refused_before_any_model_call(pool: PgPool) {
         let yjs = crate::server::yjs::YjsState::new(pool.clone());
 
@@ -4671,7 +4671,7 @@ mod dossier_tests {
     /// The owner's rewrite of a day page that holds blocks goes through its
     /// document, so an editor open on it receives it, and the edition it
     /// records is what the page says, so nothing reads as the owner's.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rewrite_of_a_tree_day_page_reaches_an_open_editor_and_leaves_no_owner_edit(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 2).unwrap();
         let (yjs, page) = day_moving_to_blocks(&pool, date, ESCAPED_PAGE).await;
@@ -4696,7 +4696,7 @@ mod dossier_tests {
     /// rejected yet is not rewritten: the rewrite is refused as waiting on
     /// it before the writer runs, with consent or without, and a draft
     /// written over it is refused the same way, the page unchanged.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_rewrite_waits_for_the_owners_pending_suggestion(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 7).unwrap();
         let (yjs, page) = day_moving_to_blocks(&pool, date, ESCAPED_PAGE).await;
@@ -4728,7 +4728,7 @@ mod dossier_tests {
     /// A day page moved to blocks reads as the server's, with its edition
     /// and without one: neither the escapes its export writes nor the
     /// versions its move cut count as the owner's.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn has_your_edits_is_false_for_a_moved_article(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 3).unwrap();
         let (yjs, page) = day_moving_to_blocks(&pool, date, ESCAPED_PAGE).await;
@@ -4751,7 +4751,7 @@ mod dossier_tests {
     /// The edition is compared with the page as this server writes both: an
     /// edition spelled as an earlier export wrote it reads as no edit, and a
     /// sentence of the owner's still reads as one.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn has_your_edits_survives_a_changed_export(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 5).unwrap();
         let (yjs, page) = day_moving_to_blocks(&pool, date, ESCAPED_PAGE).await;
@@ -4775,7 +4775,7 @@ mod dossier_tests {
 
     /// Once a day page holds blocks, narration leaves it as it is: it has
     /// its document, and a write through the pool would fork it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn narration_after_the_move_keeps_the_page(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2026, 9, 6).unwrap();
         let (yjs, page) = day_moving_to_blocks(&pool, date, ESCAPED_PAGE).await;
@@ -4792,7 +4792,7 @@ mod dossier_tests {
     /// from writing it again (also once the trash has purged the page), and
     /// is undone by putting the page back. A Write it again that cannot
     /// write leaves the removal as it was.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_removed_day_page_stays_removed_until_its_owner_says_otherwise(pool: PgPool) {
         use crate::api::trash::{self, TrashKind};
         let date: NaiveDate = "2026-01-05".parse().unwrap();

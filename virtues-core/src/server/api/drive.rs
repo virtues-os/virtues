@@ -1074,7 +1074,7 @@ mod page_file_tests {
         page_file_states(pool, &[id.to_string()]).await.unwrap().remove(id).unwrap()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_file_is_stored_under_the_id_its_block_holds(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app(&pool, &drive);
@@ -1095,7 +1095,7 @@ mod page_file_tests {
         assert_eq!(body["id"], ID);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_id_another_file_has_is_refused_and_that_file_left_as_it_is(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app(&pool, &drive);
@@ -1124,7 +1124,7 @@ mod page_file_tests {
         assert_eq!((row.path.as_str(), row.size_bytes), ("notes.txt", 5));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_id_of_another_shape_is_refused(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app(&pool, &drive);
@@ -1136,7 +1136,7 @@ mod page_file_tests {
 
     /// While the bytes arrive, every device asking learns how far; an upload
     /// cut off says so, with its reason, and the file is not stored.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn how_an_upload_stands_while_it_arrives_and_after_it_stops(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app(&pool, &drive);
@@ -1180,7 +1180,7 @@ mod page_file_tests {
     /// stream: hyper drops the handler's future) is said to have stopped at
     /// once, short of a refusal, and how long ago. Nothing said it: it read
     /// as arriving, then as gone quiet, never as cut off.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_upload_whose_request_is_dropped_says_it_stopped(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app(&pool, &drive);
@@ -1216,7 +1216,7 @@ mod page_file_tests {
     /// the newer, which goes on arriving and is stored. Every device read
     /// the file as stopped, then "didn't finish uploading" with Remove,
     /// while its bytes still arrived.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_older_requests_stop_is_no_stop_of_the_file_sent_again(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app(&pool, &drive);
@@ -1274,7 +1274,7 @@ mod page_file_tests {
     /// the quiet spell: the server stops reading, answers, and every device
     /// asking hears it stopped and that it may be sent again, never that it
     /// is still arriving.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_upload_gone_quiet_stops_and_says_so(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app_within(&pool, &drive, std::time::Duration::from_millis(300));
@@ -1386,7 +1386,7 @@ mod page_file_tests {
     /// the trash makes room, and the same file sent again is stored. Said as
     /// a refusal, every other device stopped asking for good, and kept
     /// saying the file never finished after it was stored.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_upload_with_no_room_stops_short_of_a_refusal_and_is_stored_once_there_is(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let disk = Disk::with_room(&dir, 0);
@@ -1411,7 +1411,7 @@ mod page_file_tests {
     /// no room: it answers with the file stored however full the box is
     /// now. Refused for want of room, the sending device gave up on a file
     /// every other device draws.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_retry_of_a_stored_file_is_answered_stored_on_a_full_box(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let disk = Disk::with_room(&dir, ROOM);
@@ -1429,7 +1429,7 @@ mod page_file_tests {
     /// Room is judged once: an upload that finds the last of it taken
     /// between two checks (another upload landing first) stops short of a
     /// refusal, or is stored, never refused.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_upload_that_loses_the_last_room_is_never_refused(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let disk = Disk::with_room(&dir, 1);
@@ -1443,7 +1443,7 @@ mod page_file_tests {
 
     /// A refusal is said as one, so devices asking stop asking: the device
     /// that holds the file does not send it again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refused_upload_says_it_was_refused(pool: PgPool) {
         let (_dir, drive) = scratch_drive();
         let app = app(&pool, &drive);

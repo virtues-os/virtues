@@ -211,7 +211,7 @@ mod tests {
         assert!(err.contains("no Spotify listening history"), "{err}");
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_second_import_of_the_same_plays_adds_nothing(pool: PgPool) {
         let plays: Vec<Play> = serde_json::from_str::<serde_json::Value>(&extended())
             .unwrap()
@@ -263,7 +263,7 @@ mod tests {
         assert_ne!(key, download.source_stream_id, "the times must agree to the second");
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_download_replaces_the_recent_estimate_and_nothing_replaces_a_download(pool: PgPool) {
         let (download, recent) = the_same_play_twice();
         let row = |pool: PgPool| async move {

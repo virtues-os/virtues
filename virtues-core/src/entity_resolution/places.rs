@@ -1604,7 +1604,7 @@ mod tests {
 
     /// The rebuild deletes a place only when nothing points at it and the
     /// person never touched it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_untouched_empty_places_are_deleted(pool: sqlx::PgPool) {
         let place = |id: &str, name: &str| {
             let (id, name) = (id.to_string(), name.to_string());

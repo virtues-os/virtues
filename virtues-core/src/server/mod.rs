@@ -1799,7 +1799,7 @@ mod owner_proof_route_tests {
         (status, code)
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_gated_routes_need_the_proof_and_a_reveal_is_logged(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
@@ -1897,7 +1897,7 @@ mod owner_proof_route_tests {
     /// The terminal and its paste, the box's admin shell: each refuses the
     /// Mac without a proof, gets past the check with one, and refuses the same
     /// proof a second time. A chat turn and an Allow on its card need none.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_admin_routes_need_the_proof(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
@@ -1991,7 +1991,7 @@ mod owner_proof_route_tests {
     /// A Start over proof works once. A replay after a real Start over would
     /// be refused for the revoked device alone, so this spends the nonce on
     /// a refused request first and then sends the same proof to Start over.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_start_over_proof_works_once(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \

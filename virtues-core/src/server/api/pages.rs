@@ -525,7 +525,7 @@ mod tests {
         body["error"].as_str().expect("the body names an error")
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_says_its_format_and_the_contracts_on_both_sides(pool: PgPool) {
         let (mut app, _) = app(&pool);
         let version = virtues_document::contract().version;
@@ -549,7 +549,7 @@ mod tests {
 
     /// A markdown page that cannot move opens as markdown, as it was: the
     /// app shows it read only, and the open is no error.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_that_cannot_move_opens_as_markdown(pool: PgPool) {
         let (mut app, _) = app(&pool);
         let lossy = page_as(&pool, "![see [the plan](/page/page_1)](https://example.com/x.png)\n", PageFormat::Markdown).await;
@@ -561,7 +561,7 @@ mod tests {
 
     /// Block pages are on by default: a page created with no format holds
     /// blocks.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_is_created_as_blocks_by_default(pool: PgPool) {
         let (mut app, _) = app(&pool);
         let (status, body) = call(
@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(body["format"], "tree");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn text_put_on_a_block_page_is_refused_and_nothing_written(pool: PgPool) {
         let (mut app, _) = app(&pool);
         let tree = page_as(&pool, "Lunch.\n", PageFormat::Tree).await;
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(stored(&pool, &tree).await, before);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn appending_to_a_block_page_says_what_the_conversion_changed(pool: PgPool) {
         let (mut app, _) = app(&pool);
         let tree = page_as(&pool, "## Plan\n", PageFormat::Tree).await;
@@ -641,7 +641,7 @@ mod tests {
 
     /// The markdown route reads the live document: an editor's keystroke
     /// shows before the debounced save writes it to the database.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn markdown_reads_an_editors_edit_before_it_is_saved(pool: PgPool) {
         use futures::SinkExt;
         use yrs::{updates::decoder::Decode, ReadTxn, Text, Transact, WriteTxn, XmlFragment, XmlOut};
@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn versions_are_cut_by_the_server_and_read_back_by_format(pool: PgPool) {
         let (mut app, yjs) = app(&pool);
         let tree = page_as(&pool, "## Plan\n\nLunch.\n", PageFormat::Tree).await;
@@ -749,7 +749,7 @@ mod tests {
         assert!(detail.get("html").is_none(), "{detail}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_restore_answers_by_route(pool: PgPool) {
         let (mut app, yjs) = app(&pool);
         let tree = page_as(&pool, "Lunch.\n", PageFormat::Tree).await;
@@ -817,7 +817,7 @@ mod tests {
     /// The page's row is read after its document is built, so the GET that
     /// first builds an article's document answers with the blocks it moved
     /// to: their format, contract and lineage, and that it is an article.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn get_moves_an_article_and_says_tree_lineage_and_kind(pool: PgPool) {
         let (mut app, _) = app_with(&pool, YjsState::with_tree_articles(pool.clone(), true));
         let article = crate::api::wiki_articles::create_article(
@@ -860,7 +860,7 @@ mod tests {
 
     /// The markdown door reads the text before the format, so an article
     /// its read moved to blocks answers as blocks.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn markdown_door_reads_the_text_first(pool: PgPool) {
         let (mut app, _) = app_with(&pool, YjsState::with_tree_articles(pool.clone(), true));
         let article =
@@ -874,7 +874,7 @@ mod tests {
     }
 
     /// The default pages answer by key, and a trashed one is left out.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn default_pages_list_the_ones_that_still_exist(pool: PgPool) {
         let (mut app, _) = app(&pool);
         crate::api::default_pages::ensure(&pool).await.unwrap();

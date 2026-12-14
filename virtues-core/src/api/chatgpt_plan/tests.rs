@@ -94,7 +94,7 @@ fn our_model(slot: ModelSlot) -> String {
     crate::api::model_catalog::model_for_slot(slot)
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_sign_in_stores_the_plan_and_the_next_one_reuses_its_client(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -214,7 +214,7 @@ async fn a_sign_in_stores_the_plan_and_the_next_one_reuses_its_client(pool: PgPo
     assert!(!q.contains_key("agent_name_hint"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_sign_in_that_cannot_finish_stores_nothing(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -272,7 +272,7 @@ async fn a_sign_in_that_cannot_finish_stores_nothing(pool: PgPool) {
     assert_eq!(route_for_checked(&pool, None).await.unwrap(), Route::Wallet);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn the_token_is_refreshed_once_and_its_replacement_kept(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -345,7 +345,7 @@ async fn the_token_is_refreshed_once_and_its_replacement_kept(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_background_call_goes_to_the_plan_and_is_recorded(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -394,7 +394,7 @@ async fn a_background_call_goes_to_the_plan_and_is_recorded(pool: PgPool) {
     assert_eq!(feature, "day_summary");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_tool_call_round_trip_streams_through_the_chat_reader(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -470,7 +470,7 @@ async fn a_tool_call_round_trip_streams_through_the_chat_reader(pool: PgPool) {
     assert_eq!(sent["tools"][0]["name"], "sql_query");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_401_refreshes_and_asks_once_more_and_a_second_ends_the_sign_in(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -511,7 +511,7 @@ async fn a_401_refreshes_and_asks_once_more_and_a_second_ends_the_sign_in(pool: 
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_usage_limit_is_the_plans_sentence_and_never_the_wallet(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -542,7 +542,7 @@ async fn a_usage_limit_is_the_plans_sentence_and_never_the_wallet(pool: PgPool) 
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn images_and_audio_never_go_to_the_plan(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -592,7 +592,7 @@ async fn images_and_audio_never_go_to_the_plan(pool: PgPool) {
     assert!(stub.with(|s| s.requests.is_empty()), "nothing reached the plan");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn signing_out_ends_the_session_and_keeps_the_registration(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -632,7 +632,7 @@ async fn signing_out_ends_the_session_and_keeps_the_registration(pool: PgPool) {
     assert!(load(&pool).await.unwrap().is_none());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn the_status_names_each_slots_model_and_says_when_the_sign_in_ended(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -780,7 +780,7 @@ fn media_and_the_media_slots_are_not_text() {
     ));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn the_confirmation_is_due_once_per_server(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -825,7 +825,7 @@ async fn finish_with_error(pool: &PgPool, stub: &Stub, error: &str) -> Refused {
     .unwrap_err()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_client_refused_at_authorize_is_forgotten_and_the_next_sign_in_registers(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -893,7 +893,7 @@ async fn a_client_refused_at_authorize_is_forgotten_and_the_next_sign_in_registe
     assert_eq!(saved_client(pool.clone(), stub.clone()).await, CLIENT_ID);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn signing_out_during_a_refresh_revokes_the_token_the_refresh_stored(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;
@@ -923,7 +923,7 @@ async fn signing_out_during_a_refresh_revokes_the_token_the_refresh_stored(pool:
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_recorder_labels_a_call_where_the_door_sends_it(pool: PgPool) {
     crate::credentials::ensure_test_key();
     let stub = Stub::start().await;

@@ -65,7 +65,7 @@ async fn dial(key: SecretKey, server: &SecretKey, port: u16) -> VirtuesIrohClien
 
 /// The Mac makes a scan code the way `create_handoff` does, and the phone
 /// that scans it is paired and can reach the server as itself.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn a_scan_code_from_the_mac_pairs_the_phone(pool: PgPool) {
     let mac_seed = [51u8; 32];
     let mac_key = SecretKey::from_bytes(&mac_seed);

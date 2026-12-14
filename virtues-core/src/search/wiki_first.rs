@@ -382,7 +382,7 @@ mod tests {
         assert!(clip(&long, 100).is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_named_person_and_a_narrow_range_lead_with_their_articles(pool: PgPool) {
         for sql in [
             "INSERT INTO wiki_people (id, name, relationship_category)

@@ -471,7 +471,7 @@ mod tests {
 
     /// The box looks up the requesting device's own key and kind, and the
     /// console needs no proof and no row.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_box_checks_against_the_devices_stored_key(pool: PgPool) {
         for (id, kind, seed) in [("dev_mac", "desktop_app", 11u8), ("dev_agent", AGENT_KIND, 12u8)] {
             sqlx::query(

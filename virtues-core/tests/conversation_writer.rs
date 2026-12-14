@@ -22,7 +22,7 @@ fn msg(message_id: &str, role: &str, content: &str) -> ConversationMsg {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
 async fn messages_write_once_against_the_schema(pool: PgPool) {
     let batch = [
         msg("r-1", "user", "How long to paddle 20 km?"),

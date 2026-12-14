@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(said("user", "hello", Some(&serde_json::json!([]))), ("hello".to_string(), 0));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_freezes_to_its_visible_words(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_t', 'Double dates', 3)")
             .execute(&pool)

@@ -518,7 +518,7 @@ mod tests {
 
     /// An unchanged event is not rewritten, a changed one is, and only this
     /// calendar's Outlook rows that Graph stopped listing are tombstoned.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn rereading_a_window_writes_only_changes_and_tombstones_what_is_gone(pool: PgPool) {
         let first = write_events(&pool, &cal(), &[event(), event()]).await.unwrap();
         assert_eq!((first.changed, first.seen.len()), (1, 1));

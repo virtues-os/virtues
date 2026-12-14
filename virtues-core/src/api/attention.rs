@@ -824,7 +824,7 @@ mod tests {
         assert!(items[0].key.starts_with("source:cred_a:expiring:"));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_sessions_ending_soon_are_listed(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO credentials (id, key, name, status, secrets_ciphertext, expires_at, next_refresh_at) VALUES \
@@ -887,7 +887,7 @@ mod tests {
     /// A scheduled run with something to read is in the Inbox until the
     /// owner opens the skill; a failed sync is there until a run succeeds;
     /// and the rows a run wrote add up on the run.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn skill_results_and_failures_reach_the_inbox(pool: sqlx::PgPool) {
         let db = Database::from_pool(pool.clone());
         sqlx::query(

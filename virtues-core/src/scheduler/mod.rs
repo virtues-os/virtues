@@ -561,7 +561,7 @@ mod tests {
     /// When the clocks go back, a re-registered job wakes again for times in
     /// the repeated hour. Its slot is already claimed, so it does not run
     /// twice; the next new slot still runs.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_slot_is_claimed_once(pool: PgPool) {
         sqlx::query("INSERT INTO app_skills (id, name, owner, schedule, command) VALUES ('tick', 'Tick', 'user', '0 30 1 * * *', '[\"true\"]')")
             .execute(&pool)
@@ -579,7 +579,7 @@ mod tests {
     // applies `core/migrations` automatically. Set DATABASE_URL when running.
     /// A window's run is written down before the wait, so a restart finds it,
     /// and two tasks reaching it start it once.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_waiting_run_survives_a_restart_and_starts_once(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, schedule, command) VALUES
@@ -602,7 +602,7 @@ mod tests {
         assert!(slots::pending_runs(&pool).await.unwrap().is_empty());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_restart_resumes_a_due_run_and_drops_a_late_one(pool: PgPool) {
         insert_skill(&pool, "soon", "0 0 7 * * *").await;
         insert_skill(&pool, "late", "0 0 7 * * *").await;
@@ -616,7 +616,7 @@ mod tests {
         assert_eq!(slots::pending_runs(&pool).await.unwrap(), vec![("soon".to_string(), soon)]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn test_scheduler_creation(pool: PgPool) {
         let yjs_state = YjsState::new(pool.clone());
         let result = Scheduler::new(pool, yjs_state).await;
@@ -658,7 +658,7 @@ mod tests {
     /// while the box is running has its skill rows written by reconcile, and
     /// the scheduler must pick them up without a restart. Before this, jobs
     /// were registered once at boot and a later row simply never fired.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn picks_up_skills_created_after_the_first_sync(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "empty catalog");
@@ -671,7 +671,7 @@ mod tests {
 
     /// A skill whose account needs a new sign-in has nothing to run with, so
     /// it is not scheduled, and it is picked up once the account is active.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn leaves_a_skill_unscheduled_while_its_account_needs_a_sign_in(pool: PgPool) {
         let set_status = |status: &'static str| {
             let pool = pool.clone();
@@ -714,7 +714,7 @@ mod tests {
 
     /// Retiming a skill in the UI has to take effect, so a changed cron must
     /// read as a change and not as "already registered".
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn reregisters_an_skill_whose_cron_changed(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 * * * *").await;
@@ -736,7 +736,7 @@ mod tests {
     /// tokio-cron-scheduler, so a daily 9:00 fires at 8:00 or 10:00 until the
     /// job is registered again. The sync pass must re-register it, and must
     /// not treat it as retimed: the slot pointer still belongs to its schedule.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn reregisters_a_job_whose_utc_offset_changed(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 9 * * *").await;
@@ -790,7 +790,7 @@ mod tests {
     /// Before this, nothing anywhere recorded when a skill was *supposed* to
     /// run — which is why a box that was off could not know it had missed
     /// anything, and why "expected but didn't run" was uncomputable.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn sync_seeds_the_slot_pointer(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 7 * * *").await;
@@ -805,7 +805,7 @@ mod tests {
     /// A newly scheduled skill has missed nothing — it did not exist yet.
     /// Seeding must never look like a missed slot, or every skill would fire
     /// once the moment it was created.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_freshly_seeded_skill_does_not_catch_up(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 7 * * *").await;
@@ -818,7 +818,7 @@ mod tests {
 
     /// The box was asleep at 7am. On waking, the daily slot is owed and inside
     /// its period, so it is caught up once and the pointer advances.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_missed_daily_slot_is_caught_up_once(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 7 * * *").await;
@@ -839,7 +839,7 @@ mod tests {
     /// A 15-minute sync that missed a tick is served by the next tick, not by
     /// a backfill. The pointer still advances — otherwise it would read as
     /// overdue forever and nag from the needs-attention strip.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_missed_frequent_slot_advances_without_catching_up(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 */15 * * * *").await;
@@ -857,7 +857,7 @@ mod tests {
     /// Retiming must not leave the old schedule's owed slot behind: it would
     /// read as permanently overdue, and could fire a catch-up for a slot the
     /// new schedule does not have.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn retiming_reseeds_the_pointer(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 7 * * *").await;
@@ -879,7 +879,7 @@ mod tests {
     /// so this was covered in practice, but the query never said so — and
     /// `slots::overdue` DID filter archived rows, so the two disagreed about
     /// what counts as live.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_finished_skill_is_never_scheduled(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 7 * * *").await;
@@ -905,7 +905,7 @@ mod tests {
 
     /// Disabling or deleting a skill must unregister it, or a disconnected
     /// source would keep firing until the next restart.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn drops_disabled_and_deleted_skills(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
         insert_skill(&pool, "a", "0 0 * * * *").await;

@@ -247,7 +247,7 @@ mod tests {
     /// A shipped skill keeps its name when a row of yours with no template
     /// would spell the same one, whichever row the database lists first; and
     /// one account's row with no template left keeps its old id.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_shipped_skill_keeps_its_name_from_a_row_of_yours(pool: PgPool) {
         let catalog = [template("charts", false)];
         sqlx::query("INSERT INTO credentials (id, key, name, status, secrets_ciphertext) VALUES ('cred_abc', 'mysync', 'Mine', 'active', 'x')")
@@ -274,7 +274,7 @@ mod tests {
 
     /// Rows move with their runs and table versions, the stores that keep an
     /// id by value follow, and a second pass changes nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rows_move_to_their_names_and_what_names_them_follows(pool: PgPool) {
         let catalog = [template("google-gmail-sync", true), template("user/water-log", false)];
         for (id, name, owner) in [
@@ -360,7 +360,7 @@ mod tests {
     /// A pin at `/site/`, a `site:` background, today's choice and the saved
     /// looks move to the current spellings, with the looks in their order,
     /// and a second pass leaves all of it as it is.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_site_pin_background_and_looks_are_rewritten_once(pool: PgPool) {
         for (id, url) in [
             ("pin_1", "/site/water-log"),
@@ -441,7 +441,7 @@ mod tests {
     /// `/applet/` that never moved because the skill was pinned again at
     /// `/site/`. The `/site/` pin is the one that still opened, so it takes
     /// the new address and the other stays where it was.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_skill_pinned_under_both_earlier_addresses_moves_the_pin_that_opened(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, former_id) \
@@ -467,7 +467,7 @@ mod tests {
 
     /// A saved look moves even when its list also holds entries that are
     /// not looks, and those entries stay in their places.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_look_moves_beside_entries_that_are_not_looks(pool: PgPool) {
         sqlx::query(
             r#"UPDATE app_assistant_profile SET ui_preferences = '{
@@ -492,7 +492,7 @@ mod tests {
 
     /// Preferences in a shape the app does not write are left as they are:
     /// `looks` that is not a list, and today's choice that is not an object.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn preferences_in_another_shape_are_left_alone(pool: PgPool) {
         let odd = serde_json::json!({ "looks": { "background": "site:water-log" }, "background_today": "site:water-log", "background": 7 });
         sqlx::query("UPDATE app_assistant_profile SET ui_preferences = $1").bind(&odd).execute(&pool).await.unwrap();

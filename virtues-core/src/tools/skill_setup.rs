@@ -747,7 +747,7 @@ mod tests {
 
     /// A gate that reads `new_rows` plans when the trigger has a data
     /// trigger to fill it, and is a finding when it has none.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn run_sql_reads_new_rows_only_with_a_data_trigger(pool: PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let sql = "select title from new_rows where title ilike '%review%'";
@@ -773,7 +773,7 @@ mod tests {
     }
 
     /// Setup says so when a data-triggered gate reads the watched table.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn setup_finds_a_gate_that_skips_new_rows(pool: PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let draft = |gate: &str| {
@@ -793,7 +793,7 @@ mod tests {
     /// Setup declares a skill's settings as text. A `{{name}}` in the
     /// prompt with no setting is a finding on the prompt, and values sent to
     /// setup are pointed at `edit`.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn setup_declares_settings_and_checks_the_prompts_names(pool: PgPool) {
         let draft = |settings: Option<&str>| {
             let mut args = serde_json::json!({
@@ -824,7 +824,7 @@ mod tests {
 
     /// A built-in skill's name with `tools` is refused for `tools`, by the
     /// parameter's name, with what to do instead, and nothing else.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_built_in_skills_tools_are_refused_by_their_parameter(pool: PgPool) {
         let draft = Draft::parse(&serde_json::json!({
             "name": "Weekly review", "prompt": "Review my week.", "trigger": "every sunday at 19:00", "tools": ["sql_query"],
@@ -837,7 +837,7 @@ mod tests {
     }
 
     /// A view that links its runtime from the box's root is a finding.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_view_links_its_runtime_without_a_leading_slash(pool: PgPool) {
         let draft = Draft::parse(&serde_json::json!({
             "name": "Water log", "description": "Counts your water.",
@@ -852,7 +852,7 @@ mod tests {
     /// A typo in a table name is the failure the authoring contract calls out
     /// as unmachine-checkable, and it is a token, so it is checkable after
     /// all. This is the exact example the plan gives.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_prompt_naming_a_table_that_does_not_exist_is_a_finding(pool: PgPool) {
         let out = check_prompt_tables(
             &pool,
@@ -870,7 +870,7 @@ mod tests {
 
     /// Real tables, and prose that merely rhymes with one, must stay silent —
     /// a check that cries wolf gets ignored, which is worse than no check.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn real_tables_and_ordinary_prose_produce_nothing(pool: PgPool) {
         let out = check_prompt_tables(
             &pool,

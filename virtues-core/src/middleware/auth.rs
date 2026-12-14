@@ -418,7 +418,7 @@ mod tests {
 
     /// An agent device reaches `/api/mcp` and is refused everywhere else; a
     /// desktop app's key is not limited the same way.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_agent_device_reaches_only_the_mcp_endpoint(pool: PgPool) {
         let key = |seed: u8| virtues_iroh::SecretKey::from_bytes(&[seed; 32]).public();
         for (id, kind, seed) in [("dev_agent", AGENT_KIND, 7u8), ("dev_mac", "desktop_app", 8u8)] {
@@ -454,7 +454,7 @@ mod tests {
     /// A phone's upload says what its streams are doing, in the form the
     /// reach plugin writes (`stream_state::header_value`). The report lands
     /// on that phone's row, and a header that does not parse changes nothing.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_proven_phone_s_stream_report_is_stored(pool: PgPool) {
         let key = virtues_iroh::SecretKey::from_bytes(&[11; 32]).public();
         sqlx::query(
@@ -653,7 +653,7 @@ mod tests {
     /// previously reported app version, and an app change under an unchanged
     /// UI bundle must still write (the old sha-only guard would have skipped
     /// exactly the write that records a native app update).
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn record_client_build_merges_and_guards(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label) \

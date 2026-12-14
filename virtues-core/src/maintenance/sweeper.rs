@@ -253,7 +253,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_old_quiet_runs_of_a_source_sync_are_deleted(pool: PgPool) {
         sqlx::query("INSERT INTO credentials (id, key, name, status, secrets_ciphertext) VALUES ('cred_g', 'google', 'Google', 'active', 'x')")
             .execute(&pool)

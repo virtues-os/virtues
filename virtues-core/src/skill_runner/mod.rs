@@ -2138,7 +2138,7 @@ mod tests {
 
     /// A `run` SQL that finds nothing records a skipped run and calls no
     /// model; one with no prompt after it reports its rows as the run.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn run_sql_with_no_rows_skips_the_prompt(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         sqlx::query(
@@ -2207,7 +2207,7 @@ mod tests {
 
     /// A data trigger's run reads the rows waiting for it as `new_rows`, and
     /// takes them: the next poll-started run finds nothing and leaves no row.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_data_run_takes_the_rows_waiting_for_it_once(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         watching_skill(&pool, "watch", None, Some("select title from new_rows where title <> 'Review'")).await;
@@ -2221,7 +2221,7 @@ mod tests {
 
     /// A required setting with no value keeps a skill from running, with a
     /// sentence that names it; a value lets it run.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_required_setting_with_no_value_is_not_ready(pool: sqlx::PgPool) {
         gate_skill(&pool, "trip-notes", "select 1", r#"["manual"]"#, "{}").await;
         let skill = skills::get_skill(&pool, "trip-notes").await.unwrap();
@@ -2268,7 +2268,7 @@ mod tests {
 
     /// `after <skill>`: a run that ends with a record starts the skill that
     /// names it, and a run that ends with none starts nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_that_did_something_starts_the_skill_after_it(pool: sqlx::PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
@@ -2294,7 +2294,7 @@ mod tests {
 
     /// An `after` start that finds the skill running is made again when that
     /// run ends.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_start_skipped_for_a_running_skill_is_made_when_the_run_ends(pool: sqlx::PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
@@ -2313,7 +2313,7 @@ mod tests {
 
     /// When a run ends having written something, a data trigger takes the
     /// new rows at once, and a failed run gives them back for the next one.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rows_are_taken_early_and_given_back_by_a_failed_run(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         watching_skill(&pool, "early-watch", None, Some("select title from new_rows")).await;
@@ -2353,7 +2353,7 @@ mod tests {
     /// rows back, and the watermark has already passed them. The run keeps
     /// its batch on its row, and on boot the rows go back and the run is
     /// marked interrupted. The next poll takes them again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_restart_gives_back_the_rows_of_a_run_it_cut_off(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         watching_skill(&pool, "cut_off", None, Some("select title from new_rows")).await;
@@ -2381,7 +2381,7 @@ mod tests {
 
     /// The prompt is handed the rows that woke it as `new_rows`, whether or
     /// not `run` returned them.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_prompt_reads_the_rows_that_woke_it(pool: sqlx::PgPool) {
         watching_skill(&pool, "said", Some("Say what is new."), Some("select 1")).await;
         let skill = skills::get_skill(&pool, "said").await.unwrap();
@@ -2395,7 +2395,7 @@ mod tests {
 
     /// When a poll's rows are gone by the time its run starts, the run
     /// leaves no row and calls no model.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_data_run_whose_rows_are_gone_starts_nothing(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         watching_skill(&pool, "gone", Some("Say what is new."), None).await;
@@ -2412,7 +2412,7 @@ mod tests {
     /// a clock gate like `extract(hour from now()) < 8` would otherwise skip
     /// what they typed. Same shape as the catch-up × time-of-day trap, same
     /// answer as rate caps exempting "Run now".
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn run_sql_does_not_swallow_a_message(pool: sqlx::PgPool) {
         let deps = RunnerDeps {
             db: pool.clone(),
@@ -2451,7 +2451,7 @@ mod tests {
     /// Speech starts a run that may only read and add. A program is not
     /// held to that, so a run marked as said aloud fails before it starts.
     /// The program here would write a file if it ran.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn speech_does_not_start_a_program(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         let ran = std::env::temp_dir().join(format!("virtues-said-{}", uuid::Uuid::new_v4()));
@@ -2490,7 +2490,7 @@ mod tests {
 
     /// A run started by speech starts no other skill when it ends, though it
     /// succeeded and wrote records. The same end from any other run does.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_started_by_speech_starts_no_skill_after_it(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         sqlx::query(
@@ -2524,7 +2524,7 @@ mod tests {
     /// A shipped skill's code state survives reconcile. Reconcile replaces a
     /// shipped skill's config with the manifest's, and while syncs kept
     /// their cursors in config, every boot reset every cursor.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_shipped_skills_state_survives_a_reconcile(pool: sqlx::PgPool) {
         crate::skill_templates::reconcile_templates(&pool).await.expect("reconcile");
         let set = sqlx::query(
@@ -2548,7 +2548,7 @@ mod tests {
 
     /// The code's state comes back on the next run even after its config is
     /// replaced, which is what reconcile does to a shipped skill on boot.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_cursor_survives_its_config_being_replaced(pool: sqlx::PgPool) {
         let deps = RunnerDeps {
             db: pool.clone(),
@@ -2590,7 +2590,7 @@ mod tests {
     /// A cursor left in `config` is laid over `state` on every run, so the
     /// sync restarts from it each time. Migration 0092 moves such keys into
     /// `state`, keeps the newer `state` value, and leaves manifest keys alone.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn migration_0092_moves_a_stale_cursor_out_of_config(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, command, config, state) VALUES \
@@ -2617,7 +2617,7 @@ mod tests {
     }
 
     /// `message` still has to be granted like any other trigger.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_skill_that_does_not_take_messages_refuses_one(pool: sqlx::PgPool) {
         let deps = RunnerDeps {
             db: pool.clone(),
@@ -2766,7 +2766,7 @@ mod skill_stderr_tests {
     /// lately and there is a project that is not archived, so the skill's
     /// second step can file it. With no such project, or no record lately,
     /// it does not.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_gate_passes_for_a_new_record_only_with_an_open_project(pool: PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
@@ -2802,7 +2802,7 @@ mod skill_stderr_tests {
     /// weeks unless it failed before. It runs on the reader login, so this
     /// also proves the login may read the three session tables. Every line is
     /// invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_conversation_gate_passes_exactly_when_a_conversation_is_due(pool: PgPool) {
         use crate::sessionize::{summaries, Kind};
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
@@ -2881,7 +2881,7 @@ mod skill_stderr_tests {
     /// ordinary talk passes the gate. It runs on the reader login, so this
     /// also proves the login may read transcripts, projects and tasks. Every
     /// line is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_spoken_requests_gate_keeps_phone_speech(pool: PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("spoken-requests/SKILL.md")).unwrap();
@@ -2950,7 +2950,7 @@ mod skill_stderr_tests {
     /// has not yet had its file looked at for a missing index
     /// (`recheck_gave_up` in the skill). It runs on the reader login, so this
     /// also proves the login may read recordings.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_transcription_gate_passes_only_with_a_recording_to_read(pool: PgPool) {
         crate::server::skill_views::ensure_skill_db_grants(&pool).await.unwrap();
         let text =

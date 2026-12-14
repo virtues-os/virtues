@@ -772,7 +772,7 @@ mod tests {
     }
 
     /// The count query, as plain SQL against a real database.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_count_query_counts_every_table(pool: sqlx::PgPool) {
         sqlx::query("CREATE TABLE move_probe (id int)").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO move_probe SELECT generate_series(1, 3)").execute(&pool).await.unwrap();
@@ -783,7 +783,7 @@ mod tests {
 
     /// The role query, against the cluster the tests run on: a role named
     /// like ours, and its membership, come back as statements.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_role_query_makes_our_roles_and_memberships(pool: sqlx::PgPool) {
         let parent = format!("virtues_move_parent_{}", std::process::id());
         let child = format!("virtues_move_child_{}", std::process::id());

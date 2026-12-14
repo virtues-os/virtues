@@ -1156,7 +1156,7 @@ mod tests {
 
     /// Removing or replacing the key revokes the row and wipes the sealed key
     /// in one statement. The revoked row stays.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_removed_key_is_wiped(pool: PgPool) {
         ensure_test_key();
         let enc = crate::crypto::TokenEncryptor::from_env().unwrap();

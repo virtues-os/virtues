@@ -438,7 +438,7 @@ mod tests {
         assert!(!seen.knows("block001") && seen.opaque_hash("block001").is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_read_base_is_kept_once_and_named_by_its_tree(pool: PgPool) {
         let page_id = tree_page(&pool, "One.\n").await;
         // A NUL in the text, which a jsonb column would refuse.
@@ -504,7 +504,7 @@ mod tests {
     /// A base is kept for every read, so one the contract allows has to read
     /// back, however deep the page: a base holds each block by itself, so
     /// it nests no deeper than a row's cells.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_base_as_deep_as_the_contract_allows_reads_back(pool: PgPool) {
         let page_id = tree_page(&pool, "One.\n").await;
         let tree = deepest_page();
@@ -519,7 +519,7 @@ mod tests {
     /// have, so an edit falls back as it does when the base was pruned: a
     /// row in no shape a base takes, and one kept as a tree before bases
     /// were kept block by block.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_base_that_does_not_read_back_is_none(pool: PgPool) {
         let page_id = tree_page(&pool, "One.\n").await;
         for (base, json) in [
@@ -539,7 +539,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn read_bases_are_pruned_by_count_and_age_and_go_with_the_page(pool: PgPool) {
         let page_id = tree_page(&pool, "One.\n").await;
         let mut kept = vec![];

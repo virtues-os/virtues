@@ -1964,7 +1964,7 @@ mod tests {
 
     /// Past the 30-day wait, the sweeper's purge takes a trashed folder and
     /// its contents in one go and leaves a file trashed yesterday alone.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_trash_purge_takes_only_what_waited_30_days(pool: PgPool) {
         seed(&pool, "old", true).await;
         seed(&pool, "old/a.txt", false).await;
@@ -1999,7 +1999,7 @@ mod tests {
 
     /// A file saved under a trashed folder is live. The purge brings it and
     /// the folders above it back, and purges only what was trashed.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_trash_purge_keeps_a_live_file_under_a_trashed_folder(pool: PgPool) {
         seed(&pool, "old", true).await;
         seed(&pool, "old/a.txt", false).await;
@@ -2032,7 +2032,7 @@ mod tests {
 
     /// Writing into a trashed folder brings the folder back, so the new file
     /// is not hidden under it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_write_into_a_trashed_folder_restores_it(pool: PgPool) {
         seed(&pool, "projects", true).await;
         sqlx::query("UPDATE app_drive_files SET deleted_at = now() WHERE path = 'projects'")
@@ -2051,7 +2051,7 @@ mod tests {
     /// Before this was symmetric, restoring a folder handed back an empty
     /// shell: the delete walked down, the restore only walked up, and the
     /// contents stayed in the trash with a live parent above them.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn restoring_a_folder_brings_back_what_that_delete_took(pool: PgPool) {
         seed(&pool, "docs", true).await;
         seed(&pool, "docs/notes.txt", false).await;
@@ -2087,7 +2087,7 @@ mod tests {
 
     /// Restoring one file out of a trashed folder gives it a place to live,
     /// not its siblings back.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn restoring_one_file_leaves_its_siblings_in_the_trash(pool: PgPool) {
         seed(&pool, "photos", true).await;
         let a = seed(&pool, "photos/a.jpg", false).await;
@@ -2106,7 +2106,7 @@ mod tests {
     /// A folder already in the trash keeps its own delete. The later delete
     /// stops at it, so restoring the outer folder leaves it trashed — and
     /// restoring it afterwards still brings its own contents back.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_earlier_delete_keeps_its_own_batch(pool: PgPool) {
         seed(&pool, "work", true).await;
         seed(&pool, "work/archive", true).await;

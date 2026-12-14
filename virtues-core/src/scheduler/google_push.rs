@@ -185,7 +185,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_signal_runs_only_the_skill_that_watches_its_channel(pool: PgPool) {
         let a = format!("{SKILL_PREFIX}a");
         let b = format!("{SKILL_PREFIX}b");
@@ -201,7 +201,7 @@ mod tests {
         assert!(owners_of(&pool, &["ch_gone".into()]).await.unwrap().is_empty());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_push_id_reaches_a_new_skill_once(pool: PgPool) {
         let old = format!("{SKILL_PREFIX}old");
         let new = format!("{SKILL_PREFIX}new");

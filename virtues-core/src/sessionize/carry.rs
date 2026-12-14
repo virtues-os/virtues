@@ -383,7 +383,7 @@ mod tests {
     /// session through a merge, so the merged session stays in the project or
     /// is not filed back where you took it out. One that would land on another
     /// is dropped, and a link whose session is gone goes.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_projects_link_and_a_removal_follow_their_session(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_a', 'Dinners'), ('nb_b', 'Trips')")
             .execute(&pool)

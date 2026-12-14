@@ -336,7 +336,7 @@ mod tests {
 
     /// Time in the app counts as spent, and two devices on the project at once
     /// count once. A span that ends before it starts is left out.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn time_in_the_app_counts_once(pool: PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_tide', 'Read about tides')")
             .execute(&pool)
@@ -374,7 +374,7 @@ mod tests {
     /// dot ahead, a finished one a dot spent, a past open task waits on
     /// today, and an unfiled event is time in no project. Archived projects
     /// stay out, and so does an all-day span.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_week_counts_filed_time_and_tasks(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_projects (id, name, archived_at)

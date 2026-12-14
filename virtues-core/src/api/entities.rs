@@ -894,7 +894,7 @@ mod entity_crud_tests {
     /// Two contact cards for one human share a number, which resolves to
     /// neither of them. The page offers the other card as "Same as…?", and
     /// merging leaves one person holding everything both did.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn two_cards_for_one_person_merge_into_one(pool: PgPool) {
         insert_person(&pool, "person_a", "Nick", &["(512) 555-0101"], &[]).await;
         insert_person(&pool, "person_b", "Nicky B", &["+1 512 555 0101"], &["nick@example.com"]).await;
@@ -952,7 +952,7 @@ mod entity_crud_tests {
     }
 
     /// The self is never the one merged away.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn you_are_never_merged_away(pool: PgPool) {
         insert_person(&pool, "person_me", "Adam", &["+15125550111"], &[]).await;
         insert_person(&pool, "person_dup", "Adam J", &["+15125550111"], &[]).await;
@@ -967,7 +967,7 @@ mod entity_crud_tests {
     /// Deleting an entity must not leave edges pointing at a vanished id. This
     /// is what `delete_place` did for its whole life: the row went, the refs
     /// stayed, and nothing surfaced it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn deleting_a_person_takes_their_refs_and_pins(pool: PgPool) {
         let id = create_person(&pool, "Sarah").await.unwrap();
 
@@ -1003,7 +1003,7 @@ mod entity_crud_tests {
     }
 
     /// The Wiki offers Delete on organizations, so the route has to exist.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn deleting_an_organization_takes_its_row_and_pins(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_orgs (id, name) VALUES ('org_1', 'Studio North')")
             .execute(&pool)
@@ -1047,7 +1047,7 @@ mod entity_crud_tests {
 
     /// Renaming a place marks it named, which keeps it out of the naming queue
     /// and out of the empty-place sweep.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn renaming_a_place_marks_it_named(pool: PgPool) {
         insert_place(&pool, "place_x", "Location 40.0000, -40.0000", false, 40.0).await;
         crate::api::wiki::update_wiki_place(
@@ -1066,7 +1066,7 @@ mod entity_crud_tests {
 
     /// The owner is a person by definition (migration 0080). Deleting yourself
     /// from your own record is never what someone meant to click.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_self_person_cannot_be_deleted(pool: PgPool) {
         let id = create_person(&pool, "Adam").await.unwrap();
         sqlx::query("UPDATE app_user_profile SET self_person_id = $1")
@@ -1108,7 +1108,7 @@ mod entity_crud_tests {
 /// from an oversight is for a person to say so. Adding a table without a
 /// descriptor therefore costs one deliberate line here, which is the point: the
 /// omission becomes a decision instead of an accident.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
 async fn every_data_table_participates_or_is_exempted(pool: sqlx::PgPool) {
     /// Tables deliberately without a participation contract, and why.
     ///

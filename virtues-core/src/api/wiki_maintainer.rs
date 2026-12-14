@@ -1560,7 +1560,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn standing_rules_render_as_subjects_not_to_write_about(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO wiki_rules (id, kind, rule, active) VALUES \
@@ -1579,7 +1579,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_editor_agent_is_handed_the_rules_before_the_task(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_rules (id, kind, rule, active) VALUES ('rule_1', 'avoid', 'my brother', true)")
             .execute(&pool)
@@ -1636,7 +1636,7 @@ mod tests {
     /// article permanently while every finished chapter kept updating: a bug
     /// that looks like "it works" right up until the only page anyone is
     /// watching is the one that never changes.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_running_chapter_still_sees_the_days_inside_it(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO wiki_chapters (id, title, started_at, ended_at) \
@@ -1850,7 +1850,7 @@ mod tests {
         )
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_revision_lands_as_a_small_diff_with_a_summary_that_counts(pool: sqlx::PgPool) {
         let (yjs, _id, page_id) =
             article_fixture(&pool, "You met Zoe at the shop. She fixes bicycles.").await;
@@ -1892,7 +1892,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_owners_sentence_survives_a_revision_that_tried_to_reword_it(
         pool: sqlx::PgPool,
     ) {
@@ -1997,7 +1997,7 @@ mod tests {
     /// The failure an existence check cannot see: the id is real, and it is
     /// somebody else's. Reproduced from an audit of 24 generated articles in
     /// which person links were 0 correct and 3 mismatched.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_real_id_under_the_wrong_name_is_reported(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO wiki_people (id, name) VALUES ('person_a', 'Nick'), ('person_b', 'David Okafor')",
@@ -2034,7 +2034,7 @@ mod tests {
 
     /// A day is labelled with a rendering of the date its id already carries,
     /// so there is no name to disagree with and the check must not invent one.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_link_is_not_held_to_a_name(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_2026-03-03', '2026-03-03')")
             .execute(&pool)
@@ -2050,7 +2050,7 @@ mod tests {
 
     /// A day is linked by its date, the route the app opens, whatever id its
     /// row has: older servers gave days random ids.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_link_is_checked_by_its_date(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_3f9a1c', '2026-03-03')")
             .execute(&pool)
@@ -2067,7 +2067,7 @@ mod tests {
 
     /// The finding is separate from the policy: the wiki refuses on the first
     /// bad link, chat reports every one of them and rewrites nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_bad_link_is_reported_not_just_the_first(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_real', 'Nick')")
             .execute(&pool)
@@ -2092,7 +2092,7 @@ mod tests {
         assert!(clean.is_empty());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_link_to_a_subject_that_does_not_exist_is_refused(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_real', 'Nick')")
             .execute(&pool)
@@ -2112,7 +2112,7 @@ mod tests {
         assert!(err.contains("never an id from an example"), "{err}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn reverting_adds_a_version_rather_than_rewinding_history(pool: sqlx::PgPool) {
         let (yjs, id, page_id) = article_fixture(&pool, "You met Zoe at the shop.").await;
         // Two editions, so there is an earlier one to go back to. A version's
@@ -2211,7 +2211,7 @@ mod tests {
     /// is kept as a restore point before a revert replaces it, and History
     /// reads the revert as one entry of the owner's, undone by putting that
     /// restore point back.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_revert_keeps_what_the_page_said_first(pool: sqlx::PgPool) {
         let (yjs, _id, page_id) = article_fixture(&pool, "You met Zoe at the shop.").await;
         revise_article(
@@ -2297,7 +2297,7 @@ mod tests {
     /// An article's first draft is its first version, a restore point kept
     /// when it is created, so its first revision is an entry in History,
     /// credited to the editor, and putting it back restores the draft.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_articles_first_revision_is_in_history_and_can_be_put_back(pool: sqlx::PgPool) {
         let draft = "You met Zoe at the shop.";
         let (yjs, _id, page_id) = article_fixture(&pool, draft).await;
@@ -2347,7 +2347,7 @@ mod tests {
     /// it is recorded as made (its version, and the edition the next pass
     /// reads provenance against), reported with the save pending, and saved
     /// by the loop once the database takes writes again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_revision_that_could_not_be_saved_is_recorded_as_made(pool: sqlx::PgPool) {
         let (yjs, id, page_id) = article_fixture(&pool, "You met Zoe at the shop.").await;
         let revised = "You met Zoe at the shop. She fixes bicycles.";
@@ -2386,7 +2386,7 @@ mod tests {
     /// A revert whose save fails has still put the version back: it says so
     /// (with the save pending) and cuts its own version, rather than
     /// reporting a failure the next try would contradict.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_revert_that_could_not_be_saved_still_put_the_version_back(pool: sqlx::PgPool) {
         let draft = "You met Zoe at the shop.";
         let (yjs, _id, page_id) = article_fixture(&pool, draft).await;
@@ -2491,7 +2491,7 @@ mod tests {
     }
 
     /// An article's first draft is version 1 from the moment it exists.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_owners_edit_before_the_first_revision_is_in_history(pool: sqlx::PgPool) {
         let draft = "You met Zoe at the shop.";
         let (yjs, _id, page_id) = article_fixture(&pool, draft).await;
@@ -2505,7 +2505,7 @@ mod tests {
     /// An article created before its first draft was kept has no version:
     /// the editor's last edition stands in for the draft when the owner's
     /// edit is first versioned.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_owners_edit_to_an_article_nothing_versioned_is_in_history(pool: sqlx::PgPool) {
         let draft = "You met Zoe at the shop.";
         let (yjs, _id, page_id) = article_fixture(&pool, draft).await;
@@ -2520,7 +2520,7 @@ mod tests {
 
     /// The edition is recorded before the page changes, so a database that
     /// will not record it refuses the revision with nothing on the page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_revision_whose_edition_cannot_be_recorded_is_not_made(pool: sqlx::PgPool) {
         let draft = "You met Zoe at the shop.";
         let (yjs, _id, page_id) = article_fixture(&pool, draft).await;
@@ -2558,7 +2558,7 @@ mod tests {
 
     /// A revision the page refuses (it moved while the edition was being
     /// recorded) puts the previous edition back.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_revision_the_page_refuses_puts_the_previous_edition_back(pool: sqlx::PgPool) {
         let draft = "You met Zoe at the shop.";
         let (yjs, id, page_id) = article_fixture(&pool, draft).await;
@@ -2607,7 +2607,7 @@ mod tests {
         assert_eq!(edition(pool.clone(), id.clone()).await, was);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_article_the_owner_switched_off_is_not_revised(pool: sqlx::PgPool) {
         let (yjs, id, _page) = article_fixture(&pool, "You met Zoe at the shop.").await;
         sqlx::query("UPDATE wiki_articles SET maintenance = 'never' WHERE id = $1")
@@ -2634,7 +2634,7 @@ mod tests {
     /// The Write button's whole path, less the model: the request is taken
     /// once, `revise_article` makes the article, records what it wrote, and
     /// the request is done.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_asked_for_first_article_is_written_through_revise_article(pool: sqlx::PgPool) {
         person(&pool, "person_n", "Nick").await;
         request_first_article(&pool, "person", "person_n").await.unwrap();
@@ -2668,7 +2668,7 @@ mod tests {
         assert_eq!(yjs.read_text(&revision.page_id).await.unwrap().trim(), more);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_first_article_is_refused_what_a_revision_is_refused(pool: sqlx::PgPool) {
         person(&pool, "person_n", "Nick").await;
         let yjs = crate::server::yjs::YjsState::new(pool.clone());
@@ -2691,7 +2691,7 @@ mod tests {
     }
 
     /// A year's first article makes the year's row on the way.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_year_first_article_makes_the_year(pool: sqlx::PgPool) {
         let yjs = crate::server::yjs::YjsState::new(pool.clone());
         revise_article(&pool, &yjs, "year", "year_2027", "The year the lake house was finished.", "first").await.unwrap();
@@ -2701,7 +2701,7 @@ mod tests {
         assert_eq!(year, 2027);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn asking_again_hands_the_request_over_again(pool: sqlx::PgPool) {
         person(&pool, "person_n", "Nick").await;
         request_first_article(&pool, "person", "person_n").await.unwrap();
@@ -2721,7 +2721,7 @@ mod tests {
 
     /// A subject merged away or deleted after the click leaves a request no
     /// run can write. Taking requests removes it and moves on.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_request_whose_subject_is_gone_is_removed(pool: sqlx::PgPool) {
         person(&pool, "person_a", "Ada").await;
         person(&pool, "person_b", "Bo").await;
@@ -2736,7 +2736,7 @@ mod tests {
         assert_eq!(left, ["person_b"]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn due_is_what_was_asked_for_and_is_switched_on(pool: sqlx::PgPool) {
         for (id, name) in [("person_a", "Ada"), ("person_b", "Bo"), ("person_c", "Cy")] {
             sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)")
@@ -2766,7 +2766,7 @@ mod tests {
         assert!(got.contains(&due), "a request needs no rest");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn days_never_crowd_out_the_kinds_the_editor_writes(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_f', 'Fen')")
             .execute(&pool)
@@ -2805,7 +2805,7 @@ mod tests {
         assert_eq!(got, ["person"], "a kind with no brief is never due");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn update_now_is_due_and_a_recent_human_edit_defers(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_d', 'Di')")
             .execute(&pool)
@@ -2831,7 +2831,7 @@ mod tests {
         assert!(due_articles(&pool, 10).await.unwrap().is_empty());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refused_pass_still_stores_its_fingerprint(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_e', 'Eli')")
             .execute(&pool)
@@ -2889,7 +2889,7 @@ mod tests {
     /// ambiguous, run through both. The TypeScript copy is the third, and its
     /// divergence is what prompted the test: the chronicle's hand-written
     /// version returned `# A heading` as the lede.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn lede_and_lede_sql_agree(pool: sqlx::PgPool) {
         let cases = [
             "Plain opening paragraph.\n\n## A thread\n\nMore.",
@@ -2997,7 +2997,7 @@ mod tests {
     /// On a block article the edition is the export of what the model
     /// wrote, which is what the page then says: the next pass reads no edit
     /// of the owner's in an escape the export writes.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tree_revision_records_the_export_as_its_edition(pool: sqlx::PgPool) {
         let (yjs, id, page_id) =
             tree_article_fixture(&pool, "You met Zoe at the R&B night. She fixes bicycles.").await;
@@ -3030,7 +3030,7 @@ mod tests {
     /// Putting back a version of a block article goes by blocks: a block
     /// the version shares with the page keeps its id, the revert is the
     /// owner's and stamped, and the edition stays the editor's.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn revert_on_a_tree_article_restores_by_blocks(pool: sqlx::PgPool) {
         let (yjs, id, page_id) = tree_article_fixture(&pool, "You met Zoe at the shop.\n\nShe fixes bicycles.\n").await;
         let first = yjs.read_tree(&page_id).await.unwrap();
@@ -3081,7 +3081,7 @@ mod tests {
 
     /// The move rebases the edition, so an article nobody edited reads as
     /// nobody's edit after it, escapes the export writes and all.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_moved_article_does_not_read_as_owner_edited(pool: sqlx::PgPool) {
         let (yjs, id, page_id) =
             tree_article_fixture(&pool, "You met Zoe at the R&B night.\n\nShe fixes user_name bicycles.\n").await;
@@ -3106,7 +3106,7 @@ mod tests {
     /// The ownership rule holds on a block article: a revision that drops a
     /// sentence the owner wrote is refused, and one that keeps it, spelled
     /// as the model spells it, is not.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_revision_of_a_tree_article_is_refused_when_it_loses_their_sentence(pool: sqlx::PgPool) {
         let (yjs, id, page_id) = tree_article_fixture(&pool, "You met Zoe at the shop.\n").await;
         let base = yjs.read_tree(&page_id).await.unwrap();
@@ -3153,7 +3153,7 @@ mod tests {
     /// revision that decides it, either way, is refused with nothing
     /// written. Read as a writer's, the suggestion came back accepted, and
     /// the owner's sentence left `theirs` unprotected.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_pending_suggestion_survives_a_revision(pool: sqlx::PgPool) {
         let (yjs, id, page_id) = tree_article_fixture(&pool, "You met Zoe at the shop.\n").await;
         let base = yjs.read_tree(&page_id).await.unwrap();
@@ -3215,7 +3215,7 @@ mod tests {
     /// writes is still theirs after the move: it is matched by its words and
     /// held in the export's spelling, and a revision keeping it as they
     /// spelled it keeps it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn their_sentence_spelled_with_other_markup_still_matches(pool: sqlx::PgPool) {
         let draft = "You met Zoe at the shop.\n";
         let (yjs, id, page_id) = tree_article_fixture(&pool, draft).await;
@@ -3254,7 +3254,7 @@ mod tests {
     /// moves. Held back as a sentence the export cannot place, the article
     /// stayed markdown for good. The seed as a sentence of its own is placed,
     /// and stays theirs.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_seed_sentence_run_into_a_longer_one_is_dropped_and_the_article_moves(pool: sqlx::PgPool) {
         use crate::api::things::{create_thing, start_article, update_thing, ThingFields};
         let seed = "Two finished, one abandoned.";

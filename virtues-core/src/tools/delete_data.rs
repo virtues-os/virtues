@@ -109,7 +109,7 @@ mod tests {
 
     /// The call records a proposal, stops the turn for the owner, and leaves
     /// every row where it was. Its result has counts and no row content.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_call_proposes_and_deletes_nothing(pool: PgPool) {
         seed(&pool).await;
         let ctx = ToolContext { chat_id: Some("chat_not_saved_yet".into()), ..Default::default() };
@@ -138,7 +138,7 @@ mod tests {
     }
 
     /// Nobody is watching a skill's run, so it may not propose a deletion.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_with_nobody_watching_proposes_nothing(pool: PgPool) {
         seed(&pool).await;
         for ctx in [

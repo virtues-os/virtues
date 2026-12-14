@@ -351,7 +351,7 @@ mod tests {
 
     /// A skill's own write names its table without the schema, and
     /// `public` is still out of reach.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_skills_write_names_its_own_tables_without_the_schema(pool: PgPool) {
         sqlx::query("CREATE SCHEMA skill_water").execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE skill_water.drinks (ml integer)").execute(&pool).await.unwrap();
@@ -372,7 +372,7 @@ mod tests {
     /// The whole path for a run started by speech: it adds to its own
     /// skill's table, and another skill's table is refused before the
     /// database is asked, though the writer login could write it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_started_by_speech_cannot_add_to_another_skills_table(pool: PgPool) {
         for sql in [
             "CREATE SCHEMA skill_water",

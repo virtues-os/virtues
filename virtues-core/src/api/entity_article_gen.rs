@@ -435,7 +435,7 @@ mod tests {
     /// silently killed person and place article generation while org survived.
     /// This runs all three header paths against the real migration-built
     /// schema; a future rename fails here instead of on a fielded box.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn dossier_header_sql_matches_schema(pool: sqlx::PgPool) {
         // Something else on record Jan 7 to Mar 31 (85 days); nothing at all
         // from April to June, which must not count as silence.

@@ -396,7 +396,7 @@ mod tests {
 
     /// Revoking forgets the value. The row stays for run history, but a
     /// backup taken afterwards must not carry the tokens the owner removed.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn revoking_a_source_wipes_its_sealed_tokens(pool: PgPool) {
         ensure_test_key();
         let enc = crate::crypto::TokenEncryptor::from_env().unwrap();
@@ -436,7 +436,7 @@ mod tests {
     /// A bank's token leaves the credential and is kept sealed until its
     /// release is confirmed (here the box is unlinked, so nobody is asked).
     /// Any other source's token is kept nowhere.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn disconnecting_keeps_only_a_billed_grant(pool: PgPool) {
         ensure_test_key();
         let enc = crate::crypto::TokenEncryptor::from_env().unwrap();
@@ -467,7 +467,7 @@ mod tests {
     /// The subscription key, the BYO key and the ChatGPT plan are removed
     /// from Settings only. A revoke by id leaves them active and sealed as
     /// they were, and the list never shows them.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_box_own_keys_are_not_revoked_by_id(pool: PgPool) {
         ensure_test_key();
         let enc = crate::crypto::TokenEncryptor::from_env().unwrap();
@@ -503,7 +503,7 @@ mod tests {
 
     /// A disconnect the owner made is not listed again. A source released
     /// when the subscription ended is, so Sources can offer it back.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_a_released_source_is_listed_once_revoked(pool: PgPool) {
         for (id, key, status, reason) in [
             ("cred_live", "google", "active", None),

@@ -266,7 +266,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_off_capability_is_refused_left_out_and_recorded(pool: PgPool) {
         assert_eq!(off_capability(&pool, "web_search", &json!({})).await.unwrap(), None);
 
@@ -323,7 +323,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_skills_switch_stops_changes_and_leaves_reads_and_runs(pool: PgPool) {
         set(&pool, "skills", false).await.unwrap();
         for read in ["list", "get", "run"] {
@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(offered.len(), 1, "the tool stays offered for reads and runs");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_mail_switch_covers_only_the_mail_tools(pool: PgPool) {
         set(&pool, "email", false).await.unwrap();
         for tool in ["email_archive", "email_label", "email_draft"] {

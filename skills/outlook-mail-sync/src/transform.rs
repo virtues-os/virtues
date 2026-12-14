@@ -537,7 +537,7 @@ mod tests {
 
     /// A message seen twice in one page and then again in another folder is
     /// stored once, and the later sighting updates its read state and labels.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_message_seen_again_is_updated_not_stored_twice(pool: PgPool) {
         let w = write_messages(&pool, "david@example.com", "inbox", &[message(), message()]).await.unwrap();
         assert_eq!((w.added, w.changed), (1, 0));
@@ -561,7 +561,7 @@ mod tests {
 
     /// Two connected mailboxes that both received one message keep a row
     /// each, and one mailbox reading it leaves the other's row unread.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn two_mailboxes_keep_their_own_copy_of_one_message(pool: PgPool) {
         let w = write_messages(&pool, "david@example.com", "inbox", &[message()]).await.unwrap();
         assert_eq!((w.added, w.changed), (1, 0));

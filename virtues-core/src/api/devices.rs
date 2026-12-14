@@ -639,7 +639,7 @@ mod tests {
     /// is the only thing that can tell those apart, so an address stored
     /// without one is a registration that cannot be defended — which is why
     /// there is a CHECK constraint and not merely a convention.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_push_address_and_its_timestamp_are_written_together(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label) \
@@ -695,7 +695,7 @@ mod tests {
     /// only true if every future sender remembered to filter `revoked_at` — a
     /// convention, one forgotten WHERE clause from pushing to a phone its owner
     /// had just unpaired.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn revoking_a_device_forgets_where_to_reach_it(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, push_address, push_address_at) \
@@ -719,7 +719,7 @@ mod tests {
 
     /// And the database refuses the half-written state outright, so no future
     /// caller can reintroduce it by writing one column.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_address_without_a_timestamp_is_rejected(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label) \
@@ -753,7 +753,7 @@ mod tests {
     ///
     /// The assertion is deliberately about the SQL being ACCEPTED, not about
     /// the number: a count is easy to get right and impossible to run.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_active_device_count_query_is_legal_sql(pool: sqlx::PgPool) {
         let mut tx = pool.begin().await.expect("begin");
         let rows: Vec<(String,)> = sqlx::query_as(
@@ -799,7 +799,7 @@ mod tests {
     ///
     /// The consume path is the opposite case and is asserted alongside it: that
     /// device IS the other end of the request, so `now()` there is the truth.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_vouched_peer_is_not_marked_seen_until_it_connects(pool: sqlx::PgPool) {
         let seen_at = |id: &'static str, seen_now: bool| {
             let pool = pool.clone();

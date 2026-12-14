@@ -170,7 +170,7 @@ mod tests {
     /// The profile row itself is created by migration 0001, so every box that
     /// has migrated has one. Worth knowing, because this door made the ordinary
     /// chat path depend on that row for the first time.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unpinned_turn_rides_the_standard_slot(pool: PgPool) {
         let want = crate::api::model_catalog::model_for_slot(ModelSlot::Standard);
         for sent in [None, Some(""), Some("  ")] {
@@ -182,7 +182,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_standing_pin_is_what_answers(pool: PgPool) {
         sqlx::query("UPDATE app_assistant_profile SET standard_model_id = $1")
             .bind("example/pinned-model")
@@ -201,7 +201,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_empty_stored_pin_cannot_reach_the_gateway(pool: PgPool) {
         // The profile PATCH binds the string it is handed, so this row state
         // is reachable from the API even though the web UI maps "" to NULL.

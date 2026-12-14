@@ -349,7 +349,7 @@ mod tests {
     /// A request the skill was unsure of is offered with no project, resting
     /// on the recording, and accepting it adds the task with that recording
     /// as its source. Every line is invented.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unsure_request_is_offered_and_one_tap_adds_it(pool: PgPool) {
         heard(&pool, "tr_1", "[Speaker]: remind me to bring the charger tomorrow.").await;
         let ctx = ToolContext { timezone: Some("UTC".into()), ..Default::default() };
@@ -385,7 +385,7 @@ mod tests {
 
     /// A task whose due day has passed is refused and leaves nothing behind,
     /// so the same task offered later with the right day still goes through.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_whose_day_has_passed_is_not_offered(pool: PgPool) {
         heard(&pool, "tr_1", "[Speaker]: send Nick the slides by Friday.").await;
         let ctx = ToolContext { timezone: Some("UTC".into()), ..Default::default() };
@@ -401,7 +401,7 @@ mod tests {
 
     /// With no project there is no daily limit: every task offered in a day
     /// is kept, because one refused would never be offered again.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_task_offered_in_a_day_is_kept(pool: PgPool) {
         heard(&pool, "tr_1", "A long afternoon of maybes.").await;
         let ctx = ToolContext::default();
@@ -430,7 +430,7 @@ mod tests {
     /// Only the owner's own skills take a spoken request: on, with a prompt,
     /// and not the ones that came with the server. A request for one starts
     /// its run with the words as the message.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_request_goes_to_one_of_their_own_skills(pool: PgPool) {
         skill(&pool, "water-log", "user", Some("Log what they drank."), true).await;
         skill(&pool, "trip-budget", "ai", Some("Add the spend."), true).await;
@@ -465,7 +465,7 @@ mod tests {
     /// same recording. The skill already had those words, so it is not
     /// started again. The same words heard in another recording are a new
     /// request.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_second_try_from_the_same_recording_starts_the_skill_once(pool: PgPool) {
         skill(&pool, "water-log", "user", Some("Log what they drank."), true).await;
         for (id, text) in [("tr_1", "Virtues, log two glasses of water."), ("tr_2", "Virtues, log two glasses of water.")] {
@@ -512,7 +512,7 @@ mod tests {
         assert!(!refused.success, "a made-up source is refused");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn it_needs_a_title_and_a_real_record(pool: PgPool) {
         let ctx = ToolContext::default();
         assert!(!suggest(&pool, &json!({ "source": "/record/communication_transcription/tr_1" }), &ctx).await.success);

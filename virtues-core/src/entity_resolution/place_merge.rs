@@ -399,7 +399,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_merge_moves_the_stays_tasks_and_pins_and_keeps_the_name(pool: PgPool) {
         insert(&pool, "place_keep", "Corner Cup", true, 0.0, r#"{"source": "user"}"#).await;
         insert(&pool, "place_typed", "corner cup / by the park", true, 0.0009, r#"{"source": "user", "shown_at": "2026-01-01"}"#).await;
@@ -436,7 +436,7 @@ mod tests {
         assert!(merge_same_places(&pool).await.unwrap().is_empty(), "a second run finds nothing");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn home_keeps_its_place_when_a_home_word_joins_it(pool: PgPool) {
         insert(&pool, "place_home", "Location 0.0000, 0.0000", false, 0.0, "{}").await;
         insert(&pool, "place_mine", "my place", true, 0.0009, r#"{"source": "user"}"#).await;

@@ -1099,7 +1099,7 @@ mod db_tests {
         sqlx::query_scalar("SELECT id FROM data_message_session ORDER BY started_at").fetch_all(pool).await.unwrap()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_has_its_turns_reactions_neighbors_and_label(pool: PgPool) {
         let svc = serde_json::json!({ "service": "iMessage" });
         message(&pool, "m1", "2026-03-03T19:00:00Z", true, "Dinner Thursday?", svc.clone()).await;
@@ -1133,7 +1133,7 @@ mod db_tests {
         assert_eq!(part.id, first);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn your_title_survives_a_lost_message_and_the_model(pool: PgPool) {
         let svc = serde_json::json!({});
         for (id, at) in [("m1", "2026-03-03T19:00:00Z"), ("m2", "2026-03-03T19:01:00Z"), ("m3", "2026-03-03T19:02:00Z")] {
@@ -1155,7 +1155,7 @@ mod db_tests {
         assert_eq!((back.title, back.is_title_yours), (None, false));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_search_hit_on_a_message_carries_its_exchange(pool: PgPool) {
         let svc = serde_json::json!({});
         message(&pool, "m1", "2026-03-03T19:00:00Z", true, "Dinner Thursday?", svc.clone()).await;
@@ -1176,7 +1176,7 @@ mod db_tests {
         assert_eq!(c.label, "Tuesday evening");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_email_thread_opens_email_by_email_with_its_quotes_folded(pool: PgPool) {
         for sql in [
             "INSERT INTO wiki_people (id, name) VALUES ('person_david', 'David Okafor')",
@@ -1212,7 +1212,7 @@ mod db_tests {
         assert_eq!(renamed.label, "Clause 9");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_ai_chat_opens_question_by_question(pool: PgPool) {
         for (i, (role, at)) in [("user", "09:00"), ("assistant", "09:01"), ("user", "09:05"), ("assistant", "09:06")].iter().enumerate() {
             sqlx::query(
@@ -1236,7 +1236,7 @@ mod db_tests {
         assert_eq!(c.exchanges[0].turns[1].who, "Claude");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_merged_id_still_opens_the_conversation(pool: PgPool) {
         let svc = serde_json::json!({});
         message(&pool, "m1", "2026-03-03T22:00:00Z", false, "Late one", svc.clone()).await;

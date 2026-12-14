@@ -217,7 +217,7 @@ mod tests {
     }
 
     /// A call to a tool MCP does not offer is refused before anything runs.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tool_not_offered_is_refused(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let refused = call(&pool, &yjs, "shell", serde_json::json!({ "command": "true" }), "test", "").await;
@@ -226,7 +226,7 @@ mod tests {
 
     /// A read runs through the executor and comes back as text the calling
     /// model can read, with the object as structured content.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_read_runs_through_the_executor(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let args = serde_json::json!({ "operation": "query", "sql": "SELECT 1 AS one" });

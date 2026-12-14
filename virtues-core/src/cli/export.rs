@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(page_file("../../etc", "p3"), "etc-p3.md");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_export_writes_records_and_pages(pool: PgPool) {
         sqlx::query("INSERT INTO app_pages (id, title, content) VALUES ('p1', 'Garden plans', 'Invented text.')")
             .execute(&pool)

@@ -100,7 +100,7 @@ mod tests {
         assert!(both[0].body.starts_with("40 recordings"), "{}", both[0].body);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn counts_skipped_and_waiting_and_nothing_else(pool: PgPool) {
         // (id, minutes since it arrived, silent, attempts, has a transcript).
         // A recording never tried has no attempts key, as the phone's rows arrive.

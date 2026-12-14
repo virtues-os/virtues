@@ -256,7 +256,7 @@ mod tests {
     /// The question lands in the chat of the day it was asked, as the
     /// owner's message, once. With no answering skill set up, as in a test,
     /// the chat says no answer could be written. Every line is invented.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_question_is_asked_once_in_the_days_chat(pool: PgPool) {
         // 03:30 UTC on Friday the 4th is Thursday evening in Chicago.
         sqlx::query(
@@ -292,7 +292,7 @@ mod tests {
 
     /// The day's chat is made once, named for the day, and chat titling
     /// leaves the name alone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_has_one_chat_named_for_it(pool: PgPool) {
         let thursday: chrono::DateTime<chrono::Utc> = "2030-01-03T18:00:00Z".parse().unwrap();
         let first = day_chat(&pool, thursday, "UTC").await.unwrap();
@@ -307,7 +307,7 @@ mod tests {
 
     /// A day's chat you deleted is not written into: the day's next question
     /// makes a new one.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deleted_day_chat_gets_no_more_questions(pool: PgPool) {
         let thursday: chrono::DateTime<chrono::Utc> = "2030-01-03T18:00:00Z".parse().unwrap();
         let first = day_chat(&pool, thursday, "UTC").await.unwrap();
@@ -319,7 +319,7 @@ mod tests {
 
     /// An answer a restart cut off is started again once, and an answer
     /// already written is not written again.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_answer_a_restart_cut_off_is_started_again(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(resume_cut_off(deps).await.unwrap(), 0, "and is not written twice");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_empty_question_a_long_one_and_a_made_up_source_are_refused(pool: PgPool) {
         let ctx = ToolContext::default();
         assert!(!answer(&pool, None, &json!({ "question": "  " }), &ctx).await.success);

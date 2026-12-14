@@ -1513,7 +1513,7 @@ mod tests {
         assert_eq!(conversation_label("email", Some("Tile samples"), &[p]), "Tile samples");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_week_carries_its_conversations_and_their_projects(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2024, 3, 14).unwrap();
         let zone = crate::timezone::day_timezone(&pool, date).await.unwrap();
@@ -1576,7 +1576,7 @@ mod tests {
         assert!(only_day.conversations.is_empty(), "the chat sky's day read carries none");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_read_from_the_database_carries_its_refs_and_links(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2024, 3, 14).unwrap();
         let zone = crate::timezone::day_timezone(&pool, date).await.unwrap();
@@ -1684,7 +1684,7 @@ mod tests {
     /// The Moment and Context levels against a migrated database: a message
     /// with the lunch's guest inside the lunch, another outside it, a project
     /// holding the guest, and a chat written during the lunch.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_moment_opens_to_what_happened_in_it_and_the_day_to_what_it_belongs_to(pool: PgPool) {
         let date = NaiveDate::from_ymd_opt(2024, 3, 14).unwrap();
         let zone = crate::timezone::day_timezone(&pool, date).await.unwrap();

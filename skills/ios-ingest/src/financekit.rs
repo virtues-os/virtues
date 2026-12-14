@@ -436,7 +436,7 @@ mod tests {
     /// The re-sync is what signs history: a row an older phone wrote unsigned
     /// and untyped must come back signed and typed when a newer phone re-sends
     /// it, both in the same upsert.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_resync_signs_a_row_an_older_phone_wrote(pool: PgPool) {
         let tx = |extra: Value| {
             let mut t = json!({"id": "fk-tx-1", "accountId": "fk-acct-1", "amount": 25.0,

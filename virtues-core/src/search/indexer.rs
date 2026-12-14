@@ -1301,7 +1301,7 @@ mod tests {
 mod eviction_tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tombstoned_bookmark_leaves_the_index(pool: PgPool) {
         let scope = virtues_registry::record_types::registered_record_types()
             .into_iter()
@@ -1473,7 +1473,7 @@ mod order_tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_last_month_is_embedded_before_anything_older(pool: PgPool) {
         let now = Utc::now();
         let days = chrono::Duration::days;
@@ -1641,7 +1641,7 @@ mod order_tests {
     /// Writing the chunks it did embed would let chunk 0 mark the record fresh,
     /// and the rest would never be embedded. A chunk the server turns down is
     /// skipped for good.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_record_the_server_stopped_answering_for_is_indexed_on_the_next_run(pool: PgPool) {
         let page = |id: &'static str, content: String| {
             let pool = pool.clone();
@@ -1685,7 +1685,7 @@ mod order_tests {
     /// A run killed partway keeps what it had embedded. A batch that takes
     /// longer than the skill's time limit would otherwise save nothing and
     /// start over on every run.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_killed_partway_through_a_batch_keeps_its_finished_slices(pool: PgPool) {
         // The newer page fills a slice by itself, so it is written before the
         // older one is asked for.
@@ -1743,7 +1743,7 @@ mod date_tests {
             .unwrap()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn undated_chunks_take_their_records_date(pool: PgPool) {
         for sql in [
             "INSERT INTO wiki_days (id, date) VALUES ('day_2026-03-03', '2026-03-03')",
@@ -1792,7 +1792,7 @@ mod date_tests {
     /// against the real schema, and a message and a conversation read as the
     /// registry says. An embed text that fails is spliced raw into the
     /// backlog query, so it would stop that record type's indexing on a server.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_embed_text_runs(pool: PgPool) {
         for sql in [
             "INSERT INTO wiki_people (id, name) VALUES ('person_david', 'David Okafor')",
@@ -1892,7 +1892,7 @@ pub(crate) mod geometry_tests {
     /// bringup cannot size them because nothing has recorded a width yet. The
     /// first embed is the first moment anything knows the width, so it has to
     /// size them there, before writing a vector.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn first_embed_sizes_the_columns(pool: PgPool) {
         reconcile_index_geometry(&pool, "m", 384).await.unwrap();
         insert_vector(&pool, 384)
@@ -1904,7 +1904,7 @@ pub(crate) mod geometry_tests {
     /// Search refuses an embedder the index was not built with: another model at
     /// the same width ranks the index at random without a single error. An index
     /// with no recorded geometry has nothing to disagree with.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn search_refuses_another_models_geometry(pool: PgPool) {
         check_index_geometry(&pool, "m", 384).await.expect("nothing recorded yet");
 
@@ -1921,7 +1921,7 @@ pub(crate) mod geometry_tests {
     /// llama.cpp names its model by the path it was started with, so the same
     /// file served from another folder is the same model. Names that are not
     /// `.gguf` files keep their whole id, folder-like prefix included.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn one_gguf_file_from_two_folders_is_one_model(pool: PgPool) {
         reconcile_index_geometry(&pool, "/home/dev/checkout/.data/models/gemma-Q8_0.gguf", 256)
             .await
@@ -1943,7 +1943,7 @@ pub(crate) mod geometry_tests {
     /// build left behind when its first embed recorded 384 and the insert then
     /// failed, or a resize that died partway. The next run has to finish it,
     /// not wait for a restart.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_recorded_width_the_columns_lack_is_applied(pool: PgPool) {
         sqlx::query("UPDATE search_index_meta SET model = 'm', dim = 384 WHERE singleton")
             .execute(&pool)

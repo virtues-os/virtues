@@ -132,14 +132,14 @@ mod tests {
             .expect("read the chat")
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unused_chat_is_deleted(pool: PgPool) {
         seed_room(&pool).await;
         retire_getting_started_chat(&Database::from_pool(pool.clone())).await.expect("retire");
         assert!(!exists(&pool).await);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_someone_wrote_in_stays(pool: PgPool) {
         seed_room(&pool).await;
         add_message(&pool, "m_user", "user", 2).await;
@@ -147,7 +147,7 @@ mod tests {
         assert!(exists(&pool).await);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_that_holds_the_interview_stays(pool: PgPool) {
         seed_room(&pool).await;
         sqlx::query("UPDATE app_user_profile SET interview_started_at = now()")
@@ -165,7 +165,7 @@ mod tests {
         assert!(exists(&pool).await);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_server_without_the_chat_is_left_alone(pool: PgPool) {
         retire_getting_started_chat(&Database::from_pool(pool.clone())).await.expect("retire");
         assert!(!exists(&pool).await);

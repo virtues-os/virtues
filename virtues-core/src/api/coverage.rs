@@ -88,7 +88,7 @@ mod tests {
     use super::*;
 
     /// A table with rows gets a line in the block.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_table_with_rows_is_described(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider)
@@ -105,7 +105,7 @@ mod tests {
     /// on the migrated schema, or the line is silently omitted forever. And
     /// an empty box renders no block at all — nothing to say is not a
     /// section.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_coverage_read_is_valid_and_an_empty_record_renders_nothing(pool: PgPool) {
         let today = NaiveDate::from_ymd_opt(2026, 9, 21).unwrap();
         assert!(build_coverage(&pool, today).await.is_none());
@@ -133,7 +133,7 @@ mod tests {
     }
 
     /// One row makes one line, day-floored, and a gap is said in days.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_table_with_rows_gets_a_line_with_its_range(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_health_steps (id, step_count, occurred_at, source_stream_id, source_table, source_provider)

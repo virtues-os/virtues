@@ -1325,7 +1325,7 @@ mod two_way_tests {
     }
 
     /// A newsletter, a receipt and a stranger's cold email are not people.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_one_way_sender_is_not_a_person(pool: PgPool) {
         email(&pool, "e1", "received", "deals@shop.example.com", &["me@example.com"], &[], 0).await;
         email(&pool, "e2", "received", "stranger@example.com", &["me@example.com"], &[], 0).await;
@@ -1336,7 +1336,7 @@ mod two_way_tests {
     /// Writing to someone makes them a person, links what you sent, and links
     /// what they sent you before you answered, which is outside the window.
     /// Your own address is never a person.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn writing_to_someone_makes_them_a_person(pool: PgPool) {
         email(&pool, "old", "received", "Nick@Example.com", &["me@example.com"], &[], 10).await;
         email(&pool, "reply", "sent", "me@example.com", &["Nick@Example.com"], &["Nick Bell"], 0).await;
@@ -1356,7 +1356,7 @@ mod two_way_tests {
 
     /// A person's handles follow their addresses and numbers, however they got
     /// them, and a handle already held is never dropped.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn handles_follow_addresses_and_numbers(pool: PgPool) {
         sqlx::query(
             "INSERT INTO wiki_people (id, name, phones, emails, handles) \
@@ -1373,7 +1373,7 @@ mod two_way_tests {
     }
 
     /// Sharing a meeting is two-way contact, but you and a room are not attendees.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_meeting_makes_a_person_but_not_you_or_the_room(pool: PgPool) {
         email(&pool, "mine", "sent", "me@example.com", &[], &[], 40).await; // how the box knows your address
         sqlx::query(

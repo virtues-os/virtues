@@ -1234,7 +1234,7 @@ mod tests {
 
     /// A connection is listed as one and never as a data source, which
     /// would count toward setup and the sources list.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_connection_is_not_a_source(pool: PgPool) {
         sqlx::query(
             "INSERT INTO credentials (id, kind, key, name, status, secrets_ciphertext, metadata)
@@ -1260,7 +1260,7 @@ mod tests {
 
     /// A refused sign-in keeps the connection listed, marked, and the chat is
     /// told to have the owner sign in again.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refused_sign_in_stays_listed_until_the_owner_signs_in_again(pool: PgPool) {
         sqlx::query(
             "INSERT INTO credentials (id, kind, key, name, status, secrets_ciphertext, metadata)
@@ -1308,7 +1308,7 @@ mod tests {
 
     /// A run may call a connection's tool only when its file lists the tool,
     /// and a call it was not given is refused before the service is reached.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_skill_uses_a_connection_only_when_its_file_names_it(pool: PgPool) {
         sqlx::query(
             "INSERT INTO credentials (id, kind, key, name, status, secrets_ciphertext, metadata)
@@ -1377,7 +1377,7 @@ mod tests {
     }
 
     /// The chat is told which services are connected when it names another.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unconnected_service_is_refused_with_the_list(pool: PgPool) {
         let result = run_tool(&pool, &json!({ "name": "linear", "task": "list my issues" }), &ToolContext::default()).await;
         assert!(!result.success);

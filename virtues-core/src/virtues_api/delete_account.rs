@@ -151,14 +151,14 @@ async fn ask_atlas(http: &reqwest::Client, atlas_url: &str, path: &str, payload:
 mod tests {
     use super::*;
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unlinked_server_has_nothing_to_delete(pool: PgPool) {
         assert_eq!(delete(&pool, false).await.unwrap(), Outcome::NotLinked);
     }
 
     /// Forgetting the key leaves the server unlinked and its other
     /// credentials alone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn forgetting_the_key_unlinks_the_server(pool: PgPool) {
         super::super::renew::store_api_key(&pool, "vk-example").await.unwrap();
         assert!(super::super::renew::has_api_key(&pool).await.unwrap());

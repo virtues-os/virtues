@@ -1527,7 +1527,7 @@ mod tests {
     }
 
     /// A record is named by its table and id, and by the page it opens on.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_names_its_record(pool: PgPool) {
         let of = |url: &'static str| { let pool = pool.clone(); async move { source_of(&pool, url).await.unwrap() } };
         let thread = of(" /conversation/msess_1?exchange=exch_2 ").await.unwrap();
@@ -1549,7 +1549,7 @@ mod tests {
     /// made, so the answer to the request already says so. It waits for a run
     /// until one finishes it, however long search takes to be ready, and one
     /// run works on it at a time. An archived project is left alone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_project_is_asked_to_look_back_and_one_run_claims_it(pool: PgPool) {
         let p = create_project(&pool, with_goal("Kitchen remodel", "Finish the kitchen by March")).await.unwrap();
         assert_eq!(p.look_back.as_deref(), Some(LOOK_BACK));
@@ -1593,7 +1593,7 @@ mod tests {
 
     /// A recorded conversation in a project is named by its conversation
     /// page and opens on its day's page, since it has no page of its own.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_recording_opens_on_its_day(pool: PgPool) {
         let p = create_project(&pool, named("Kitchen remodel")).await.unwrap();
         let talk = Source::of_record("audio_session", "aud_walk");
@@ -1611,7 +1611,7 @@ mod tests {
     /// The look back files the close matches with their reasons, and nothing
     /// else: not a related record, not one you took out, and nothing into an
     /// archived project.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_close_matches_are_filed(pool: PgPool) {
         let p = create_project(&pool, named("Kitchen remodel")).await.unwrap();
         // Your server added the dinner before, and you took it out.
@@ -1710,7 +1710,7 @@ mod tests {
     /// to, oldest first, and leaves out conversations, other chunks and
     /// records dated long ago. It makes no model call until there is a project
     /// and a record is new.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn new_records_are_read_once_from_where_the_last_run_stopped(pool: PgPool) {
         let mut through = None;
         assert_eq!(file_new_records(&pool, &mut through).await.unwrap(), FiledNew::default());
@@ -1748,7 +1748,7 @@ mod tests {
     /// A filing goes into the project the model named, with its reason, and
     /// not into a project you took the record out of. Every project that is
     /// not archived is shown to the model, with or without a goal.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_record_is_filed_where_the_model_said(pool: PgPool) {
         let kitchen = create_project(&pool, with_goal("Kitchen remodel", "Finish the kitchen by March")).await.unwrap();
         let trip = create_project(&pool, with_goal("Lake trip", "Book the lake trip")).await.unwrap();
@@ -1805,7 +1805,7 @@ mod tests {
     /// Removals are considered three at a time and each once. The question
     /// is a suggestion that rests on the removed records; saying yes writes
     /// the note, and the question is withdrawn when the note changes first.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_few_removals_make_one_question_and_yes_writes_the_note(pool: PgPool) {
         use crate::api::suggestions;
         let p = create_project(&pool, with_goal("Kitchen remodel", "Finish the kitchen by March")).await.unwrap();
@@ -1892,7 +1892,7 @@ mod tests {
     /// The model reads one instance of a repeating event: the next one to
     /// come. A series with an instance already in the project, or taken out
     /// of it, is not read at all. Other records pass through in order.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_series_is_offered_once(pool: PgPool) {
         event(&pool, "ev_past", "Tile crew check-in", Some("cal:crew"), "-7 days").await;
         event(&pool, "ev_next", "Tile crew check-in", Some("cal:crew"), "1 day").await;
@@ -1918,7 +1918,7 @@ mod tests {
     /// that happen later follow it, with the same reason. Instances from
     /// before it was added and instances still to come do not. Taking one
     /// instance out stops the series for that project.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn later_instances_follow_a_series_into_its_project(pool: PgPool) {
         let p = create_project(&pool, named("Kitchen remodel")).await.unwrap();
         event(&pool, "ev_before", "Tile crew check-in", Some("cal:crew"), "-7 days").await;
@@ -1943,7 +1943,7 @@ mod tests {
 
     /// An instance of a series is not read as a new record when an earlier
     /// run already read another instance of it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_instance_of_a_series_already_read_is_not_new(pool: PgPool) {
         event(&pool, "ev_a", "Tile crew check-in", Some("cal:crew"), "1 day").await;
         event(&pool, "ev_b", "Tile crew check-in", Some("cal:crew"), "8 days").await;

@@ -254,7 +254,7 @@ mod tests {
     /// The people an event lists are the ones on a thread with the owner in
     /// it. An email that arrived meanwhile, a plan's attendee list and the
     /// owner themselves read as companions on the day page, and are none.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_event_involves_its_threads_and_places_not_mail_plans_or_the_owner(pool: PgPool) {
         sqlx::query("UPDATE app_user_profile SET self_person_id = 'person_me'")
             .execute(&pool)

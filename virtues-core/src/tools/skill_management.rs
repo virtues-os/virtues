@@ -323,7 +323,7 @@ mod tests {
     /// `edit` takes settings values and passes them to the row's check,
     /// which refuses a name the skill does not declare. A key that is part
     /// of the file is still sent to setup.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn edit_takes_settings_and_the_row_checks_them(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO app_skills (id, name, owner, agent) VALUES ('trip', 'trip', 'user', 'x')")
             .execute(&pool)

@@ -452,7 +452,7 @@ mod tests {
 
     /// A task asked for with a reminder gets one the notices can read, and a
     /// reminder can be added to a task that already exists.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_asked_for_with_a_reminder_gets_one(pool: PgPool) {
         let ctx = ToolContext { chat_id: Some("chat_t".into()), ..Default::default() };
         let made = create(
@@ -504,7 +504,7 @@ mod tests {
     /// The calls a chat makes: three tasks in one call, then the assistant
     /// finishing one of them. Every step is signed by the assistant and
     /// tagged with the chat, and the note reads before the status it explains.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_assistant_adds_and_works_tasks(pool: PgPool) {
         let ctx = ToolContext { chat_id: Some("chat_t".into()), ..Default::default() };
         let made = create(
@@ -543,7 +543,7 @@ mod tests {
     /// A run that started on a record names it as the task's source. A
     /// record that does not exist, or a route that is not a record, is
     /// refused, so a model cannot cite one it made up.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_names_the_record_it_was_asked_for_in(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
@@ -573,7 +573,7 @@ mod tests {
     /// recording. The second try may word the title differently, and it
     /// quotes the same words, so the task is not made twice. A second request
     /// in the same recording is still made.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_second_try_from_the_same_recording_adds_no_second_task(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \

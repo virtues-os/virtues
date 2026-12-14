@@ -2763,7 +2763,7 @@ mod tests {
     /// raises a subject someone asked it never to raise. These tests exist
     /// because that failure is invisible from the outside: the prompt still
     /// builds, chat still answers, and nothing looks wrong.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_never_raise_rules_are_rendered(pool: PgPool) {
         sqlx::query(
             "INSERT INTO wiki_rules (id, rule, kind) VALUES
@@ -2787,13 +2787,13 @@ mod tests {
 
     /// No rules must render NOTHING, not an empty heading — a `<rules>` block
     /// that is usually empty teaches a model to skim past it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn no_rules_renders_nothing(pool: PgPool) {
         assert_eq!(build_rules(&pool).await, "");
     }
 
     /// Inactive rules are withdrawn, not merely hidden from the review screen.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn inactive_rules_are_not_enforced(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_rules (id, rule, kind, active) VALUES ('r1', 'my father', 'avoid', false)")
             .execute(&pool)
@@ -2808,7 +2808,7 @@ mod tests {
     /// prompt proves the block is actually wired in. From 0101 until 2026-08-17
     /// every unit around this was fine and the rule still never reached a model,
     /// because nothing asserted on the finished prompt.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rules_reach_the_assembled_prompt(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_rules (id, rule, kind) VALUES ('r1', 'my brother Tom', 'avoid')")
             .execute(&pool)
@@ -2821,7 +2821,7 @@ mod tests {
     }
 
     /// And the block is absent when there is nothing to say.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn empty_rules_leave_no_block(pool: PgPool) {
         let prompt = build_system_prompt_for_audit(&pool).await;
         // <purpose> in the head legitimately NAMES <rules>; what must be
@@ -2836,7 +2836,7 @@ mod tests {
     /// A page edited between turns reorders "Live projects", and grok serves
     /// nothing from cache past a changed byte, so the present is held for the
     /// chat. Without a chat nothing is held and the edit shows at once.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chats_system_prompt_holds_still_while_the_record_moves(pool: PgPool) {
         let chat = Some("chat_prompt_holds_still");
         let zone = Some("America/Chicago");
@@ -2860,7 +2860,7 @@ mod tests {
     /// The Context panel's preview is the send's own request: the system
     /// sections in order with the breakpoint marked, the tools, and the
     /// conversation as it replays, stamped, with its tool calls.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_context_preview_lists_what_the_next_send_carries(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_preview', 't', 0)")
             .execute(&pool)
@@ -2925,7 +2925,7 @@ mod tests {
     /// A skill's body is in the tail, never the cached prefix: the prefix
     /// must be the same whatever the chat is doing, or switching skills
     /// rewrites the cache. And ordinary chat carries no skill block at all.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_skill_rides_in_the_tail_and_chat_carries_none(pool: PgPool) {
         let (stable, volatile, rendered) = build_system_prompt_blocks(
             &pool, None, None, Some("America/Chicago"), &crate::api::chat_mode::tests::fixture_skill(), None, "Ari", "Adam",
@@ -2946,7 +2946,7 @@ mod tests {
         assert!(stable.contains("Four searches is the most a turn gets"), "plain chat carries its own lines in <tools>");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn prompt_blocks_render_in_registry_order(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_rules (id, kind, rule) VALUES ('rule_t1', 'avoid', 'x')")
             .execute(&pool)
@@ -3088,7 +3088,7 @@ mod project_target {
 
     /// A chat in a project is told what the project aims for, and a project
     /// with no target says nothing about one.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_block_carries_the_target(pool: PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_race', 'City marathon')")
             .execute(&pool)
@@ -3249,7 +3249,7 @@ mod checkpoint_tests {
     /// String panics rather than returning a wrong value, and this runs inside
     /// the turn's own task — so auto-compaction killed the reply it had just
     /// made room for. A pure test cannot catch it; only a real column can.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_checkpoint_row_decodes_into_its_event(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ($1, $2, 0)")
             .bind("chat_cp")
@@ -3290,7 +3290,7 @@ mod checkpoint_tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_with_no_checkpoint_has_none(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ($1, $2, 0)")
             .bind("chat_plain")
@@ -3516,7 +3516,7 @@ mod persist_turn_tests {
     /// What a tool spent for the turn is billed under the model that spent
     /// it: its own usage row beside the chat model's, and its own cost-log
     /// line filed under the tool.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn persist_turn_bills_a_tools_spend_under_its_own_model(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_b', 't', 0)")
             .execute(&pool)
@@ -3551,7 +3551,7 @@ mod persist_turn_tests {
 
     /// A normal turn writes its row, its per-chat usage and its ai_call, each
     /// carrying the recorder's figures.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn persist_turn_writes_the_row_the_usage_and_the_call(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_p', 't', 0)")
             .execute(&pool)
@@ -3602,7 +3602,7 @@ mod persist_turn_tests {
     /// A temporary (ghost) chat has no chat row: nothing goes to
     /// app_chat_messages or app_chat_usage, but the spend still reaches
     /// app_ai_calls.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_temporary_turn_writes_only_its_ai_call(pool: PgPool) {
         let (message, usage) = recorded_turn("Off the record.");
         assert!(message.is_some(), "the turn said something; only `temporary` keeps it out");
@@ -3621,7 +3621,7 @@ mod persist_turn_tests {
     /// With a ChatGPT plan signed in, each row is labelled where the door
     /// sent it: a text turn on the plan, under the plan's model; a turn that
     /// carried audio, and a spend on an image model, off it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn persist_turn_labels_each_row_where_the_door_sent_it(pool: PgPool) {
         crate::credentials::ensure_test_key();
         crate::api::chatgpt_plan::sign_in_for_tests(&pool).await;
@@ -3661,7 +3661,7 @@ mod persist_turn_tests {
 
     /// Nothing said and no tool called: no row — but the tokens were spent,
     /// so usage and the ai_call are still written.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_empty_turn_writes_no_row_but_still_its_usage(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_e', 't', 0)")
             .execute(&pool)
@@ -3723,7 +3723,7 @@ mod active_page_tests {
 
     /// A block page is read by the server: the client's text is not used,
     /// and the base the prompt names is kept, once for an unchanged page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_is_shown_as_html_with_its_base(pool: PgPool) {
         let id = page(&pool, "## Plan\n\nLunch with [@Nick](/person/person_1).\n", PageFormat::Tree).await;
         let yjs = YjsState::new(pool.clone());
@@ -3763,7 +3763,7 @@ mod active_page_tests {
 
     /// A long page is shown as whole blocks, as many as the prompt holds,
     /// and the base the prompt names holds those blocks alone.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_long_block_page_is_cut_with_the_way_to_read_the_rest(pool: PgPool) {
         let markdown: String = (0..400)
             .map(|i| format!("Paragraph {i} of a long page about a trip to the coast.\n\n"))
@@ -3817,7 +3817,7 @@ mod active_page_tests {
     /// shows whole, is said to be read, not to be beyond any read, and is
     /// not in the prompt's base: a replace of it unread is refused, not
     /// written over what the model never saw.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_too_long_for_the_prompt_is_read_before_it_is_replaced(pool: PgPool) {
         use crate::tools::{PageEditorTool, ToolContext};
         use serde_json::json;
@@ -3864,7 +3864,7 @@ mod active_page_tests {
     /// prompt's base is refused, not written over the owner's words, since
     /// the prompt never showed that block; a block it did show is edited
     /// from it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_past_the_cut_is_read_before_it_is_replaced(pool: PgPool) {
         use crate::tools::{PageEditorTool, ToolContext};
         use serde_json::json;
@@ -3941,7 +3941,7 @@ mod active_page_tests {
 
     /// A markdown page's block is today's, word for word, from the text the
     /// client sent.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_page_keeps_its_block_word_for_word(pool: PgPool) {
         let id = page(&pool, "Coffee.\n", PageFormat::Markdown).await;
         let yjs = YjsState::new(pool.clone());

@@ -1158,7 +1158,7 @@ mod tests {
 
     /// A sample deleted on the phone is tombstoned wherever it landed, and a
     /// later re-send of the same sample does not bring it back.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_deleted_sample_is_tombstoned_and_stays_so(pool: PgPool) {
         let steps = json!({"id": "hk-steps-1", "metric_type": "steps", "value": 420,
                            "timestamp": "2026-10-01T15:00:00Z"});
@@ -1183,7 +1183,7 @@ mod tests {
         assert_eq!(live, 0, "a re-send must not revive a deleted sample");
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn raw_samples_land_once(pool: PgPool) {
         let batch = vec![
             flow("medium"),

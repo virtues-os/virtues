@@ -1251,7 +1251,7 @@ mod drill {
             .collect()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn round_trip_restores_database_lake_skills_and_env(pool: sqlx::PgPool) {
         require_pg_tools();
         let url = scratch_url(&pool);
@@ -1432,7 +1432,7 @@ mod drill {
         let _ = fs::remove_dir_all(archive.parent().unwrap());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn verify_accepts_a_good_archive_and_rejects_a_damaged_one(pool: sqlx::PgPool) {
         require_pg_tools();
         let url = scratch_url(&pool);

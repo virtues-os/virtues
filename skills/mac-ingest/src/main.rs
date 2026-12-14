@@ -369,7 +369,7 @@ fn residual_envelope(payload: &Value) -> Value {
 mod tests {
     use super::*;
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn the_device_is_the_runs_skill_anchor(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label)

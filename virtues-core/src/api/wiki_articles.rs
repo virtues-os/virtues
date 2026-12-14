@@ -912,7 +912,7 @@ mod tests {
 
     /// The article page follows its subject's name, and a subject without
     /// an article is a no-op rather than an error.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_article_follows_its_subjects_rename(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_r1', 'Nick')")
             .execute(&pool)
@@ -935,7 +935,7 @@ mod tests {
 
     /// The invariant the whole design leans on: one function writes both rows,
     /// so `app_pages.kind` and "has a `wiki_articles` row" cannot disagree.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn create_writes_both_rows_and_marks_the_page(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -964,7 +964,7 @@ mod tests {
     /// asserted here: the validator refuses the word, and the constraint that
     /// migration 0034 rewrote refuses it underneath even if the validator ever
     /// stops.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn maintenance_is_auto_or_never_and_always_is_gone(pool: PgPool) {
         let a = create_article(&pool, "person", "person_m1", "Nick", "Prose.")
             .await
@@ -996,7 +996,7 @@ mod tests {
     /// Articles are storage-identical to pages, so nothing but this predicate
     /// keeps them out of the Pages list. If it regresses, the wiki quietly
     /// empties a destination the user built by hand.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn articles_stay_out_of_the_pages_list(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1028,7 +1028,7 @@ mod tests {
 
     /// Creating twice is a no-op, not a second page. The ids are derived from
     /// the subject precisely so a retry cannot strand an orphan.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn create_is_idempotent_per_subject(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1054,7 +1054,7 @@ mod tests {
     /// The edge points at a SUBJECT. A day article naming a person must show up
     /// on that person's page — even though the person has no article of their
     /// own, which is the ordinary case under opt-in.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn backlinks_find_a_subject_with_no_article(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Maya')")
             .execute(&pool)
@@ -1083,7 +1083,7 @@ mod tests {
 
     /// Ids are prefixes of each other all the time (`p_1` / `p_12`). The
     /// trailing `)` is what stops a link to one being counted for the other.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn backlinks_do_not_match_an_id_prefix(pool: PgPool) {
         for (id, name) in [("p_1", "Maya"), ("p_12", "Mayara")] {
             sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)")
@@ -1114,7 +1114,7 @@ mod tests {
 
     /// `organization` is the schema word and `/org` is the route. Getting that
     /// mapping wrong makes every org backlink silently empty.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn org_backlinks_use_the_org_route(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_orgs (id, name) VALUES ('o_1', 'Acme')")
             .execute(&pool)
@@ -1186,7 +1186,7 @@ mod tests {
     /// `created_by` names who produced that state. So the entry for a version
     /// is the diff from the version before it, credited to that version's
     /// author, and the page's first version is a baseline rather than an edit.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn history_pairs_each_author_with_the_edit_they_made(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1237,7 +1237,7 @@ mod tests {
     /// nor an open editor autosaving the change it was sent is an entry,
     /// including a restore point that holds text no earlier version did
     /// (typing nobody autosaved).
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_rewrite_is_one_entry_whose_undo_is_the_restore_point(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_1', '2026-03-03')")
             .execute(&pool)
@@ -1274,7 +1274,7 @@ mod tests {
     /// Pruning leaves a gap in the version numbers. The version after it is
     /// a baseline: diffing it against the version before the gap would hand
     /// the pruned edits (the machine's, here) to its author.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_version_after_pruned_ones_is_a_baseline(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1317,7 +1317,7 @@ mod tests {
     /// rows and the live page. Both edits are entries, and they share a
     /// `version_number`: the pair with `before_version` is what tells them
     /// apart, in the article's history and in the feed alike.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn two_legacy_chat_edits_in_a_row_are_told_apart(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1369,7 +1369,7 @@ mod tests {
     /// Rows that are not entries can outnumber the ones that are by any
     /// amount (an open editor autosaving the same text, again and again).
     /// The feed reads on past them to fill its limit with older entries.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_feed_reads_past_rows_that_are_not_entries(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah'), ('p_2', 'Nick')")
             .execute(&pool)
@@ -1399,7 +1399,7 @@ mod tests {
     /// and the change out of one is the chat's, even when the next row is an
     /// open editor's autosave of it, and even when nothing was cut after it
     /// at all (the edit is then in the live page only).
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_edit_from_before_the_convention_is_still_the_chats(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1447,7 +1447,7 @@ mod tests {
     }
 
     /// A subject with no article has no history — not an error.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn history_is_empty_without_an_article(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1459,7 +1459,7 @@ mod tests {
     /// Deleting must clear the index too. `search_embeddings` has no FK and the
     /// search layer never reaps vanished records, so without this a deleted
     /// person's prose stays searchable and citable forever.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn delete_clears_the_search_index(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -1496,7 +1496,7 @@ mod tests {
     /// An article's move to blocks is no edit: History shows no entry for
     /// either of its versions, and the first edit after it is diffed against
     /// the blocks, an escape the export writes showing as no change.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn history_shows_no_entry_for_the_move(pool: PgPool) {
         let article = create_article(&pool, "person", "person_1", "Nick", "You met Nick at the R&B night.\n")
             .await

@@ -270,7 +270,7 @@ mod tests {
         assert!(err.contains("no Discord messages"), "{err}");
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_second_import_of_the_same_package_adds_nothing(pool: PgPool) {
         let path = temp_path("again.zip");
         package(&path);

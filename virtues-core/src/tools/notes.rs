@@ -233,7 +233,7 @@ mod tests {
 
     /// A spoken note lands in the notes of the day it was said on, as the
     /// owner's, naming the recording. Every line is invented.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_note_goes_to_the_day_it_was_said_on(pool: PgPool) {
         // 03:30 UTC on the 4th is the evening of the 3rd in Chicago.
         sqlx::query(
@@ -277,7 +277,7 @@ mod tests {
     /// A note for a project is a dated line on the Notes page in that
     /// project's folder. The page is made on the first note and added to
     /// after that; a page the owner renamed is left alone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_note_for_a_project_goes_on_its_notes_page(pool: PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_house', 'House')").execute(&pool).await.unwrap();
         sqlx::query(
@@ -345,7 +345,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_empty_note_a_long_one_and_a_made_up_source_are_refused(pool: PgPool) {
         let ctx = ToolContext::default();
         assert!(!add(&pool, &editor(&pool), &json!({ "body": "   " }), &ctx).await.success);

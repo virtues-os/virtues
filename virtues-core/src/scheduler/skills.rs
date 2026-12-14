@@ -1190,7 +1190,7 @@ mod tests {
     }
 
     /// A run's requests show per host on the run and its log line.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_runs_requests_are_summed_per_host(pool: PgPool) {
         sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ('tides', 'Tides', 'user')")
             .execute(&pool)
@@ -1217,7 +1217,7 @@ mod tests {
     /// Settings values go to the row beside the file's config keys, and a
     /// name the skill does not declare is refused before anything is
     /// written.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn settings_are_written_to_the_row_and_checked_first(pool: PgPool) {
         sqlx::query("INSERT INTO app_skills (id, name, owner, agent, config) VALUES ('trip', 'trip', 'user', 'x', '{\"limits\": {\"timeout_s\": 60}}')")
             .execute(&pool)
@@ -1265,7 +1265,7 @@ mod tests {
     /// 1,294 identical rows into one with a count — and, more importantly,
     /// stops a long run of errors from hiding behind a window of recent
     /// successes.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_log_collapses_repeats_but_not_distinct_outcomes(pool: PgPool) {
         skill_row(&pool, "log").await;
         // Oldest → newest: 3 identical successes, 2 errors, then 2 more of the
@@ -1301,7 +1301,7 @@ mod tests {
 
     /// A skill whose output differs every run never collapses — which is the
     /// case for every agent, and for every message exchange.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn varied_output_never_collapses(pool: PgPool) {
         skill_row(&pool, "varied").await;
         for (i, text) in ["first", "second", "third"].iter().enumerate() {
@@ -1341,7 +1341,7 @@ mod tests {
 
     /// A skill's pages come back newest first, once each, and a deleted
     /// page drops out while its run stays.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn skill_pages_lists_what_its_runs_wrote(pool: PgPool) {
         skill_row(&pool, "journal").await;
         seed_run_on_day(&pool, "run_old", "journal", "success", 2).await;
@@ -1379,7 +1379,7 @@ mod tests {
     /// lands in a state that cannot be drawn: its page says "Finished" while
     /// it is switched on and (before the scheduler learned to check) queued to
     /// run. "Run again" on the detail page is exactly this one PATCH.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn enabling_a_finished_skill_clears_the_finish(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, enabled, archived_at) \
@@ -1397,7 +1397,7 @@ mod tests {
     }
 
     /// Disabling is not finishing, and must not pretend to be.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn disabling_does_not_finish_an_skill(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, enabled) \
@@ -1429,7 +1429,7 @@ mod tests {
 
     /// An id from before ids became skill names gives the row's current id;
     /// any other id comes back as it was.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_former_id_resolves_to_the_current_one(pool: PgPool) {
         sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
             .execute(&pool)
@@ -1452,7 +1452,7 @@ mod tests {
     /// A device's first sync is stamped on the device its skill collects
     /// for, once a run succeeds. It read the device through
     /// `credentials.device_id`, which never existed, so nothing was stamped.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_devices_first_sync_is_stamped_when_records_arrive(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label) \

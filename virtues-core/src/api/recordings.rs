@@ -105,7 +105,7 @@ mod tests {
         assert_eq!(inside(root, "audio/../../x"), None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn forever_deletes_nothing_and_untranscribed_audio_is_kept(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_audio_recording (id, source_stream_id, started_at, audio_url, source_table, source_provider) \

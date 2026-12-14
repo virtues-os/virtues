@@ -304,7 +304,7 @@ mod tests {
 
     /// The covenant, enforced by the database rather than by a prompt: a
     /// machine note without a citation cannot exist.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_machine_note_must_cite(pool: PgPool) {
         let uncited = sqlx::query(
             "INSERT INTO wiki_notes (subject_type, subject_id, kind, body, author) \
@@ -325,7 +325,7 @@ mod tests {
     }
 
     /// A human was there; they do not have to cite themselves.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_human_note_needs_no_citation(pool: PgPool) {
         let n = create_note(&pool, "person", "p_1", "memo", "Ask about the move.", None)
             .await
@@ -336,7 +336,7 @@ mod tests {
 
     /// A note written beside a sentence keeps that sentence, so the page can
     /// draw it there; a note with no passage is still a plain note.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_note_can_sit_beside_a_passage(pool: PgPool) {
         let anchor = serde_json::json!({ "quote": "You walked in for three.", "sentence": 0 });
         let n = create_note(&pool, "day", "day_t1", "memo", "it was four", Some(&anchor))
@@ -362,7 +362,7 @@ mod tests {
     }
 
     /// Resolution is an event with an author, and it happens once.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn resolving_closes_a_note_exactly_once(pool: PgPool) {
         let n = create_note(&pool, "person", "p_1", "memo", "Ask about the move.", None)
             .await
@@ -381,7 +381,7 @@ mod tests {
 
     /// The cap is the floor under the prompt, so it has to hold even when the
     /// pass is enthusiastic.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_cap_holds_however_many_are_offered(pool: PgPool) {
         let proposed: Vec<ProposedNote> = (0..10)
             .map(|i| ProposedNote {
@@ -405,7 +405,7 @@ mod tests {
 
     /// An uncited machine note is dropped by name rather than blowing up the
     /// whole pass — one bad note must not cost the other two.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_uncited_note_is_skipped_not_fatal(pool: PgPool) {
         let written = write_machine_notes(
             &pool,
@@ -433,7 +433,7 @@ mod tests {
 
     /// Writing a note lands it where the editor's evidence fingerprint reads
     /// it, and touches nothing on the article itself.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_note_stamps_the_article_dirty(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Sarah')")
             .execute(&pool)
@@ -474,7 +474,7 @@ mod tests {
     /// Accepting a note asks for its subject's article again; dismissing one
     /// does not, and an earlier request keeps its time. Every line is
     /// invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn accepting_a_note_asks_for_the_article_again(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('p_1', 'Nick')").execute(&pool).await.unwrap();
         let a = crate::api::wiki_articles::create_article(&pool, "person", "p_1", "Nick", "Prose.").await.unwrap();
@@ -511,7 +511,7 @@ mod tests {
     }
 
     /// `resolved_at` and `resolution` cannot disagree.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn resolution_columns_stay_in_step(pool: PgPool) {
         let n = create_note(&pool, "person", "p_1", "memo", "x", None).await.unwrap();
         let half = sqlx::query("UPDATE wiki_notes SET resolved_at = now() WHERE id = $1")

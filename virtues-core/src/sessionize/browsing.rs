@@ -467,7 +467,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_deleted_behind_its_back_leaves_its_run_when_healed(pool: PgPool) {
         for (id, min) in [("a", 0), ("b", 5), ("c", 10)] {
             page(&pool, id, min).await;
@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(count, 2);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn runs_keep_their_ids_and_your_title(pool: PgPool) {
         for (id, min) in [("a", 0), ("b", 5), ("c", 100)] {
             page(&pool, id, min).await;

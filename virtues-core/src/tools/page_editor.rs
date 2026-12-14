@@ -3125,7 +3125,7 @@ mod tests {
     /// A chart figure is drawn when the page is written: its rows are kept
     /// in the figure with its query and caption, and the page reads it as
     /// a figure. A chart `show` cannot draw is refused, naming the figure.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chart_figure_keeps_its_rows(pool: PgPool) {
         let pool = Arc::new(pool);
         let md = "Before.\n\n```figure\nkind: chart\nchart: change_over_time\n\
@@ -3192,7 +3192,7 @@ mod tests {
     /// Two chat edits to one page at once take turns: neither reads the
     /// other's change as the owner's typing, so no version credits a chat's
     /// words to the owner.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn two_chat_edits_at_once_take_turns(pool: PgPool) {
         let page = pages::create_page(
             &pool,
@@ -3238,7 +3238,7 @@ mod tests {
     /// A chat edit is undoable and credited: the page before it is kept as a
     /// restore point, and the result is a version labelled 'ai'. When the page
     /// already says what the latest version holds, nothing new is kept first.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_edit_is_kept_before_and_credited_after(pool: PgPool) {
         let page = pages::create_page(
             &pool,
@@ -3304,7 +3304,7 @@ mod tests {
     /// made (with the save pending), History has its version, and the save
     /// loop lands it later. Reporting a failure would invite the same edit
     /// twice.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_edit_that_could_not_be_saved_is_still_made_once(pool: PgPool) {
         let page = pages::create_page(
             &pool,
@@ -3408,7 +3408,7 @@ mod tests {
     /// A content edit that is on the page is reported as made when the
     /// title beside it cannot be changed: a failure would invite the edit a
     /// second time.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_title_that_could_not_change_does_not_undo_the_report_of_the_edit(pool: PgPool) {
         let page_id = notes_page(&pool, "Coffee.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -3463,7 +3463,7 @@ mod tests {
     /// The owner types after the chat's copy of the page is kept and before
     /// its edit lands. That typing is versioned as theirs, before the chat's
     /// version, so History does not credit it to the chat.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn typing_that_lands_before_a_chat_edit_is_the_owners(pool: PgPool) {
         let page_id = notes_page(&pool, "Your own line.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -3630,7 +3630,7 @@ mod block_pages {
     /// included, and a later turn's replace or delete with it is refused,
     /// writing nothing, until a read in that turn; the CLI, which has no
     /// turns, takes any base.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_base_serves_only_the_turn_that_made_it(pool: PgPool) {
         let page_id = tree_page(&pool, "Groceries\n\n- Milk\n- Eggs\n- Bread\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -3691,7 +3691,7 @@ mod block_pages {
         assert!(!page_reads::serves_turn(&virtues_document::tree_hash(&tree), Some("turn_2")));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_short_block_page_reads_as_html_with_a_kept_base(pool: PgPool) {
         let page_id = tree_page(&pool, "## Plan\n\nLunch with [@Nick](/person/person_1).\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -3713,7 +3713,7 @@ mod block_pages {
         assert!(data.get("markdown").is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_long_block_page_reads_as_markdown_with_its_ids(pool: PgPool) {
         let markdown: String = (0..400)
             .map(|i| format!("Paragraph {i} of a long page about a trip to the coast.\n\n"))
@@ -3751,7 +3751,7 @@ mod block_pages {
     /// base that claimed every block, and a replace written from the part
     /// shown would drop a tail no read showed. It reads as markdown, as far
     /// as one read holds, inside the cut.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_full_read_fits_the_loops_cut_in_bytes_not_only_characters(pool: PgPool) {
         let code = "\u{1b}\u{7}".repeat(11_950);
         let page_id = tree_page(&pool, &format!("Log:\n\n```\n{code}\n```\n\nEnd.\n")).await;
@@ -3773,7 +3773,7 @@ mod block_pages {
     /// each under the agent loop's cut of a result, and each base names only
     /// what was shown: a block past the window is refused until it is read,
     /// and reading on brings it into the base.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_past_one_read_is_read_on_and_its_base_is_what_was_shown(pool: PgPool) {
         let markdown: String = (0..1_600)
             .map(|i| format!("Paragraph {i} of a long page about a trip to the coast.\n\n"))
@@ -3883,7 +3883,7 @@ mod block_pages {
     /// An `ids` read shows whole blocks up to what one read holds, and the
     /// blocks it had no room for stay out of its base, named to be read
     /// again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_ids_read_past_one_read_names_what_it_did_not_show(pool: PgPool) {
         let markdown: String = (0..40)
             .map(|i| format!("{}\n\n", format!("Day {i} on the coast road. ").repeat(100)))
@@ -3921,7 +3921,7 @@ mod block_pages {
     /// Reading blocks by id shows them as they are now, and keeps a base
     /// that is the earlier read with only those blocks brought up to date:
     /// an edit someone made elsewhere stays unseen.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn reading_blocks_by_id_refreshes_only_those_blocks(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n\nTea.\n\nJuice.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -3974,7 +3974,7 @@ mod block_pages {
         assert_eq!(again["base"], base2);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn reading_blocks_by_id_needs_a_base(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -3993,7 +3993,7 @@ mod block_pages {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_markdown_view_reads_the_export_and_keeps_no_base(pool: PgPool) {
         let page_id = tree_page(&pool, "## Plan\n\n- [ ] Book seats\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4016,7 +4016,7 @@ mod block_pages {
 
     /// The CLI reads in its own process, with no live document: the page's
     /// saved state serves, and its base is a tree the page held.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn without_yjs_a_block_page_reads_from_its_saved_state(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n\nTea.\n").await;
         let offline = PageEditorTool::new(Arc::new(pool.clone()), None);
@@ -4032,7 +4032,7 @@ mod block_pages {
         assert_eq!(plain["markdown"], "Coffee.\n\nTea.\n");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_page_reads_as_its_text(pool: PgPool) {
         let page = pages::create_page(
             &pool,
@@ -4061,7 +4061,7 @@ mod block_pages {
     /// written blocks with their ids, a base for the next edit, and the
     /// markdown the chat's diff card draws; History has the page before and
     /// the chat's version after.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_batch_of_ops_lands_and_is_versioned(pool: PgPool) {
         let page_id = tree_page(
             &pool,
@@ -4144,7 +4144,7 @@ mod block_pages {
 
     /// A row edited by its id is drawn in the chat's diff card as the
     /// table's row, rows side by side as one table, never as a placeholder.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_row_edit_draws_its_rows_in_the_diff_card(pool: PgPool) {
         let page_id = tree_page(&pool, "| Day | Cost |\n| --- | ---: |\n| Fri | 40 |\n| Sat | 360 |\n| Sun | 12 |\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4183,7 +4183,7 @@ mod block_pages {
     /// The owner types after the chat's copy of the page is kept and before
     /// its block edit lands. That typing is versioned as theirs, before the
     /// chat's version.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn typing_that_lands_before_a_block_edit_is_the_owners(pool: PgPool) {
         let page_id = tree_page(&pool, "Your own line.\n\nAnother.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4247,7 +4247,7 @@ mod block_pages {
     /// merged in, with a note. A change to the same words is refused: the
     /// reply carries the block as it is now and a base that has seen it, and
     /// a retry with that base lands with no read in between.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_edit_merges_or_is_refused_and_the_retry_needs_no_read(pool: PgPool) {
         let page_id = tree_page(&pool, "Lunch on Friday.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4330,7 +4330,7 @@ mod block_pages {
     /// over it once a person has changed it says to read it by id, where
     /// "send the batch again" with a base that has not seen the change would
     /// be refused again, every time.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_too_long_to_show_is_named_and_read_by_id(pool: PgPool) {
         let page_id = tree_page(&pool, "Lunch on Friday.\n\nCoffee.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4404,7 +4404,7 @@ mod block_pages {
     /// id: its own tag around the items that fit, each with its id, and a
     /// way to read on inside it. Each item is then edited by id, however far
     /// down the list it is.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_too_long_for_one_read_is_opened_and_its_items_edited_by_id(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}", long_list(1_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -4515,7 +4515,7 @@ mod block_pages {
     /// is named by a comment, and only that: it is not in the base, the
     /// note does not count it as shown, and neither it nor the block
     /// around it is replaced over what no read showed.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_inside_an_opened_one_too_long_for_a_read_is_named_not_based(pool: PgPool) {
         let nested: String = (0..900)
             .map(|i| format!("  - Step {i} of the build, checked against the plan and signed off by the team\n"))
@@ -4578,7 +4578,7 @@ mod block_pages {
     /// paragraph went, and the edit said it was on the page. Refused, as
     /// taking a block no read can show by an op on the block around it, and
     /// as a comment, which writes nothing; the read's note says so first.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_shown_as_a_comment_is_never_written_over_by_copying_the_comment(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let tool = tool(&pool, &yjs);
@@ -4609,7 +4609,7 @@ mod block_pages {
     /// "seen" as listed, so nothing in the quote counted as unread. A block
     /// too long for any read goes only by an op deleting it, ahead of any op
     /// on a block around it; the refusal says so, and that batch lands.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_replace_that_leaves_out_a_block_too_long_for_any_read_is_refused(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let tool = tool(&pool, &yjs);
@@ -4646,7 +4646,7 @@ mod block_pages {
     /// follow, the model read nothing, was told the same again, and never
     /// wrote: the change is the merge's to take or refuse, and a refusal
     /// shows the list as it is now.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_read_whole_that_gained_an_item_is_no_list_read_in_part(pool: PgPool) {
         let page_id = tree_page(&pool, "Packing:\n\n- one\n- two\n- three\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -4720,7 +4720,7 @@ mod block_pages {
     /// replace of a block shown so waits for its HTML; so does a move of it,
     /// deleted and written again elsewhere in one batch, which would have
     /// turned the mention into a link.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_shown_only_as_markdown_is_not_moved_from_its_markdown(pool: PgPool) {
         let days: String = (0..400)
             .map(|i| format!("Day {i} on the coast road, walked from the harbour to the lighthouse.\n\n"))
@@ -4755,7 +4755,7 @@ mod block_pages {
     /// A replace refused because the base holds a list only in part says to
     /// read on inside it, and keeps what was read: following the refusal
     /// moves on, it does not start the list again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_read_in_part_is_read_on_from_where_the_reading_stopped(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}", long_list(2_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -4801,7 +4801,7 @@ mod block_pages {
     /// The rewrite then came in the next edit, from the items shown, and the
     /// rest were gone with no word to anyone. Deleting it waits until reads
     /// have shown all of it, and following the refusal gets there.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_read_in_part_is_not_deleted_then_written_again_in_the_next_edit(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}\nDone.\n", long_list(1_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -4860,7 +4860,7 @@ mod block_pages {
     /// them, so following a refusal that named the list was refused again
     /// and again. The refusal shows the item that changed, and its base has
     /// seen it: the retry lands with no read.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_changed_further_in_than_an_ids_read_shows_says_where_to_read_on(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}\nDone.\n", long_list(1_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -4909,7 +4909,7 @@ mod block_pages {
     /// what it takes whatever else the batch writes, until the rest has been
     /// read; and the opened read never offers the delete as the way past a
     /// refused replace.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_shown_in_part_is_not_deleted_and_written_again_in_one_edit(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}\nDone.\n", long_list(1_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -4948,7 +4948,7 @@ mod block_pages {
     /// `ids` read, are shown together in the list cut down to the way to
     /// each: the read showed the first of them alone while saying it showed
     /// every one, and the edit it invited was refused.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn several_blocks_deep_in_one_long_list_are_read_together(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}", long_list(1_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -4985,7 +4985,7 @@ mod block_pages {
     /// item, not the list: an ids read of the list opens it from its start,
     /// short of the item, and the edit was refused a second time. The
     /// refusal's base has seen the item, and the retry lands.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refusal_for_an_item_in_a_long_list_names_the_item_to_read(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}", long_list(1_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -5014,7 +5014,7 @@ mod block_pages {
     /// that block, inside its list cut down to the way to it, not the list's
     /// first items; reading on inside a list the base lacks puts what it
     /// shows in the base. Either way the block is then edited by id.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_deep_in_a_long_list_is_read_and_edited_by_id(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}", long_list(1_000))).await;
         let yjs = YjsState::new(pool.clone());
@@ -5058,7 +5058,7 @@ mod block_pages {
     /// list does: its own tag around the rows that fit, each by id, and a
     /// way to read on. A cell is edited, and a row added or taken out, by
     /// id, however far down the table it is.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_table_too_long_for_one_read_opens_by_its_rows(pool: PgPool) {
         let rows: String = (0..300)
             .map(|i| format!("| Oct {i} | Taxi to the coast | 40 | Card | Nick |\n"))
@@ -5115,7 +5115,7 @@ mod block_pages {
     /// holds it as it stands: it can be deleted, or replaced whole, with no
     /// read that cannot show it. An `ids` read of it says so rather than
     /// sending the model to read it again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_too_long_for_any_read_is_deleted_or_replaced_whole(pool: PgPool) {
         let log: String = (0..2_500)
             .map(|i| format!("12:{:02}:{:02} GET /api/pages 200 4ms\n", i / 60 % 60, i % 60))
@@ -5199,7 +5199,7 @@ mod block_pages {
     /// A refusal says what to change. Ops run in order, so one naming a block
     /// an earlier op removed is told which; an insert anchored on a block a
     /// person deleted is told to anchor elsewhere, not to leave its text out.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refusal_says_what_to_change(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee at nine.\n\nLunch with Nick.\n\nTea.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5315,7 +5315,7 @@ mod block_pages {
     /// after its write: a person's word typed into another block before
     /// the first edit is still checked when a second edit, chained on that
     /// base, rewrites that block from the model's stale copy.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chained_edit_keeps_a_word_typed_before_the_first(pool: PgPool) {
         let page_id = tree_page(&pool, "Plan the trip.\n\nCoffee at nine.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5370,7 +5370,7 @@ mod block_pages {
         data
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refused_batch_writes_nothing_and_says_why(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n\nTea.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5475,7 +5475,7 @@ mod block_pages {
         assert!(seen.knows(&ids[0]) && !seen.knows(&ids[1]));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_replace_or_delete_needs_a_base_and_an_append_does_not(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n\nTea.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5520,7 +5520,7 @@ mod block_pages {
     /// A base the server no longer keeps still serves while the page is as
     /// it named; once the page has changed, a replace is refused and an
     /// append still lands.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_pruned_base_serves_only_an_unchanged_page(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n\nTea.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5583,7 +5583,7 @@ mod block_pages {
 
     /// A block the model's base never showed (one it wrote, named with an
     /// older base) is not replaced over changes the server cannot check.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_outside_the_base_is_not_replaced_blind(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5621,7 +5621,7 @@ mod block_pages {
 
     /// A page nested as deep as the contract allows is read and edited by
     /// block like any other: its base reads back for the edit.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_as_deep_as_the_contract_allows_is_edited_by_block(pool: PgPool) {
         let quotes = virtues_document::MAX_DEPTH - 1;
         let page_id = tree_page(&pool, &format!("{}Deep.\n\nCoffee.\n", "> ".repeat(quotes))).await;
@@ -5648,7 +5648,7 @@ mod block_pages {
     /// An op that would have merged with a person's change is sent again as
     /// written, against its block as the model read it, so the retry merges
     /// it as the first try would have, and the person's word stays.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refusal_brings_only_the_refused_blocks_up_to_date(pool: PgPool) {
         let page_id = tree_page(&pool, "The quick brown fox.\n\nLunch on Friday.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5716,7 +5716,7 @@ mod block_pages {
     /// rewrites the paragraph inside it, which a person has typed in since
     /// the read. The item is brought up to date for the retry and the
     /// paragraph stays as read, so the retry merges the person's word in.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refusal_keeps_a_block_inside_a_refreshed_one_as_read(pool: PgPool) {
         let page_id = tree_page(&pool, "- Pakc bags for Lisbon\n- Book seats\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5773,7 +5773,7 @@ mod block_pages {
     /// enter a base with the list: through an `ids` read of one, a refusal
     /// of an edit to one, or a write beside one. Each base that comes back
     /// takes the next edit, so no read or retry goes round in a loop.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_written_with_no_base_enters_a_base_whole(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5852,7 +5852,7 @@ mod block_pages {
     /// An op refused for its own HTML is fixed from the model's copy of the
     /// block, so a block a person changed since the read stays in the base
     /// as read, and the fixed op merges with the change.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_op_refused_for_its_html_keeps_its_block_as_read(pool: PgPool) {
         let page_id = tree_page(&pool, "Lunch on Friday.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -5897,7 +5897,7 @@ mod block_pages {
     /// problem is charged to: a comment in it, HTML that holds no block.
     /// Learned as it stands, the block let the retry write over a person's
     /// change the first try would have merged with.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_op_refused_for_any_html_problem_keeps_its_block_as_read(pool: PgPool) {
         for (markdown, html) in [
             ("Lunch on Friday.\n", "<p>Dinner on Friday.</p><!-- x -->"),
@@ -5941,7 +5941,7 @@ mod block_pages {
     /// says what its tags are; a replace of its block, which could only
     /// drop the tags, is refused whatever it sends, and the rest of the
     /// page is edited as ever.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_holding_a_suggestion_is_not_replaced(pool: PgPool) {
         let page_id = tree_page(&pool, "The quick fox, Fridy.\n\nCoffee at nine.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6044,7 +6044,7 @@ mod block_pages {
         assert!(read(&tool, json!({ "page_id": plain })).await.get("suggestions").is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn each_page_takes_its_own_form(pool: PgPool) {
         let tree = tree_page(&pool, "Coffee.\n").await;
         let text = pages::create_page(
@@ -6118,7 +6118,7 @@ mod block_pages {
     }
 
     /// Models stringify nested arrays, and write op names with hyphens.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn ops_sent_as_a_string_are_read(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6141,7 +6141,7 @@ mod block_pages {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn without_yjs_a_block_page_is_not_edited(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n").await;
         let offline = PageEditorTool::new(Arc::new(pool.clone()), None);
@@ -6165,7 +6165,7 @@ mod block_pages {
 
     /// Two chat edits to one block page at once take turns: neither reads
     /// the other's change as the owner's typing, and both land.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn two_block_edits_at_once_take_turns(pool: PgPool) {
         let page_id = tree_page(&pool, "Coffee.\n\nTea.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -6205,7 +6205,7 @@ mod block_pages {
 
     /// A block page's creation says it is one, with what its conversion
     /// changed.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn creating_a_block_page_reports_its_format_and_notes(pool: PgPool) {
         let created = pages::create_page_as(
             &pool,
@@ -6274,7 +6274,7 @@ mod block_pages {
     /// replace was refused as changed, the re-read of the callout the
     /// refusal asked for took the whole list from the page into the base,
     /// and the replace then deleted the items no read had shown.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_read_in_part_inside_a_block_is_not_replaced_with_it(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let tool = tool(&pool, &yjs);
@@ -6314,7 +6314,7 @@ mod block_pages {
     /// A list opened again after a person changed an item read earlier:
     /// the base took the item from the page, so the model's edit of it,
     /// written from what it read, landed over the person's word unseen.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn opening_a_list_again_keeps_the_items_read_before_as_they_were_read(pool: PgPool) {
         let page_id = tree_page(&pool, &format!("Packing list:\n\n{}\nAfter the list.\n", long_list(900))).await;
         let yjs = YjsState::new(pool.clone());
@@ -6360,7 +6360,7 @@ mod block_pages {
     /// A block shown only as markdown whose HTML is too long for a
     /// refusal: the refusal said its HTML was above, showed none, and gave
     /// back the same base, so the retry it asked for was the same call.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_long_block_shown_as_markdown_is_named_to_read_by_id(pool: PgPool) {
         let words: String = (0..1_400).map(|i| format!("point{i} ")).collect();
         let days: String = (0..400)
@@ -6395,7 +6395,7 @@ mod block_pages {
     /// written from the markdown, would turn each mention in the items the
     /// open did not show into a link. It waits for their HTML, and the
     /// refusal says to read on inside it from there, not to open it again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_list_shown_as_markdown_then_opened_is_read_on_before_it_is_replaced(pool: PgPool) {
         let items: String = (0..1_000).map(|i| format!("- [ ] Pack {i:04} [@Nick](/person/person_1)\n")).collect();
         let page_id = tree_page(&pool, &format!("Checklist:\n\n{items}\nAfter.\n")).await;
@@ -6439,7 +6439,7 @@ mod block_pages {
     /// read had shown, with it. The blocks in its cells go only once read:
     /// the refusal names what to read by id, and following it the replace
     /// lands.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_row_too_long_for_any_read_does_not_take_the_blocks_in_its_cells(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let tool = tool(&pool, &yjs);
@@ -6490,7 +6490,7 @@ mod block_pages {
     /// the row could go. One read now names them all, and a refusal that
     /// waits only on reads does not count toward the close: deleting the
     /// row by following the refusals lands within the turn.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_row_with_more_in_its_cells_than_one_read_shows_is_deleted_within_a_turn(pool: PgPool) {
         use crate::agent::executor::ToolExecutionResult;
         use crate::agent::guard::{RepeatGuard, MAX_CONSECUTIVE};
@@ -6547,7 +6547,7 @@ mod block_pages {
     /// base took the callout from the page whole, so deleting it took the
     /// items no read had shown. The delete waits for the rest of the list,
     /// and following the refusal, it stands.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn deleting_a_block_around_a_list_read_in_part_waits_for_the_rest_of_it(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let tool = tool(&pool, &yjs);
@@ -6568,7 +6568,7 @@ mod block_pages {
     /// The model knows what it wrote: a block an edit wrote that was too
     /// long to show in the result is edited again with the result's base and
     /// no read.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn blocks_an_edit_wrote_but_could_not_show_are_edited_again_with_no_read(pool: PgPool) {
         let page_id = tree_page(&pool, "Lunch on Friday.\n").await;
         let yjs = YjsState::new(pool.clone());

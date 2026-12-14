@@ -485,7 +485,7 @@ mod tests {
         (key.into(), via.into(), status)
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_phone_posts_its_own_notices_until_push_reaches_it(pool: PgPool) {
         pair(&pool, "dev_phone", Some("a1b2")).await;
         pair(&pool, "dev_mac", None).await;
@@ -518,7 +518,7 @@ mod tests {
         assert!(rows(&pool, "dev_phone").await.contains(&row("reminder:r3", "phone", None)));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn apples_answers_are_written_down_as_the_plan_says(pool: PgPool) {
         pair(&pool, "dev_phone", Some("a1b2")).await;
         record(&pool, "dev_phone", &[SEEDED.into()], "seed", None, None).await.unwrap();

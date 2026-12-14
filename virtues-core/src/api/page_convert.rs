@@ -1440,7 +1440,7 @@ mod tests {
     /// A page moves with its text, its place in every list (its
     /// `updated_at`), a restore point holding it as it was and a version
     /// holding its blocks; the run's report is kept.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_page_moves_to_blocks_and_keeps_its_place(pool: PgPool) {
         let markdown = "## Plan\n\nLunch with [@Nick](/person/person_1) on Friday.\n\n- [ ] Book a table\n";
         let id = markdown_page(&pool, markdown).await;
@@ -1488,7 +1488,7 @@ mod tests {
 
     /// Run again, a run finds nothing to do and writes nothing; and a run
     /// stopped after a page's restore point does not cut it a second one.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_second_run_moves_nothing_and_a_stopped_run_resumes(pool: PgPool) {
         let moved = markdown_page(&pool, "Lunch on Friday.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -1518,7 +1518,7 @@ mod tests {
     /// A page that does not convert, or whose saved document does not read,
     /// stays markdown, untouched, and is reported with the reason; the rest
     /// of the run goes on.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_that_does_not_convert_stays_markdown_and_is_reported(pool: PgPool) {
         let rows = "| a | b | c | d |\n| - | - | - | - |\n".to_string() + &"| 1 | 2 | 3 | 4 |\n".repeat(20_000);
         let too_big = markdown_page(&pool, &rows).await;
@@ -1554,7 +1554,7 @@ mod tests {
     /// page as it then is. Each was left behind, three a run, never pruned,
     /// listed in its History and named nowhere in the report, and the
     /// report dropped the conversion's notes.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_that_changes_at_every_flip_is_left_no_copy_by_the_run(pool: PgPool) {
         // Every copy kept of a page as it was is followed by typing on the
         // page, before the flip that checks the row.
@@ -1592,7 +1592,7 @@ mod tests {
 
     /// A flip that fails after the page was kept as it was leaves that copy,
     /// and the report names it: it named none.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_flip_that_fails_reports_the_copy_it_kept(pool: PgPool) {
         sqlx::query(
             "CREATE FUNCTION no_blocks() RETURNS trigger LANGUAGE plpgsql AS $$ \
@@ -1625,7 +1625,7 @@ mod tests {
 
     /// A markdown page startup missed moves as the app opens it, by the
     /// run's own move: kept as it was, flipped, versioned as blocks.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_page_moves_to_blocks_as_it_is_opened(pool: PgPool) {
         let id = markdown_page(&pool, "Lunch with Nick.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -1642,7 +1642,7 @@ mod tests {
     /// A page that cannot move stays markdown as it is opened, and the open
     /// goes on: the app shows it read only. Nothing moves with the switch
     /// off, and nothing but a user page in markdown is touched.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn opening_moves_nothing_it_should_not(pool: PgPool) {
         let yjs = YjsState::new(pool.clone());
         let lossy = markdown_page(&pool, LOSSY).await;
@@ -1672,7 +1672,7 @@ mod tests {
     /// A page whose blocks would lose what it says stays markdown: here a
     /// link written inside an image's description, whose address a page's
     /// image has nowhere to keep.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_that_would_lose_text_stays_markdown(pool: PgPool) {
         let id = markdown_page(&pool, LOSSY).await;
         let yjs = YjsState::new(pool.clone());
@@ -1764,7 +1764,7 @@ mod tests {
     /// between angle brackets, their comments and every line of a
     /// paragraph come through character for character, and put back from
     /// History the version from before reads as the blocks do.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_moves_as_its_editor_showed_it(pool: PgPool) {
         let markdown = "Check if a<b and c>d holds.\n\n\
             Dear <name>,\nThanks for <thing you liked>.\n\n\
@@ -1806,7 +1806,7 @@ mod tests {
     /// blocks left out (a code block's info past its language here):
     /// however many versions come after it, it is kept, and History lists
     /// it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_page_as_it_was_outlives_every_later_version(pool: PgPool) {
         let id = markdown_page(&pool, "```rust title=main.rs\nfn main() {}\n```\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -1828,7 +1828,7 @@ mod tests {
     /// serves another refuses, and moves no page, block pages on or not. A
     /// copy of a box restored under the box's own name into another Postgres
     /// is another database, and so is one a request does not name.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_meant_for_another_database_moves_nothing(pool: PgPool) {
         let id = markdown_page(&pool, "Lunch.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -1869,7 +1869,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_while_block_pages_are_off_moves_nothing(pool: PgPool) {
         let id = markdown_page(&pool, "Lunch.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -1890,7 +1890,7 @@ mod tests {
     /// The startup move starts only when switched on, and then moves pages
     /// only while block pages are on as well: tests never set that flag, as
     /// no real box does unasked.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_startup_move_waits_for_its_switch_and_for_block_pages(pool: PgPool) {
         let id = markdown_page(&pool, "Lunch.\n").await;
         let yjs = YjsState::new(pool.clone());
@@ -1910,7 +1910,7 @@ mod tests {
     /// the startup move of articles waits on block articles as well as
     /// block pages; switched on with both, it moves the opened articles and
     /// no user page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn startup_switch_moves_articles_only_when_both_switches_are_on(pool: PgPool) {
         let article = opened_article(&pool, "person", "p_1", "Nick", PERSON).await;
         let page = markdown_page(&pool, "Lunch.\n").await;
@@ -1936,7 +1936,7 @@ mod tests {
     /// Pending CriticMarkup proposals move as the contract's suggestion
     /// marks, the owner's to accept or reject, never as text; the export
     /// writes them as CriticMarkup again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn pending_proposals_become_suggestions(pool: PgPool) {
         let markdown = "Lunch {--at noon--}{++on Friday++} by the water.\n\n- Bring {++the map++}\n";
         let id = markdown_page(&pool, markdown).await;
@@ -1976,7 +1976,7 @@ mod tests {
     /// page's editor showed it (front matter as the rule and the heading it
     /// drew) and the contract holds it, and a version from before the move
     /// put back by converting it again.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn front_matter_html_and_media_move_as_the_editor_showed_them(pool: PgPool) {
         let markdown = "---\ntitle: Trip\n---\n# Trip\n\n\
             Lunch <u>by the water</u> with <span style=\"color: red\">red</span> sails.\n\n\
@@ -2082,7 +2082,7 @@ mod tests {
     /// `wiki_articles` row that owns a page whatever its kind says, and so
     /// does a dry run; a run over articles moves them, and leaves the user
     /// pages.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn articles_move_only_when_asked_and_pages_stay_the_default(pool: PgPool) {
         let article = opened_article(&pool, "person", "p_1", "Nick", PERSON).await;
         let other = opened_article(&pool, "person", "p_2", "David Okafor", "David Okafor rows on Saturdays.\n").await;
@@ -2123,7 +2123,7 @@ mod tests {
     /// theirs; one its owner changed is converted on its own, and the
     /// owner's sentence takes the export's spelling, so it still reads as
     /// the owner's. Neither stamp moves: a move is no one's edit.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_opened_article_moves_with_its_edition_rebased(pool: PgPool) {
         let untouched = opened_article(&pool, "day", "day_2026-03-14", "Saturday, March 14", DAY).await;
         let edited_md = PERSON.replacen("in 2019.", "in 2019. I owe Nick for the R&B tickets.", 1);
@@ -2195,7 +2195,7 @@ mod tests {
     /// An article nobody has opened is measured, and left: it moves when it
     /// is first opened, so a run gives it no document, no version and no new
     /// edition.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unopened_article_converts_when_opened(pool: PgPool) {
         let unopened = article(&pool, "day", "day_2026-03-14", "Saturday, March 14", DAY).await;
         let before = (stored(&pool, &unopened.page_id).await, edition(&pool, &unopened.id).await);
@@ -2215,7 +2215,7 @@ mod tests {
     /// An article whose export says it otherwise than its markdown (a final
     /// newline, an escape), with no step of the converter's noted, changed
     /// on the way in: the run's count says so, as its log does.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_export_change_counts_as_a_change_on_the_way_in(pool: PgPool) {
         article(&pool, "person", "p_1", "Nick", "You met Nick at the shop.").await;
         article(&pool, "person", "p_2", "Zoe", "You met Zoe at the R&B night.\n").await;
@@ -2232,7 +2232,7 @@ mod tests {
     /// the trash, reported as such. It writes no page; asked to, it writes
     /// each day page's markdown, export and notes' anchors to a folder of
     /// its own.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn dry_run_reads_unopened_articles_too(pool: PgPool) {
         let opened = opened_article(&pool, "day", "day_2026-03-14", "Saturday, March 14", DAY).await;
         let unopened = article(&pool, "day", "day_2026-03-15", "Sunday, March 15", DAY).await;
@@ -2287,7 +2287,7 @@ mod tests {
     /// blocks would no longer say that sentence stays markdown. Here an
     /// image written inside the sentence, which blocks hold as a block of
     /// its own, parting the sentence in two.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_anchor_that_would_stop_landing_holds_the_article_back(pool: PgPool) {
         let md = "A quiet day.\n\nIt rained. You walked to the river ![](/drive/df_1.jpg) and home.\n";
         let article = opened_article(&pool, "day", "day_2026-03-16", "Monday, March 16", md).await;
@@ -2315,7 +2315,7 @@ mod tests {
     /// suggestion, still theirs to accept or reject, with every word of
     /// both sides on the page. Written as accepted, the words under a
     /// pending deletion went with no loss counted.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_articles_pending_suggestion_moves_as_a_suggestion(pool: PgPool) {
         let md = "You met Zoe at the shop.\n\nI had lunch {--at noon--}{++on Friday++} with her.\n";
         let article = opened_article(&pool, "person", "p_1", "Zoe", md).await;
@@ -2340,7 +2340,7 @@ mod tests {
     /// A suggestion around a source is one a block page's marks hold only in
     /// part, so accepting or rejecting it there would leave the source
     /// behind: the article stays markdown until its owner decides it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_articles_suggestion_around_a_source_holds_it_back(pool: PgPool) {
         let md = "A quiet day.\n\nIt rained. {--You walked to the river.[^ev-1]--}\n\n[^ev-1]: Location · 9:30 AM\n";
         let article = opened_article(&pool, "day", "day_2026-03-16", "Monday, March 16", md).await;
@@ -2356,7 +2356,7 @@ mod tests {
 
     /// Moved to blocks, an article keeps its place in every list ordered by
     /// `updated_at`: the table's trigger keeps it on a change of format.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_article_keeps_updated_at(pool: PgPool) {
         let article = opened_article(&pool, "person", "p_1", "Nick", PERSON).await;
         let before = stored(&pool, &article.page_id).await.updated_at;
@@ -2369,7 +2369,7 @@ mod tests {
 
     /// An article with no edition moves with its `wiki_articles` row
     /// unwritten: the move changes nothing of it, so its `updated_at` stays.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_article_with_no_edition_keeps_its_rows_updated_at(pool: PgPool) {
         let article = opened_article(&pool, "person", "p_1", "Nick", PERSON).await;
         sqlx::query("UPDATE wiki_articles SET machine_text = NULL WHERE id = $1")
@@ -2397,7 +2397,7 @@ mod tests {
     /// Run again, a run over articles moves nothing and writes nothing: the
     /// moved article is blocks, and the unopened one is still left to its
     /// first open.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_article_run_is_idempotent(pool: PgPool) {
         let opened = opened_article(&pool, "person", "p_1", "Nick", PERSON).await;
         let unopened = article(&pool, "day", "day_2026-03-14", "Saturday, March 14", DAY).await;
@@ -2450,7 +2450,7 @@ mod tests {
     // ── Migration 0051: articles can be block pages ─────────────────────
 
     /// The table holds an article as blocks, as it holds a user page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_article_can_be_a_tree(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_pages (id, title, kind, format, yjs_state, tree_lineage) \
@@ -2476,7 +2476,7 @@ mod tests {
 
     /// A change of format is no edit, so it keeps `updated_at`; any other
     /// write moves it, as the shared trigger did.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_format_change_keeps_updated_at_and_an_edit_moves_it(pool: PgPool) {
         let id = markdown_page(&pool, "Lunch.\n").await;
         let at = |pool: PgPool, id: String| async move {
@@ -2507,7 +2507,7 @@ mod tests {
     /// A page's move takes the page's row and nothing more: another page
     /// saves while a move waits. Turning the table's trigger off for the
     /// move held every other write to the table until it ended.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_move_holds_no_table_lock(pool: PgPool) {
         let moving = unopened_page(&pool, "Lunch.\n").await;
         let other = unopened_page(&pool, "Dinner.\n").await;
@@ -2543,7 +2543,7 @@ mod tests {
 
     /// A page in the trash is reported and left in markdown: History takes
     /// no version of it, so it moves once it is put back.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_in_the_trash_waits_until_it_is_put_back(pool: PgPool) {
         let id = markdown_page(&pool, "Kept for later.\n").await;
         pages::delete_page(&pool, &id).await.unwrap();
@@ -2563,7 +2563,7 @@ mod tests {
     }
 
     /// A dry run converts in memory and writes no page.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_dry_run_reports_and_writes_no_page(pool: PgPool) {
         let fine = markdown_page(&pool, "Lunch.\n\nTotal:     $5\n").await;
         let lossy = markdown_page(&pool, LOSSY).await;
@@ -2585,7 +2585,7 @@ mod tests {
     /// through, never the page's words: the notes quote its lines, and the
     /// journal is what an owner shares when their server won't start. The
     /// report on the box keeps the notes whole.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_runs_log_quotes_no_page(pool: PgPool) {
         use std::io::Write;
         use std::sync::{Arc, Mutex};
@@ -2654,7 +2654,7 @@ mod tests {
     /// blocks, the copy is kept as the owner's version when it holds typing
     /// the page never had, the same version when sent again, and nothing
     /// when it holds none.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_devices_copy_with_typing_the_page_never_had_is_kept_as_a_version(pool: PgPool) {
         use yrs::{updates::decoder::Decode, ReadTxn, StateVector, Text, Transact};
         let id = markdown_page(&pool, "Groceries\n").await;

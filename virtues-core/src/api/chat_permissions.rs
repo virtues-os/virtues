@@ -131,7 +131,7 @@ mod ghost_tests {
 
     /// A ghost grant writes nothing — not the permission, and above all not the
     /// `app_chats` row the foreign key used to demand.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn granting_in_a_ghost_creates_no_rows(pool: sqlx::PgPool) {
         let ghosts = GhostPermissions::new();
         let response = add_permission(
@@ -164,7 +164,7 @@ mod ghost_tests {
     /// A kept grant writes a row and reads it back — both the re-fetch inside
     /// `add_permission` and `list_permissions` decode `granted_at`. This is the
     /// test the ghost one could not be: it needs a row in the table.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_kept_grant_reads_back(pool: sqlx::PgPool) {
         let ghosts = GhostPermissions::new();
         let granted = add_permission(

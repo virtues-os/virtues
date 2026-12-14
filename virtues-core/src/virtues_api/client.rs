@@ -1534,7 +1534,7 @@ mod byo_fork_tests {
 
     /// Runs the fork itself against two local servers, one standing in for
     /// the owner's endpoint and one for virtues-api.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn web_search_stays_on_the_subscription_when_a_byo_key_is_set(pool: PgPool) {
         crate::credentials::ensure_test_key();
         let owner = answering_as("owner").await;
@@ -1585,7 +1585,7 @@ mod byo_fork_tests {
 
     /// A saved key that can't be read refuses the call. Falling through to
     /// the wallet would send the owner's chat to virtues-api.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unreadable_byo_key_refuses_and_never_reaches_the_wallet(pool: PgPool) {
         crate::credentials::ensure_test_key();
         let ours = answering_as("virtues-api").await;
@@ -1967,7 +1967,7 @@ mod payment_refusal_tests {
     /// `background_paused`, and the account service, which charges the
     /// card, is never asked. A call the person makes is still let through
     /// to the top-up path.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn background_work_never_starts_a_top_up(pool: PgPool) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
@@ -2067,7 +2067,7 @@ mod skill_model_tests {
     /// A program whose skill lists no `models:` is refused; one that lists
     /// them may call; a run past its per-run limit is refused; a run with no
     /// skill is refused.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_programs_model_call_needs_models_and_room_under_its_limit(pool: PgPool) {
         let body = json!({ "model": "example/model" });
         skill(&pool, "quiet", json!({})).await;

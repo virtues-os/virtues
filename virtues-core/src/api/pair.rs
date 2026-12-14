@@ -1679,7 +1679,7 @@ mod relay_pairing_tests {
     /// Over the relay, a device may enroll only the key it connected with.
     /// With its own key and a live code it pairs, and the audit row says the
     /// pairing came over the relay.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_device_pairs_over_the_relay_with_its_own_key(pool: PgPool) {
         let minted = mint_pair_token(&pool, None, Some("mobile_app")).await.unwrap();
         let me = key(3);
@@ -1710,7 +1710,7 @@ mod relay_pairing_tests {
     }
 
     /// The pairing router serves the pair code exchange and nothing else.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_pairing_router_reaches_nothing_else(pool: PgPool) {
         for path in ["/api/session", "/api/devices", "/api/pair/mint", "/api/pair/status/x"] {
             let (status, _) = send(&pool, path, key(5), json!({})).await;
@@ -1735,7 +1735,7 @@ mod endpoint_id_conflict_tests {
     ///
     /// Migration 0032 renamed the column out from under both halves, which is
     /// why this test exists at all.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn re_pairing_the_same_endpoint_id_updates_in_place(pool: sqlx::PgPool) {
         let eid = "a".repeat(64);
         let info = json!({});
@@ -1778,7 +1778,7 @@ mod endpoint_id_conflict_tests {
     /// The standing code pairs one device, like a one-off code: the second
     /// claim of the same code finds nothing, so two devices racing with one
     /// code cannot both pair.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_standing_code_pairs_one_device(pool: sqlx::PgPool) {
         let hash = crate::api::pair::hash_token("424242");
         sqlx::query(
@@ -1801,7 +1801,7 @@ mod endpoint_id_conflict_tests {
 
     /// A NULL endpoint_id (a browser device) is outside the partial index, so
     /// those always insert fresh — Postgres treats NULLs as distinct.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn keyless_devices_never_conflict(pool: sqlx::PgPool) {
         let info = json!({});
         for id in ["dev_a", "dev_b"] {
@@ -1850,7 +1850,7 @@ mod pairing_trust_tests {
 
     /// Guesses from many addresses together still reach a limit on one code,
     /// and the count lives in the database, so a restart does not reset it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_code_dies_after_its_refusals_from_every_address(pool: PgPool) {
         code(&pool, "pt_standing", "standing", 0).await;
         code(&pool, "pt_review", "review", 0).await;
@@ -1885,7 +1885,7 @@ mod pairing_trust_tests {
 
     /// Pairing again from the same install retires the row the earlier
     /// pairing made, whose key would otherwise stay allowed.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn pairing_again_retires_the_earlier_row_of_that_install(pool: PgPool) {
         device(&pool, "dev_old", &"a".repeat(64), json!({"install_id": "i1"}), true).await;
         device(&pool, "dev_other", &"b".repeat(64), json!({"install_id": "i2"}), true).await;
@@ -1906,7 +1906,7 @@ mod pairing_trust_tests {
 
     /// A key enrolled for a phone that never connected stops being allowed
     /// once it is old enough. One that connected, or that is still new, stays.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_enrolled_key_that_never_connected_is_revoked(pool: PgPool) {
         for (id, endpoint, seen) in [("dev_gone", "d", false), ("dev_came", "e", true), ("dev_new", "f", false), ("dev_paired", "g", false)] {
             device(&pool, id, &endpoint.repeat(64), json!({}), seen).await;

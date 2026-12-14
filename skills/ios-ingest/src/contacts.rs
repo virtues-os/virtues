@@ -834,7 +834,7 @@ mod tests {
     /// The whole life of a contact photo against a real table: set, re-sent,
     /// changed, sent with no photo, then the owner's choice and the owner's
     /// removal, neither of which a contact undoes.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_contact_photo_is_the_picture_until_the_owner_chooses(pool: PgPool) {
         let first = ("/api/drive/files/f1/download", "aaa");
         let (n, failed) = resolve_contacts(&pool, &[card(Some(first))]).await.unwrap();
@@ -886,7 +886,7 @@ mod tests {
     /// The photo lands in the media store under its own hash and the record
     /// keeps only its address; a contact that will never be a person stores
     /// nothing.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_photo_is_kept_in_the_media_store_before_the_record_is_archived(pool: PgPool) {
         let dir = std::env::temp_dir().join(format!("contact-photos-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
