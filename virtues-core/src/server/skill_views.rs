@@ -6,7 +6,8 @@
 //! `allow-same-origin`) gives the document an **opaque origin**, so it holds
 //! no cookies/storage and cannot read the parent. The box injects two
 //! runtime files: `virtues.css` (theme variables) and `virtues.js` (a scoped
-//! read-only `virtues.query(sql)` bridge; `virtues.open(route)`, which asks
+//! read-only `virtues.query(sql)` bridge; `virtues.write(sql)`, which changes
+//! the skill's own tables; `virtues.open(route)`, which asks
 //! the app around the frame to open one of its routes; and `virtues.browse(url)`
 //! and `virtues.copy(text)`, which ask it to open a website the skill lists
 //! under `links` and to copy text, while you are using the view).
@@ -23,6 +24,14 @@
 //!   default-deny, SELECT granted only on `data_*` / `wiki_*` tables and
 //!   `skill_*` schemas — inside a READ ONLY transaction with a statement
 //!   timeout.
+//! - Writes go to `/api/view/write` and run logged in as the skill's own
+//!   login (`database::restricted::begin_skill`), whose grants are DML in its
+//!   own schema alone, so a script injected through text a view shows reaches
+//!   no other skill's tables and none of your records. One statement at a
+//!   time, at most 120 a minute per skill and 10,000 rows each, every one
+//!   logged in `app_skill_view_writes`. Only a token minted for the app's
+//!   pane writes (the skill's page, a page or its card); one minted for
+//!   behind a new chat only reads.
 //! - A view's documents get a strict CSP: no external hosts, ever.
 
 use axum::{
@@ -49,6 +58,15 @@ const MAX_ROWS: usize = 5000;
 struct ViewToken {
     skill_id: String,
     expires: Instant,
+    /// Whether the view may write: minted for the app's pane or the Inbox,
+    /// where you use it, and not for behind a new chat or the box's screen.
+    writes: bool,
+}
+
+/// What a valid token allows.
+struct ViewGrant {
+    skill_id: String,
+    writes: bool,
 }
 
 fn token_store() -> &'static Mutex<HashMap<String, ViewToken>> {
@@ -56,7 +74,7 @@ fn token_store() -> &'static Mutex<HashMap<String, ViewToken>> {
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn mint_token(skill_id: &str) -> String {
+fn mint_token(skill_id: &str, writes: bool) -> String {
     let token = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -70,17 +88,37 @@ fn mint_token(skill_id: &str) -> String {
         ViewToken {
             skill_id: skill_id.to_string(),
             expires: Instant::now() + TOKEN_TTL,
+            writes,
         },
     );
     token
 }
 
-fn validate_token(token: &str) -> Option<String> {
+fn validate_token(token: &str) -> Option<ViewGrant> {
     let store = token_store().lock().expect("view token lock poisoned");
     store
         .get(token)
         .filter(|t| t.expires > Instant::now())
-        .map(|t| t.skill_id.clone())
+        .map(|t| ViewGrant { skill_id: t.skill_id.clone(), writes: t.writes })
+}
+
+/// The token a view sent: `?vt=` or `Authorization: Bearer`.
+fn token_of(vt: Option<String>, headers: &HeaderMap) -> Option<String> {
+    vt.or_else(|| {
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(|s| s.to_string())
+    })
+}
+
+#[derive(Deserialize)]
+pub struct MintParams {
+    /// Where the view is shown, as `virtues.surface` says it: empty on the
+    /// skill's page, `inbox` in the Inbox, `background` behind a new chat. An
+    /// app from before writes sends none, and its token only reads.
+    pub surface: Option<String>,
 }
 
 /// `GET /api/skills/:id/view-token`: minted by the authenticated app per
@@ -90,6 +128,7 @@ fn validate_token(token: &str) -> Option<String> {
 pub async fn mint_view_token_handler(
     State(state): State<AppState>,
     crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
+    Query(params): Query<MintParams>,
 ) -> Response {
     if view_for(&skill_id).is_none() {
         return (
@@ -120,7 +159,7 @@ pub async fn mint_view_token_handler(
         .and_then(serde_json::Value::as_array)
         .map(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    let token = mint_token(&skill_id);
+    let token = mint_token(&skill_id, writes_on(params.surface.as_deref()));
     Json(serde_json::json!({
         "token": token,
         "expires_in_seconds": TOKEN_TTL.as_secs(),
@@ -396,15 +435,7 @@ pub async fn view_query_handler(
     headers: HeaderMap,
     Json(body): Json<ViewQueryBody>,
 ) -> Response {
-    // Token from ?vt= or Authorization: Bearer.
-    let token = params.vt.or_else(|| {
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .map(|s| s.to_string())
-    });
-    let Some(skill_id) = token.as_deref().and_then(validate_token) else {
+    let Some(ViewGrant { skill_id, .. }) = token_of(params.vt, &headers).as_deref().and_then(validate_token) else {
         return with_cors((
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "invalid or expired view token" })),
@@ -428,8 +459,167 @@ pub async fn view_query_handler(
     }
 }
 
-/// CORS preflight for the query endpoint (opaque-origin fetch sends one).
-pub async fn view_query_preflight() -> Response {
+// ============================================================================
+// The write bridge
+// ============================================================================
+
+/// Statements one skill's view may write a minute, counted per statement
+/// whatever it changed (agents/plan/site-writes-plan.md, decision 5).
+const WRITES_PER_MINUTE: usize = 120;
+/// The most rows one write may change. A write over it is rolled back.
+const WRITE_ROWS_MAX: u64 = 10_000;
+/// How long the write log keeps a write.
+const WRITE_LOG_DAYS: i32 = 90;
+
+/// Whether a view shown on `surface` may write: in the app's pane (`''`)
+/// and the Inbox, where someone is using it. Not behind a new chat, not on
+/// the box's screen, and not from an app that sends no surface.
+fn writes_on(surface: Option<&str>) -> bool {
+    matches!(surface, Some("" | "inbox"))
+}
+
+/// `POST /api/view/write?vt=<token>` with `{sql}`: one INSERT, UPDATE or
+/// DELETE in the skill's own tables, as the skill's own login. Answers
+/// `{count, rows}`: the rows it changed, and those a `RETURNING` clause
+/// returned (empty without one). An error is `{error}`, a sentence to show.
+pub async fn view_write_handler(
+    State(state): State<AppState>,
+    Query(params): Query<ViewQueryParams>,
+    headers: HeaderMap,
+    Json(body): Json<ViewQueryBody>,
+) -> Response {
+    let refuse = |status: StatusCode, error: String| with_cors((status, Json(serde_json::json!({ "error": error }))));
+    let Some(grant) = token_of(params.vt, &headers).as_deref().and_then(validate_token) else {
+        return refuse(StatusCode::UNAUTHORIZED, "invalid or expired view token".into());
+    };
+    if !grant.writes {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "This view is open where it can only read, such as behind a new chat. Open the skill's page to save.".into(),
+        );
+    }
+    let Some(schema) = crate::scheduler::skills::skill_schema_name(&grant.skill_id) else {
+        return refuse(StatusCode::BAD_REQUEST, "This skill has no tables to write to.".into());
+    };
+    if !take_write_slot(&grant.skill_id) {
+        return refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("This view wrote {WRITES_PER_MINUTE} times in the last minute. Wait a moment, then try again."),
+        );
+    }
+    match run_view_write(state.db.pool(), &grant.skill_id, &schema, &body.sql).await {
+        Ok(written) => with_cors((StatusCode::OK, Json(written))),
+        Err(e) => {
+            tracing::debug!(skill_id = %grant.skill_id, error = %e, "view write failed");
+            refuse(StatusCode::BAD_REQUEST, e)
+        }
+    }
+}
+
+/// Take one of the skill's writes for this minute, or say there is none
+/// left. A refused statement counts as well, so a view that retries in a
+/// loop is held to the limit.
+fn take_write_slot(skill_id: &str) -> bool {
+    static SLOTS: OnceLock<Mutex<HashMap<String, std::collections::VecDeque<Instant>>>> = OnceLock::new();
+    let now = Instant::now();
+    let mut slots = SLOTS.get_or_init(|| Mutex::new(HashMap::new())).lock().expect("view write slots poisoned");
+    let taken = slots.entry(skill_id.to_string()).or_default();
+    while taken.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60)) {
+        taken.pop_front();
+    }
+    if taken.len() >= WRITES_PER_MINUTE {
+        return false;
+    }
+    taken.push_back(now);
+    true
+}
+
+/// Run one view write in `schema`, the skill's own, and log it. The log row
+/// is written before the write commits, so a write the log cannot record
+/// does not happen.
+pub(crate) async fn run_view_write(
+    pool: &sqlx::PgPool,
+    skill_id: &str,
+    schema: &str,
+    sql: &str,
+) -> std::result::Result<serde_json::Value, String> {
+    let sql = crate::tools::sql_write::one_statement(sql).map_err(str::to_string)?;
+    let command = sql.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+    if !matches!(command.as_str(), "INSERT" | "UPDATE" | "DELETE" | "WITH") {
+        return Err("virtues.write runs one INSERT, UPDATE or DELETE. Read with virtues.query.".into());
+    }
+    // The zone is in the owner's profile, which the skill's login cannot
+    // read, so it is read first. It only puts returned times on their clock.
+    let zone = crate::timezone::resolve_timezone(pool, None).await.map_err(|e| e.to_string())?;
+    let mut tx = crate::database::restricted::begin_skill(pool, schema).await?;
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    set_skill_search_path(&mut tx, Some(schema), false).await?;
+    let written = crate::tools::sql_write::write_one(&mut tx, &sql).await.map_err(|e| e.to_string())?;
+    if written.affected > WRITE_ROWS_MAX {
+        return Err(format!(
+            "This write would change {} rows, and a view may change at most {WRITE_ROWS_MAX} at once. Split it, then try again.",
+            written.affected
+        ));
+    }
+    // A lock the statement took for the session would outlive it on the
+    // login's pooled connection.
+    sqlx::query("SELECT pg_advisory_unlock_all()")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    record_view_write(pool, skill_id, &command, crate::tools::sql_write::target_table(&sql).as_deref(), written.affected)
+        .await
+        .map_err(|e| format!("Your server could not record this write, so it was not saved: {e}"))?;
+    tx.commit().await.map_err(|e| format!("Your server could not save this write: {e}"))?;
+    let rows = written
+        .rows
+        .map(|rows| crate::tools::sql_query::convert_rows_to_json(&rows, Some(&zone)))
+        .unwrap_or_default();
+    Ok(serde_json::json!({ "count": written.affected, "rows": rows }))
+}
+
+/// Log one write, and once an hour drop the writes older than
+/// [`WRITE_LOG_DAYS`].
+async fn record_view_write(
+    pool: &sqlx::PgPool,
+    skill_id: &str,
+    command: &str,
+    table: Option<&str>,
+    rows: u64,
+) -> std::result::Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO app_skill_view_writes (skill_id, command, table_name, rows_affected) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(skill_id)
+    .bind(command)
+    .bind(table)
+    .bind(rows as i64)
+    .execute(pool)
+    .await?;
+    static PRUNED: Mutex<Option<Instant>> = Mutex::new(None);
+    let due = {
+        let mut last = PRUNED.lock().expect("view write prune lock poisoned");
+        let due = last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600));
+        if due {
+            *last = Some(Instant::now());
+        }
+        due
+    };
+    if due {
+        sqlx::query("DELETE FROM app_skill_view_writes WHERE occurred_at < now() - make_interval(days => $1)")
+            .bind(WRITE_LOG_DAYS)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// CORS preflight for the query and write endpoints (an opaque-origin fetch
+/// sends one).
+pub async fn view_preflight() -> Response {
     let mut headers = HeaderMap::new();
     cors_headers(&mut headers);
     headers.insert(
@@ -560,6 +750,9 @@ pub(crate) async fn run_view_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 ///   chat and project and when.
 /// - `virtues_skill_writer`: DML strictly inside `skill_*` schemas (the
 ///   `sql_write` tool) — the write scope is PG grants, not SQL parsing.
+/// - Each skill's own login, where the server has made one: DML in its own
+///   schema, for tables made since it was made
+///   (`database::restricted::grant_skill_logins`).
 pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
     // Role MEMBERSHIP must hold for the *connected* login role, or SET LOCAL
     // ROLE fails ("permission denied to set role") and every view query and
@@ -672,6 +865,9 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     tx.commit()
         .await
         .map_err(|e| crate::error::Error::Database(format!("skill db grants failed: {e}")))?;
+    crate::database::restricted::grant_skill_logins(pool)
+        .await
+        .map_err(|e| crate::error::Error::Database(format!("skill login grants failed: {e}")))?;
     Ok(())
 }
 
@@ -699,6 +895,21 @@ const VIRTUES_JS: &str = r#"// virtues.js: a view's bridge to the server (read-o
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || `query failed (${res.status})`);
+    return body;
+  }
+
+  // Change the skill's own tables: one INSERT, UPDATE or DELETE, as the
+  // skill's own login, which reaches no other table. Resolves to
+  // { count, rows }, with the rows a RETURNING clause returned; throws with
+  // a sentence to show. Only the skill's page and the Inbox write.
+  async function write(sql) {
+    const res = await fetch(`/api/view/write?vt=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sql }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || `write failed (${res.status})`);
     return body;
   }
 
@@ -739,7 +950,7 @@ const VIRTUES_JS: &str = r#"// virtues.js: a view's bridge to the server (read-o
   // Copy text to your clipboard, which the frame cannot reach itself.
   function copy(text) { return ask('virtues:copy', { text: String(text) }); }
 
-  window.virtues = { query, open, browse, copy, theme, surface };
+  window.virtues = { query, write, open, browse, copy, theme, surface };
 })();
 "#;
 
@@ -987,5 +1198,134 @@ mod tests {
         assert_eq!(rows, serde_json::json!([{ "ml": 750, "events": 0 }]));
         assert!(run_view_query(&pool, sql, None).await.is_err(), "without its schema `drinks` is unknown");
         assert!(run_view_query(&pool, sql, Some("public; drop table x")).await.is_err());
+    }
+
+    /// Only a view someone is using writes.
+    #[test]
+    fn only_the_pane_and_the_inbox_write() {
+        assert!(writes_on(Some("")));
+        assert!(writes_on(Some("inbox")));
+        for surface in [Some("background"), Some("panel"), Some("anything"), None] {
+            assert!(!writes_on(surface), "{surface:?}");
+        }
+        let token = mint_token("water-log", false);
+        assert!(!validate_token(&token).expect("valid").writes);
+    }
+
+    /// A view that writes in a loop is held to the limit, and another
+    /// skill's view is not held by it.
+    #[test]
+    fn a_view_writes_at_most_its_limit_a_minute() {
+        let skill = format!("rate-{}", std::process::id());
+        for _ in 0..WRITES_PER_MINUTE {
+            assert!(take_write_slot(&skill));
+        }
+        assert!(!take_write_slot(&skill), "the write past the limit was let through");
+        assert!(take_write_slot(&format!("{skill}-other")));
+    }
+
+    /// A skill with a table and a row, for the write tests: its id and
+    /// schema, named for this process because roles are shared by every test
+    /// database on the cluster.
+    async fn skill_with_a_table(pool: &sqlx::PgPool, name: &str) -> (String, String) {
+        let id = format!("{name}-{}", std::process::id());
+        let schema = crate::scheduler::skills::skill_schema_name(&id).expect("a schema name");
+        // A role left by a run that stopped early.
+        let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {schema}")).execute(pool).await;
+        sqlx::query("INSERT INTO app_skills (id, name, owner, agent) VALUES ($1, $1, 'ai', 'x')")
+            .bind(&id)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(pool).await.unwrap();
+        sqlx::query(&format!("CREATE TABLE {schema}.drafts (id serial PRIMARY KEY, body text, is_posted boolean NOT NULL DEFAULT false)"))
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query(&format!("INSERT INTO {schema}.drafts (body) VALUES ('first draft')")).execute(pool).await.unwrap();
+        (id, schema)
+    }
+
+    /// Drop what [`skill_with_a_table`] made outside the test's database.
+    async fn drop_skill_logins(pool: &sqlx::PgPool, schemas: &[&str]) {
+        for schema in schemas {
+            sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE")).execute(pool).await.unwrap();
+            sqlx::query(&format!("DROP ROLE IF EXISTS {schema}")).execute(pool).await.unwrap();
+        }
+    }
+
+    /// A view changes its own skill's tables as the skill's own login, and
+    /// every write is logged. The same login cannot touch another skill's
+    /// tables, your records or the server's own tables, and runs one
+    /// INSERT, UPDATE or DELETE at a time.
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
+    async fn a_view_writes_its_own_tables_and_nothing_else(pool: sqlx::PgPool) {
+        let (id, schema) = skill_with_a_table(&pool, "view-writes").await;
+        let (_, other) = skill_with_a_table(&pool, "view-writes-other").await;
+        ensure_skill_db_grants(&pool).await.expect("grant sweep");
+
+        let posted = run_view_write(&pool, &id, &schema, "UPDATE drafts SET is_posted = true WHERE id = 1;")
+            .await
+            .expect("its own table");
+        assert_eq!(posted, serde_json::json!({ "count": 1, "rows": [] }));
+        let added = run_view_write(&pool, &id, &schema, "INSERT INTO drafts (body) VALUES ('second') RETURNING id, body")
+            .await
+            .expect("an insert");
+        assert_eq!(added, serde_json::json!({ "count": 1, "rows": [{ "id": 2, "body": "second" }] }));
+        let who: String = {
+            let mut tx = crate::database::restricted::begin_skill(&pool, &schema).await.expect("begin");
+            sqlx::query_scalar("SELECT session_user::text").fetch_one(&mut *tx).await.unwrap()
+        };
+        assert_eq!(who, schema, "the write did not run as the skill's own login");
+
+        let refused = [
+            format!("UPDATE {other}.drafts SET body = 'mine'"),
+            "DELETE FROM public.data_calendar_event".to_string(),
+            "UPDATE public.app_skills SET name = 'renamed'".to_string(),
+            "INSERT INTO public.app_skill_view_writes (skill_id, command, rows_affected) VALUES ('x', 'UPDATE', 0)".to_string(),
+        ];
+        for sql in &refused {
+            let err = run_view_write(&pool, &id, &schema, sql).await.expect_err(sql);
+            assert!(err.contains("permission denied"), "{sql}: {err}");
+        }
+        for sql in [
+            "SELECT * FROM drafts",
+            "UPDATE drafts SET body = 'a'; DELETE FROM drafts",
+            "CREATE TABLE extra (id int)",
+            "DROP TABLE drafts",
+        ] {
+            assert!(run_view_write(&pool, &id, &schema, sql).await.is_err(), "{sql}");
+        }
+        let too_many = "INSERT INTO drafts (body) SELECT 'x' FROM generate_series(1, 10001)";
+        let err = run_view_write(&pool, &id, &schema, too_many).await.expect_err("over the row cap");
+        assert!(err.contains("at most 10000"), "{err}");
+
+        let drafts: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {schema}.drafts")).fetch_one(&pool).await.unwrap();
+        assert_eq!(drafts, 2, "a refused write changed the table");
+        let untouched: String = sqlx::query_scalar(&format!("SELECT body FROM {other}.drafts")).fetch_one(&pool).await.unwrap();
+        assert_eq!(untouched, "first draft");
+        let log: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+            "SELECT command, table_name, rows_affected FROM app_skill_view_writes WHERE skill_id = $1 ORDER BY id",
+        )
+        .bind(&id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(log, vec![("UPDATE".into(), Some("drafts".into()), 1), ("INSERT".into(), Some("drafts".into()), 1)]);
+
+        drop_skill_logins(&pool, &[&schema, &other]).await;
+    }
+
+    /// A table the skill makes after its login exists is its login's too,
+    /// once the grant sweep runs, as it does after a skill's tables change.
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
+    async fn a_new_table_is_granted_to_the_skill_login(pool: sqlx::PgPool) {
+        let (id, schema) = skill_with_a_table(&pool, "view-writes-new").await;
+        run_view_write(&pool, &id, &schema, "UPDATE drafts SET is_posted = true").await.expect("makes the login");
+        sqlx::query(&format!("CREATE TABLE {schema}.results (id serial PRIMARY KEY, n int)")).execute(&pool).await.unwrap();
+        ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        let added = run_view_write(&pool, &id, &schema, "INSERT INTO results (n) VALUES (3)").await.expect("the new table");
+        assert_eq!(added["count"], 1);
+        drop_skill_logins(&pool, &[&schema]).await;
     }
 }

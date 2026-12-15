@@ -521,10 +521,17 @@ export interface SkillDetail extends Skill {
 	recent_runs?: SkillRun[];
 }
 
+/**
+ * A token for one skill's view. `surface` is where the view is shown, as
+ * `virtues.surface` says it: empty in the app's pane, `background` behind a
+ * new chat. A token for the pane may also write the skill's own tables
+ * (API 30). `links` are the websites the view may open (API 29).
+ */
 export async function mintViewToken(
-	skillId: string
-): Promise<{ token: string; expires_in_seconds: number }> {
-	return request(`/skills/${encodeURIComponent(skillId)}/view-token`);
+	skillId: string,
+	surface: '' | 'background'
+): Promise<{ token: string; expires_in_seconds: number; links?: string[] }> {
+	return request(`/skills/${encodeURIComponent(skillId)}/view-token`, { query: { surface } });
 }
 
 /**
@@ -3279,6 +3286,46 @@ export function updatePage(
 	}
 ): Promise<Page> {
 	return apiSend<Page>('PUT', `/pages/${id}`, updates);
+}
+
+// ============================================================================
+// A page's chart block (virtues-core/src/api/page_charts.rs)
+// ============================================================================
+
+/** A chart a block holds: what an update reads again and a change starts from. */
+export interface KeptChart {
+	chart: string | null;
+	sql: string;
+	/** The `show` result the block keeps, parsed. */
+	data?: unknown;
+}
+
+/** A drawn chart, for the block to keep. */
+export interface DrawnChart {
+	chart: string | null;
+	sql: string;
+	/** The `show` result, as a chat keeps it. */
+	data: unknown;
+	/** When the rows were read, RFC 3339. */
+	drawn_at: string;
+}
+
+/** POST /api/pages/charts/draw: a chart from the person's words, or a change to the one the block holds. */
+export function drawPageChart(
+	req: { question: string; page_text?: string; previous?: KeptChart; change?: string },
+	signal?: AbortSignal,
+): Promise<DrawnChart> {
+	return request<DrawnChart>('/pages/charts/draw', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(req),
+		signal,
+	});
+}
+
+/** POST /api/pages/charts/update: the kept query read again, with no model. */
+export function updatePageChart(kept: KeptChart): Promise<DrawnChart> {
+	return apiSend<DrawnChart>('POST', '/pages/charts/update', kept);
 }
 
 /**

@@ -51,7 +51,8 @@
 //! | 27 | `POST /api/wiki/days/search` `{ q }` answers the days whose page mentions `q`, case ignored, newest first and at most 50, in the shape `GET /api/wiki/days` uses, with each day's `article` |
 //! | 28 | a skill carries `has_view`, the same fact as `has_face`, which is still sent: in `GET /api/skills`, in one skill's detail and in the reply to a change; an Inbox item about a skill opens at `/skill/<id>`; a skill's view chosen as the background is stored as `view/<name>`, and a stored `site:<name>` or a pin at `/site/<name>` is rewritten when the server starts |
 //! | 29 | `GET /api/skills/:id/view-token` also answers `links`, the websites the skill lists for its view to open (empty when none); a view's `virtues.js` gains `virtues.browse(url)` and `virtues.copy(text)`, which post `virtues:browse` and `virtues:copy` to the app and wait for `virtues:answer` `{ id, ok }` |
-pub const API_VERSION: u32 = 29;
+//! | 30 | `POST /api/view/write?vt=` takes `{sql}`, one INSERT, UPDATE or DELETE in the skill's own tables, run as the skill's own Postgres login, and answers `{count, rows}` or `{error}`; `GET /api/skills/:id/view-token` takes `?surface=` (`''` for the app's pane, `background` behind a new chat), and only a token minted for the pane writes; a view's `virtues.js` gains `virtues.write(sql)` |
+pub const API_VERSION: u32 = 30;
 
 #[cfg(test)]
 mod tests {

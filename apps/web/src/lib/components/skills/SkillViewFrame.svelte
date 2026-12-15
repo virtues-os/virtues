@@ -140,10 +140,8 @@
 		let gone = false;
 		void (async () => {
 			try {
-				// A server from API 29 also answers `links`.
-				// TODO(2026-12-14): migrate `links` into mintViewToken's type in client.ts
-				const minted: { token: string; expires_in_seconds: number; links?: string[] } =
-					await mintViewToken(id);
+				const surface = fill ? 'background' : '';
+				const minted = await mintViewToken(id, surface);
 				const { token, expires_in_seconds } = minted;
 				if (gone) return;
 				held = token;
@@ -160,7 +158,7 @@
 				// Behind a new chat the view is told so (`virtues.surface`), and may
 				// drop its title and fill the window.
 				src = backendUrl(
-					`/view/${encodeURIComponent(id)}/?vt=${encodeURIComponent(token)}&theme=${theme}${fill ? '&surface=background' : ''}`
+					`/view/${encodeURIComponent(id)}/?vt=${encodeURIComponent(token)}&theme=${theme}${surface ? `&surface=${surface}` : ''}`
 				);
 			} catch (e) {
 				if (gone) return;

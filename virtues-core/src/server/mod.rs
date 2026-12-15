@@ -73,6 +73,10 @@ pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
     // only while something is shared. See `crate::door`.
     crate::door::maybe_spawn(client.database.pool().clone());
 
+    // The assistant's browser on this server downloads its pinned Chromium
+    // ahead of the first call. See `crate::chromium`.
+    crate::chromium::prefetch();
+
     let transport = build_transport(host, port);
     let listener = transport.bind().await?;
 
@@ -698,11 +702,16 @@ fn public_routes() -> Router<AppState> {
         // Skill views — the CORS-permissive, token-gated leaves only. The
         // mint route is AUTHENTICATED (in protected_routes): the token is the
         // sole gate on the data door, so obtaining one must require owner auth.
-        // The query bridge validates the token; the file routes serve inert
-        // assets. These carry no data without a token minted by the authed app.
+        // The query and write bridges validate the token; the file routes
+        // serve inert assets. These carry no data without a token minted by
+        // the authed app.
         .route(
             "/api/view/query",
-            post(skill_views::view_query_handler).options(skill_views::view_query_preflight),
+            post(skill_views::view_query_handler).options(skill_views::view_preflight),
+        )
+        .route(
+            "/api/view/write",
+            post(skill_views::view_write_handler).options(skill_views::view_preflight),
         )
         .route("/view/:skill_id/", get(skill_views::view_index_handler))
         .route("/view/:skill_id/*path", get(skill_views::view_file_handler))
