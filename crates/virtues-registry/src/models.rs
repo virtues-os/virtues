@@ -211,11 +211,13 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         //     the fallback.
         //   - No PDF input. A PDF attached in chat asks the person to switch
         //     models (`modelChoice.svelte.ts`).
-        //   - Its citation links were not checked against real tool output.
-        //     1017 broke 52 of 55 links until `agent::citations` gave the
-        //     model short handles to cite. Before promoting a model to this
-        //     slot, check its links on real tool output, not only
-        //     `slot_model_smoke`.
+        //
+        // On six everyday questions on a real box, all 41 links left in its
+        // replies pointed at routes its own tool results returned. 1017 left
+        // 32 on the same questions, 17 of them to websites. 1017 broke 52 of
+        // 55 links until `agent::citations` gave the model short handles to
+        // cite, so before promoting a model to this slot, check its links on
+        // real tool output, not only `slot_model_smoke`.
         //
         // `zdr: some`: virtues-api pins every request to its zero-retention
         // routes (`Catalog::enforce_zdr`). If that enforcement is ever
