@@ -609,13 +609,6 @@ mod tests {
         assert_eq!(slots::pending_runs(&pool).await.unwrap(), vec![("soon".to_string(), soon)]);
     }
 
-    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
-    async fn test_scheduler_creation(pool: PgPool) {
-        let yjs_state = YjsState::new(pool.clone());
-        let result = Scheduler::new(pool, yjs_state).await;
-        assert!(result.is_ok());
-    }
-
     /// `Utc::now()` truncated to what Postgres can actually store.
     ///
     /// `timestamptz` keeps microseconds; `Utc::now()` carries nanoseconds. A

@@ -163,27 +163,6 @@ pub fn generate_id(prefix: &str, components: &[&str]) -> String {
 }
 
 // ============================================================================
-// ID Parsing and Validation
-// ============================================================================
-
-/// Extract prefix from a semantic ID
-/// Example: `session_a1b2c3d4e5f6g7h8` → `session`
-pub fn extract_prefix(id: &str) -> Option<&str> {
-    id.split('_').next()
-}
-
-/// Extract hash from a semantic ID
-/// Example: `session_a1b2c3d4e5f6g7h8` → `a1b2c3d4e5f6g7h8`
-pub fn extract_hash(id: &str) -> Option<&str> {
-    id.splitn(2, '_').nth(1)
-}
-
-/// Validate if an ID matches a specific prefix
-pub fn validate_prefix(id: &str, expected_prefix: &str) -> bool {
-    extract_prefix(id) == Some(expected_prefix)
-}
-
-// ============================================================================
 // Unit Tests
 // ============================================================================
 
@@ -225,25 +204,5 @@ mod tests {
         let id = generate_id("test", &[]);
         assert!(id.starts_with("test_"));
         assert_eq!(id.len(), "test_".len() + 16);
-    }
-
-    #[test]
-    fn test_extract_prefix() {
-        assert_eq!(extract_prefix("session_a1b2c3d4e5f6g7h8"), Some("session"));
-        assert_eq!(extract_prefix("day_f9e8d7c6b5a43210"), Some("day"));
-        assert_eq!(extract_prefix("nounderscore"), Some("nounderscore"));
-    }
-
-    #[test]
-    fn test_extract_hash() {
-        assert_eq!(extract_hash("session_a1b2c3d4e5f6g7h8"), Some("a1b2c3d4e5f6g7h8"));
-        assert_eq!(extract_hash("nounderscore"), None);
-    }
-
-    #[test]
-    fn test_validate_prefix() {
-        assert!(validate_prefix("session_a1b2c3d4e5f6g7h8", "session"));
-        assert!(!validate_prefix("session_a1b2c3d4e5f6g7h8", "archive"));
-        assert!(validate_prefix("day_f9e8d7c6b5a43210", "day"));
     }
 }

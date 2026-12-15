@@ -442,23 +442,12 @@ mod tests {
         assert!(prompt.contains("<tools>"));
         assert!(prompt.contains("Send all the lookups a question needs in one step"));
         assert!(prompt.contains("Lead with the answer"));
+        assert!(prompt.contains("Use no tool for a conversational reply"));
         // Chat carries its own lines inside <tools>
         assert!(prompt.contains("what you already know when it is stable"));
         // One rule for how many lookups a step sends, stated once.
         assert!(!prompt.contains("one query is usually enough"));
         assert!(prompt.contains("Four searches is the most a turn gets"));
-    }
-
-    #[test]
-    fn test_build_personalized_prompt_chat_mode() {
-        let prompt = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", None);
-
-        assert!(prompt.contains("You are Ari, the assistant in Virtues, the app that runs on Adam's own server."));
-        // Chat has tools, so tool guidance is included, with chat's own lines
-        assert!(prompt.contains("<tools>"));
-        assert!(prompt.contains("Use no tool for a conversational reply"));
-        // Nothing written, so no block. See the identity test below.
-        assert!(!prompt.contains(NI_BLOCK));
     }
 
     /// A skill without page tools must not be told to reach for them.

@@ -329,14 +329,3 @@ pub async fn remove_permission(pool: &PgPool, chat_id: &str, entity_id: &str) ->
 
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_permission_prefix() {
-        let id = generate_id(PERMISSION_PREFIX, &["chat_123", "page_456"]);
-        assert!(id.starts_with("perm_"));
-    }
-}

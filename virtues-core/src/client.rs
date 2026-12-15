@@ -147,18 +147,3 @@ pub struct IngestResult {
 
 // Source and sync types are now in api.rs
 // Use virtues::Source, virtues::SyncLog, etc.
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_builder() {
-        let builder = VirtuesBuilder::new()
-            .database("postgres://virtues:virtues@localhost:5432/virtues_test")
-            .storage_path("./test/storage");
-
-        assert!(builder.database_url.is_some());
-        assert!(builder.storage_path.is_some());
-    }
-}

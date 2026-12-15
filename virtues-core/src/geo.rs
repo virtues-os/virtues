@@ -62,35 +62,6 @@ pub fn bounding_box(lat: f64, lon: f64, radius_meters: f64) -> (f64, f64, f64, f
     )
 }
 
-/// Find the nearest point from a list of candidates
-///
-/// # Arguments
-/// * `center_lat` - Center latitude in degrees
-/// * `center_lon` - Center longitude in degrees
-/// * `candidates` - Iterator of (id, lat, lon) tuples
-/// * `max_distance_meters` - Maximum distance to consider
-///
-/// # Returns
-/// Option containing (id, distance_meters) of the nearest point within max_distance
-pub fn find_nearest<T, I>(
-    center_lat: f64,
-    center_lon: f64,
-    candidates: I,
-    max_distance_meters: f64,
-) -> Option<(T, f64)>
-where
-    I: IntoIterator<Item = (T, f64, f64)>,
-{
-    candidates
-        .into_iter()
-        .map(|(id, lat, lon)| {
-            let dist = haversine_distance(center_lat, center_lon, lat, lon);
-            (id, dist)
-        })
-        .filter(|(_, dist)| *dist <= max_distance_meters)
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,24 +97,5 @@ mod tests {
         // Box should be centered on the point
         assert!((((max_lat + min_lat) / 2.0) - 37.7749).abs() < 0.001);
         assert!((((max_lon + min_lon) / 2.0) - (-122.4194)).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_find_nearest() {
-        let candidates = vec![
-            ("a", 37.7749, -122.4194), // Center point
-            ("b", 37.7759, -122.4194), // ~111m north
-            ("c", 37.7849, -122.4194), // ~1.1km north
-        ];
-
-        let result = find_nearest(37.7749, -122.4194, candidates.clone(), 500.0);
-        assert!(result.is_some());
-        let (id, dist) = result.unwrap();
-        assert_eq!(id, "a");
-        assert!(dist < 1.0);
-
-        // Test with offset center
-        let result2 = find_nearest(37.7755, -122.4194, candidates, 500.0);
-        assert!(result2.is_some());
     }
 }

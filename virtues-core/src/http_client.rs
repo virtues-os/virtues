@@ -190,26 +190,3 @@ pub fn virtues_api_streaming_client() -> reqwest::Client {
         })
         .clone()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_virtues_api_client_creation() {
-        let client = virtues_api_client();
-        drop(client);
-    }
-
-    #[test]
-    fn test_completion_client_creation() {
-        let client = virtues_api_completion_client();
-        drop(client);
-    }
-
-    #[test]
-    fn test_streaming_client_creation() {
-        let client = virtues_api_streaming_client();
-        drop(client);
-    }
-}

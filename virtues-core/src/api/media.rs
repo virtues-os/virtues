@@ -55,36 +55,6 @@ pub struct UploadMediaRequest {
 // Constants
 // =============================================================================
 
-/// Supported image MIME types
-const IMAGE_TYPES: &[&str] = &[
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-    "image/svg+xml",
-    "image/bmp",
-    "image/x-icon",
-];
-
-/// Supported video MIME types
-const VIDEO_TYPES: &[&str] = &[
-    "video/mp4",
-    "video/webm",
-    "video/quicktime",
-    "video/x-msvideo",
-    "video/x-matroska",
-];
-
-/// Supported audio MIME types
-const AUDIO_TYPES: &[&str] = &[
-    "audio/mpeg",
-    "audio/wav",
-    "audio/ogg",
-    "audio/flac",
-    "audio/aac",
-    "audio/x-m4a",
-];
-
 /// Maximum file size (100 MB). The page editor refuses larger files before
 /// they go into a page (`MAX_UPLOAD_BYTES` in `apps/web/src/lib/document/media.ts`).
 pub const MAX_FILE_SIZE: usize = 100 * 1024 * 1024;
@@ -655,28 +625,6 @@ fn extract_image_dimensions(_data: &[u8]) -> (Option<u32>, Option<u32>) {
     (None, None)
 }
 
-/// Check if a MIME type is a supported media type
-pub fn is_supported_media_type(mime: &str) -> bool {
-    IMAGE_TYPES.contains(&mime)
-        || VIDEO_TYPES.contains(&mime)
-        || AUDIO_TYPES.contains(&mime)
-}
-
-/// Check if a MIME type is an image
-pub fn is_image_type(mime: &str) -> bool {
-    IMAGE_TYPES.contains(&mime)
-}
-
-/// Check if a MIME type is a video
-pub fn is_video_type(mime: &str) -> bool {
-    VIDEO_TYPES.contains(&mime)
-}
-
-/// Check if a MIME type is audio
-pub fn is_audio_type(mime: &str) -> bool {
-    AUDIO_TYPES.contains(&mime)
-}
-
 // =============================================================================
 // Tests
 // =============================================================================
@@ -684,26 +632,6 @@ pub fn is_audio_type(mime: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_is_supported_media_type() {
-        // Images
-        assert!(is_supported_media_type("image/png"));
-        assert!(is_supported_media_type("image/jpeg"));
-        assert!(is_supported_media_type("image/webp"));
-
-        // Videos
-        assert!(is_supported_media_type("video/mp4"));
-        assert!(is_supported_media_type("video/webm"));
-
-        // Audio
-        assert!(is_supported_media_type("audio/mpeg"));
-        assert!(is_supported_media_type("audio/wav"));
-
-        // Non-media (still uploadable, but not "media" type)
-        assert!(!is_supported_media_type("application/pdf"));
-        assert!(!is_supported_media_type("text/plain"));
-    }
 
     /// An upload that receives nothing for [`STALLED_AFTER`] reads as
     /// stopped to every device asking, though no connection said so; one
@@ -903,17 +831,5 @@ mod tests {
         assert_eq!(states[cut], PageFileState::Missing);
         assert_eq!(states[quiet], PageFileState::Missing);
         assert!(!arriving().contains_key(cut) && !arriving().contains_key(quiet));
-    }
-
-    #[test]
-    fn test_type_detection() {
-        assert!(is_image_type("image/png"));
-        assert!(!is_image_type("video/mp4"));
-
-        assert!(is_video_type("video/mp4"));
-        assert!(!is_video_type("audio/mpeg"));
-
-        assert!(is_audio_type("audio/mpeg"));
-        assert!(!is_audio_type("image/png"));
     }
 }

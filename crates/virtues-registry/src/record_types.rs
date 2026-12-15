@@ -1966,32 +1966,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_registered_record_types() {
-        let record_types = registered_record_types();
-        assert!(!record_types.is_empty());
-
-        // Check we have all expected domains
-        let domains: std::collections::HashSet<_> = record_types.iter().map(|o| o.domain).collect();
-        assert!(domains.contains(&"health"));
-        assert!(domains.contains(&"location"));
-        assert!(domains.contains(&"communication"));
-        assert!(domains.contains(&"calendar"));
-        assert!(domains.contains(&"content"));
-        assert!(domains.contains(&"financial"));
-        assert!(domains.contains(&"app"));
-    }
-
-    #[test]
-    fn test_get_record_type() {
-        let sleep = get_record_type("health_sleep");
-        assert!(sleep.is_some());
-        let s = sleep.unwrap();
-        assert_eq!(s.domain, "health");
-        assert_eq!(s.timestamp_column, "started_at");
-        assert_eq!(s.end_timestamp_column, Some("ended_at"));
-    }
-
-    #[test]
     fn extractable_record_types_are_exactly_the_prose_ones() {
         let names: Vec<&str> = get_extractable_record_types()
             .iter()

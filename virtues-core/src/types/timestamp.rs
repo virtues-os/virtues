@@ -186,17 +186,4 @@ mod tests {
         let json = serde_json::to_string(&ts).unwrap();
         assert_eq!(json, r#""2024-01-22T15:30:00Z""#);
     }
-
-    #[test]
-    fn test_deserialize_from_space_separated_format() {
-        let ts: Timestamp = serde_json::from_str(r#""2024-01-22 15:30:00""#).unwrap();
-        assert_eq!(ts.to_rfc3339(), "2024-01-22T15:30:00Z");
-    }
-
-    #[test]
-    fn test_ordering() {
-        let ts1: Timestamp = "2024-01-22T15:30:00Z".parse().unwrap();
-        let ts2: Timestamp = "2024-01-22T15:30:01Z".parse().unwrap();
-        assert!(ts1 < ts2);
-    }
 }

@@ -186,14 +186,6 @@ impl StreamKeyBuilder {
         )
     }
 
-    /// Prefix for listing every object for this source/stream.
-    pub fn build_stream_prefix(&self) -> String {
-        format!(
-            "streams/{}/{}/{}/",
-            self.provider, self.source_id, self.stream_name
-        )
-    }
-
     /// Prefix for listing every object for this source/stream/date.
     pub fn build_date_prefix(&self) -> String {
         format!(
@@ -204,82 +196,6 @@ impl StreamKeyBuilder {
             self.date.format("%Y-%m-%d")
         )
     }
-}
-
-/// Parser for extracting metadata from stream-archive storage keys.
-pub struct StreamKeyParser {
-    key: String,
-}
-
-impl StreamKeyParser {
-    pub fn new(key: impl Into<String>) -> Self {
-        Self { key: key.into() }
-    }
-
-    fn parts(&self) -> Vec<&str> {
-        self.key.split('/').collect()
-    }
-
-    /// Extract provider — `streams/{provider}/...`.
-    pub fn provider(&self) -> Option<String> {
-        let parts = self.parts();
-        if parts.first() != Some(&"streams") || parts.len() < 2 {
-            return None;
-        }
-        Some(parts[1].to_string())
-    }
-
-    /// Extract source_id — `streams/{provider}/{source_id}/...`.
-    pub fn source_id(&self) -> Option<String> {
-        let parts = self.parts();
-        if parts.first() != Some(&"streams") || parts.len() < 3 {
-            return None;
-        }
-        Some(parts[2].to_string())
-    }
-
-    /// Extract stream name.
-    pub fn stream_name(&self) -> Option<String> {
-        let parts = self.parts();
-        if parts.first() != Some(&"streams") || parts.len() < 4 {
-            return None;
-        }
-        Some(parts[3].to_string())
-    }
-
-    /// Extract date from `date=YYYY-MM-DD` segment.
-    pub fn date(&self) -> Option<NaiveDate> {
-        let parts = self.parts();
-        if parts.first() != Some(&"streams") || parts.len() < 5 {
-            return None;
-        }
-        let date_str = parts[4].strip_prefix("date=")?;
-        NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok()
-    }
-
-    /// Extract timestamp from `records_{ts}.jsonl` filename.
-    pub fn timestamp(&self) -> Option<i64> {
-        let parts = self.parts();
-        if parts.first() != Some(&"streams") || parts.len() < 6 {
-            return None;
-        }
-        let ts = parts[5]
-            .strip_prefix("records_")?
-            .strip_suffix(".jsonl")?;
-        ts.parse().ok()
-    }
-
-    /// Extract all metadata at once.
-    pub fn parse_all(&self) -> Option<(String, String, String, NaiveDate, i64)> {
-        Some((
-            self.provider()?,
-            self.source_id()?,
-            self.stream_name()?,
-            self.date()?,
-            self.timestamp()?,
-        ))
-    }
-
 }
 
 #[cfg(test)]
@@ -297,35 +213,8 @@ mod tests {
             "streams/ios/source_ios-healthkit/healthkit/date=2025-01-15/records_1736899200.jsonl"
         );
         assert_eq!(
-            builder.build_stream_prefix(),
-            "streams/ios/source_ios-healthkit/healthkit/"
-        );
-        assert_eq!(
             builder.build_date_prefix(),
             "streams/ios/source_ios-healthkit/healthkit/date=2025-01-15/"
         );
-    }
-
-    #[test]
-    fn test_stream_key_parser() {
-        let key =
-            "streams/ios/source_ios-healthkit/healthkit/date=2025-01-15/records_1736899200.jsonl";
-        let parser = StreamKeyParser::new(key);
-
-        let (provider, source_id, stream_name, date, occurred_at) = parser.parse_all().unwrap();
-        assert_eq!(provider, "ios");
-        assert_eq!(source_id, "source_ios-healthkit");
-        assert_eq!(stream_name, "healthkit");
-        assert_eq!(date, NaiveDate::from_ymd_opt(2025, 1, 15).unwrap());
-        assert_eq!(occurred_at, 1736899200);
-    }
-
-    #[test]
-    fn test_stream_key_parser_invalid() {
-        let parser = StreamKeyParser::new("invalid/key/format");
-        assert!(parser.source_id().is_none());
-        assert!(parser.stream_name().is_none());
-        assert!(parser.date().is_none());
-        assert!(parser.timestamp().is_none());
     }
 }

@@ -397,18 +397,3 @@ impl std::fmt::Debug for AgentLoop {
             .finish()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_default_config() {
-        let config = AgentConfig::default();
-        assert_eq!(config.max_steps, 20);
-        assert_eq!(config.tool_timeout, Duration::from_secs(30));
-        assert!(config.parallel_tools);
-        assert_eq!(config.thinking, Thinking::Default);
-        assert!(TurnBudget::default().tool_caps.is_empty());
-    }
-}

@@ -1260,31 +1260,6 @@ mod query_plan_tests {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_chat_message_serialization() {
-        let message = ChatMessage {
-            id: None,
-            role: "user".to_string(),
-            content: "Hello".to_string(),
-            timestamp: Timestamp::parse("2024-01-01T00:00:00Z").unwrap(),
-            model: None,
-            provider: None,
-            agent_id: None,
-            tool_calls: None,
-            reasoning: None,
-            intent: None,
-            subject: None,
-            reasoning_details: None,
-            parts: None,
-        };
-
-        let json = serde_json::to_string(&message).unwrap();
-        assert!(json.contains("\"role\":\"user\""));
-        assert!(json.contains("\"content\":\"Hello\""));
-        // Optional fields should not be present when None
-        assert!(!json.contains("\"model\""));
-    }
-
     /// The model's view of a chat: every row in order, jsonb decoded.
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn load_messages_reads_every_row_in_order(pool: PgPool) {

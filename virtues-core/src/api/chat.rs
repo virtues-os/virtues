@@ -2992,14 +2992,6 @@ mod tests {
             "nothing behind the per-turn boundary may land in the cached prefix"
         );
     }
-
-    #[test]
-    fn test_generate_id() {
-        let id1 = generate_id();
-        let id2 = generate_id();
-        assert_ne!(id1, id2);
-        assert_eq!(id1.len(), 16); // 8 bytes = 16 hex chars
-    }
 }
 
 

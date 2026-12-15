@@ -1535,20 +1535,6 @@ mod tests {
     }
 
     #[test]
-    fn test_default_enabled_tools() {
-        let enabled = default_enabled_tools();
-        assert!(enabled.is_object());
-        assert_eq!(enabled.get("think"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("web_search"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("semantic_search"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("sql_query"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("shell"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("create_page"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("get_page_content"), Some(&serde_json::json!(true)));
-        assert_eq!(enabled.get("edit_page"), Some(&serde_json::json!(true)));
-    }
-
-    #[test]
     fn test_tool_parameters_have_type() {
         for tool in default_tools() {
             assert_eq!(

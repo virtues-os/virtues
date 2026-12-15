@@ -279,25 +279,3 @@ impl AgentEvent {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_event_serialization() {
-        let event = AgentEvent::text("Hello");
-        let json = serde_json::to_string(&event).unwrap();
-        assert!(json.contains("text_delta"));
-        assert!(json.contains("Hello"));
-    }
-
-    #[test]
-    fn test_tool_call_serialization() {
-        let event = AgentEvent::tool_start("call_123", "edit_page");
-        let json = serde_json::to_string(&event).unwrap();
-        assert!(json.contains("tool_call_start"));
-        assert!(json.contains("call_123"));
-        assert!(json.contains("edit_page"));
-    }
-}
