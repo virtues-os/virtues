@@ -172,8 +172,10 @@
 		min-width: max-content;
 	}
 
+	/* A name stays on one line; a long one widens its option. */
 	.styles :global(.segmented button) {
 		flex: 1;
+		white-space: nowrap;
 	}
 
 	.cards {

@@ -26,6 +26,7 @@ const LOADERS: Record<DrawnRenderer, Loader> = {
 	ascii: () => import('$lib/components/backgrounds/AsciiField.svelte').then((m) => m.default as Component<DrawnProps>),
 	wash: () => import('$lib/components/backgrounds/WashField.svelte').then((m) => m.default as Component<DrawnProps>),
 	gradient: () => import('$lib/components/backgrounds/GradientField.svelte').then((m) => m.default as Component<DrawnProps>),
+	'animated-gradient': () => import('$lib/components/backgrounds/AnimatedGradientField.svelte').then((m) => m.default as Component<DrawnProps>),
 };
 
 const loaded = new Map<DrawnRenderer, Promise<Component<DrawnProps>>>();

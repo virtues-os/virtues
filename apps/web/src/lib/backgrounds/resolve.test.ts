@@ -199,7 +199,7 @@ describe('the built-in dots style', () => {
 describe('the built-in ASCII style', () => {
 	it('resolves each scene by its address', async () => {
 		const { ASCII, BUILTIN_STYLES } = await import('./builtin');
-		expect(BUILTIN_STYLES.map((s) => s.style)).toEqual(['dots', 'ascii', 'gradients', 'wash', 'watercolors']);
+		expect(BUILTIN_STYLES.map((s) => s.style)).toEqual(['dots', 'ascii', 'gradients', 'animated-gradients', 'wash', 'watercolors']);
 		const all: StyleManifest[] = [...BUILTIN_STYLES, ...styles];
 		expect(pool(all, parseSetting('ascii')).length).toBe(5);
 		const city = find(all, { style: 'ascii', collection: 'city', picture: 'city' });
@@ -223,6 +223,20 @@ describe('the built-in gradients style', () => {
 		for (const g of Object.values(GRADIENTS)) {
 			for (const palette of [g.light, g.dark]) {
 				for (const shape of g.shapes) expect(palette.colors[shape[5]]).toMatch(/^#[0-9A-F]{6}$/);
+			}
+		}
+	});
+});
+
+describe('the built-in animated gradients style', () => {
+	it('has a drawing for every gradient it lists, with five colors in Light and in Dark', async () => {
+		const { ANIMATED_GRADIENT } = await import('./builtin');
+		const { ANIMATED_GRADIENTS } = await import('./animatedGradients');
+		expect(ANIMATED_GRADIENT.collections.map((c) => c.id).sort()).toEqual(Object.keys(ANIMATED_GRADIENTS).sort());
+		for (const g of Object.values(ANIMATED_GRADIENTS)) {
+			for (const colors of [g.light, g.dark]) {
+				expect(colors).toHaveLength(5);
+				for (const c of colors) expect(c).toMatch(/^#[0-9A-F]{6}$/);
 			}
 		}
 	});

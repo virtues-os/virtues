@@ -136,7 +136,7 @@ const GRAIN_ALPHA = 0.17;
 let grain: HTMLCanvasElement | null = null;
 
 /** A tile of gray noise, the same on every call so a still never changes. */
-function grainTile(): HTMLCanvasElement | null {
+export function grainTile(): HTMLCanvasElement | null {
 	if (grain) return grain;
 	const tile = document.createElement('canvas');
 	tile.width = tile.height = GRAIN_TILE;

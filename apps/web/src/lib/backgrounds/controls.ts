@@ -7,10 +7,11 @@
  */
 import { request } from '$lib/api/client';
 import { background, fileUrl } from '$lib/stores/background.svelte';
-import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type Appearance, type AsciiParams, type GradientParams, type WashParams, type AvailableStyle, type DotsParams, type Picture } from './resolve';
+import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type Appearance, type AsciiParams, type GradientParams, type AnimatedGradientParams, type WashParams, type AvailableStyle, type DotsParams, type Picture } from './resolve';
 import { narrowest, stepFrom } from './browse';
 import { asciiPreview } from './ascii';
 import { dotsPreview } from './dots';
+import { animatedGradientPreview } from './animatedGradients';
 import { gradientPreview } from './gradients';
 import { washPreview } from './wash';
 
@@ -106,6 +107,8 @@ function drawnThumbnail(style: string, id: string, params: unknown, dark: boolea
 			return washPreview(`${style}/${id}`, params as WashParams, dark);
 		case 'gradient':
 			return gradientPreview(`${style}/${id}`, params as GradientParams, dark);
+		case 'animated-gradient':
+			return animatedGradientPreview(`${style}/${id}`, params as AnimatedGradientParams, dark);
 		default:
 			return '';
 	}

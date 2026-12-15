@@ -1,5 +1,5 @@
 /**
- * Styles the app ships with: Dots, ASCII, Gradients and the washes, which it draws
+ * Styles the app ships with: Dots, ASCII, Gradients, Animated gradients and the washes, which it draws
  * itself (agents/plan/backgrounds-plan.md, "Moving styles"), and the starter part
  * of Watercolors, whose pictures are in static/backgrounds/. They resolve
  * like any installed style (lib/backgrounds/resolve.ts), and the store lists
@@ -11,7 +11,7 @@
  * anything. Once the server has the whole style, the server's copy takes the
  * starter's place (agents/build/backgrounds.md, "The starter set").
  */
-import { filesOf, type AsciiStyle, type DotSceneId, type DotsStyle, type GradientId, type GradientStyle, type ImageStyle, type SceneId, type StyleManifest, type WashStyle, type WashTint } from './resolve';
+import { filesOf, type AsciiStyle, type DotSceneId, type DotsStyle, type GradientId, type GradientStyle, type AnimatedGradientId, type AnimatedGradientStyle, type ImageStyle, type SceneId, type StyleManifest, type WashStyle, type WashTint } from './resolve';
 import watercolorsStarter from './watercolors-starter.json';
 
 /** The scenes Dots draws, in the order the pickers list them. */
@@ -98,6 +98,26 @@ export const GRADIENT: GradientStyle = {
 	collections: GRADIENT_TITLES.map(([gradient, title]) => ({ id: gradient, title, pictures: [{ id: gradient, title, params: { gradient } }] })),
 };
 
+/** The animated gradients, in the order the pickers list them. */
+const ANIMATED_GRADIENT_TITLES: readonly (readonly [AnimatedGradientId, string])[] = [
+	['afterglow', 'Afterglow'],
+	['aurora', 'Aurora'],
+	['abyss', 'Abyss'],
+	['nocturne', 'Nocturne'],
+	['forge', 'Forge'],
+	['nebula', 'Nebula'],
+	['lichen', 'Lichen'],
+	['polar', 'Polar'],
+];
+
+export const ANIMATED_GRADIENT: AnimatedGradientStyle = {
+	version: 1,
+	style: 'animated-gradients',
+	title: 'Animated gradients',
+	renderer: 'animated-gradient',
+	collections: ANIMATED_GRADIENT_TITLES.map(([gradient, title]) => ({ id: gradient, title, pictures: [{ id: gradient, title, params: { gradient } }] })),
+};
+
 /** The starter parts of downloaded styles the app ships. */
 // starter.py writes the manifest build.py wrote, cut down. A JSON import
 // types `focus` as number[] rather than the four-number tuple, hence the
@@ -105,7 +125,7 @@ export const GRADIENT: GradientStyle = {
 export const STARTER_STYLES: ImageStyle[] = [watercolorsStarter as unknown as ImageStyle];
 
 /** Every built-in style, in the order the pickers list them. */
-export const BUILTIN_STYLES: StyleManifest[] = [DOTS, ASCII, GRADIENT, WASH, ...STARTER_STYLES];
+export const BUILTIN_STYLES: StyleManifest[] = [DOTS, ASCII, GRADIENT, ANIMATED_GRADIENT, WASH, ...STARTER_STYLES];
 
 /** The style home shows until one is chosen: Watercolors, changing daily.
  *  The app ships its starter, so it draws before the server answers and on

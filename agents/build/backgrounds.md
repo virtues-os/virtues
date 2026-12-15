@@ -14,7 +14,7 @@ file     = picture × appearance (Light or Dark)
 ```
 
 - **Style**: one renderer and one art direction. Its manifest names the
-  renderer (`image`, `dots`, `ascii`, `gradient`, `wash`) and lists its collections.
+  renderer (`image`, `dots`, `ascii`, `gradient`, `animated-gradient`, `wash`) and lists its collections.
 - **Collection**: a curated set inside a style.
 - **Picture**: one entry in a collection. An image style's picture is a file
   set per appearance, and a loop per appearance when it moves (see "A video
@@ -62,7 +62,7 @@ a collection or a picture sends those settings up to the style.
 
 | Kind | Where it lives | Offered now |
 |---|---|---|
-| Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII, Gradients, the washes |
+| Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII, Gradients, Animated gradients, the washes |
 | Starter | a part of a downloaded style: manifest in `lib/backgrounds/<style>-starter.json`, files in `static/backgrounds/<style>/` | Watercolors |
 | Downloaded | the server's `/var/lib/virtues/backgrounds/<style>/`, fetched once from the catalog when picked | Watercolors |
 
@@ -113,7 +113,7 @@ launch:
 
 | Where | What |
 |---|---|
-| `lib/backgrounds/resolve.ts` | its id in `DrawnRenderer`, and a type for its parameters (`DotsParams`, `AsciiParams`, `GradientParams`, `WashParams`) |
+| `lib/backgrounds/resolve.ts` | its id in `DrawnRenderer`, and a type for its parameters (`DotsParams`, `AsciiParams`, `GradientParams`, `AnimatedGradientParams`, `WashParams`) |
 | `lib/backgrounds/renderers.ts` | the loader for its component; `Background.svelte` loads it the first time a setting needs it |
 | `lib/backgrounds/controls.ts` | its thumbnail in `drawnThumbnail`, which loads with the pickers |
 
@@ -144,6 +144,21 @@ moves and fills the card with no fade (`isStrip` in the store), so
 `GradientField.svelte` draws it once for a size, a theme and a
 picture and does not use `DrawnField`. A new gradient goes in `GRADIENTS`,
 in `GradientId` and in `GRADIENT_TITLES` in `builtin.ts`.
+
+Animated gradients (`animated-gradient`) are broad soft fields of color
+that run into each other and drift slowly, under a film grain, in
+`lib/backgrounds/animatedGradients.ts`. Each is five colors for Light and
+five for Dark, a ground and four that fold over it, plus the angle its
+bands run at, how far they are drawn out, and a seed for its place in the
+noise. A WebGL fragment shader draws the field at most 640 pixels wide and
+the canvas scales it up, which loses nothing because the field has no
+edges. The grain, the still style's tile in two layers, goes on at full
+size after. One WebGL canvas serves the window and every thumbnail, and a
+web view without WebGL gets a still wash of the same colors.
+`AnimatedGradientField.svelte` moves through `DrawnField` like Dots and
+ASCII, and like a still gradient fills the card with no fade. A new one
+goes in `ANIMATED_GRADIENTS`, in `AnimatedGradientId` and in
+`ANIMATED_GRADIENT_TITLES` in `builtin.ts`.
 
 A thumbnail is drawn in the appearance it is asked for (`thumbnail` in
 `controls.ts`), which need not be the one on screen: a look's card in
@@ -193,7 +208,7 @@ The picture stands along the card's bottom edge, 44% of its height
 is the picture in full. A picture whose manifest says `fade: top`
 (Watercolors, painted with the top unpainted) and the drawn styles with
 marks (Dots, ASCII, the washes) stand there (`isStrip` in the store). A
-gradient is the exception: it fills the card with no fade. A new style of
+gradient, still or animated, is the exception: it fills the card with no fade. A new style of
 pictures must be painted or cropped for the bottom edge, or it is not
 offered (`isOffered`).
 
