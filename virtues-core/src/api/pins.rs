@@ -264,7 +264,7 @@ mod project_pin_tests {
     /// in the owner's order go after the pins already there. Archived and
     /// trashed projects are left out, a project already pinned keeps its
     /// place, and a second run adds nothing.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_projects_the_sidebar_listed_are_pinned_once(pool: PgPool) {
         for i in 0..9 {
             sqlx::query("INSERT INTO app_projects (id, name, sort_order) VALUES ($1, $2, $3)")
@@ -336,7 +336,7 @@ mod resolve_tests {
     /// page is not shown, a trashed target is not listed and comes back on
     /// restore, and an external URL keeps the label and icon it was pinned
     /// under.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn pins_show_the_thing_as_it_is_now(pool: PgPool) {
         sqlx::query("INSERT INTO app_pages (id, title, content) VALUES ('page_p', 'Old name', '')")
             .execute(&pool)

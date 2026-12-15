@@ -79,7 +79,7 @@ pub async fn readiness_handler(State(state): State<AppState>) -> Response {
 mod tests {
     use super::*;
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_empty_server_is_not_ready_and_names_no_source(pool: PgPool) {
         let r = readiness(&pool).await.unwrap();
         assert_eq!(r, Readiness { enough_days: false, sources: vec![] });

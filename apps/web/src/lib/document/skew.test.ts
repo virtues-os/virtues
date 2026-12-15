@@ -43,9 +43,12 @@ describe('contract version skew', () => {
 	// Version 1 shipped (staging.97, mac 1.0.30): what an article holds was
 	// added under version 2, so no version 1 client binds a page holding it.
 	// Version 2 shipped too, and the chart figure is version 3. Version 3
-	// shipped, and the site block's new name is version 4.
-	it('the contract is version 4, for the site block’s new name', () => {
-		expect(contract.version).toBe(4);
+	// shipped, and the name `site` for the block that was `applet` is version
+	// 4. Version 4 shipped too, and the block's name `skillView` is version 5.
+	it('the contract is version 5, for the name of the block a skill’s view sits in', () => {
+		expect(contract.version).toBe(5);
+		expect(contract.nodes.skillView?.formerly).toEqual(['applet', 'site']);
+		expect(contract.nodes.site).toBeUndefined();
 		for (const name of SINCE_VERSION_ONE.nodes) expect(contract.nodes[name], name).toBeDefined();
 		for (const name of SINCE_VERSION_ONE.marks) expect(contract.marks[name], name).toBeDefined();
 		for (const attr of SINCE_VERSION_TWO.figure) expect(contract.nodes.figure?.attrs?.[attr], attr).toBeDefined();

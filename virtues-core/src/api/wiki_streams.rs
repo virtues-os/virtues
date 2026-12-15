@@ -737,7 +737,7 @@ mod tests {
 
     /// A kept piece shows on its day as its own words, or the page and the
     /// minutes kept, with your reason for keeping it beside it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_kept_piece_shows_on_its_day_as_its_words(pool: PgPool) {
         let keep = |piece: Piece, note: Option<&str>| SaveBookmarkRequest {
             url: "https://video.example.com/talk".into(),

@@ -716,7 +716,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_message_waits_only_when_it_asks_and_you_have_not_replied(pool: PgPool) {
         let now = at("2030-01-09T12:00:00Z");
         // Asks, and you wrote in it before: waits.
@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(keys, vec!["message:c_lease:m6"]);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_look_at_the_inbox_replaces_the_keys_seen(pool: PgPool) {
         assert_eq!(seen(&pool).await.unwrap(), None, "never opened");
         mark_seen(&pool, &["who:b".into(), "note:a".into(), " ".into(), "note:a".into()]).await.unwrap();
@@ -767,7 +767,7 @@ mod tests {
         assert!(mark_seen(&pool, &too_many).await.is_err());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn done_and_later_set_an_item_aside_until_a_new_message(pool: PgPool) {
         let now = at("2030-01-09T12:00:00Z");
         message(&pool, "m1", "c_run", true, "Long run?", "2030-01-07T09:00:00Z", false).await;
@@ -796,7 +796,7 @@ mod tests {
     /// you answer, so it takes the project of the part read just before it,
     /// within a day. A part that grew keeps its filing until it is read
     /// again. An invite takes the project its series is filed in.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_item_takes_the_project_of_the_talk_or_series_before_it(pool: PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name, sort_order) VALUES ('thr_run', 'Marathon in April', 1)")
             .execute(&pool)
@@ -869,7 +869,7 @@ mod tests {
         assert_eq!(home("invite:ev_run_2").as_deref(), Some("thr_run"), "the series");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_rule_keeps_out_what_it_names_and_removing_it_brings_it_back(pool: PgPool) {
         let now = at("2030-01-09T12:00:00Z");
         sqlx::query("INSERT INTO wiki_people (id, name, handles) VALUES ('person_maya', 'Maya', '[\"+15125550101\"]')")
@@ -926,7 +926,7 @@ mod tests {
         assert!(add_rule(&pool, NewRule { kind: "task".into(), ..Default::default() }).await.is_err());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn mail_waits_in_conversations_you_wrote_in_and_invites_until_answered(pool: PgPool) {
         let now = at("2030-01-09T12:00:00Z");
         let mail = |id: &'static str, conv: &'static str, dir: &'static str, when: &'static str| {
@@ -993,7 +993,7 @@ mod tests {
         assert_eq!(mail.open_url.as_deref(), Some("https://mail.google.com/mail/u/0/#all/e2"));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_bring_rule_brings_mail_you_never_answered_and_replaces_its_opposite(pool: PgPool) {
         let now = at("2030-01-09T12:00:00Z");
         sqlx::query(

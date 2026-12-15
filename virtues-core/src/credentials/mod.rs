@@ -196,7 +196,7 @@ mod tests {
         .unwrap()
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rows_an_older_release_revoked_are_emptied_once(pool: PgPool) {
         ensure_test_key();
         let enc = TokenEncryptor::from_env().unwrap();

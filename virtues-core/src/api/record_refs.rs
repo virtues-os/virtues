@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(record_table("/record/calendar_event"), None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_record_has_a_title_and_a_time(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider)

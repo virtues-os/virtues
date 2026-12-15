@@ -82,7 +82,7 @@
 	import { webPages } from '$lib/stores/webPages.svelte';
 	import ThinkingMark from '$lib/components/ThinkingMark.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
-	import { pinsStore } from '$lib/stores/pins.svelte';
+	import { pinIsAt, pinsStore } from '$lib/stores/pins.svelte';
 	import { canPin, pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
@@ -550,7 +550,7 @@
 		}
 	}
 
-	// Sites are out of the sidebar for now, Recent included.
+	// Skills are out of the sidebar for now, Recent included.
 	const recentsFiltered = $derived(
 		recentFilter === 'all' ? recentsLive.filter((r) => r.kind !== 'skill') : recentsLive.filter((r) => r.kind === recentFilter),
 	);
@@ -1399,7 +1399,7 @@
 						<div
 							class="panel-row panel-row-has-actions pin-row drop-slot"
 							class:has-age={at > 0}
-							class:active={activeRoute === pin.url}
+							class:active={pinIsAt(pin, activeRoute)}
 							class:drop-before={pinLine === index}
 							class:drop-after={pinLine === pinsShown.length && index === pinsShown.length - 1}
 							class:dragging={draggingPin === pin.id}

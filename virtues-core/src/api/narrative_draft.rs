@@ -1319,7 +1319,7 @@ pub async fn save_rules_handler(
 mod proposed_rules_tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn proposals_wait_inactive_and_leave_confirmed_rules_alone(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_rules (id, rule, kind) VALUES ('rule_000', 'never suggest bars', 'avoid')")
             .execute(&pool)
@@ -1341,7 +1341,7 @@ mod proposed_rules_tests {
     /// Settings saves the rules in force with `keep_proposed`, and must leave
     /// a proposal the person has not been shown; the interview's close sends
     /// false and drops whatever it did not keep.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_settings_save_keeps_pending_proposals_and_the_close_drops_them(pool: PgPool) {
         propose_rules(&pool, &["my ex".into()]).await.unwrap();
         let save = |keep_proposed| SaveRules {
@@ -1374,7 +1374,7 @@ mod proposed_rules_tests {
 
     /// A retired hold-me-to rule stays stored, untouched by a save, and is
     /// never listed; a new rule's id cannot collide with it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_retired_hold_me_to_rule_is_left_alone(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_rules (id, rule, kind) VALUES ('rule_000', 'the morning pages', 'defend')")
             .execute(&pool)
@@ -1415,7 +1415,7 @@ mod chapter_edit_tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_boundary_can_be_moved_and_a_collision_says_so_in_words(pool: PgPool) {
         seed(&pool).await;
         let moved = update_chapter(
@@ -1470,7 +1470,7 @@ mod chapter_edit_tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_drawn_timeline_replaces_the_whole_list(pool: PgPool) {
         let first = replace_chapters(
             &pool,
@@ -1498,7 +1498,7 @@ mod chapter_edit_tests {
         assert_eq!(second[1].ended_precision.as_deref(), Some("year"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_timeline_with_a_gap_or_a_blank_name_is_refused_whole(pool: PgPool) {
         let gap = replace_chapters(
             &pool,
@@ -1528,7 +1528,7 @@ mod chapter_edit_tests {
 
     /// Once the interview has written the person's words into a chapter, the
     /// drawing no longer owns the table: replacing would delete those words.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn chapters_with_their_words_are_not_replaced(pool: PgPool) {
         seed(&pool).await;
         sqlx::query("UPDATE wiki_chapters SET summary = 'We moved twice' WHERE id = 'chapter_a'")
@@ -1546,7 +1546,7 @@ mod chapter_edit_tests {
         assert_eq!(n, 2, "the interview's chapters stand");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn deleting_a_chapter_unnames_the_time_rather_than_removing_it(pool: PgPool) {
         seed(&pool).await;
         let gone = delete_chapter(&pool, "chapter_a").await.unwrap();

@@ -155,17 +155,26 @@ pub(crate) async fn finalize_subscription_checkout(
         attach_stripe_to_account(&state.pool, &account_id, &paid.stripe_customer_id)
             .await
             .map_err(|e| retry("stripe attach", &e))?;
+        // The checkout session carries no period or trial, so the
+        // subscription's status and period come from Stripe.
+        let sub = state
+            .stripe
+            .retrieve_subscription(&paid.stripe_subscription_id)
+            .await
+            .map_err(|e| retry("subscription read", &e))?;
         sqlx::query(
             r#"
-            INSERT INTO subscriptions (stripe_subscription_id, stripe_customer_id, status, current_period_end)
-            VALUES ($1, $2, 'active', $3)
+            INSERT INTO subscriptions (stripe_subscription_id, stripe_customer_id, status, current_period_end, cancel_at)
+            VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT (stripe_subscription_id)
-            DO UPDATE SET status = 'active', current_period_end = $3
+            DO UPDATE SET status = $3, current_period_end = COALESCE($4, subscriptions.current_period_end), cancel_at = $5, updated_at = now()
             "#,
         )
         .bind(&paid.stripe_subscription_id)
         .bind(&paid.stripe_customer_id)
-        .bind(paid.period_end)
+        .bind(&sub.status)
+        .bind(sub.period_end())
+        .bind(sub.cancel_at())
         .execute(&state.pool)
         .await
         .map_err(|e| retry("subscription upsert", &e))?;
@@ -279,7 +288,11 @@ pub(crate) async fn attach_stripe_to_account(
     Ok(())
 }
 
-/// Does any of this account's Stripe customers have an active subscription?
+/// The Stripe statuses that give an account the service: paying, or in a
+/// trial. Every entitlement check reads this list.
+pub(crate) const ENTITLED_STATUSES: &[&str] = &["active", "trialing"];
+
+/// Does any of this account's Stripe customers have an entitled subscription?
 /// An owner who re-subscribed under a new customer has two; the account's
 /// own `stripe_customer_id` keeps the first.
 pub(crate) async fn account_is_entitled(
@@ -288,33 +301,35 @@ pub(crate) async fn account_is_entitled(
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM subscriptions s \
-         WHERE s.status = 'active' AND s.stripe_customer_id IN ( \
+         WHERE s.status = ANY($2) AND s.stripe_customer_id IN ( \
            SELECT stripe_customer_id FROM customers WHERE account_id = $1 \
            UNION SELECT stripe_customer_id FROM accounts \
              WHERE account_id = $1 AND stripe_customer_id IS NOT NULL))",
     )
     .bind(account_id)
+    .bind(ENTITLED_STATUSES)
     .fetch_one(pool)
     .await
 }
 
-/// When Stripe next bills this account's active subscription, over the same
-/// customers as [`account_is_entitled`]. `None` when there is no active
-/// subscription or its period already ended, so a missed webhook never shows
-/// a date in the past.
+/// When Stripe next bills this account's entitled subscription, over the same
+/// customers as [`account_is_entitled`]. `None` when there is no entitled
+/// subscription, its period already ended, or it is set to end, so Billing
+/// never shows a date in the past or a renewal that will not happen.
 pub(crate) async fn account_renews_at(
     pool: &sqlx::PgPool,
     account_id: &str,
 ) -> Result<Option<chrono::DateTime<Utc>>, sqlx::Error> {
     sqlx::query_scalar::<_, Option<chrono::DateTime<Utc>>>(
         "SELECT MAX(s.current_period_end) FROM subscriptions s \
-         WHERE s.status = 'active' AND s.current_period_end > now() \
+         WHERE s.status = ANY($2) AND s.current_period_end > now() AND s.cancel_at IS NULL \
            AND s.stripe_customer_id IN ( \
            SELECT stripe_customer_id FROM customers WHERE account_id = $1 \
            UNION SELECT stripe_customer_id FROM accounts \
              WHERE account_id = $1 AND stripe_customer_id IS NOT NULL)",
     )
     .bind(account_id)
+    .bind(ENTITLED_STATUSES)
     .fetch_one(pool)
     .await
 }
@@ -405,6 +420,11 @@ mod entitlement_tests {
             .unwrap();
         assert!(account_is_entitled(&pool, "acct_a").await.unwrap());
         assert!(!account_is_entitled(&pool, "acct_b").await.unwrap());
+        // A trial gives the service too; a payment that failed does not.
+        sqlx::query("UPDATE subscriptions SET status = 'trialing' WHERE stripe_subscription_id = 'sub_2'").execute(&pool).await.unwrap();
+        assert!(account_is_entitled(&pool, "acct_a").await.unwrap());
+        sqlx::query("UPDATE subscriptions SET status = 'past_due' WHERE stripe_subscription_id = 'sub_2'").execute(&pool).await.unwrap();
+        assert!(!account_is_entitled(&pool, "acct_a").await.unwrap());
     }
 
     /// The renewal date is the active subscription's, never a cancelled one's
@@ -427,5 +447,8 @@ mod entitlement_tests {
         let at = account_renews_at(&pool, "acct_a").await.unwrap().expect("an active subscription renews");
         assert_eq!((at - chrono::Utc::now()).num_days(), 29);
         assert_eq!(account_renews_at(&pool, "acct_none").await.unwrap(), None);
+        // A subscription set to end does not renew, though it is still active.
+        sqlx::query("UPDATE subscriptions SET cancel_at = current_period_end WHERE stripe_subscription_id = 'sub_2'").execute(&pool).await.unwrap();
+        assert_eq!(account_renews_at(&pool, "acct_a").await.unwrap(), None);
     }
 }

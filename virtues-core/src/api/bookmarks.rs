@@ -720,7 +720,7 @@ mod tests {
 
     /// Each piece is a row of its own, even two from one page, and keeps
     /// its why, its title and what it holds.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn pieces_of_one_page_stay_apart(pool: PgPool) {
         let req = |piece: Piece, note: &str| SaveBookmarkRequest {
             url: "https://example.com/talk#old".into(),
@@ -755,7 +755,7 @@ mod tests {
     /// and nothing ran this. `#[sqlx::test]` migrates its own database, so
     /// it runs with the rest of the suite. `state` is also decoded from a
     /// CASE expression, and a type-inference mistake there fails the same way.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn bookmark_reads_decode_against_the_schema(pool: PgPool) {
         let prefix = format!("test:list:{}:", Uuid::new_v4());
 
@@ -888,7 +888,7 @@ mod tests {
     /// image "held" would tell a person their screenshot is waiting on a pass
     /// that is already reading it. Both sides take the rule from
     /// `bookmark_enrichment::image_asset_sql`; this pins that they do.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_room_calls_an_image_queued_and_a_video_held(pool: PgPool) {
         for (fid, mime) in [("file_room_img", "image/webp"), ("file_room_vid", "video/quicktime")] {
             sqlx::query(
@@ -947,7 +947,7 @@ mod tests {
 
     /// The detail endpoints on a migrated database — same reason as above:
     /// ignored and hand-run, it caught nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn detail_and_note_round_trip(pool: PgPool) {
         let id = format!("test:detail:{}", Uuid::new_v4());
 
@@ -1016,7 +1016,7 @@ mod tests {
     /// years-old post saved today under its year. And a remote `thumbnail_url`
     /// is a platform's image link: serving it tells the platform what the
     /// person opened.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn posts_group_by_save_time_and_remote_pictures_are_not_served(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_content_bookmark
@@ -1065,7 +1065,7 @@ mod tests {
 
     /// An X post whose kept picture is its author's profile photo shows none;
     /// a post's own picture still shows.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_x_profile_photo_is_not_served_as_a_post_picture(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_content_bookmark
@@ -1101,7 +1101,7 @@ mod tests {
     /// Two pages from one site that share its generic image and blurb show
     /// no picture and their own enrichment descriptions; a page with its own
     /// image and blurb keeps both.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_picture_or_blurb_two_pages_share_is_not_shown(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_content_bookmark
@@ -1143,7 +1143,7 @@ mod tests {
 
     /// A card's details come back as Drive routes with absent facts left
     /// out, and mentions link only to a Wiki page of exactly that name.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn details_and_mentions(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_content_bookmark

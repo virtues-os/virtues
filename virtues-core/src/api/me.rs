@@ -138,7 +138,7 @@ pub async fn get_me(pool: &PgPool) -> Result<MePage> {
 mod tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_owner_gets_a_row_once_the_box_knows_their_name(pool: PgPool) {
         // `app_user_profile` is a singleton the migrations already seed, so the
         // tests update it rather than inserting a second row.
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(stored, Some(id));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_page_is_their_name_and_their_document(pool: PgPool) {
         sqlx::query("UPDATE app_user_profile SET preferred_name = 'Nick', birth_date = '1990-04-02'")
             .execute(&pool)

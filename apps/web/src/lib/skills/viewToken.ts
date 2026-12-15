@@ -1,9 +1,9 @@
 /**
  * Whether the server still knows a view's access token.
  *
- * The server keeps these tokens in memory (`server/faces.rs`), so a restart
+ * The server keeps these tokens in memory (`server/skill_views.rs`), so a restart
  * forgets every one, and each query a view left open makes after that is
- * refused. `FaceFrame` asks this while a view is showing and loads the view
+ * refused. `SkillViewFrame` asks this while a view is showing and loads the view
  * again with a new token when the answer is yes.
  *
  * The question is an empty query on the view's own data route. The server

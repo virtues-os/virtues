@@ -173,7 +173,7 @@ mod tests {
     /// is yours, a removed one goes, case does not double one, the name is
     /// never an alias, and a scoped alias is left alone. Every name is
     /// invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_editor_list_replaces_the_aliases_that_hold_everywhere(pool: PgPool) {
         let mut db = pool.acquire().await.unwrap();
         add(&mut db, "person", "person_theo", "Teddy", None, MADE_BY_CONTACTS).await.unwrap();
@@ -202,7 +202,7 @@ mod tests {
 
     /// A merge moves the aliases and the aliases scoped to the merged person,
     /// and drops a repeat. Every name is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_merge_moves_aliases_and_the_ones_scoped_to_the_person(pool: PgPool) {
         let mut db = pool.acquire().await.unwrap();
         add(&mut db, "person", "person_a", "Nicky", None, MADE_BY_YOU).await.unwrap();

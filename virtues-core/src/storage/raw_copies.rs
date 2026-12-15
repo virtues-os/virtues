@@ -555,7 +555,7 @@ mod tests {
 
     /// A raw file on disk loses the deleted record, keeps its neighbours'
     /// bytes exactly, and its `lake_objects` row follows the new content.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn scrub_rewrites_a_raw_file_and_its_row(pool: PgPool) {
         use super::super::lake::{archive, Envelope};
         let (storage, dir) = temp_storage("scrub");
@@ -596,7 +596,7 @@ mod tests {
     /// A source that sends a deleted record again does not put it back on
     /// disk: the archive leaves it out, and a batch of nothing else writes no
     /// file at all.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_re_sent_record_does_not_land_in_a_new_raw_file(pool: PgPool) {
         use super::super::lake::{archive, Envelope};
         let (storage, dir) = temp_storage("resend");

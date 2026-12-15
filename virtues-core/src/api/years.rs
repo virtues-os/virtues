@@ -376,7 +376,7 @@ pub async fn write_year_article(pool: &PgPool, year: i32) -> Result<String> {
 mod tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_span_starts_at_the_earliest_thing_known_and_widens_for_a_birth_date(
         pool: PgPool,
     ) {
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(life_span(&pool).await.unwrap().0, 2009);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_year_is_created_on_first_read_and_not_before(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_2026-01-02', '2026-01-02')")
             .execute(&pool)
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(after_open, 1, "opening one year creates one row");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_year_before_the_record_is_never_offered_a_draft(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_2026-01-02', '2026-01-02')")
             .execute(&pool)
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(thin.days.len(), 1);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_year_outside_the_life_is_not_a_page(pool: PgPool) {
         let err = get_year(&pool, 1850).await.unwrap_err().to_string();
         assert!(err.contains("outside the years"), "{err}");

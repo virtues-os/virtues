@@ -333,7 +333,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_newest_favorite_with_a_picture_is_claimed_once(pool: PgPool) {
         photo(&pool, "older", Some("file_a"), true, 1).await;
         photo(&pool, "newer", Some("file_b"), true, 2).await;
@@ -350,7 +350,7 @@ mod tests {
         assert!(claim_next(&pool).await.unwrap().is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_record_is_written_only_for_the_picture_that_was_read(pool: PgPool) {
         photo(&pool, "p", Some("file_a"), true, 1).await;
         let claimed = claim_next(&pool).await.unwrap().unwrap();
@@ -369,7 +369,7 @@ mod tests {
 
     /// An outage or an empty balance is not the photo's fault, and a reply that
     /// is not a record is.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_that_cannot_reach_a_model_costs_a_photo_no_attempt(pool: PgPool) {
         assert!(stops_the_run(&Error::Network("down".into())));
         assert!(stops_the_run(&Error::ExternalApi("Wallet empty [wallet_empty]".into())));

@@ -545,7 +545,7 @@ impl SqlQueryTool {
 
         // The actual boundary: Postgres refuses any write in this transaction,
         // whatever the text says. Mirrors `api::developer::execute_sql` and
-        // `server::faces::run_face_query`.
+        // `server::skill_views::run_view_query`.
         sqlx::query("SET TRANSACTION READ ONLY")
             .execute(&mut *tx)
             .await
@@ -558,7 +558,7 @@ impl SqlQueryTool {
         // Postgres stops the statement itself. The executor's 30s tool
         // timeout only drops this future; without a statement_timeout the
         // query kept running on the box after the model had given up on
-        // it, and a retry or a parallel call stacked another one. Faces
+        // it, and a retry or a parallel call stacked another one. Views
         // and sql_write set 5s; this tool's questions are legitimately
         // heavier (a month of location points), so it gets most of the
         // 30s, and the error names the fix (see `explain_failure`).
@@ -566,7 +566,7 @@ impl SqlQueryTool {
             .execute(&mut *tx)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
-        crate::server::faces::set_skill_search_path(&mut tx, schema, true)
+        crate::server::skill_views::set_skill_search_path(&mut tx, schema, true)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Query failed: {}", e)))?;
 
@@ -1090,7 +1090,7 @@ mod tests {
     /// Requires a live Postgres: `#[sqlx::test]` provisions a scratch DB and
     /// applies migrations. `information_schema.columns` covers views too, which
     /// matters for wiki_day_prose.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_key_column_in_the_catalog_exists(pool: sqlx::PgPool) {
         let mut missing: Vec<String> = Vec::new();
         for (table, meta) in get_table_metadata() {
@@ -1122,9 +1122,9 @@ mod tests {
 
     /// `get_schema` and the failure explainer must not name a column the
     /// reader login cannot read, or the model writes a query that is refused.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn readable_columns_leave_out_what_the_reader_cannot_read(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         let names: Vec<String> = readable_columns(&pool, "app_chat_messages")
             .await
             .expect("column lookup")
@@ -1141,9 +1141,9 @@ mod tests {
     /// that login cannot SELECT is one the model is shown and then refused.
     /// `app_task_links` was cataloged without a grant this way. The grants
     /// are the ones the server makes at boot.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_reader_login_can_read_every_cataloged_key_column(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         let reader = crate::database::restricted::Login::Reader.role();
         let mut refused: Vec<String> = Vec::new();
         for (table, meta) in get_table_metadata() {
@@ -1167,7 +1167,7 @@ mod tests {
         assert!(
             refused.is_empty(),
             "the catalog shows the model columns the reader login cannot read; \
-             grant them in server/faces.rs or drop them from the catalog:\n  {}",
+             grant them in server/skill_views.rs or drop them from the catalog:\n  {}",
             refused.join("\n  ")
         );
     }
@@ -1268,7 +1268,7 @@ mod tests {
     ///
     /// Requires a live Postgres: `#[sqlx::test]` provisions a scratch DB and
     /// applies migrations automatically. Set DATABASE_URL when running.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn select_into_cannot_write_despite_passing_the_keyword_check(pool: sqlx::PgPool) {
         let sql = "SELECT 1 AS n INTO smuggled_table";
 
@@ -1308,7 +1308,7 @@ mod tests {
 
     /// A time of day comes back as its value, so a chart that reads one can
     /// draw it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_time_column_decodes_to_its_value(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(Arc::new(pool));
         let shown = tool
@@ -1320,7 +1320,7 @@ mod tests {
 
     /// show's door takes the limit its mark needs; a model's own query is
     /// still clamped to 200.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn show_reads_past_the_200_row_clamp_and_a_model_query_does_not(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(Arc::new(pool));
         let sql = "SELECT g AS n FROM generate_series(1, 300) g";
@@ -1334,7 +1334,7 @@ mod tests {
     }
 
     /// An ordinary SELECT still works — the guard rejects writes, not reads.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn plain_select_still_succeeds(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(Arc::new(pool));
         let result = tool.execute_query("SELECT 1 AS n", 10, None, None, None).await;
@@ -1343,7 +1343,7 @@ mod tests {
 
     /// An empty or whitespace save_as runs the query as if it were absent,
     /// even with no chat to keep a file in. A real name still needs a chat.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_blank_save_as_is_no_save_as(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(Arc::new(pool));
         let query = |save_as: &str| {
@@ -1361,7 +1361,7 @@ mod tests {
     /// midnight and `to_char` labels their clock. A zone Postgres does not
     /// know falls back to `home_timezone`, then to UTC, rather than aborting
     /// the query.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn dates_are_read_in_the_owners_zone(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(Arc::new(pool.clone()));
         let sql = "SELECT current_setting('TimeZone') AS tz, \

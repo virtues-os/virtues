@@ -90,7 +90,7 @@ mod tests {
     use super::*;
 
     async fn seed(pool: &PgPool) {
-        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
+        crate::server::skill_views::ensure_skill_db_grants(pool).await.unwrap();
         sqlx::query(
             "INSERT INTO data_health_heart_rate (id, bpm, occurred_at, source_stream_id, source_table, source_provider) \
              VALUES ('hr_a', 60, '2026-03-03T10:00:00Z', 'ios:hr:a', 'stream_ios_healthkit', 'ios')",
@@ -109,7 +109,7 @@ mod tests {
 
     /// The call records a proposal, stops the turn for the owner, and leaves
     /// every row where it was. Its result has counts and no row content.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_call_proposes_and_deletes_nothing(pool: PgPool) {
         seed(&pool).await;
         let ctx = ToolContext { chat_id: Some("chat_not_saved_yet".into()), ..Default::default() };
@@ -134,11 +134,10 @@ mod tests {
         let check = run(&pool, &json!({ "deletion_id": result.data["deletion_id"] }), &ctx).await;
         assert_eq!(check.data["status"], "proposed");
         assert!(check.data.get("awaiting_owner").is_none());
-        crate::database::restricted::close_pools(&pool).await;
     }
 
     /// Nobody is watching a skill's run, so it may not propose a deletion.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_with_nobody_watching_proposes_nothing(pool: PgPool) {
         seed(&pool).await;
         for ctx in [

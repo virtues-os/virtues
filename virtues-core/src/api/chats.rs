@@ -1245,12 +1245,12 @@ mod query_plan_tests {
         out
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn chat_list_scans_no_table(pool: PgPool) {
         assert_eq!(seq_scans(&pool, LIST_CHATS_SQL).await, Vec::<String>::new());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn transcript_scans_no_table(pool: PgPool) {
         assert_eq!(seq_scans(&pool, TRANSCRIPT_SQL).await, Vec::<String>::new());
     }
@@ -1286,7 +1286,7 @@ mod tests {
     }
 
     /// The model's view of a chat: every row in order, jsonb decoded.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn load_messages_reads_every_row_in_order(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_lm', 't', 0)")
             .execute(&pool)
@@ -1333,7 +1333,7 @@ mod tests {
     /// A row with parts goes out as parts alone; a legacy row without them
     /// still carries its tool calls and reasoning. Sending both moved every
     /// tool result twice.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn transcript_sends_tool_calls_once(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_tx', 't', 0)")
             .execute(&pool)
@@ -1387,7 +1387,7 @@ mod tests {
 
     /// A chat whose title the generator must leave alone never reaches the
     /// model: these return before `system_completion`, so they run offline.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn generate_title_leaves_named_and_young_chats_alone(pool: PgPool) {
         for (id, source) in [("chat_named", "user"), ("chat_settled", "settled"), ("chat_young", "generated")] {
             sqlx::query("INSERT INTO app_chats (id, title, message_count, title_source) VALUES ($1, 'Kept', 0, $2)")
@@ -1410,7 +1410,7 @@ mod tests {
 
     /// A reply after the last look is unread; looking clears it; a chat never
     /// opened counts every reply; an unknown id is a no-op.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn unread_follows_replies_after_the_last_look(pool: PgPool) {
         for id in ["chat_seen", "chat_never"] {
             sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ($1, 't', 0)")
@@ -1450,7 +1450,7 @@ mod tests {
         assert_eq!(unread(pool.clone()).await, [("chat_never".into(), true), ("chat_seen".into(), false)]);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn renaming_a_chat_marks_the_title_as_the_persons(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ('chat_r', 'Seeded', 0)")
             .execute(&pool)
@@ -1465,7 +1465,7 @@ mod tests {
         assert_eq!(source, "user");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn filing_an_old_chat_does_not_make_it_recent(pool: sqlx::PgPool) {
         for (id, at) in [("chat_old", "2026-01-01T00:00:00Z"), ("chat_new", "2026-06-01T00:00:00Z")] {
             sqlx::query("INSERT INTO app_chats (id, title, message_count, created_at) VALUES ($1, 'Chat', 1, $2::timestamptz)")

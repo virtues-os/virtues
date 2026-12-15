@@ -200,7 +200,7 @@ pub async fn labels(pool: &PgPool, ids: &[String]) -> Result<Vec<(String, String
 mod tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_opens_with_its_pages_and_takes_your_title(pool: PgPool) {
         for (id, at, title) in [("p1", "2026-03-03T19:00:00Z", "Front page"), ("p2", "2026-03-03T19:04:00Z", "A long read")] {
             sqlx::query(

@@ -440,7 +440,7 @@ mod tests {
 
     /// Inserted once, left alone when read again unchanged, and updated when
     /// the transcript arrives after the summary.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_meeting_is_written_once_and_updated_only_when_it_changes(pool: PgPool) {
         let mut m = meeting();
         m.transcript.clear();

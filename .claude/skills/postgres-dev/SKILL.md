@@ -71,7 +71,7 @@ drop only names that start with `_sqlx_test_`.
 
 **The `virtues` role is NOT a superuser** (since 2026-08-18). It has exactly
 `LOGIN CREATEDB CREATEROLE`: CREATEDB for `#[sqlx::test]`'s scratch databases,
-CREATEROLE so `server/faces.rs` can provision `virtues_view_reader`. It was
+CREATEROLE so `server/skill_views.rs` can provision `virtues_view_reader`. It was
 `SUPERUSER` with the password `virtues`, which — with the pg_hba rule above
 opening loopback TCP — let any local process that guessed the password once
 take over the cluster. `make db` downgrades an existing role idempotently.
@@ -84,5 +84,5 @@ Two consequences worth knowing before you debug a permissions error:
   `CREATE EXTENSION IF NOT EXISTS` a no-op rather than a failure.
 - In PG16+ a CREATEROLE role may only grant membership in roles it has ADMIN
   on. `make db` grants `virtues_view_reader`/`virtues_skill_writer` to
-  `virtues` WITH ADMIN OPTION for this reason. Without it, faces.rs cannot grant
+  `virtues` WITH ADMIN OPTION for this reason. Without it, skill_views.rs cannot grant
   them to itself and the symptom looks like a skill permissions bug.

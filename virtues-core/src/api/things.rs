@@ -239,7 +239,7 @@ pub async fn start_article(pool: &PgPool, id: &str) -> Result<String> {
 mod tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_thing_is_a_title_and_nothing_else_is_required(pool: PgPool) {
         let t = create_thing(&pool, "Sailing").await.unwrap();
         assert_eq!(t.title, "Sailing");
@@ -252,7 +252,7 @@ mod tests {
         assert!(create_thing(&pool, "   ").await.is_err(), "a thing needs a name");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn dates_are_optional_and_may_be_vague(pool: PgPool) {
         let t = create_thing(&pool, "Guitar").await.unwrap();
         let updated = update_thing(
@@ -288,7 +288,7 @@ mod tests {
         assert!(cleared.summary.is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_first_version_is_theirs_and_the_editor_owns_none_of_it(pool: PgPool) {
         let t = create_thing(&pool, "The garden").await.unwrap();
         update_thing(
@@ -344,7 +344,7 @@ mod tests {
         assert!(detail.article_maintained && detail.thing.has_article);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn deleting_a_thing_takes_its_page_with_it(pool: PgPool) {
         let t = create_thing(&pool, "The cat").await.unwrap();
         let article_id = start_article(&pool, &t.id).await.unwrap();
@@ -371,7 +371,7 @@ mod tests {
     }
 
     /// A project and a task under a thing outlive it and lose the link.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn what_sat_under_a_removed_thing_stays(pool: PgPool) {
         let t = create_thing(&pool, "The house").await.unwrap();
         let url = format!("/object/{}", t.id);

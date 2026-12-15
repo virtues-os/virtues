@@ -191,25 +191,40 @@ export interface Address {
 export type Setting =
 	| { kind: 'default' }
 	| { kind: 'plain' }
-	| { kind: 'site'; id: string }
+	| { kind: 'view'; id: string }
 	| { kind: 'path'; style: string; collection?: string; picture?: string };
 
 const SEGMENT = /^[a-z0-9-]{1,64}$/;
-// A site's id is its name: lowercase words and hyphens.
-const SITE_ID = /^[a-z0-9]+(?:-[a-z0-9]+){0,15}$/;
+// A skill's id is its name: 1 to 64 lowercase letters, digits and single
+// hyphens (`check_name` in virtues-core/src/skill_templates/skill.rs).
+const SKILL_ID = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** The setting for one of your sites as the background: `site:` and the skill's id. */
-export const siteSetting = (id: string) => `site:${id}`;
+/**
+ * The first part of the setting for a skill's view. No picture style may
+ * be named it (`is_style_id` in virtues-core/src/api/backgrounds.rs), or
+ * that style's setting would be read as a skill's view.
+ */
+export const VIEW_STYLE = 'view';
+/**
+ * The earlier spelling of that setting, `site:<name>`. Your server rewrites
+ * a stored one when it starts (`FOLLOWERS` in
+ * virtues-core/src/skill_templates/former_ids.rs), and a window that has
+ * not reloaded since can still write one, so both spellings are read.
+ */
+const EARLIER_VIEW_PREFIX = 'site:';
+
+/** The setting for a skill's view as the background: `view/` and the skill's id. */
+export const viewSetting = (id: string) => `${VIEW_STYLE}/${id}`;
+
+const viewOf = (id: string): Setting => (SKILL_ID.test(id) ? { kind: 'view', id } : { kind: 'default' });
 
 /** Read a stored setting. Anything malformed is the default. */
 export function parseSetting(raw: unknown): Setting {
 	if (typeof raw !== 'string' || raw === '') return { kind: 'default' };
 	if (raw === 'plain') return { kind: 'plain' };
-	if (raw.startsWith('site:')) {
-		const id = raw.slice('site:'.length);
-		return SITE_ID.test(id) ? { kind: 'site', id } : { kind: 'default' };
-	}
+	if (raw.startsWith(EARLIER_VIEW_PREFIX)) return viewOf(raw.slice(EARLIER_VIEW_PREFIX.length));
 	const parts = raw.split('/');
+	if (parts[0] === VIEW_STYLE) return parts.length === 2 ? viewOf(parts[1]) : { kind: 'default' };
 	if (parts.length > 3 || !parts.every((p) => SEGMENT.test(p))) return { kind: 'default' };
 	const [style, collection, picture] = parts;
 	return { kind: 'path', style, collection, picture };

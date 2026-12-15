@@ -304,7 +304,7 @@ fn publish_blocks(nodes: Vec<Node>, out: &mut Collected) -> Vec<Node> {
     let mut kept = Vec::with_capacity(nodes.len());
     for mut node in nodes {
         match node.kind.as_str() {
-            "site" => out.embeds_left_out += 1,
+            "skillView" => out.embeds_left_out += 1,
             "figure" => publish_figure(&node, &mut kept, out),
             // A figure fence that did not convert holds the figure's fields,
             // record ids among them, as code.
@@ -776,7 +776,7 @@ mod tests {
     fn skills_and_media_stay_on_the_box_and_are_counted() {
         let (html, got) = shared(
             "<p>Before</p>\
-             <virtues-site ref=\"harbor-walk\" height=\"300\"></virtues-site>\
+             <virtues-view ref=\"harbor-walk\" height=\"300\"></virtues-view>\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <video src=\"/drive/df_2\"></video>\
              <ul><li><p>Item</p><virtues-file src=\"/drive/df_1\" data-name=\"report.pdf\"></virtues-file></li></ul>\
@@ -994,7 +994,7 @@ mod tests {
         page_id
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_shares_its_words_names_and_own_images(pool: PgPool) {
         let (_dir, drive) = drive_with_a_photo(&pool).await;
         let page_id = block_page(
@@ -1009,7 +1009,7 @@ mod tests {
              <img src=\"https://images.example.com/photo-1\" alt=\"Harbour at dusk\">\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <virtues-file src=\"/drive/df_1\"></virtues-file>\
-             <virtues-site ref=\"harbor-walk\"></virtues-site>\
+             <virtues-view ref=\"harbor-walk\"></virtues-view>\
              <p>Tickets: <code>&lt;script&gt;</code></p>",
         )
         .await;
@@ -1048,7 +1048,7 @@ mod tests {
         assert_eq!(preview.links, ["https://maps.example.com/harbor-walk"]);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_converted_from_markdown_shares_like_one(pool: PgPool) {
         let (_dir, drive) = drive_with_a_photo(&pool).await;
         let req = crate::api::pages::CreatePageRequest {
@@ -1080,7 +1080,7 @@ mod tests {
     /// page went without it and the Share sheet called it an image from
     /// another site. Not shared until it arrives; refused or never come, it
     /// is left out.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_whose_image_is_on_its_way_is_not_shared_yet(pool: PgPool) {
         use crate::api::media::{page_file_arriving, page_file_failed, page_file_stored};
         let (_dir, drive) = drive_with_a_photo(&pool).await;
@@ -1115,7 +1115,7 @@ mod tests {
     /// (`media::page_file_announced`): the page is not shared until they
     /// arrive. Shared meanwhile, it went without them, and the Share sheet
     /// said they aren't stored in Drive.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_whose_image_is_said_to_be_coming_is_not_shared_yet(pool: PgPool) {
         use crate::api::media::{page_file_announced, page_file_stored};
         let (_dir, drive) = drive_with_a_photo(&pool).await;
@@ -1131,7 +1131,7 @@ mod tests {
         page_file_stored(id);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_whose_document_does_not_read_is_not_shared(pool: PgPool) {
         let (_dir, drive) = drive_with_a_photo(&pool).await;
         let page_id = block_page(&pool, "<p>Plan</p>").await;
@@ -1148,7 +1148,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_a_newer_version_wrote_is_not_shared(pool: PgPool) {
         use yrs::Transact;
         let (_dir, drive) = drive_with_a_photo(&pool).await;
@@ -1188,7 +1188,7 @@ mod tests {
     /// and all, and every figure's `ref:`. It is shared by the rules a block
     /// article is shared by; and one that will not convert leaves as its
     /// prose, its sources and figures stripped.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_article_no_longer_shares_record_ids(pool: PgPool) {
         let (_dir, drive) = drive_with_a_photo(&pool).await;
         let day = "You met [⟦Nick⟧](/person/p_1) at ⟦the clinic⟧.[^ev-1] It rained.[^ev-2]\n\n\
@@ -1224,7 +1224,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_markdown_page_shares_its_saved_text(pool: PgPool) {
         let (_dir, drive) = drive_with_a_photo(&pool).await;
         let page_id = markdown_page(&pool, "Harbor walk", "stale").await;

@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(plain(""), "");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_person_is_found_on_every_page_that_links_them_and_no_other(pool: PgPool) {
         let day = |date: &str, body: &str| {
             let (date, body) = (date.to_string(), body.to_string());

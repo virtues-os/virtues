@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(theme_of(&json!({ "ui_preferences": null })), Value::Null);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn undo_refuses_when_the_setting_changed_again_and_runs_once(pool: PgPool) {
         // Two name changes in a row; undoing the first would lose the second.
         record(&pool, "assistant-name", "assistant_name", &json!("Ari"), &json!("Juno")).await;
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(stored.as_deref(), Some("Juno"));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_cleared_profile_field_undoes_back_to_its_value_and_clears_again(pool: PgPool) {
         sqlx::query("UPDATE app_user_profile SET employer = NULL").execute(&pool).await.unwrap();
         record(&pool, "employer", "employer", &json!("Northwind"), &Value::Null).await;

@@ -1,6 +1,6 @@
 //! Separate Postgres logins for SQL the server did not write.
 //!
-//! Faces, the assistant's `sql_query` and `sql_write` run SQL that a model or
+//! Views, the assistant's `sql_query` and `sql_write` run SQL that a model or
 //! a skill wrote. `SET LOCAL ROLE` to a low-privilege role is not a boundary
 //! for that SQL: Postgres lets a session return to any role its *login* is a
 //! member of, so `SELECT set_config('role', session_user, true)` inside the
@@ -40,7 +40,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 /// Which low-privilege login a query runs as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Login {
-    /// SELECT on `data_*`, `wiki_*` and skill schemas (faces, `sql_query`).
+    /// SELECT on `data_*`, `wiki_*` and skill schemas (views, `sql_query`).
     Reader,
     /// DML inside `skill_*` schemas (`sql_write`).
     Writer,
@@ -256,15 +256,23 @@ async fn pool_for(main: &PgPool, login: Login, secret: Option<&str>) -> Result<P
     let Some(secret) = secret else {
         return Err("there is no VIRTUES_ENCRYPTION_KEY to derive its password from".into());
     };
-    let pool = PgPoolOptions::new()
+    let pool_options = PgPoolOptions::new()
         .max_connections(4)
         .acquire_timeout(Duration::from_secs(10))
-        .idle_timeout(Duration::from_secs(600))
-        .connect_with(options(&main.connect_options(), secret, login))
-        .await;
+        .idle_timeout(Duration::from_secs(600));
+    // Each `#[sqlx::test]` drops its database when it ends, and Postgres
+    // waits five seconds for the other sessions on a database before it
+    // refuses to drop it. In a test a login's connection closes as soon as it
+    // is released, so no session is left open on the database by then.
+    #[cfg(test)]
+    let pool_options = pool_options.after_release(|_, _| Box::pin(async { Ok(false) }));
+    let pool = pool_options.connect_lazy_with(options(&main.connect_options(), secret, login));
+    // One connection, to know the login connects. Dropping it returns it
+    // through `after_release`, which `connect_with` skips for its first one.
+    let connected = pool.acquire().await.map(drop);
     let mut st = state().lock().expect("restricted login state poisoned");
-    match pool {
-        Ok(pool) => {
+    match connected {
+        Ok(()) => {
             st.failed.remove(&key);
             st.pools.insert(key, pool.clone());
             Ok(pool)
@@ -282,20 +290,6 @@ fn forget_failure(main: &PgPool, login: Login) {
     state().lock().expect("restricted login state poisoned").failed.remove(&key(main, login));
 }
 
-/// Close the login pools kept for `main`'s database. A test calls this at the
-/// end, because `#[sqlx::test]` cannot drop a database these pools still use.
-#[cfg(test)]
-pub(crate) async fn close_pools(main: &PgPool) {
-    let db = main.connect_options().get_database().unwrap_or_default().to_string();
-    let pools: Vec<PgPool> = {
-        let mut st = state().lock().expect("restricted login state poisoned");
-        let keys: Vec<Key> = st.pools.keys().filter(|(d, _)| *d == db).cloned().collect();
-        keys.iter().filter_map(|k| st.pools.remove(k)).collect()
-    };
-    for pool in pools {
-        pool.close().await;
-    }
-}
 
 /// Whether a login that does not connect may fall back to `SET LOCAL ROLE`
 /// on the main pool. Only in dev and in this crate's tests (see the module
@@ -387,7 +381,7 @@ mod tests {
 
     /// Each transaction is logged in as its role, not dropped into it, so
     /// there is no higher role for the SQL to return to.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn each_login_is_its_own_session_user(pool: PgPool) {
         ensure_logins(&pool).await;
         for login in Login::ALL {
@@ -398,14 +392,13 @@ mod tests {
                 .expect("session_user");
             assert_eq!(who, login.role(), "{login:?} fell back to SET ROLE");
         }
-        close_pools(&pool).await;
     }
 
     /// On a box, a login that does not connect is an error that names the
     /// fix, and the SQL never runs on the main pool. The main pool here
     /// points at a database that does not exist, so the login's connect fails
     /// whatever `pg_hba.conf` allows, and a fallback would fail differently.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_box_refuses_when_the_login_does_not_connect(pool: PgPool) {
         let missing = (*pool.connect_options()).clone().database("virtues_no_such_database");
         let main = PgPoolOptions::new().connect_lazy_with(missing);
@@ -429,10 +422,10 @@ mod tests {
     /// `has_table_privilege` counts only inherited privileges, and since PG16
     /// a membership granted `WITH INHERIT FALSE` still lets the login
     /// `SET ROLE` to its role. `pg_has_role(.., 'MEMBER')` counts both.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn neither_login_has_a_privilege_on_secret_tables(pool: PgPool) {
         for _ in 0..2 {
-            crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+            crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         }
         for login in Login::ALL {
             let roles: Vec<String> =
@@ -474,9 +467,9 @@ mod tests {
     /// session user is the login itself, so there is no higher role to return
     /// to, and `SET ROLE` to the server's role is refused. Run as a box runs
     /// it, with no fallback.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn neither_login_reaches_credentials_by_resetting_its_role(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
+        crate::server::skill_views::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         ensure_logins(&pool).await;
         let secret = secret();
         let read = "SELECT set_config('role', session_user, true) AS r, \
@@ -495,7 +488,6 @@ mod tests {
                 assert!(err.to_string().contains("permission denied"), "{login:?}: {err}");
             }
         }
-        close_pools(&pool).await;
     }
 
     #[test]

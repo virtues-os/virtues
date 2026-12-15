@@ -389,7 +389,7 @@ mod tests {
         assert_eq!(fallback_handle(&["nick@example.com".to_string()]), "nick@example.com");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_name_resolves_to_the_latest_thread(pool: PgPool) {
         person(&pool, "person_nick", "Nick Example", &["+15125550101", "nick@example.com"]).await;
         message(&pool, "m1", "any;-;nick@example.com", "nick@example.com", 60).await;
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(t.handle, "+15125550101");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_shared_first_name_is_never_guessed(pool: PgPool) {
         person(&pool, "person_a", "Sam Okafor", &["+15125550102"]).await;
         person(&pool, "person_b", "Sam Example", &["+15125550103"]).await;
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(t.handle, "+15125550102");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_group_is_reached_by_its_name_or_its_thread(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_message
@@ -437,7 +437,7 @@ mod tests {
         assert!(resolve(&pool, "any;+;chat999").await.unwrap().is_err());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_number_needs_no_person(pool: PgPool) {
         let t = resolve(&pool, "(512) 555-0104").await.unwrap().unwrap();
         assert_eq!(t, Target { person_id: None, name: None, handle: "+15125550104".into(), chat_id: None });

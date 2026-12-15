@@ -694,7 +694,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_email_thread_is_one_conversation_and_keeps_its_id(pool: PgPool) {
         email(&pool, "e1", "2026-03-03T09:00:00Z", "received", "david@example.com", "Can you read clause 9?").await;
         email(&pool, "e2", "2026-03-03T10:00:00Z", "sent", "me@example.com", "Yes.\n\nOn Tue David wrote:\n> Can you read clause 9?").await;
@@ -719,7 +719,7 @@ mod tests {
         assert_eq!(left, 0, "a thread with no emails left is removed");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn deleting_an_email_rebuilds_its_thread(pool: PgPool) {
         email(&pool, "e1", "2026-03-03T09:00:00Z", "received", "david@example.com", "Can you read clause 9?").await;
         email(&pool, "e2", "2026-03-03T10:00:00Z", "sent", "me@example.com", "Yes.").await;
@@ -732,7 +732,7 @@ mod tests {
         assert_eq!((count, title, content.as_str()), (1, None, "David Okafor: Can you read clause 9?"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_thread_only_automated_senders_wrote_is_marked(pool: PgPool) {
         email(&pool, "e1", "2026-03-03T09:00:00Z", "received", "noreply@shop.example.com", "Your order shipped.").await;
         resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
@@ -743,7 +743,7 @@ mod tests {
     /// A newsletter from a person-shaped address is bulk mail when Gmail put
     /// it in a bulk tab, unless Gmail also called it Personal, you wrote in
     /// the thread, it is a forward, or you have written to its sender.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn mail_in_a_gmail_bulk_tab_is_automated(pool: PgPool) {
         #[derive(Default)]
         struct Case {
@@ -802,7 +802,7 @@ mod tests {
     /// Migration 0183 marks the stored threads the cut marks: bulk mail in
     /// any of Gmail's bulk tabs, and not a forward or mail from someone you
     /// have written to.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_bulk_mail_migration_marks_what_the_cut_marks(pool: PgPool) {
         let cases = [
             ("t-promo", "hello@shop.example.com", r#"["CATEGORY_PROMOTIONS"]"#, "Our winter sale", true),
@@ -862,7 +862,7 @@ mod tests {
     /// A thread marked automated is cut again when you first write to its
     /// sender, or when your older mail to them syncs, and is then read like
     /// any other.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn writing_to_a_sender_unmarks_their_thread(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_email \
@@ -898,7 +898,7 @@ mod tests {
         assert!(!automated().await);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_ai_chat_is_cut_into_question_and_answer_exchanges(pool: PgPool) {
         for (i, (role, at)) in [("user", "09:00"), ("assistant", "09:01"), ("user", "09:05"), ("assistant", "09:06")].iter().enumerate() {
             sqlx::query(

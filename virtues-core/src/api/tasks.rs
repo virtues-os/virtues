@@ -1250,7 +1250,7 @@ mod tests {
 
     /// A task's whole life: created in order, edited, closed and reopened,
     /// with every change in its history and `closed_at` tracking the status.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_keeps_its_history(pool: PgPool) {
         let made = create_tasks(&pool, vec![new("Renew passport"), new("  Book   the dentist ")], Origin::Chat, &Writer::owner())
             .await
@@ -1294,7 +1294,7 @@ mod tests {
 
     /// Deleting a task takes its history and reminders with it, and a second
     /// delete of the same id says it is not found.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deleted_task_leaves_nothing_behind(pool: PgPool) {
         let made = create_tasks(&pool, vec![new("Renew passport"), new("Book the dentist")], Origin::Owner, &Writer::owner())
             .await
@@ -1319,7 +1319,7 @@ mod tests {
 
     /// A task's time is the owner's to set and to clear. A number the server
     /// wrote is marked as an estimate until the owner sets one by hand.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_keeps_the_time_it_takes(pool: PgPool) {
         let owner = Writer::owner();
         let timed = NewTask { duration_minutes: Some(30), ..new("Sand the door") };
@@ -1348,7 +1348,7 @@ mod tests {
 
     /// A task's priority is set when it is made, changed, cleared, and kept
     /// by the next occurrence of one that recurs.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_keeps_its_priority(pool: PgPool) {
         let owner = Writer::owner();
         let low = NewTask { priority: Some(Priority::Low), recur_every: Some(1), recur_unit: Some("week".into()), ..new("Water the plants") };
@@ -1375,7 +1375,7 @@ mod tests {
 
     /// A new task waits to be sorted, and one kept as it is stays out of
     /// Triage.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_kept_as_it_is_stays_kept(pool: PgPool) {
         let owner = Writer::owner();
         let loose = create_tasks(&pool, vec![new("Oil the hinges")], Origin::Owner, &owner).await.unwrap().remove(0);
@@ -1386,7 +1386,7 @@ mod tests {
 
     /// A description saved several times in a row is one line of history,
     /// with the last text. An edit to anything else starts a new line.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_run_of_description_saves_is_one_line_of_history(pool: PgPool) {
         let owner = Writer::owner();
         let task = create_tasks(&pool, vec![new("Buy seed trays")], Origin::Owner, &owner).await.unwrap().remove(0);
@@ -1420,7 +1420,7 @@ mod tests {
 
     /// A task takes any number of reminders, each for a time still to come.
     /// They read back earliest first, and one can be taken off.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_takes_reminders(pool: PgPool) {
         let owner = Writer::owner();
         let task = create_tasks(&pool, vec![new("Call the plumber")], Origin::Owner, &owner).await.unwrap().remove(0);
@@ -1465,7 +1465,7 @@ mod tests {
         assert_eq!(read_minutes("It depends."), None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_blank_title_is_refused(pool: PgPool) {
         assert!(create_tasks(&pool, vec![new("   ")], Origin::Owner, &Writer::owner()).await.is_err());
         assert!(list_tasks(&pool, &ListFilter { status: Some("all".into()), ..Default::default() }).await.unwrap().is_empty());
@@ -1484,7 +1484,7 @@ mod tests {
     /// A task has one home at most. Moving it under a thing takes it out of
     /// its project, and moving it into a project takes it out from under the
     /// thing.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_sits_under_a_project_or_a_thing(pool: PgPool) {
         let house = thing(&pool, "The house").await;
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_p', 'Repaint the hallway')")
@@ -1523,7 +1523,7 @@ mod tests {
     /// A task can be homed on a person, and be about a project and a thing as
     /// well. It shows on the project's page beside the project's own tasks, a
     /// link naming its home is dropped, and its next occurrence keeps both.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_has_one_home_and_can_be_about_more(pool: PgPool) {
         let house = thing(&pool, "The house").await;
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')")
@@ -1585,7 +1585,7 @@ mod tests {
 
     /// Finishing a recurring task opens the next one, due that long after the
     /// owner's today and under the same thing. Dismissing one ends it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn finishing_a_recurring_task_opens_the_next(pool: PgPool) {
         let house = thing(&pool, "The house").await;
         let recurring = NewTask {
@@ -1627,7 +1627,7 @@ mod tests {
     /// Undo leaves one task: reopening a finished recurring task takes back
     /// the occurrence that finishing it opened. An occurrence the owner has
     /// changed stays, and finishing the first again does not open a third.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn reopening_takes_back_the_next_occurrence(pool: PgPool) {
         let weekly = NewTask { recur_every: Some(1), recur_unit: Some("week".into()), ..new("Water the ferns") };
         let first = create_tasks(&pool, vec![weekly], Origin::Owner, &Writer::owner()).await.unwrap().remove(0);
@@ -1651,7 +1651,7 @@ mod tests {
 
     /// A recurrence is a count and a known unit together, and a request runs
     /// once.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_recurrence_is_checked(pool: PgPool) {
         let make = |every: Option<i32>, unit: Option<&str>| NewTask {
             recur_every: every,

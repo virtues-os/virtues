@@ -72,8 +72,9 @@ const FOLLOW_LIMIT: Duration = Duration::from_secs(60 * 60);
 
 /// After a turn ends with nobody waiting, how long a wait may still arrive
 /// and collect the reply before it becomes a notice. Covers the moment
-/// between one wait answering "working" and the next one arriving.
-const NOTICE_GRACE: Duration = Duration::from_secs(5);
+/// between one wait answering "working" and the next one arriving. A test
+/// waits a tenth of a second, since no device is asking again.
+const NOTICE_GRACE: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(5) };
 
 /// How long an answer stays on the notice list, like a reminder.
 const ANSWER_FRESH: chrono::Duration = chrono::Duration::hours(24);
@@ -1079,7 +1080,7 @@ mod tests {
 
     /// A short plain answer is said as it is, with no second model call. This
     /// pool reaches no model, so a call would leave `reply` empty.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_short_answer_is_said_as_it_is(pool: PgPool) {
         let spoken = spoken(&pool, "Move my task Order the cake to Friday", "Moved [Order the cake](/task/t1) to Friday.").await;
         assert_eq!(spoken, Spoken { reply: "Moved Order the cake to Friday.".into(), notes: None });
@@ -1159,7 +1160,7 @@ mod tests {
         assert_eq!(kept, vec![line("assistant", "Sure.")]);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_transcript_goes_under_its_reply_or_in_a_row_of_its_own(pool: PgPool) {
         use crate::api::chats::{append_message, ChatMessage};
         chat_with(&pool, "chat_t1", &[("msg_tq", "user", "What's on tomorrow?")]).await;
@@ -1337,7 +1338,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_reply_is_the_row_the_request_named(pool: PgPool) {
         chat_with(
             &pool,
@@ -1357,7 +1358,7 @@ mod tests {
 
     /// The turn ends after the session: with nobody waiting, the reply is a
     /// notice; once a wait has delivered it, it is not.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unclaimed_reply_becomes_a_notice_and_a_delivered_one_does_not(pool: PgPool) {
         chat_with(
             &pool,

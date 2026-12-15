@@ -367,13 +367,22 @@ jobs:
           POSTGRES_DB: virtues
         ports:
           - 5432:5432
+        # The data directory is in memory: see the comment on postgres-empty.
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd "pg_isready -U virtues"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
       # The same server with an empty template1, for virtues-api and
       # virtues-atlas. See tools/ci/test-db-runner.sh.
+      #
+      # Both keep their data directory on a tmpfs. Each #[sqlx::test] creates
+      # a database by copying template1, about 15 MB, and Postgres writes the
+      # whole copy to its WAL, so one run writes about 15 GB. On disk that
+      # write was most of the time the suite spent in Postgres: in a Linux
+      # container, 400 create-and-drop cycles took 45 s on disk and 8 s on a
+      # tmpfs. Nothing here needs to outlive the job.
       postgres-empty:
         image: pgvector/pgvector:pg18
         env:
@@ -383,6 +392,7 @@ jobs:
         ports:
           - 5433:5432
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd "pg_isready -U virtues"
           --health-interval 5s
           --health-timeout 5s
@@ -425,8 +435,14 @@ jobs:
       - name: Install pkg-config
         run: sudo apt-get update && sudo apt-get install -y pkg-config
 
-      - name: Build (debug — exercises the Linux cfg paths)
-        run: cargo build -p virtues -p virtues-installer -p virtues-iroh
+      # Builds every test target of the workspace, the libraries and binaries
+      # they use included, so the Linux-only code compiles here and `Unit
+      # tests` below only runs what this built. A separate `cargo build -p
+      # ...` resolved other features than `cargo test --workspace` does, so
+      # nearly everything it built was compiled again for the tests. Clippy
+      # below still checks virtues and the installer with their own features.
+      - name: Build the tests (debug — exercises the Linux cfg paths)
+        run: cargo test --workspace --no-run
 
       - name: Clippy
         run: cargo clippy -p virtues -p virtues-installer
@@ -530,6 +546,75 @@ jobs:
             done
           done
 
+      - uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2.87.20
+        with:
+          tool: sqlx-cli
+
+      # Each #[sqlx::test] gets a new database, which Postgres makes as a copy
+      # of template1. With the server's migrations applied to template1 once
+      # here, every copy starts at the current schema and sqlx finds nothing
+      # left to apply. Running every migration for each of about a thousand
+      # tests was most of the time the suite spent in Postgres. After the
+      # roles step: the migrations grant to those roles.
+      - name: Migrate template1 once for every test database
+        run: sqlx migrate run --source virtues-core/migrations --database-url postgres://virtues:virtues@localhost:5432/template1
+
+      # An applied migration's file is part of the fleet's history. sqlx
+      # checksums the BYTES, so editing one after boxes have applied it —
+      # even a comment — makes their next `migrate run` refuse with
+      # "previously applied but has been modified", which on a box is a boot
+      # refusal. Not hypothetical: a docs path-sweep (b75a20ce) edited
+      # comments inside 0005 + three atlas migrations after staging.65-.71
+      # had shipped them; caught by hand (9f9538f3) one prerelease before it
+      # bricked every update. New files are welcome; .sql.pending
+      # placeholders may be consumed; everything else is append-only. A
+      # deliberate squash is the one exception, and it edits this step
+      # knowingly.
+      - name: Applied migrations are append-only
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          base=$(git merge-base FETCH_HEAD HEAD)
+          drift=$(git diff --name-status --no-renames "$base" HEAD -- \
+                    virtues-core/migrations services/virtues-atlas/migrations \
+                  | grep -E '^\s*[MD]\s' | grep -E '\.sql$' || true)
+          if [ -n "$drift" ]; then
+            echo "✖ applied migration files modified or deleted:"
+            echo "$drift"
+            echo "Migrations are append-only once merged — revert the edit; new behavior gets a NEW migration."
+            exit 1
+          fi
+          echo "✓ migrations are append-only against $base"
+
+      # `--workspace`, not `-p virtues`. This used to test the one package, so
+      # virtues-registry, virtues-helpers, virtues-iroh and virtues-installer
+      # had their tests skipped entirely — a failing registry test sat on green
+      # staging until someone ran it by hand. A test that never runs is worse
+      # than no test: it reads as coverage.
+      #
+      # Every test runs DB-free or against the service Postgres above.
+      #
+      # NOTE: the Tauri mobile plugins and src-tauri are in the workspace
+      # `exclude` list, so `--workspace` still does not reach them. src-tauri's
+      # unit tests run in the `ota` job; the plugins only in the mobile build.
+      - name: Unit tests
+        env:
+          # Sends virtues-api's and virtues-atlas's test binaries to
+          # postgres-empty. See tools/ci/test-db-runner.sh.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/ci/test-db-runner.sh
+        run: cargo test --workspace
+
+      # Audit the live models release against the installer's expected asset
+      # list (config.rs `models_release_assets`). Exists because libpdfium
+      # was wired into the install flow with no asset ever uploaded to
+      # models-1 — every real install then 404'd on its last step while CI
+      # stayed green. The test is #[ignore]d (network) so local `cargo test`
+      # stays offline; CI runs it by name here.
+      - name: Models-release asset audit
+        run: cargo test -p virtues-installer -- --ignored models_release_serves_every_expected_asset
+
       # Does `.sqlx/` still describe the real schema?
       #
       # The build above runs with SQLX_OFFLINE=true, so every `sqlx::query!` is
@@ -550,54 +635,16 @@ jobs:
       # fails if the result differs from what is committed. It cannot be
       # satisfied by discipline — that is the point. Fix is one command:
       #   cargo sqlx prepare --workspace
-      - uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2.87.20
-        with:
-          tool: sqlx-cli
-
+      #
+      # It runs after the tests because it touches the sources of every crate
+      # that uses sqlx's macros, so that cargo expands them again. Run before
+      # the tests, it made cargo compile those crates' tests a second time.
       - name: Verify the sqlx cache matches the schema
         env:
           SQLX_OFFLINE: 'false'
         run: |
           sqlx migrate run --source virtues-core/migrations
           cargo sqlx prepare --check --workspace
-
-      # An applied migration's file is part of the fleet's history. sqlx
-      # checksums the BYTES, so editing one after boxes have applied it —
-      # even a comment — makes their next `migrate run` refuse with
-      # "previously applied but has been modified", which on a box is a boot
-      # refusal. Not hypothetical: a docs path-sweep (b75a20ce) edited
-      # comments inside 0005 + three atlas migrations after staging.65-.71
-      # had shipped them; caught by hand (9f9538f3) one prerelease before it
-      # bricked every update. New files are welcome; .sql.pending
-      # placeholders may be consumed; everything else is append-only. A
-      # deliberate squash is the one exception, and it edits this step
-      # knowingly.
-      # Each #[sqlx::test] gets a new database, which Postgres makes as a copy
-      # of template1. With the server's migrations applied to template1 once
-      # here, every copy starts at the current schema and sqlx finds nothing
-      # left to apply. Running every migration for each of about a thousand
-      # tests was most of the time the suite spent in Postgres. After the
-      # roles step: the migrations grant to those roles.
-      - name: Migrate template1 once for every test database
-        run: sqlx migrate run --source virtues-core/migrations --database-url postgres://virtues:virtues@localhost:5432/template1
-
-      - name: Applied migrations are append-only
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags origin "$BASE_REF"
-          base=$(git merge-base FETCH_HEAD HEAD)
-          drift=$(git diff --name-status --no-renames "$base" HEAD -- \
-                    virtues-core/migrations services/virtues-atlas/migrations \
-                  | grep -E '^\s*[MD]\s' | grep -E '\.sql$' || true)
-          if [ -n "$drift" ]; then
-            echo "✖ applied migration files modified or deleted:"
-            echo "$drift"
-            echo "Migrations are append-only once merged — revert the edit; new behavior gets a NEW migration."
-            exit 1
-          fi
-          echo "✓ migrations are append-only against $base"
 
       # Two drift classes sqlx cannot see, because the SQL is built from
       # string arrays at runtime: (1) dynamic INSERT/upsert column lists that
@@ -606,45 +653,21 @@ jobs:
       # advertising columns that exist but that NO writer populates — the
       # agent then queries forever-NULL columns (eight found in the
       # 2026-08-28 audit, including a ref_count that did not exist at all).
-      # Needs the migrated service Postgres from the step above.
+      # Needs the service Postgres that the step above migrated.
       - name: Dynamic SQL + model catalog match the schema
         run: python3 tools/check-dynamic-inserts.py
-
-      # `--workspace`, not `-p virtues`. This used to test the one package, so
-      # virtues-registry, virtues-helpers, virtues-iroh and virtues-installer
-      # had their tests skipped entirely — a failing registry test sat on green
-      # staging until someone ran it by hand. A test that never runs is worse
-      # than no test: it reads as coverage.
-      #
-      # api::code::tests::test_timeout needs the code-execution sandbox
-      # runtime, which isn't provisioned on a bare runner — it's an
-      # environment-dependent timing test, not a unit test. Everything else
-      # runs DB-free or against the service Postgres above.
-      #
-      # NOTE: the Tauri mobile plugins and src-tauri are in the workspace
-      # `exclude` list, so `--workspace` still does not reach them. src-tauri's
-      # unit tests run in the `ota` job; the plugins only in the mobile build.
-      - name: Unit tests
-        env:
-          # Sends virtues-api's and virtues-atlas's test binaries to
-          # postgres-empty. See tools/ci/test-db-runner.sh.
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/ci/test-db-runner.sh
-        run: cargo test --workspace -- --skip api::code::tests::test_timeout
-
-      # Audit the live models release against the installer's expected asset
-      # list (config.rs `models_release_assets`). Exists because libpdfium
-      # was wired into the install flow with no asset ever uploaded to
-      # models-1 — every real install then 404'd on its last step while CI
-      # stayed green. The test is #[ignore]d (network) so local `cargo test`
-      # stays offline; CI runs it by name here.
-      - name: Models-release asset audit
-        run: cargo test -p virtues-installer -- --ignored models_release_serves_every_expected_asset
 
   # Records the tree this pull request run tested, once every job passed, for
   # `already-tested` to find on the push that merges it. Kept for 7 days.
   tested:
     name: Record the tested tree
-    if: github.event_name == 'pull_request'
+    # Spelled out: the implicit success() also fails when any job upstream
+    # was skipped, and `already-tested` is always skipped on a pull request.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request'
+      && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
+      && !contains(needs.*.result, 'skipped') }}
     needs: [actions, web, ota, document-conformance, rust]
     runs-on: ubuntu-latest
     steps:

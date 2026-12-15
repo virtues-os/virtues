@@ -4,8 +4,14 @@ fn main() {
     // Recompile if migrations change
     println!("cargo:rerun-if-changed=migrations");
 
-    // Recompile if git HEAD changes
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    // Rerun when the commit changes, so GIT_COMMIT, GIT_DESCRIBE and BUILD_TIME
+    // follow it. A path cargo cannot find counts as changed, so a wrong path
+    // here reruns this script on every cargo command, and its new BUILD_TIME
+    // recompiles the whole crate each time.
+    for path in git_files_naming_the_commit() {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    println!("cargo:rerun-if-env-changed=GIT_COMMIT");
 
     // Get git commit SHA
     let output = std::process::Command::new("git")
@@ -42,6 +48,33 @@ fn main() {
     // Get build timestamp in ISO 8601 format
     let built_at = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     println!("cargo:rustc-env=BUILD_TIME={}", built_at);
+}
+
+/// The files git rewrites when the checked-out commit changes: HEAD, and the
+/// branch HEAD points to, which a commit moves without touching HEAD. A packed
+/// branch lives in packed-refs. Git resolves the paths, which differ in a
+/// worktree. Empty outside a git checkout.
+fn git_files_naming_the_commit() -> Vec<String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let existing = |path: String| std::fs::canonicalize(&path).ok().map(|p| p.display().to_string());
+
+    let mut paths = Vec::new();
+    paths.extend(git(&["rev-parse", "--git-path", "HEAD"]).and_then(existing));
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        match git(&["rev-parse", "--git-path", &branch]).and_then(existing) {
+            Some(loose) => paths.push(loose),
+            None => paths.extend(git(&["rev-parse", "--git-path", "packed-refs"]).and_then(existing)),
+        }
+    }
+    paths
 }
 
 // The reshaper lives in src/ so it is reachable from BOTH here and the library.

@@ -40,12 +40,12 @@ pub async fn headers_layer(req: Request, next: Next) -> Response {
         return refused;
     }
 
-    // Skill faces (and service-URL faces) are DESIGNED to be framed by the
+    // Skill views are DESIGNED to be framed by the
     // box UI — that's the sandbox model. They must be exempt from the global
     // `X-Frame-Options: DENY` / `frame-ancestors 'none'`, and they set their
     // own sandbox-appropriate CSP which this layer must not clobber.
     let path = req.uri().path();
-    let is_face = crate::server::is_view_file_path(path);
+    let is_view = crate::server::is_view_file_path(path);
     let no_store = never_stored(path);
 
     let mut resp = next.run(req).await;
@@ -62,10 +62,10 @@ pub async fn headers_layer(req: Request, next: Next) -> Response {
         h.remove(header::LAST_MODIFIED);
     }
 
-    if is_face {
+    if is_view {
         // Leave the handler's Content-Security-Policy in place. Its
         // `frame-ancestors` names the box's origin and the Mac and phone
-        // apps' (`faces::face_csp`), and a browser that reads it ignores
+        // apps' (`skill_views::view_csp`), and a browser that reads it ignores
         // this header. `SAMEORIGIN` is for a browser that does not.
         h.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
     } else {
@@ -156,7 +156,7 @@ fn refuse_foreign_host(req: &Request, dev: bool, names: &ServedNames) -> Option<
 /// and the box takes it as the owner's. CORS hides the reply but not the
 /// write. The browser names the page's site in `Origin` and the page cannot
 /// change it, so a write whose `Origin` the CORS layer would refuse
-/// (`server::face_origin_allowed`) is refused here. `listed` is
+/// (`server::view_origin_allowed`) is refused here. `listed` is
 /// [`crate::server::public_origins`].
 ///
 /// Only requests the box takes as the owner by how they arrived, and only
@@ -174,7 +174,7 @@ fn refuse_cross_site_write(req: &Request, dev: bool, listed: &[String]) -> Optio
     let path = req.uri().path();
     if origin
         .to_str()
-        .is_ok_and(|o| crate::server::face_origin_allowed(o, path, host, listed))
+        .is_ok_and(|o| crate::server::view_origin_allowed(o, path, host, listed))
     {
         return None;
     }
@@ -695,7 +695,7 @@ mod tests {
 
     /// A page on another site, open in a browser on the paired Mac, cannot
     /// write through the splice. The app's own pages, a request with no
-    /// `Origin`, a read, a face's query and someone on the box's network
+    /// `Origin`, a read, a view's query and someone on the box's network
     /// still pass.
     #[tokio::test]
     async fn a_write_from_another_site_is_refused_where_authority_comes_with_it() {

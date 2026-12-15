@@ -11,7 +11,7 @@
  */
 import { isAccent, isValidTheme, type Accent, type ThemeChoice } from '$lib/utils/theme';
 import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
-import { parseSetting } from '$lib/backgrounds/resolve';
+import { parseSetting, viewSetting } from '$lib/backgrounds/resolve';
 import type { FontMode, HeadingFont, TextSize } from '$lib/stores/pageDisplay.svelte';
 
 /** The choices a look sets. */
@@ -93,7 +93,7 @@ export function canonicalBackground(raw: unknown): string | null {
 	const setting = parseSetting(raw);
 	if (setting.kind === 'default') return null;
 	if (setting.kind === 'plain') return 'plain';
-	if (setting.kind === 'site') return `site:${setting.id}`;
+	if (setting.kind === 'view') return viewSetting(setting.id);
 	const path = [setting.style, setting.collection, setting.picture].filter(Boolean).join('/');
 	return path === DEFAULT_STYLE ? '' : path;
 }
@@ -193,9 +193,9 @@ export function exportLook(look: Look): string {
 
 /**
  * A look from an exported file's text, or null when the file is not one.
- * A file can only pick among the choices the page offers everyone: a site
- * as the background names something on one person's server, so an imported
- * look gets the default background in its place.
+ * A file can only pick among the choices the page offers everyone: a
+ * skill's view as the background names something on one person's server,
+ * so an imported look gets the default background in its place.
  */
 export function importLook(text: string, taken: readonly Look[]): Look | null {
 	let raw: unknown;
@@ -207,6 +207,6 @@ export function importLook(text: string, taken: readonly Look[]): Look | null {
 	const values = parseValues(raw);
 	const name = (raw as { name?: unknown } | null)?.name;
 	if (!values || typeof name !== 'string') return null;
-	if (values.background.startsWith('site:')) values.background = '';
+	if (parseSetting(values.background).kind === 'view') values.background = '';
 	return nameLook(name, values, taken);
 }

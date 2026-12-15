@@ -861,7 +861,7 @@ mod tests {
     /// While a history drains, the Mac collector posts up to 2,500 messages
     /// at once, and the transform writes them 500 rows per statement. A post
     /// resent after the Mac gave up waiting must land on the same rows.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_full_collector_post_lands_and_a_resend_adds_nothing(pool: PgPool) {
         let messages: Vec<Value> = (0..2_500)
             .map(|i| {
@@ -919,7 +919,7 @@ mod tests {
 
     /// Postgres refuses U+0000 in text and jsonb. One such message used to
     /// fail the whole post, so every later message waited behind it.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_nul_in_a_message_body_does_not_fail_the_batch(pool: PgPool) {
         let messages = vec![
             invented_message("NUL-1", "see you at\u{0} six", "2024-05-01T10:00:00Z"),
@@ -936,7 +936,7 @@ mod tests {
     }
 
     /// A row Postgres still refuses is skipped, and the rest of its batch lands.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_row_the_database_refuses_is_skipped_and_the_rest_land(pool: PgPool) {
         // Before 4713 BC: chrono parses it, Postgres refuses it as out of range.
         let refused = "-5000-01-01T00:00:00Z";

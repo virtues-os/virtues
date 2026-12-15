@@ -383,7 +383,7 @@ mod tests {
     /// The whole life of one attachment against the real schema: stored,
     /// linked, surviving a re-upsert of its message, served by index, then
     /// removed when the source deletes the message.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_attachment_is_linked_survives_reupsert_and_goes_with_its_message(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::file(dir.path().to_string_lossy().into_owned()).unwrap();

@@ -585,7 +585,7 @@ mod line_tests {
 mod tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_section_renders_when_its_data_exists(pool: PgPool) {
         let now = Utc::now();
         let iso = |dt: DateTime<Utc>| dt.to_rfc3339();

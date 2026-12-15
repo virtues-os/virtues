@@ -740,7 +740,7 @@ mod tests {
     /// The whole point: a version runs once. Replaying is what reconcile does
     /// on every pass, so a second call must be a no-op rather than re-running
     /// DDL against tables that already exist.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn replay_applies_each_version_exactly_once(pool: PgPool) {
         let id = "t1";
         insert_skill(&pool, id).await;
@@ -762,7 +762,7 @@ mod tests {
     }
 
     /// An edit adds a version, and only the new one runs.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn replay_runs_only_the_new_version(pool: PgPool) {
         let id = "t2";
         insert_skill(&pool, id).await;
@@ -820,7 +820,7 @@ mod tests {
     /// The whole schema, sent again with a column and a table added, becomes
     /// a migration that adds only those, and the same schema again adds
     /// nothing. Unqualified names land in the skill's own schema.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_whole_schema_becomes_only_what_is_missing(pool: PgPool) {
         let first = "CREATE TABLE drinks (id TEXT PRIMARY KEY, ml INTEGER NOT NULL);\n\
                      CREATE INDEX ON drinks (ml);";

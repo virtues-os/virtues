@@ -626,7 +626,7 @@ pub(crate) mod tests {
     /// The chat id beats the wire: the interview's chat is the interviewer,
     /// and an older server's getting-started chat is the interviewer while an
     /// interview begun in it is underway, and ordinary chat otherwise.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn some_chats_are_a_mode_by_id(pool: PgPool) {
         let interview = crate::api::narrative_draft::INTERVIEW_CHAT_ID;
         let room = getting_started::GETTING_STARTED_CHAT_ID;

@@ -9,7 +9,7 @@ server is in [privacy-boundary.md](privacy-boundary.md).
 ## The model
 
 ```
-setting  = '' | plain | site:<skill id> | style | style/collection | style/collection/picture
+setting  = '' | plain | view/<skill id> | style | style/collection | style/collection/picture
 file     = picture × appearance (Light or Dark)
 ```
 
@@ -22,9 +22,13 @@ file     = picture × appearance (Light or Dark)
   a Dark version, or its renderer derives one: an image pack with one
   version marks its dark version `dim`, and a drawn style draws in the
   theme's ink.
-- **`site:<skill id>`** makes one of your sites the background. A new chat
+- **`view/<skill id>`** makes a skill's view the background. A new chat
   in the main view draws it behind itself (ChatView); `Background.svelte`
-  draws nothing for it.
+  draws nothing for it. No style may be named `view`: the server skips a
+  style folder with that id and `tools/backgrounds/build.py` refuses to
+  build one. `site:<skill id>` is the earlier spelling. The app still
+  reads it, and the server rewrites a stored one when it starts
+  (`FOLLOWERS` in `skill_templates/former_ids.rs`).
 
 The setting is stored in `ui_preferences.background`, so every device shows
 the same picture. `''` shows Watercolors, changing daily (`DEFAULT_STYLE` in
@@ -174,8 +178,8 @@ chat in the side pane.
   main view becomes a new chat and out when the chat begins or another item
   takes its place, and it stays mounted so it does not load again. When the
   window opens it settles out of a slight zoom, once.
-- **In the side pane** a new chat is plain paper: no picture, no site
-  background and no picture button (`pictured` in `ChatView`).
+- **In the side pane** a new chat is plain paper: no picture, no skill
+  view behind it and no picture button (`pictured` in `ChatView`).
 - **On the phone** the new chat draws it itself (`home-scene` in
   `ChatView`), with a second copy under the keyboard.
 - **The Inbox** draws it behind its empty list when nothing is waiting on

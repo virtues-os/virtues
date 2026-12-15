@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, widen, siteSetting, srcset, widest, type StyleManifest, type Variant } from './resolve';
+import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, widen, viewSetting, srcset, widest, VIEW_STYLE, type StyleManifest, type Variant } from './resolve';
+import { BUILTIN_STYLES, DEFAULT_STYLE } from './builtin';
 import { narrowest, stepFrom } from './browse';
 
 function variant(name: string): Variant {
@@ -40,11 +41,27 @@ describe('parseSetting', () => {
 		expect(parseSetting('paintings/forest/oak')).toEqual({ kind: 'path', style: 'paintings', collection: 'forest', picture: 'oak' });
 	});
 
-	it('reads a site of yours', () => {
-		expect(parseSetting(siteSetting('reading-garden'))).toEqual({ kind: 'site', id: 'reading-garden' });
+	it("reads a skill's view, in the setting's spelling and the earlier one", () => {
+		expect(viewSetting('reading-garden')).toBe('view/reading-garden');
+		expect(parseSetting('view/reading-garden')).toEqual({ kind: 'view', id: 'reading-garden' });
+		expect(parseSetting('site:reading-garden')).toEqual({ kind: 'view', id: 'reading-garden' });
 		for (const bad of ['site:', 'site:water_log', 'site:../x', 'site:Big', 'site:a/b']) {
 			expect(parseSetting(bad)).toEqual({ kind: 'default' });
 		}
+		// `view` alone names nothing, and neither does a longer path under it.
+		for (const bad of ['view', 'view/', 'view/water_log', 'view/Big', 'view/a/b', 'view/-a', 'view/a-', 'view/a--b']) {
+			expect(parseSetting(bad)).toEqual({ kind: 'default' });
+		}
+		// Any name the server accepts is read: 64 characters, however many hyphens.
+		const manyParts = Array.from({ length: 20 }, () => 'ab').join('-');
+		expect(parseSetting(`view/${manyParts}`)).toEqual({ kind: 'view', id: manyParts });
+		expect(parseSetting(`view/${'a'.repeat(64)}`)).toEqual({ kind: 'view', id: 'a'.repeat(64) });
+		expect(parseSetting(`view/${'a'.repeat(65)}`)).toEqual({ kind: 'default' });
+	});
+
+	it('names no picture style view, which the setting for a skill\'s view starts with', () => {
+		expect(BUILTIN_STYLES.map((s) => s.style)).not.toContain(VIEW_STYLE);
+		expect(DEFAULT_STYLE).not.toBe(VIEW_STYLE);
 	});
 
 	it('treats a malformed setting as the default', () => {

@@ -1,23 +1,23 @@
 //! Publications: what the owner has shared (migration 0043).
 //!
-//! Publishing freezes a skill's face or a page (`api::publish_page`) into
+//! Publishing freezes a skill's view or a page (`api::publish_page`) into
 //! a bundle the door serves
 //! (`virtues-door`), records it in `app_publications`, and hands back a link.
 //! The door has no database access, so the bundle directory is what is live
 //! and this table is the owner's record of it: updating rewrites the bundle
 //! under the same token, revoking deletes it.
 //!
-//! A face that reads data (`virtues.query`) shares in one of two ways. A
+//! A view that reads data (`virtues.query`) shares in one of two ways. A
 //! **snapshot** carries the rows its queries returned when the owner last
 //! looked at it, baked into the page, and asks the box for nothing. A **live**
 //! page carries the same queries' keys and asks the box, through the loader
 //! and the door, each time someone opens it; the core runs a query only if
-//! its key is one approved for that link ([`answer`]). Either way the face's
+//! its key is one approved for that link ([`answer`]). Either way the view's
 //! `virtues.js` is replaced by a small inline stand-in ([`freeze`]).
 //!
-//! Anything else that only works on the box (`/api/`, a face token, a
-//! localhost URL) is refused, as is any face for the GitHub path, which has
-//! no door to answer queries ([`standalone_face`]).
+//! Anything else that only works on the box (`/api/`, a view token, a
+//! localhost URL) is refused, as is any view for the GitHub path, which has
+//! no door to answer queries ([`standalone_view`]).
 
 use std::path::{Path, PathBuf};
 
@@ -33,23 +33,23 @@ use virtues_door::{bundle, token};
 /// How long a link lives unless the owner says otherwise.
 pub const DEFAULT_EXPIRY_DAYS: u32 = 30;
 
-/// A face larger than this does not publish. The door's own ceiling is higher;
+/// A view larger than this does not publish. The door's own ceiling is higher;
 /// this one is about what a phone should be asked to download.
-pub const MAX_FACE_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_VIEW_BYTES: usize = 5 * 1024 * 1024;
 
-/// What a face that still depends on the box contains. Matched
+/// What a view that still depends on the box contains. Matched
 /// case-insensitively; a mention in prose refuses too, which costs a rewrite.
 const BOX_ONLY: &[(&str, &str)] = &[
     ("virtues.query", "asks your server for data each time someone opens it"),
     ("virtues.js", "loads a script only your server has"),
     ("virtues.css", "loads a stylesheet only your server has"),
     ("/api/", "names your server's API"),
-    ("?vt=", "carries a face token"),
+    ("?vt=", "carries a view token"),
     ("localhost", "points at a local address"),
     ("127.0.0.1", "points at a local address"),
 ];
 
-/// The face runtime, which [`freeze`] replaces when sharing through the door.
+/// The view runtime, which [`freeze`] replaces when sharing through the door.
 const RUNTIME: &[&str] = &["virtues.query", "virtues.js", "virtues.css"];
 
 /// Every reason `html` would not stand on its own off the box.
@@ -57,7 +57,7 @@ pub fn box_only_findings(html: &str) -> Vec<String> {
     findings(html, |_| true)
 }
 
-/// The reasons that survive [`freeze`]: everything but the face runtime.
+/// The reasons that survive [`freeze`]: everything but the view runtime.
 fn server_only_findings(html: &str) -> Vec<String> {
     findings(html, |needle| !RUNTIME.contains(&needle))
 }
@@ -249,10 +249,10 @@ const COLUMNS: &str = "id, token, producer_kind, producer_id, title, size_bytes,
      EXISTS (SELECT 1 FROM app_publication_queries q \
              WHERE q.publication_id = app_publications.id) AS is_live";
 
-/// The page in `face_dir`, if it stands alone off the box with nothing to
+/// The page of `view`, if it stands alone off the box with nothing to
 /// stand in for. `Err` names what to change.
-pub fn standalone_html(face_dir: &crate::server::faces::Face) -> Result<String> {
-    let html = read_face(face_dir)?;
+pub fn standalone_html(view: &crate::server::skill_views::ViewFiles) -> Result<String> {
+    let html = read_view(view)?;
     let findings = box_only_findings(&html);
     if !findings.is_empty() {
         return Err(Error::InvalidInput(format!(
@@ -264,10 +264,10 @@ pub fn standalone_html(face_dir: &crate::server::faces::Face) -> Result<String> 
     Ok(html)
 }
 
-/// The page in `face_dir` if sharing it through the door can work, and
+/// The page of `view` if sharing it through the door can work, and
 /// whether it reads data.
-fn shareable_html(face_dir: &crate::server::faces::Face) -> Result<(String, bool)> {
-    let html = read_face(face_dir)?;
+fn shareable_html(view: &crate::server::skill_views::ViewFiles) -> Result<(String, bool)> {
+    let html = read_view(view)?;
     let findings = server_only_findings(&html);
     if !findings.is_empty() {
         return Err(Error::InvalidInput(format!(
@@ -280,14 +280,14 @@ fn shareable_html(face_dir: &crate::server::faces::Face) -> Result<(String, bool
     Ok((html, reads))
 }
 
-/// One face file, within the size limit.
-fn read_face(face: &crate::server::faces::Face) -> Result<String> {
-    // One file goes out. A face that loads a sibling file would publish with
+/// A view's one file, within the size limit.
+fn read_view(view: &crate::server::skill_views::ViewFiles) -> Result<String> {
+    // One file goes out. A view that loads a sibling file would publish with
     // that file missing. A `view.html` is one file already.
-    let siblings: Vec<String> = match face {
-        crate::server::faces::Face::View(_) => Vec::new(),
-        crate::server::faces::Face::Folder(face_dir) => std::fs::read_dir(face_dir)
-        .map_err(|e| Error::Other(format!("reading the face: {e}")))?
+    let siblings: Vec<String> = match view {
+        crate::server::skill_views::ViewFiles::File(_) => Vec::new(),
+        crate::server::skill_views::ViewFiles::Folder(folder) => std::fs::read_dir(folder)
+        .map_err(|e| Error::Other(format!("reading the view: {e}")))?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n != "index.html")
@@ -295,18 +295,18 @@ fn read_face(face: &crate::server::faces::Face) -> Result<String> {
     };
     if !siblings.is_empty() {
         return Err(Error::InvalidInput(format!(
-            "only a single-file face publishes; this one also has {}. Inline them \
+            "only a single-file view publishes; this one also has {}. Inline them \
              (CSS in <style>, images as data: URIs) and remove the files.",
             siblings.join(", ")
         )));
     }
-    let html = std::fs::read_to_string(face.index())
-        .map_err(|e| Error::Other(format!("reading the face: {e}")))?;
-    if html.len() > MAX_FACE_BYTES {
+    let html = std::fs::read_to_string(view.index())
+        .map_err(|e| Error::Other(format!("reading the view: {e}")))?;
+    if html.len() > MAX_VIEW_BYTES {
         return Err(Error::InvalidInput(format!(
-            "the face is {} KB; the limit is {} KB",
+            "the view is {} KB; the limit is {} KB",
             html.len() / 1024,
-            MAX_FACE_BYTES / 1024
+            MAX_VIEW_BYTES / 1024
         )));
     }
     Ok(html)
@@ -362,7 +362,7 @@ const SHIM: &str = r#"(function () {
   window.virtues = { query: query, theme: theme, surface: '' };
 })();"#;
 
-/// Replace the face runtime in `html` with the inline stand-in. A snapshot
+/// Replace the view runtime in `html` with the inline stand-in. A snapshot
 /// carries each query's rows; a live page carries only keys.
 pub fn freeze(html: &str, queries: &[FrozenQuery], live: bool) -> Result<String> {
     use std::sync::OnceLock;
@@ -385,7 +385,7 @@ pub fn freeze(html: &str, queries: &[FrozenQuery], live: bool) -> Result<String>
         .replace("__KEYS__", &script_json(&keys.into()))
         .replace("__ROWS__", &script_json(&rows.into()))
         .replace("__LIVE__", if live { "true" } else { "false" });
-    // Placeholders first, so the check below sees only what the face itself
+    // Placeholders first, so the check below sees only what the view itself
     // still references (the inlined stylesheet names itself in a comment).
     const SHIM_AT: &str = "\u{0}virtues-shim\u{0}";
     const CSS_AT: &str = "\u{0}virtues-css\u{0}";
@@ -401,21 +401,21 @@ pub fn freeze(html: &str, queries: &[FrozenQuery], live: bool) -> Result<String>
     }
     let out = marked
         .replace(SHIM_AT, &format!("<script>{shim}</script>"))
-        .replace(CSS_AT, &format!("<style>{}</style>", crate::server::faces::VIRTUES_CSS));
-    if out.len() > MAX_FACE_BYTES {
+        .replace(CSS_AT, &format!("<style>{}</style>", crate::server::skill_views::VIRTUES_CSS));
+    if out.len() > MAX_VIEW_BYTES {
         return Err(Error::InvalidInput(format!(
             "with its data the page is {} KB; the limit is {} KB. Show fewer rows, then share it again.",
             out.len() / 1024,
-            MAX_FACE_BYTES / 1024
+            MAX_VIEW_BYTES / 1024
         )));
     }
     Ok(out)
 }
 
-/// Run each query this skill's face ran recently, for a snapshot or for the
+/// Run each query this skill's view ran recently, for a snapshot or for the
 /// owner to see what a live page would show today.
 async fn run_seen_queries(pool: &PgPool, skill_id: &str) -> Result<Vec<FrozenQuery>> {
-    let seen = crate::server::faces::seen_queries(skill_id);
+    let seen = crate::server::skill_views::seen_queries(skill_id);
     if seen.is_empty() {
         return Err(Error::InvalidInput(
             "open this page in virtues once so your server can see what it shows, then share it."
@@ -425,7 +425,7 @@ async fn run_seen_queries(pool: &PgPool, skill_id: &str) -> Result<Vec<FrozenQue
     let mut out = Vec::with_capacity(seen.len());
     let schema = crate::scheduler::skills::skill_schema_name(skill_id);
     for sql in seen {
-        let rows = crate::server::faces::run_face_query(pool, &sql, schema.as_deref()).await.map_err(|e| {
+        let rows = crate::server::skill_views::run_view_query(pool, &sql, schema.as_deref()).await.map_err(|e| {
             Error::InvalidInput(format!(
                 "one of this page's queries failed just now ({e}). Open the page again, then share it."
             ))
@@ -435,15 +435,15 @@ async fn run_seen_queries(pool: &PgPool, skill_id: &str) -> Result<Vec<FrozenQue
     Ok(out)
 }
 
-/// A skill's name and its face, if the face stands alone.
-pub async fn standalone_face(pool: &PgPool, skill_id: &str) -> Result<(String, String)> {
+/// A skill's name and its view, if the view stands alone.
+pub async fn standalone_view(pool: &PgPool, skill_id: &str) -> Result<(String, String)> {
     let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
         .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
-    let face_dir = crate::server::faces::face_for(skill_id)
-        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
-    let html = standalone_html(&face_dir)?;
+    let view = crate::server::skill_views::view_for(skill_id)
+        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no view to share")))?;
+    let html = standalone_html(&view)?;
     Ok((name, html))
 }
 
@@ -512,7 +512,7 @@ impl SharePreview {
     }
 }
 
-/// What a link shares: a skill's face, a page, or a chat.
+/// What a link shares: a skill's view, a page, or a chat.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Producer {
     Skill(String),
@@ -625,11 +625,11 @@ pub async fn preview(pool: &PgPool, drive: &DriveConfig, producer: &Producer) ->
             Ok(SharePreview {
                 title: frozen.title,
                 size_bytes: frozen.html.len(),
-                problem: (frozen.html.len() > MAX_FACE_BYTES).then(|| {
+                problem: (frozen.html.len() > MAX_VIEW_BYTES).then(|| {
                     format!(
                         "with its images the page is {} KB; the limit is {} KB. Use fewer or smaller images.",
                         frozen.html.len() / 1024,
-                        MAX_FACE_BYTES / 1024
+                        MAX_VIEW_BYTES / 1024
                     )
                 }),
                 html: Some(frozen.html),
@@ -664,11 +664,11 @@ pub async fn preview(pool: &PgPool, drive: &DriveConfig, producer: &Producer) ->
             Ok(SharePreview {
                 title: frozen.title,
                 size_bytes: frozen.html.len(),
-                problem: (frozen.html.len() > MAX_FACE_BYTES).then(|| {
+                problem: (frozen.html.len() > MAX_VIEW_BYTES).then(|| {
                     format!(
                         "the conversation is {} KB; the limit is {} KB.",
                         frozen.html.len() / 1024,
-                        MAX_FACE_BYTES / 1024
+                        MAX_VIEW_BYTES / 1024
                     )
                 }),
                 html: Some(frozen.html),
@@ -687,21 +687,21 @@ pub async fn preview(pool: &PgPool, drive: &DriveConfig, producer: &Producer) ->
     }
 }
 
-/// What sharing this skill's face would send. For a page that reads data,
+/// What sharing this skill's view would send. For a page that reads data,
 /// `html` is the snapshot, which is also what a live page shows today.
 async fn preview_skill(pool: &PgPool, skill_id: &str) -> Result<SharePreview> {
     let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
         .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
-    let Some(face_dir) = crate::server::faces::face_for(skill_id) else {
+    let Some(view) = crate::server::skill_views::view_for(skill_id) else {
         return Ok(SharePreview::cannot(
             name,
             "This skill has nothing to show, so there is no page to share.".into(),
         ));
     };
     let built = async {
-        let (html, reads) = shareable_html(&face_dir)?;
+        let (html, reads) = shareable_html(&view)?;
         let queries = if reads { run_seen_queries(pool, skill_id).await? } else { Vec::new() };
         let page = if reads || html.to_lowercase().contains("virtues.") {
             freeze(&html, &queries, false)?
@@ -746,7 +746,7 @@ async fn preview_skill(pool: &PgPool, skill_id: &str) -> Result<SharePreview> {
 }
 
 /// The page to publish, and the queries a live page may ask for (empty for a
-/// snapshot, a page, or a face that reads nothing).
+/// snapshot, a page, or a view that reads nothing).
 async fn build(
     pool: &PgPool,
     drive: &DriveConfig,
@@ -757,22 +757,22 @@ async fn build(
         Producer::Skill(id) => build_skill(pool, id, live).await,
         Producer::Page(id) => {
             let frozen = crate::api::publish_page::freeze_page(pool, drive, id).await?;
-            if frozen.html.len() > MAX_FACE_BYTES {
+            if frozen.html.len() > MAX_VIEW_BYTES {
                 return Err(Error::InvalidInput(format!(
                     "with its images the page is {} KB; the limit is {} KB. Use fewer or smaller images.",
                     frozen.html.len() / 1024,
-                    MAX_FACE_BYTES / 1024
+                    MAX_VIEW_BYTES / 1024
                 )));
             }
             Ok((frozen.title, frozen.html, Vec::new()))
         }
         Producer::Chat(id) => {
             let frozen = crate::api::publish_chat::freeze_chat(pool, id).await?;
-            if frozen.html.len() > MAX_FACE_BYTES {
+            if frozen.html.len() > MAX_VIEW_BYTES {
                 return Err(Error::InvalidInput(format!(
                     "the conversation is {} KB; the limit is {} KB.",
                     frozen.html.len() / 1024,
-                    MAX_FACE_BYTES / 1024
+                    MAX_VIEW_BYTES / 1024
                 )));
             }
             Ok((frozen.title, frozen.html, Vec::new()))
@@ -785,9 +785,9 @@ async fn build_skill(pool: &PgPool, skill_id: &str, live: bool) -> Result<(Strin
         .await
         .map(|a| a.name)
         .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
-    let face_dir = crate::server::faces::face_for(skill_id)
-        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
-    let (html, reads) = shareable_html(&face_dir)?;
+    let view = crate::server::skill_views::view_for(skill_id)
+        .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no view to share")))?;
+    let (html, reads) = shareable_html(&view)?;
     if !reads {
         let page = if html.to_lowercase().contains("virtues.") { freeze(&html, &[], false)? } else { html };
         return Ok((name, page, Vec::new()));
@@ -827,7 +827,7 @@ pub struct CreateRequest {
     pub live: bool,
 }
 
-/// Share a skill's face: freeze it, put the bundle where the door serves
+/// Share a skill's view: freeze it, put the bundle where the door serves
 /// it, record it.
 pub async fn create(pool: &PgPool, drive: &DriveConfig, req: CreateRequest) -> Result<Publication> {
     let producer = Producer::from_ids(req.skill_id, req.page_id, req.chat_id)?;
@@ -937,7 +937,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Publication>> {
     Ok(rows.into_iter().map(Publication::with_link).collect())
 }
 
-/// Re-freeze the skill's face under the same link.
+/// Re-freeze the skill's view under the same link.
 /// A live link stays live and a snapshot takes a new snapshot.
 pub async fn update(pool: &PgPool, drive: &DriveConfig, id: &str) -> Result<Publication> {
     door_key(pool).await?;
@@ -1068,7 +1068,7 @@ pub async fn answer(pool: &PgPool, request: virtues_door::core::CoreRequest) -> 
             };
             let Some((sql, skill_id)) = found else { return no };
             let schema = crate::scheduler::skills::skill_schema_name(&skill_id);
-            match crate::server::faces::run_face_query(pool, &sql, schema.as_deref()).await {
+            match crate::server::skill_views::run_view_query(pool, &sql, schema.as_deref()).await {
                 Ok(rows) => CoreAnswer { ok: true, rows: Some(rows) },
                 Err(e) => {
                     tracing::warn!(error = %e, "door: an approved query failed");
@@ -1100,7 +1100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_face_that_needs_the_box_is_named() {
+    fn a_view_that_needs_the_box_is_named() {
         let live = r#"<script src="virtues.js"></script><script>virtues.query("select 1")</script>"#;
         assert_eq!(box_only_findings(live).len(), 2);
         assert_eq!(box_only_findings("<img src='http://LOCALHOST:7117/x.png'>").len(), 1);
@@ -1109,24 +1109,24 @@ mod tests {
 
     #[test]
     fn only_a_single_standalone_file_publishes() {
-        use crate::server::faces::Face;
+        use crate::server::skill_views::ViewFiles;
         let dir = tempfile::tempdir().unwrap();
-        let face = Face::Folder(dir.path().to_path_buf());
+        let view = ViewFiles::Folder(dir.path().to_path_buf());
         std::fs::write(dir.path().join("index.html"), "<h1>Harbor walk</h1>").unwrap();
-        assert_eq!(standalone_html(&face).unwrap(), "<h1>Harbor walk</h1>");
+        assert_eq!(standalone_html(&view).unwrap(), "<h1>Harbor walk</h1>");
 
         std::fs::write(dir.path().join("style.css"), "h1{}").unwrap();
-        assert!(matches!(standalone_html(&face), Err(Error::InvalidInput(_))));
+        assert!(matches!(standalone_html(&view), Err(Error::InvalidInput(_))));
         std::fs::remove_file(dir.path().join("style.css")).unwrap();
 
         std::fs::write(dir.path().join("index.html"), "<script src=virtues.js></script>").unwrap();
-        assert!(matches!(standalone_html(&face), Err(Error::InvalidInput(_))));
+        assert!(matches!(standalone_html(&view), Err(Error::InvalidInput(_))));
 
         // A view.html is one file however much sits beside it.
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("view.html"), "<h1>Harbor walk</h1>").unwrap();
         std::fs::write(folder.path().join("SKILL.md"), "---\nname: harbor-walk\n---\n").unwrap();
-        assert_eq!(standalone_html(&Face::View(folder.path().join("view.html"))).unwrap(), "<h1>Harbor walk</h1>");
+        assert_eq!(standalone_html(&ViewFiles::File(folder.path().join("view.html"))).unwrap(), "<h1>Harbor walk</h1>");
     }
 
     #[test]
@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(link_for(Some("https://l.example/"), Some("not-a-key"), "tok"), None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn share_update_revoke(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
@@ -1232,7 +1232,7 @@ mod tests {
         assert_eq!(list(&pool).await.unwrap().len(), 2);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_live_link_answers_only_its_approved_queries(pool: PgPool) {
         use virtues_door::core::CoreRequest;
         let dir = tempfile::tempdir().unwrap();
@@ -1256,7 +1256,7 @@ mod tests {
         assert!(!answer(&pool, ask(&approved.key)).await.ok, "a revoked link answers nothing");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_restored_database_rebuilds_its_bundles(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
@@ -1290,7 +1290,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_door_key_is_minted_once_and_kept(pool: PgPool) {
         ensure_vault_key();
         let a = door_key(&pool).await.unwrap();
@@ -1302,7 +1302,7 @@ mod tests {
 
     /// A database with no links mints its own key, even with an earlier
     /// database's key file on the disk, as after a reset or a resale.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_fresh_database_ignores_a_leftover_key_file(pool: PgPool) {
         ensure_vault_key();
         let dir = tempfile::tempdir().unwrap();
@@ -1317,7 +1317,7 @@ mod tests {
 
     /// A database that shared links before the key moved into it adopts the
     /// key file its door made, so those links keep working.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_database_with_links_adopts_its_doors_key_file(pool: PgPool) {
         ensure_vault_key();
         let dir = tempfile::tempdir().unwrap();
@@ -1332,19 +1332,19 @@ mod tests {
 
     #[test]
     fn freezing_replaces_the_runtime_and_carries_rows_or_keys() {
-        let face = r#"<html><head><link rel="stylesheet" href="virtues.css"><script src="virtues.js"></script></head>
+        let page = r#"<html><head><link rel="stylesheet" href="virtues.css"><script src="virtues.js"></script></head>
             <body><script>virtues.query("SELECT 1").then(r => document.body.dataset.n = r[0].n)</script></body></html>"#;
         let q = FrozenQuery { key: query_key("SELECT 1"), sql: "SELECT 1".into(), rows: serde_json::json!([{ "n": "</script>" }]) };
-        let snap = freeze(face, &[q.clone()], false).unwrap();
+        let snap = freeze(page, &[q.clone()], false).unwrap();
         assert!(!snap.contains("src=\"virtues.js\""));
         assert!(!snap.contains("href=\"virtues.css\""));
         assert!(snap.contains(&q.key));
         assert!(snap.contains("\\u003c/script>"), "rows cannot close the script element");
         assert!(snap.contains("var LIVE = false"));
-        let live = freeze(face, &[q.clone()], true).unwrap();
+        let live = freeze(page, &[q.clone()], true).unwrap();
         assert!(live.contains("var LIVE = true"));
         assert!(!live.contains("u003c/script>"), "a live page carries no rows");
-        assert!(server_only_findings(face).is_empty());
-        assert_eq!(box_only_findings(face).len(), 3);
+        assert!(server_only_findings(page).is_empty());
+        assert_eq!(box_only_findings(page).len(), 3);
     }
 }

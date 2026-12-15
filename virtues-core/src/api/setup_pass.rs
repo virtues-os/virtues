@@ -815,7 +815,7 @@ mod tests {
     /// A pass that ended with nothing ran before the data arrived: starting
     /// again begins a new one. A pass that wrote a day, or is still running,
     /// keeps its start.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_pass_that_found_nothing_starts_again(pool: PgPool) {
         let first = begin(&pool).await.unwrap();
         assert_eq!(begin(&pool).await.unwrap(), first, "a pass with days still waiting keeps its start");
@@ -835,7 +835,7 @@ mod tests {
 
     /// Starting twice keeps the first start and its days: the 7 finished
     /// days before today, each waiting, listed newest first.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn starting_twice_keeps_the_first_start(pool: PgPool) {
         assert_eq!(
             pass(&pool).await.unwrap(),
@@ -864,7 +864,7 @@ mod tests {
 
     /// The pass is running while a day is waiting or being written, or
     /// Meet yourself is not composed, and done after.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_pass_is_done_once_every_day_is_settled(pool: PgPool) {
         begin(&pool).await.unwrap();
         set_state(&pool, "skipped").await;
@@ -889,7 +889,7 @@ mod tests {
     /// A day with a page reads as written with its title, Abstract and
     /// route, whoever wrote it. A day the pass left without a page, or
     /// whose page went to the trash, is not listed.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_written_day_shows_its_page_and_a_skipped_one_is_left_out(pool: PgPool) {
         begin(&pool).await.unwrap();
         set_state(&pool, "skipped").await;
@@ -932,7 +932,7 @@ mod tests {
     /// The whole pass on a record with nothing in it: no people, every day
     /// skipped for lack of substance, no model call,
     /// and the pass is done with no day listed.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_pass_on_an_empty_record_skips_every_day_and_finishes(pool: PgPool) {
         begin(&pool).await.unwrap();
         run(&pool).await.unwrap();
@@ -976,7 +976,7 @@ mod tests {
     /// server since it began. Once they reach the limit it starts no day,
     /// and marks every day for the hourly
     /// writer.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn wallet_calls_at_the_limit_stop_the_pass_and_mark_its_days(pool: PgPool) {
         // Before the pass began.
         ai_call(&pool, "day_article", Route::Wallet, 9_000_000, None).await;
@@ -1013,7 +1013,7 @@ mod tests {
 
     /// The day that crosses the limit is written to the end, and no day
     /// starts after it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_already_started_finishes_past_the_limit(pool: PgPool) {
         begin(&pool).await.unwrap();
         let (zone, _) = home_zone(&pool).await;
@@ -1041,7 +1041,7 @@ mod tests {
     /// An empty wallet stops the pass at the day it met it. The rest are left
     /// to the hourly writer, and the page reads that as the wallet, not as a
     /// pass that found nothing.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_empty_wallet_stops_the_pass_and_says_so(pool: PgPool) {
         begin(&pool).await.unwrap();
         let (zone, _) = home_zone(&pool).await;
@@ -1070,7 +1070,7 @@ mod tests {
 
     /// A pass whose calls the gateway reports no cost for still stops, at
     /// [`CALL_LIMIT`] wallet calls.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn calls_with_no_cost_still_reach_the_call_limit(pool: PgPool) {
         begin(&pool).await.unwrap();
         for _ in 0..CALL_LIMIT {
@@ -1081,7 +1081,7 @@ mod tests {
 
     /// Calls on the person's own key or ChatGPT plan cost the wallet nothing,
     /// so however much they record, the pass writes every day.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn calls_off_the_wallet_never_reach_the_limit(pool: PgPool) {
         begin(&pool).await.unwrap();
         let (zone, _) = home_zone(&pool).await;
@@ -1105,7 +1105,7 @@ mod tests {
     }
 
     /// A pass that has not started does nothing when run.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_pass_that_never_started_does_not_run(pool: PgPool) {
         run(&pool).await.unwrap();
         assert!(day_rows(&pool).await.is_empty());
@@ -1114,7 +1114,7 @@ mod tests {
 
     /// Rows dated in a window that landed a moment ago mean the window is
     /// still arriving. Older days with no new rows are settled.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_window_is_settling_while_its_rows_arrive(pool: PgPool) {
         let now = Utc::now();
         message(&pool, "msg_1", "The movers cancelled, so it's just us and the van.", now - chrono::Duration::days(3)).await;
@@ -1133,7 +1133,7 @@ mod tests {
     }
 
     /// The response is the contract's shape, key for key.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_response_has_the_contract_shape(pool: PgPool) {
         let mut fresh = serde_json::to_value(meet(&pool).await.unwrap()).unwrap();
         // The wall's sources follow whatever streams the test database has.

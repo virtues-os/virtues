@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(clip("  short  ", 90), "short");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_week_places_each_timed_event_on_its_day(pool: PgPool) {
         let since = Utc.with_ymd_and_hms(2030, 3, 4, 0, 0, 0).unwrap();
         assert_eq!(week(&pool, since, 7, chrono_tz::UTC).await.unwrap(), None);

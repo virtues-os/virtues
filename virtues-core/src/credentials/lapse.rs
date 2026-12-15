@@ -213,7 +213,7 @@ mod tests {
 
     /// The date the check notes is the one `vendor_api::mark_if_ended` reads
     /// back, and clearing it leaves the rest of the key's metadata alone.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_noted_date_reads_back_and_clears(pool: PgPool) {
         assert_eq!(lapsed_since(&pool).await.unwrap(), None, "no box key, no date");
         sqlx::query(

@@ -259,7 +259,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn box_rows_round_trip_and_stay_out_of_the_source_list(pool: PgPool) {
         ensure_test_key();
         let meta = serde_json::json!({ "note": "public" });
@@ -308,7 +308,7 @@ mod tests {
         assert!(!try_key(Some(&wrong), std::iter::empty()).opens_nothing());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_sample_holds_only_sealed_values(pool: PgPool) {
         let enc = encryptor(3);
         sqlx::query(
@@ -326,7 +326,7 @@ mod tests {
         assert!(try_key(Some(&encryptor(4)), sample.iter().map(String::as_str)).opens_nothing());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn env_and_box_keys_with_one_name_are_separate(pool: PgPool) {
         ensure_test_key();
         put(&pool, Kind::Env, "SHARED_NAME", "for skills", &serde_json::json!({})).await.unwrap();

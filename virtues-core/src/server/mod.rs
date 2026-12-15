@@ -1,7 +1,7 @@
 //! HTTP server for data ingestion and API
 
 pub mod api;
-pub mod faces;
+pub mod skill_views;
 mod presence;
 pub mod webhook;
 pub mod yjs;
@@ -178,10 +178,10 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to seed home_timezone: {}", e);
     }
 
-    // Face-reader grants: idempotent default-deny SELECT surface for skill
+    // View-reader grants: idempotent default-deny SELECT surface for skill
     // views (data_*/wiki_* tables + skill_* schemas). Best-effort.
-    if let Err(e) = faces::ensure_skill_db_grants(pool).await {
-        tracing::warn!("face reader grants failed: {e}");
+    if let Err(e) = skill_views::ensure_skill_db_grants(pool).await {
+        tracing::warn!("view reader grants failed: {e}");
     }
     // Their logins, where this process may set them (dev, CI). On a box the
     // root repair `db-logins` does it on upgrade.
@@ -558,7 +558,7 @@ fn static_service() -> Option<
 /// the reply without asking this layer. The Host check in
 /// `middleware::security` refuses that request instead.
 ///
-/// `server/faces.rs` keeps its own `*` header deliberately: faces are served
+/// `server/skill_views.rs` keeps its own `*` header deliberately: views are served
 /// into an opaque-origin iframe under a strict CSP and carry no ambient
 /// authority. `api/terminal.rs` does an explicit same-origin check for the
 /// same reason this layer exists.
@@ -567,16 +567,16 @@ fn cors_layer() -> tower_http::cors::CorsLayer {
         .allow_origin(tower_http::cors::AllowOrigin::predicate(
             |origin: &axum::http::HeaderValue, req| {
                 origin.to_str().is_ok_and(|o| {
-                    // A face lives in `<iframe sandbox="allow-scripts">`,
+                    // A view lives in `<iframe sandbox="allow-scripts">`,
                     // whose opaque origin serializes as the literal
                     // "null". This layer answers the CORS preflight before
-                    // faces.rs's own `*` header can, so without this arm
-                    // the sandboxed face's fetch to its bridge is refused
+                    // skill_views.rs's own `*` header can, so without this arm
+                    // the sandboxed view's fetch to its bridge is refused
                     // and the panel silently renders no data. Scoped to
-                    // the face routes only: a face carries no ambient
-                    // authority (face token + face_reader role), and
+                    // the view routes only: a view carries no ambient
+                    // authority (view token + view_reader role), and
                     // everything else keeps rejecting "null".
-                    face_origin_allowed(
+                    view_origin_allowed(
                         o,
                         req.uri.path(),
                         req.headers
@@ -695,17 +695,17 @@ fn public_routes() -> Router<AppState> {
             post(crate::api::pair::consume_handler),
         )
         .route("/auth/session", get(api::chat::auth_session_handler))
-        // Skill faces — the CORS-permissive, token-gated leaves only. The
+        // Skill views — the CORS-permissive, token-gated leaves only. The
         // mint route is AUTHENTICATED (in protected_routes): the token is the
         // sole gate on the data door, so obtaining one must require owner auth.
         // The query bridge validates the token; the file routes serve inert
         // assets. These carry no data without a token minted by the authed app.
         .route(
             "/api/view/query",
-            post(faces::face_query_handler).options(faces::face_query_preflight),
+            post(skill_views::view_query_handler).options(skill_views::view_query_preflight),
         )
-        .route("/view/:skill_id/", get(faces::face_index_handler))
-        .route("/view/:skill_id/*path", get(faces::face_file_handler))
+        .route("/view/:skill_id/", get(skill_views::view_index_handler))
+        .route("/view/:skill_id/*path", get(skill_views::view_file_handler))
         // Webhook ingestion. Authenticated by the proven iroh key — the
         // handler takes a hard `AuthUser`, so an unauthenticated caller is
         // rejected there rather than by the route_layer.
@@ -1270,7 +1270,7 @@ async fn health(axum::extract::State(state): axum::extract::State<AppState>) -> 
 
 /// The routes a sandboxed (opaque-origin) view is allowed to reach: its own
 /// static files and the query bridge. See the CORS predicate.
-fn is_face_path(path: &str) -> bool {
+fn is_view_path(path: &str) -> bool {
     is_view_file_path(path) || path.starts_with("/api/view/")
 }
 
@@ -1281,12 +1281,12 @@ pub(crate) fn is_view_file_path(path: &str) -> bool {
 
 /// The CORS predicate, named so it can be tested: our own origins anywhere,
 /// an origin the operator serves the UI from (`listed`, [`public_origins`]),
-/// and the opaque origin `null` only on the face routes. `request_host` is
+/// and the opaque origin `null` only on the view routes. `request_host` is
 /// the request's `Host` header — a loopback origin must be that authority.
-pub(crate) fn face_origin_allowed(origin: &str, path: &str, request_host: Option<&str>, listed: &[String]) -> bool {
+pub(crate) fn view_origin_allowed(origin: &str, path: &str, request_host: Option<&str>, listed: &[String]) -> bool {
     origin_is_ours(origin, request_host)
         || origin_is_listed(origin, listed)
-        || (origin == "null" && is_face_path(path))
+        || (origin == "null" && is_view_path(path))
 }
 
 /// The origins an operator serves the box's own UI from, behind a proxy of
@@ -1438,7 +1438,7 @@ pub(crate) fn origin_is_ours(origin: &str, request_host: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod cors_tests {
-    use super::{face_origin_allowed, listed_origins, origin_is_ours, refuse_foreign_socket};
+    use super::{view_origin_allowed, listed_origins, origin_is_ours, refuse_foreign_socket};
 
     /// A remote page must not be allowed to read the box's responses.
     ///
@@ -1567,10 +1567,10 @@ mod cors_tests {
         for o in ["https://demo.virtues.com", "https://DEMO.virtues.com", "https://demo-x1.virtues.ch"] {
             let host = o.trim_start_matches("https://").to_ascii_lowercase();
             assert!(refuse_foreign_socket(&proxied(o, &host), "page", &listed).is_none(), "{o}");
-            assert!(face_origin_allowed(o, "/api/pages", Some(&host), &listed), "{o}");
+            assert!(view_origin_allowed(o, "/api/pages", Some(&host), &listed), "{o}");
             // Unlisted, as on every other box, it is refused as ever.
             assert!(refuse_foreign_socket(&proxied(o, &host), "page", &[]).is_some(), "{o}");
-            assert!(!face_origin_allowed(o, "/api/pages", Some(&host), &[]), "{o}");
+            assert!(!view_origin_allowed(o, "/api/pages", Some(&host), &[]), "{o}");
             // The terminal and the browser pass no list.
             assert!(refuse_foreign_socket(&proxied(o, &host), "terminal", &[]).is_some(), "{o}");
         }
@@ -1581,7 +1581,7 @@ mod cors_tests {
             ("http://rebound.example:7117", "rebound.example:7117"),
         ] {
             assert!(refuse_foreign_socket(&proxied(o, host), "page", &listed).is_some(), "{o}");
-            assert!(!face_origin_allowed(o, "/api/pages", Some(host), &listed), "{o}");
+            assert!(!view_origin_allowed(o, "/api/pages", Some(host), &listed), "{o}");
         }
     }
 
@@ -1615,23 +1615,23 @@ mod cors_tests {
         );
     }
 
-    /// The face is hung in `<iframe sandbox="allow-scripts">`, so its origin
+    /// The view is hung in `<iframe sandbox="allow-scripts">`, so its origin
     /// is the literal "null". It must clear CORS on its own routes: the panel
     /// drew background stars and nothing else from cohort launch to
     /// 2026-09-03 because it didn't, and no test went red.
     #[test]
-    fn the_sandboxed_face_reaches_its_own_routes() {
+    fn the_sandboxed_view_reaches_its_own_routes() {
         for p in [
             "/view/water-log/",
             "/view/water-log/virtues.js",
             "/api/view/query",
         ] {
-            assert!(face_origin_allowed("null", p, None, &[]), "must allow null on {p}");
+            assert!(view_origin_allowed("null", p, None, &[]), "must allow null on {p}");
         }
     }
 
     /// ...and nowhere else. A sandboxed or file:// page still cannot read
-    /// the box. Near-misses included: only the exact prefixes are face routes.
+    /// the box. Near-misses included: only the exact prefixes are view routes.
     #[test]
     fn null_is_refused_everywhere_else() {
         for p in [
@@ -1646,7 +1646,7 @@ mod cors_tests {
             "/views/x",
             "/api/skills/water-log/view-token",
         ] {
-            assert!(!face_origin_allowed("null", p, None, &[]), "must refuse null on {p}");
+            assert!(!view_origin_allowed("null", p, None, &[]), "must refuse null on {p}");
         }
     }
 }
@@ -1799,7 +1799,7 @@ mod owner_proof_route_tests {
         (status, code)
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_gated_routes_need_the_proof_and_a_reveal_is_logged(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
@@ -1897,7 +1897,7 @@ mod owner_proof_route_tests {
     /// The terminal and its paste, the box's admin shell: each refuses the
     /// Mac without a proof, gets past the check with one, and refuses the same
     /// proof a second time. A chat turn and an Allow on its card need none.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_admin_routes_need_the_proof(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
@@ -1991,7 +1991,7 @@ mod owner_proof_route_tests {
     /// A Start over proof works once. A replay after a real Start over would
     /// be refused for the revoked device alone, so this spends the nonce on
     /// a refused request first and then sends the same proof to Start over.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_start_over_proof_works_once(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \

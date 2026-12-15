@@ -329,7 +329,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn increments_carry_only_what_is_new_and_heal_when_one_vanishes(pool: sqlx::PgPool) {
         let base = std::env::var("DATABASE_URL").expect("DATABASE_URL");
         let db = format!(
@@ -455,7 +455,7 @@ mod tests {
     /// own clearing branch — the volume path has to clear it explicitly. Without
     /// that, files belonging to no archive survived and were indistinguishable
     /// from restored ones.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn volume_restore_replaces_the_lake_rather_than_merging(pool: sqlx::PgPool) {
         let base = std::env::var("DATABASE_URL").expect("DATABASE_URL");
         let db = format!(
@@ -516,7 +516,7 @@ mod tests {
     /// before the write, the mount point is still a directory on the ROOT
     /// filesystem — so the run would recreate the tree there, conclude every
     /// increment had vanished, and write the whole lake onto the box's own disk.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_vanished_drive_is_refused_not_written_to_the_root_filesystem(
         pool: sqlx::PgPool,
     ) {
@@ -602,7 +602,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&empty);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_volume_with_no_full_archive_refuses_rather_than_half_restores(
         _pool: sqlx::PgPool,
     ) {

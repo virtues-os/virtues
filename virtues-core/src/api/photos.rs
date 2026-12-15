@@ -268,7 +268,7 @@ mod tests {
         list_photos(pool, query(Some(search), 50)).await.unwrap().items.into_iter().map(|p| p.id).collect()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn photos_are_found_by_what_is_in_them_and_when(pool: PgPool) {
         photo(&pool, "boat", "2031-06-14T20:00:00Z", Some("A red boat on a lake")).await;
         photo(&pool, "cake", "2031-03-02T20:00:00Z", Some("A cake with blue candles, 100% chocolate")).await;
@@ -288,7 +288,7 @@ mod tests {
         assert!(ids(&pool, "lake march").await.is_empty());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_photo_page_has_its_place_note_and_state(pool: PgPool) {
         photo(&pool, "boat", "2031-06-14T20:00:00Z", Some("A red boat on a lake")).await;
         sqlx::query("UPDATE data_content_photo SET latitude = 10.0, longitude = 20.0 WHERE id = 'boat'")
@@ -317,7 +317,7 @@ mod tests {
 
     /// A picture two photos share stays until neither shows it, a fresh file
     /// waits, and a file outside the photo folder is never touched.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_picture_goes_when_no_photo_shows_it(pool: PgPool) {
         let dir = std::env::temp_dir().join(format!("photo-release-{}", std::process::id()));
         let config = DriveConfig::new(std::sync::Arc::new(

@@ -897,7 +897,7 @@ mod tests {
 
     /// The judge's picks are queued in its order, and what it left records
     /// its look, so it is not judged again until it moves.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_night_queues_the_picks_and_records_the_rest(pool: PgPool) {
         let kept = project_with_a_record(&pool, "Kept").await;
         project_with_a_record(&pool, "Left").await;
@@ -950,7 +950,7 @@ mod tests {
     }
 
     /// Each kind is nominated by its own bar, and a subject below it is not.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn each_kind_is_nominated_by_its_bar(pool: PgPool) {
         exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick'), ('person_david', 'David Okafor'), ('person_blank', ' '), \
                      ('person_me', 'Nora Quill'), ('person_me_too', 'nora quill ')").await;
@@ -992,7 +992,7 @@ mod tests {
     }
 
     /// A subject the judge left comes back only when its count doubles.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_subject_left_comes_back_when_its_count_doubles(pool: PgPool) {
         exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
         refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;
@@ -1007,7 +1007,7 @@ mod tests {
 
     /// A burst of conversations brings up a subject below its bar, and brings
     /// a subject the judge left back after a week.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_burst_brings_a_subject_up_and_back_after_a_week(pool: PgPool) {
         exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick'), ('person_david', 'David Okafor')").await;
         refs(&pool, "person", "person_nick", "data_message_session", "about", 1, 3).await;
@@ -1030,7 +1030,7 @@ mod tests {
 
     /// A named place far from home that you were at this month is a trip,
     /// and so is the person who was with you there.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_trip_brings_up_the_place_and_who_was_there(pool: PgPool) {
         exec(&pool, "INSERT INTO wiki_places (id, name, is_named, latitude, longitude) VALUES \
                      ('place_home', 'Home', true, 0, 0), ('place_far', 'Lakeside', true, 0, 2), ('place_near', 'Cafe', true, 0, 0.1)").await;
@@ -1045,7 +1045,7 @@ mod tests {
 
     /// A subject whose article you deleted is never nominated again, until
     /// you ask for its article.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deleted_article_is_not_nominated_again_until_asked(pool: PgPool) {
         use crate::api::{wiki_articles, wiki_maintainer};
         exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
@@ -1061,7 +1061,7 @@ mod tests {
     }
 
     /// Nothing is nominated while a new source is on its first import.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn nothing_is_nominated_during_a_first_import(pool: PgPool) {
         exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
         refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;
@@ -1082,7 +1082,7 @@ mod tests {
 
     /// A nominee the judge picks waits in the queue with its count, and its
     /// look is not recorded until a run takes it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_picked_nominee_is_queued_with_its_count(pool: PgPool) {
         exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
         refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;

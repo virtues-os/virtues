@@ -10,7 +10,7 @@ built.
 A site is a skill with a view (`agents/build/skill-shape.md`, "What a row
 is"). Today a site can only read: `virtues.query` runs in a read-only
 transaction as `virtues_view_reader`, and `virtues.open` asks the app to open
-one of its routes (`virtues-core/src/server/faces.rs`). So a site can show a
+one of its routes (`virtues-core/src/server/skill_views.rs`). So a site can show a
 list of things for you to decide, and cannot keep your decision. This plan
 lets a site save what you answer into its own skill's tables, and change
 your records (tasks, pages, data) through the same paths chat uses.
@@ -38,7 +38,7 @@ what `skill_new` gives.
   `tables/NNNN_*.sql` files (`scheduler::skills::skill_schema_name`).
 - **`virtues_skill_writer`** is a separate Postgres login whose grants allow
   DML inside `skill_*` schemas and nothing else
-  (`faces.rs`, `ensure_skill_db_grants`; `database/restricted.rs`). The
+  (`skill_views.rs`, `ensure_skill_db_grants`; `database/restricted.rs`). The
   `sql_write` tool uses it. Its grants cover every skill's schema, not one.
 - **A face token** is minted per iframe load by the signed-in app, lives an
   hour, and names one skill (`mint_token`, `validate_token`). The query
@@ -94,7 +94,7 @@ and gets back the affected rows (`RETURNING` works).
 - **Needs a token minted for the pane.** The token records the surface it
   was minted for. A token for `panel` or `background` reads and never writes,
   because nobody is answering on those surfaces. A page open longer than the
-  token's hour gets a new one quietly from the app (`FaceFrame` mints again
+  token's hour gets a new one quietly from the app (`SkillViewFrame` mints again
   and posts it to the iframe), so a review left open over lunch still saves.
 - **Has a rate limit:** 120 statements a minute per skill, counting
   statements, not rows, and at most 10,000 rows per statement. There is no
@@ -150,7 +150,7 @@ that only reads works in it today, and it can ship before slice 1.
 ### The change
 
 - **The right side draws the site.** For a `skill_new` item whose skill has
-  a view, the right side shows the site in `FaceFrame`, filling the pane,
+  a view, the right side shows the site in `SkillViewFrame`, filling the pane,
   with the item's title above it as the heading. "Open on its own" (↵) stays
   in the toolbar and opens `/site/{id}` as it does now. A skill with no view
   keeps today's title, line and Open button.
@@ -195,7 +195,7 @@ replaces it. Opening the page on its own still clears it, as today.
 
 1. `site` on `AttentionItem`, set from the skill's view. Test: a skill with
    a view gets it and one without does not.
-2. The right side of `InboxView.svelte` draws `FaceFrame` with
+2. The right side of `InboxView.svelte` draws `SkillViewFrame` with
    `surface=inbox` for an item with `site`, and Done on the row calls
    `mark_seen`.
 3. `virtues.done()` in `virtues.js`, through a face-token route that sets

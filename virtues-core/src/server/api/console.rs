@@ -196,7 +196,7 @@ mod tests {
 
     /// A paired phone is the owner too, and still not the console: refused,
     /// and no page moves.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_move_is_refused_to_a_paired_device(pool: PgPool) {
         let id = markdown_page(&pool).await;
         let yjs = YjsState::new(pool.clone());
@@ -207,7 +207,7 @@ mod tests {
 
     /// A run the server refuses (meant for another database, or naming
     /// none) is a 422 saying why, and moves nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_refused_run_says_why_and_moves_nothing(pool: PgPool) {
         let id = markdown_page(&pool).await;
         let yjs = YjsState::new(pool.clone());
@@ -229,7 +229,7 @@ mod tests {
     /// before articles moved names none and moves user pages; one asking for
     /// articles is refused while block articles are off, as tests leave
     /// them, and moves nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn console_passes_which(pool: PgPool) {
         use crate::api::page_convert::Which;
         let older: ConvertPages = serde_json::from_value(serde_json::json!({ "database": null })).unwrap();

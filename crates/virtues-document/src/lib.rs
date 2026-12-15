@@ -708,45 +708,64 @@ mod tests {
     /// from the shared document what its schema cannot read: the article's
     /// footnote, figure and veil are version 2. Version 2 shipped too, so
     /// the chart figure (its kind and its `chart`, `sql` and `data`) is
-    /// version 3. Version 3 shipped (staging.13, mac 1.0.33), so the site
-    /// block's new name, `site` for `applet`, is version 4.
+    /// version 3. Version 3 shipped (staging.13, mac 1.0.33), so the name
+    /// `site` for the block that was `applet` is version 4. Version 4
+    /// shipped too, so the block's name `skillView` is version 5.
     #[test]
-    fn the_contract_is_version_four() {
-        assert_eq!(contract().version, 4);
+    fn the_contract_is_version_five() {
+        assert_eq!(contract().version, 5);
     }
 
-    /// A page saved before version 4 holds its site block as an `applet`
-    /// element. Reading it gives a `site` node, and putting the page back in
-    /// the contract writes it under the new name with its attributes and id.
+    /// A page saved before version 5 holds a skill's view as a `site`
+    /// element, and one saved before version 4 as an `applet` element.
+    /// Reading either gives a `skillView` node, and putting the page back in
+    /// the contract writes it under that name with its attributes and id.
     #[cfg(feature = "yjs")]
     #[test]
-    fn a_block_under_its_former_name_is_written_back_under_the_new_one() {
+    fn a_block_under_a_former_name_is_written_back_under_the_new_one() {
         use yrs::{WriteTxn, Xml, XmlElementPrelim, XmlOut};
         let id = contract().id.attr.clone();
-        let doc = doc_from_nodes(parse_html("<p>Before.</p>", "doc").nodes);
-        {
-            let mut txn = doc.transact_mut();
-            let frag = txn.get_or_insert_xml_fragment(contract().fragment.as_str());
-            let el = frag.push_back(&mut txn, XmlElementPrelim::empty("applet"));
-            el.insert_attribute(&mut txn, "ref", "tea-log");
-            el.insert_attribute(&mut txn, "height", 240);
-            el.insert_attribute(&mut txn, id.as_str(), "blk_tea");
-        }
-        let read = read_doc(&doc.transact());
-        assert_eq!(read[1].kind, "site", "read as the node it is now: {read:?}");
+        for former in ["site", "applet"] {
+            let doc = doc_from_nodes(parse_html("<p>Before.</p>", "doc").nodes);
+            {
+                let mut txn = doc.transact_mut();
+                let frag = txn.get_or_insert_xml_fragment(contract().fragment.as_str());
+                let el = frag.push_back(&mut txn, XmlElementPrelim::empty(former));
+                el.insert_attribute(&mut txn, "ref", "tea-log");
+                el.insert_attribute(&mut txn, "height", 240);
+                el.insert_attribute(&mut txn, id.as_str(), "blk_tea");
+            }
+            let read = read_doc(&doc.transact());
+            assert_eq!(read[1].kind, "skillView", "{former}: read as the node it is now: {read:?}");
 
-        let put_back = put_back_in_contract(&mut doc.transact_mut()).expect("put back");
-        assert!(put_back.is_some(), "a former name is something to put back");
-        {
-            let txn = doc.transact();
-            let frag = txn.get_xml_fragment(contract().fragment.as_str()).unwrap();
-            let Some(XmlOut::Element(el)) = frag.get(&txn, 1) else { panic!("no second block") };
-            assert_eq!(el.tag().as_ref(), "site", "stored under the new name");
+            let put_back = put_back_in_contract(&mut doc.transact_mut()).expect("put back");
+            assert!(put_back.is_some(), "{former}: a former name is something to put back");
+            {
+                let txn = doc.transact();
+                let frag = txn.get_xml_fragment(contract().fragment.as_str()).unwrap();
+                let Some(XmlOut::Element(el)) = frag.get(&txn, 1) else { panic!("no second block") };
+                assert_eq!(el.tag().as_ref(), "skillView", "{former}: stored under the new name");
+            }
+            let read = read_doc(&doc.transact());
+            assert_eq!(read[1].attrs.get("ref").and_then(|v| v.as_str()), Some("tea-log"));
+            assert_eq!(read[1].attrs.get(id.as_str()).and_then(|v| v.as_str()), Some("blk_tea"));
+            assert_eq!(put_back_in_contract(&mut doc.transact_mut()).unwrap(), None, "{former}: a second pass changes nothing");
         }
-        let read = read_doc(&doc.transact());
-        assert_eq!(read[1].attrs.get("ref").and_then(|v| v.as_str()), Some("tea-log"));
-        assert_eq!(read[1].attrs.get(id.as_str()).and_then(|v| v.as_str()), Some("blk_tea"));
-        assert_eq!(put_back_in_contract(&mut doc.transact_mut()).unwrap(), None, "a second pass changes nothing");
+    }
+
+    /// Page text written with the block's earlier tag still reads, and is
+    /// written with the current tag: in a page's HTML and in its exported
+    /// text, where a block with no rule of its own would be a comment.
+    #[test]
+    fn the_earlier_tag_of_a_skill_view_reads_and_is_written_as_the_current_one() {
+        let o = parse_html("<p>Sleep:</p><virtues-site ref=\"sleep-week\" height=\"240\"></virtues-site>", "doc");
+        assert!(o.errors.is_empty(), "{:?}", o.errors);
+        assert_eq!(o.nodes[1].kind, "skillView");
+        let now = "<virtues-view ref=\"sleep-week\" height=\"240\"></virtues-view>";
+        assert_eq!(to_html(&o.nodes, false), format!("<p>Sleep:</p>{now}"));
+        let text = to_markdown(&o.nodes);
+        assert!(text.contains(now), "{text}");
+        assert!(!text.contains("<!--"), "{text}");
     }
 
     #[test]
@@ -757,7 +776,7 @@ mod tests {
              <ul data-type=\"taskList\"> <li data-type=\"taskItem\" data-checked=\"true|false\"> <pre data-language> \
              <hr> <img src alt width> <audio src data-name></audio> <video src data-name></video> \
              <virtues-file src data-name></virtues-file> <table> <tr> <th colspan rowspan align=\"left|center|right\"> \
-             <td colspan rowspan align=\"left|center|right\"> <virtues-site ref height></virtues-site> \
+             <td colspan rowspan align=\"left|center|right\"> <virtues-view ref height></virtues-view> \
              <virtues-figure kind=\"quote|thread|route|picture|chart\" text who ref refs src caption data-style time chart sql data-rows></virtues-figure>\n\
              Inline: <br> <virtues-mention to label></virtues-mention> <virtues-footnote label note></virtues-footnote>\n\
              Marks: <a href> <strong> <em> <u> <s> <mark> <virtues-veil> <code>"

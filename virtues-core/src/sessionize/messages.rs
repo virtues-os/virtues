@@ -970,7 +970,7 @@ mod tests {
             .unwrap()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn ids_survive_a_backfill_and_a_deletion_drops_the_title(pool: PgPool) {
         // Two evenings, far in the past so both are closed.
         insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
@@ -1017,7 +1017,7 @@ mod tests {
         assert_eq!(sessions(&pool).await.len(), 1);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_closed_evening_is_closed_and_the_newest_waits_for_its_source(pool: PgPool) {
         insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
         insert(&pool, "m2", "conv_a", "2025-03-02T20:00:00Z").await;
@@ -1041,7 +1041,7 @@ mod tests {
         assert!(open);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_message_deleted_at_its_source_leaves_its_conversation(pool: PgPool) {
         for (id, t) in [("m1", "2025-03-01T20:00:00Z"), ("m2", "2025-03-01T20:05:00Z"), ("m3", "2025-03-01T20:10:00Z")] {
             insert(&pool, id, "conv_a", t).await;
@@ -1054,7 +1054,7 @@ mod tests {
         assert_eq!(sessions(&pool).await[0].1, 2);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_lost_message_takes_the_conversation_out_of_search_and_its_model_text_elsewhere(pool: PgPool) {
         for (id, t) in [("m1", "2025-03-01T20:00:00Z"), ("m2", "2025-03-01T20:05:00Z"), ("m3", "2025-03-01T20:10:00Z")] {
             insert(&pool, id, "conv_a", t).await;
@@ -1094,7 +1094,7 @@ mod tests {
         assert_eq!(reason, None, "the project keeps the conversation, without the model's reason");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deletion_and_a_backfill_in_one_re_cut_still_drop_the_title(pool: PgPool) {
         for (id, t) in [("m1", "2025-03-01T20:00:00Z"), ("m2", "2025-03-01T20:05:00Z"), ("m3", "2025-03-01T20:10:00Z")] {
             insert(&pool, id, "conv_a", t).await;
@@ -1118,7 +1118,7 @@ mod tests {
         assert_eq!((after[0].1, after[0].2.as_deref()), (3, None));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_conversation_handed_back_for_retry_is_cut_again(pool: PgPool) {
         insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
         run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
@@ -1137,7 +1137,7 @@ mod tests {
         assert_eq!(super::super::Retry::again("conv_a".into(), None, super::super::MAX_TRIES - 1), None);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_failed_title_waits_its_day_across_a_re_cut(pool: PgPool) {
         insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
         insert(&pool, "m2", "conv_a", "2025-03-01T20:05:00Z").await;
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(tried, vec![true, false]);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn sessions_cannot_be_deleted_directly(pool: PgPool) {
         let err = crate::api::deletions::delete_rows(&pool, "data_message_session", &["x".to_string()]).await;
         assert!(err.is_err());

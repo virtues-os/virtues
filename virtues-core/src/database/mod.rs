@@ -579,7 +579,7 @@ mod tests {
     /// second boot. When the resize stopped touching `app_projects.centroid`
     /// but the guard still required it, the guard never passed, and every boot
     /// dropped and rebuilt the HNSW index.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn resize_settles_after_one_boot(pool: PgPool) {
         let db = box_at_384(&pool).await;
 
@@ -611,7 +611,7 @@ mod tests {
     /// The index is dropped before the columns are resized and built after, so
     /// a boot that dies in between leaves every column right and no index. The
     /// guard checks for the index too, and the next boot builds it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn missing_index_is_rebuilt(pool: PgPool) {
         let db = box_at_384(&pool).await;
         db.ensure_embedding_dims().await.unwrap();
@@ -623,7 +623,7 @@ mod tests {
 
     /// A command that does not own the schema connects to a migrated database,
     /// and refuses one this build would migrate, naming the fix.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn connect_refuses_a_database_behind_this_build(pool: PgPool) {
         let db = Database::from_pool(pool.clone());
         db.connect().await.expect("the test database is fully migrated");
@@ -642,7 +642,7 @@ mod tests {
     /// the old file's checksum recorded. The preflight counts it as current,
     /// boot adopts the new checksum, and any other recorded value is still
     /// drift that both refuse.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_amended_migration_is_adopted_and_other_drift_still_refuses(pool: PgPool) {
         let db = Database::from_pool(pool.clone());
         let set = |sum: Vec<u8>, version: i64| {
@@ -702,6 +702,44 @@ mod tests {
     #[test]
     fn test_normalize_errors_when_unset() {
         assert!(normalize_from(None).is_err());
+    }
+
+    /// Each `#[sqlx::test]` names [`EMBEDDED_MIGRATIONS`]. Without a
+    /// migrator the attribute copies the SQL of every migration into its
+    /// test. With a thousand tests, those copies took 40% of the time to
+    /// compile this crate's tests.
+    #[test]
+    fn every_sqlx_test_names_the_shared_migrator() {
+        fn walk(dir: &std::path::Path, bare: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if !matches!(entry.file_name().to_str(), Some("target" | "node_modules")) {
+                        walk(&path, bare);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    for (n, line) in text.lines().enumerate() {
+                        let line = line.trim();
+                        if line.starts_with("#[sqlx::test") && !line.contains("migrator =") && !line.contains("migrations = false") {
+                            bare.push(format!("{}:{}", path.display(), n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut bare = Vec::new();
+        for dir in ["src", "tests", "../skills"] {
+            walk(&crate_dir.join(dir), &mut bare);
+        }
+        assert!(
+            bare.is_empty(),
+            "write #[sqlx::test(migrator = \"crate::database::EMBEDDED_MIGRATIONS\")], \
+             or virtues::database::EMBEDDED_MIGRATIONS outside this crate, at:\n{}",
+            bare.join("\n")
+        );
     }
 }
 

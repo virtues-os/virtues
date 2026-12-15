@@ -1119,7 +1119,8 @@ async fn forget_task_sources(tx: &mut Transaction<'_, Postgres>, routes: &[Strin
     .rows_affected())
 }
 
-/// Take the deleted records out of the runs a spoken request started: a
+/// Take the deleted records out of the runs a spoken request started, which
+/// servers still hold from when requests were read from transcripts: a
 /// request passed to one of your skills, or a question passed to the
 /// answering skill. Each run keeps the words it was given and what it
 /// replied, and names the recording they were heard in (`said_source`). The
@@ -1308,19 +1309,13 @@ mod tests {
     /// What the server does at boot, which a fresh test database has not
     /// had: the reader login's SELECT on the data tables.
     async fn grant_reader(pool: &PgPool) {
-        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
-    }
-
-    /// A test that used the reader login ends with this: `#[sqlx::test]`
-    /// cannot drop a database the login's pool still holds a session on.
-    async fn close_reader(pool: &PgPool) {
-        crate::database::restricted::close_pools(pool).await;
+        crate::server::skill_views::ensure_skill_db_grants(pool).await.unwrap();
     }
 
     /// The trigger is created by a loop over the tables that existed when the
     /// migration ran. A data table added later must get it in its own
     /// migration, and this is what says so.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_data_table_refuses_tombstoned_rows(pool: PgPool) {
         let missing: Vec<String> = sqlx::query_scalar(
             "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -1341,7 +1336,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deleted_row_does_not_come_back_until_its_tombstone_is_lifted(pool: PgPool) {
         heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
         heart_rate(&pool, "hr_b", "ios:hr:b", "2026-03-03T10:05:00Z").await;
@@ -1366,7 +1361,7 @@ mod tests {
     /// A suggestion stops quoting a deleted record. One still open is dropped
     /// once it rests on nothing; one already answered keeps its row, without
     /// the line.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deletion_takes_the_record_out_of_every_suggestion_that_quotes_it(pool: PgPool) {
         heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
         heart_rate(&pool, "hr_b", "ios:hr:b", "2026-03-03T10:05:00Z").await;
@@ -1405,7 +1400,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deletion_clears_the_search_index_and_the_links(pool: PgPool) {
         heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
         sqlx::query(
@@ -1439,7 +1434,7 @@ mod tests {
         assert_eq!((docs, len), (1, 5));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_proposal_deletes_nothing_until_it_is_allowed(pool: PgPool) {
         grant_reader(&pool).await;
         heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
@@ -1458,23 +1453,21 @@ mod tests {
         assert_eq!(receipt["records"], 1);
         assert_eq!(count(&pool, "SELECT count(*) FROM data_health_heart_rate").await, 1);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_tombstones").await, 1);
-        close_reader(&pool).await;
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_data_tables_with_a_source_id_can_be_targets(pool: PgPool) {
         grant_reader(&pool).await;
         for table in ["app_chats", "credentials", "data_audio_session", "data_nope", "data_x; DROP TABLE app_chats"] {
             let target = Target { table: table.to_string(), predicate: Some("true".to_string()), ids: None };
             assert!(propose(&pool, None, "Everything", &[target]).await.is_err(), "{table}");
         }
-        close_reader(&pool).await;
     }
 
     /// A predicate is the assistant's text. Whatever else it names, it can
     /// only choose rows of the table it is filed under, and it reads as the
     /// reader login.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_predicate_only_chooses_rows_of_its_own_table(pool: PgPool) {
         grant_reader(&pool).await;
         heart_rate(&pool, "shared_id", "ios:hr:a", "2026-03-03T10:00:00Z").await;
@@ -1505,13 +1498,12 @@ mod tests {
         run(&pool, &id).await.unwrap();
         assert_eq!(count(&pool, "SELECT count(*) FROM data_health_heart_rate").await, 1);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_chats").await, 1);
-        close_reader(&pool).await;
     }
 
     /// A bank account's transactions go by foreign-key cascade. They are
     /// deleted in their own right first, so each leaves a tombstone and
     /// cannot come back without its account.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rows_a_cascade_would_remove_get_their_own_tombstones(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_financial_account (id, account_name, account_type, source_stream_id, source_table, source_provider) \
@@ -1538,7 +1530,7 @@ mod tests {
 
     /// A recording and its transcript are one moment: deleting either takes
     /// both, so no audio is left behind a deleted transcript.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_transcript_takes_its_recording_with_it(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_audio_recording (id, source_stream_id, started_at, source_table, source_provider) \
@@ -1563,7 +1555,7 @@ mod tests {
 
     /// A note you asked for out loud stays when its recording goes, and no
     /// longer names it. A note the server wrote keeps what it cites.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_note_said_aloud_stays_without_its_recording(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
@@ -1599,7 +1591,7 @@ mod tests {
     /// A task made from a transcript stays when the transcript goes. It loses
     /// its source, and the words the assistant copied into its notes unless
     /// you have edited them.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_made_from_a_deleted_transcript_stays_without_its_words(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
@@ -1647,7 +1639,7 @@ mod tests {
     /// A repeating task's next one carries the words said, and a run a
     /// spoken request started keeps the request and its reply. Deleting the
     /// recording takes the words out of both. Every line is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deleted_recording_takes_its_words_from_the_next_task_and_the_runs(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
@@ -1711,7 +1703,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_list_holds_what_ran_newest_first_and_leaves_out_what_never_did(pool: PgPool) {
         deletion(&pool, "del_old", "done", Some("2026-10-03T10:00:00Z")).await;
         deletion(&pool, "del_new", "done", Some("2026-11-12T10:00:00Z")).await;
@@ -1733,7 +1725,7 @@ mod tests {
         assert_eq!(stored, "failed");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_query_deletion_keeps_its_ids_until_it_is_done(pool: PgPool) {
         grant_reader(&pool).await;
         heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
@@ -1753,10 +1745,9 @@ mod tests {
         .unwrap();
         let receipt = run(&pool, "del_q").await.unwrap();
         assert_eq!(receipt["records"], 1);
-        close_reader(&pool).await;
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_deletion_stays_when_its_chat_is_deleted(pool: PgPool) {
         sqlx::query("INSERT INTO app_chats (id, title) VALUES ('chat_d', 'Clearing out October')")
             .execute(&pool)
@@ -1806,7 +1797,7 @@ mod tests {
 
     /// Clear history takes the Virtues app's own visits from `since` on and
     /// leaves every other browser's, and tombstones what it took.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn clear_web_history_takes_only_virtues_visits(pool: PgPool) {
         visit(&pool, "v-old", VIRTUES_BROWSER, "2030-01-01T09:00:00Z").await;
         visit(&pool, "v-new", VIRTUES_BROWSER, "2030-01-02T09:00:00Z").await;

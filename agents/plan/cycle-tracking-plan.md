@@ -41,7 +41,7 @@ setup, a pregnancy's due date or the Cycle Tracking settings.
 - **The assistant can read these tables.** They first shipped unread until
   the owner turned access on. On 2026-11-18 the owner removed every per-kind
   reading switch (`f6111e7a8`): `ensure_skill_db_grants`
-  (`virtues-core/src/server/faces.rs`) grants `virtues_view_reader` every
+  (`virtues-core/src/server/skill_views.rs`) grants `virtues_view_reader` every
   `data_` table, and its test checks that `data_health_cycle_log` is
   readable. The three tables still have no lane, day source, embedding or
   SQL catalog entry, so nothing points a model at them.

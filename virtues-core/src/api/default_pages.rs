@@ -227,7 +227,7 @@ mod tests {
     }
 
     /// Every bundled page converts to blocks with nothing changed on the way.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_page_converts_to_blocks_unchanged(pool: PgPool) {
         for page in DEFAULT_PAGES {
             let request = CreatePageRequest {
@@ -245,7 +245,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_server_gets_every_page_once(pool: PgPool) {
         assert_eq!(ensure(&pool).await.unwrap(), keys());
         assert_eq!(page_count(&pool).await, DEFAULT_PAGES.len() as i64);
@@ -266,7 +266,7 @@ mod tests {
             .unwrap()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_server_makes_its_pages_in_one_getting_started_project(pool: PgPool) {
         ensure(&pool).await.unwrap();
         let projects = getting_started_projects(&pool).await;
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(getting_started_projects(&pool).await.len(), 1);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_server_that_made_some_pages_gets_no_project(pool: PgPool) {
         ensure_these(&pool, &DEFAULT_PAGES[..1]).await.unwrap();
         assert!(getting_started_projects(&pool).await.len() == 1);
@@ -296,7 +296,7 @@ mod tests {
         assert!(getting_started_projects(&pool).await.is_empty());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_trashed_or_purged_page_is_not_made_again(pool: PgPool) {
         ensure(&pool).await.unwrap();
         let letter = page_id(&pool, "founders_letter").await;
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(page_id(&pool, "founders_letter").await, letter);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_edited_page_is_left_as_it_is(pool: PgPool) {
         ensure(&pool).await.unwrap();
         let about = page_id(&pool, "about_virtues").await;
@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(after.updated_at, edited.updated_at);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_key_added_later_is_made_once_on_a_server_that_has_the_rest(pool: PgPool) {
         assert_eq!(ensure_these(&pool, &DEFAULT_PAGES[..1]).await.unwrap(), ["founders_letter"]);
         let letter = page_id(&pool, "founders_letter").await;
@@ -344,7 +344,7 @@ mod tests {
 
     /// A page that cannot be made is logged and skipped: the rest are made,
     /// nothing is recorded for it, and a later start makes it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_that_fails_is_made_on_a_later_start(pool: PgPool) {
         let broken = DefaultPage { key: "notes_for_nick", title: "  ", source: "Invented text.\n" };
         let fixed = DefaultPage { title: "Notes for Nick", ..broken };
@@ -364,7 +364,7 @@ mod tests {
 
     /// When another start recorded the key first, the copy made here is
     /// removed, so the owner never sees two.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_key_recorded_by_another_start_leaves_no_second_copy(pool: PgPool) {
         sqlx::query("INSERT INTO app_default_pages (key, page_id) VALUES ('founders_letter', 'page_made_elsewhere')")
             .execute(&pool)
@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(page_id(&pool, "founders_letter").await, "page_made_elsewhere");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_list_leaves_out_a_trashed_or_purged_page(pool: PgPool) {
         ensure(&pool).await.unwrap();
         let letter = page_id(&pool, "founders_letter").await;

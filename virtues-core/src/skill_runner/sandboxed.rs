@@ -449,7 +449,7 @@ mod tests {
         assert!(!env.iter().any(|(n, _)| n == "DATABASE_URL"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_lake_folder_is_indexed_after_a_run(pool: PgPool) {
         let id = format!("lake-probe-{}", std::process::id());
         let (dir, prefix) = lake_folder(&id);

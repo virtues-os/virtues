@@ -1320,7 +1320,7 @@ fn unit_result_from_export(export: &str) -> Option<String> {
 
 /// Whether systemd still runs `service`. A `--collect` unit is unloaded once
 /// it exits, and `is-active` then answers `inactive`.
-fn unit_running(service: &str) -> bool {
+pub(crate) fn unit_running(service: &str) -> bool {
     Command::new("systemctl")
         .args(["is-active", service])
         .output()

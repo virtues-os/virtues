@@ -723,7 +723,7 @@ mod tests {
     ///
     /// The failure is induced by closing the pool, which is the cheapest thing
     /// that makes a real query fail for a real reason.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn allowlist_query_failure_is_not_an_empty_allowlist(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \

@@ -621,7 +621,7 @@ mod tests {
 
     /// The stale list is added to once per connection, read across every
     /// credential of a source whatever its state, and dropped once empty.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_stale_list_adds_once_and_empties_cleanly(pool: PgPool) {
         seed(&pool, "cred_a", "google", "active", None, json!({ "email": "nick@example.com" })).await;
         seed(&pool, "cred_b", "google", "revoked", None, json!({ STALE_KEY: ["c-9"] })).await;
@@ -649,7 +649,7 @@ mod tests {
     /// A renewal clears only the subscription mark, and only on a credential
     /// that still uses virtues-api. A sign-in that ended for another reason,
     /// or a direct credential, keeps its mark.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_renewal_clears_only_the_subscription_mark(pool: PgPool) {
         let api = || json!({ CONNECTION_KEY: "c-1" });
         seed(&pool, "cred_lapsed", "google", "reauth_required", Some(SUBSCRIPTION_ENDED_REASON), api()).await;

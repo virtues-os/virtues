@@ -174,7 +174,7 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().to_utc()
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn lists_a_near_invite_and_a_due_reminder_and_no_texts(pool: PgPool) {
         let now = at("2030-01-09T12:00:00Z");
         for (id, from_me, body, when) in [

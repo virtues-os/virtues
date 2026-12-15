@@ -94,13 +94,21 @@ const MEMORY_MAX: &str = "1G";
 /// (`code_env::base_python`).
 const NO_PYTHON: &str = "This server has no Python yet, so python3 cannot run here. Commands without Python still run.";
 
+/// The shortest time limit a command gets, in seconds. One in a test, so a
+/// test of the limit waits one second for it.
+const MIN_TIMEOUT_SECS: u32 = if cfg!(test) { 1 } else { 5 };
+
+/// How long past its limit a command may run before [`run`]'s backstop stops
+/// it, in seconds.
+const BACKSTOP_SECS: u64 = if cfg!(test) { 1 } else { 10 };
+
 /// Run a `shell` command.
 ///
 /// Appliance (Linux): isolated in a transient `systemd-run` unit. Dev/CI (any
 /// debug build, incl. macOS): run directly on the trusted developer machine.
 pub async fn run_shell(request: ShellRequest, ws: &Workspace) -> ShellResponse {
     let start = Instant::now();
-    let timeout_secs = request.timeout.clamp(5, 120);
+    let timeout_secs = request.timeout.clamp(MIN_TIMEOUT_SECS, 120);
     let env = code_env::ready_env();
     let packages_ready = env.is_some();
 
@@ -441,7 +449,7 @@ async fn run(mut cmd: Command, timeout_secs: u32, sandbox: Option<Sandbox>) -> R
     // systemd's RuntimeMaxSec and the Seatbelt watchdog enforce the limit in
     // the sandbox; this is the timeout for a direct run and a backstop for a
     // run that hangs.
-    let backstop = Duration::from_secs(timeout_secs as u64 + 10);
+    let backstop = Duration::from_secs(timeout_secs as u64 + BACKSTOP_SECS);
     let result = timeout(backstop, collect).await;
     let stopped_at = running.stopped_at();
     match result {
@@ -574,10 +582,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_timeout_says_so() {
-        let r = run_shell(request("sleep 30", 5)).await;
+        let r = run_shell(request("sleep 30", 1)).await;
         assert!(!r.success);
         assert!(r.timed_out);
-        assert_eq!(r.error.as_deref(), Some("The command timed out after 5s"));
+        assert_eq!(r.error.as_deref(), Some("The command timed out after 1s"));
     }
 
     #[tokio::test]

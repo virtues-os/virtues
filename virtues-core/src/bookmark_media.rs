@@ -327,7 +327,7 @@ mod tests {
     /// A picture that cannot be fetched is tried once and marked, and rows
     /// whose picture is already in Drive are left alone. The fetcher refuses
     /// loopback addresses, which makes the failure path testable offline.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unfetchable_picture_is_marked_once(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_content_bookmark
@@ -396,7 +396,7 @@ mod tests {
         (dir, DriveConfig::new(std::sync::Arc::new(storage)))
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_image_is_stored_once_under_its_hash_with_the_type_its_bytes_declare(pool: PgPool) {
         let (dir, config) = scratch_drive();
 
@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn bytes_that_are_not_an_image_are_refused_before_anything_is_written(pool: PgPool) {
         let (dir, config) = scratch_drive();
         let err = store_image_bytes_in(&pool, &config, b"just some text", "text/plain")

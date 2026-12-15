@@ -89,7 +89,8 @@ describe('looks', () => {
 		expect(canonicalBackground('watercolors')).toBe('');
 		expect(canonicalBackground('watercolors/forest')).toBe('watercolors/forest');
 		expect(canonicalBackground('plain')).toBe('plain');
-		expect(canonicalBackground('site:garden-plan')).toBe('site:garden-plan');
+		expect(canonicalBackground('view/garden-plan')).toBe('view/garden-plan');
+		expect(canonicalBackground('site:garden-plan')).toBe('view/garden-plan');
 		expect(parseValues({ ...light, background: 'watercolors' })).toEqual(light);
 	});
 
@@ -100,13 +101,25 @@ describe('looks', () => {
 		expect(canonicalBackground(7)).toBeNull();
 	});
 
-	it('gives an imported look the default background in place of a site', () => {
-		const file = JSON.stringify({ virtues_look: 1, name: 'From a friend', ...light, accent: 'teal', background: 'site:garden-plan' });
-		expect(importLook(file, [])?.background).toBe('');
+	it("gives an imported look the default background in place of a skill's view", () => {
+		for (const background of ['view/garden-plan', 'site:garden-plan']) {
+			const file = JSON.stringify({ virtues_look: 1, name: 'From a friend', ...light, accent: 'teal', background });
+			expect(importLook(file, [])?.background).toBe('');
+		}
 	});
 
-	it('keeps a site as the background of a look you saved yourself', () => {
-		const mine = { id: 'garden', name: 'Garden', ...light, background: 'site:garden-plan' };
-		expect(parseLooks([mine])[0]?.background).toBe('site:garden-plan');
+	it("keeps a skill's view as the background of a look you saved yourself, in the setting's spelling", () => {
+		const mine = { id: 'garden', name: 'Garden', ...light, background: 'view/garden-plan' };
+		expect(parseLooks([mine])[0]?.background).toBe('view/garden-plan');
+		expect(parseLooks([{ ...mine, background: 'site:garden-plan' }])[0]?.background).toBe('view/garden-plan');
+	});
+
+	// An app from before `view/<name>` reads that setting as a picture style
+	// it does not have. It has to keep such a look in the list and save it
+	// back unchanged, or looks would be erased by a window that has not
+	// reloaded since your server moved to the new spelling.
+	it('keeps a look whose background names a style this build does not have', () => {
+		const later = { id: 'later', name: 'Later', ...light, accent: 'teal', background: 'not-a-style-yet/garden-plan' };
+		expect(parseLooks([later])).toEqual([later]);
 	});
 });

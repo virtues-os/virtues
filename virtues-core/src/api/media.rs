@@ -831,7 +831,7 @@ mod tests {
     /// link to its address, a page in the trash. A page's doc held here is
     /// newer than its row: a block pasted inside the save's wait counts, and
     /// one taken out counts no more.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_file_is_named_by_any_page_holding_its_address(pool: PgPool) {
         use yrs::{GetString, Text, Transact, WriteTxn};
         let yjs = crate::server::yjs::YjsState::new(pool.clone());
@@ -881,7 +881,7 @@ mod tests {
     /// no other upload begins. It was forgotten only when another upload
     /// began, so a phone's upload cut off, its app closed, read as on its
     /// way until the box restarted, and publishing the page was refused.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_stop_long_past_is_missing_and_forgotten_on_the_next_look(pool: PgPool) {
         let Some(long_ago) = std::time::Instant::now().checked_sub(FAILED_KEPT + STALLED_AFTER + std::time::Duration::from_secs(60))
         else {

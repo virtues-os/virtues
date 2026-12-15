@@ -541,7 +541,7 @@ mod tests {
     use super::*;
 
     /// The folder moves with its rows, once; a second run does nothing.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_skills_folder_moves_with_its_rows(pool: sqlx::PgPool) {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("applets/tea_log")).unwrap();

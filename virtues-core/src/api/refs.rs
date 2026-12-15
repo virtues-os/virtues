@@ -520,7 +520,7 @@ mod tests {
     /// as unknown.
     /// A recording has no title, so a task made from it cites it by when it
     /// was said. Its route is never its name.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_recording_is_named_by_when_it_was_said(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
@@ -535,7 +535,7 @@ mod tests {
         assert!(title.starts_with("What you said Monday "), "{title}");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn identities_say_what_is_there(pool: PgPool) {
         sqlx::query("INSERT INTO app_pages (id, title) VALUES ('page_l', 'Live'), ('page_t', 'Binned')")
             .execute(&pool)
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(web_title(&long).chars().count(), WEB_TITLE_CHARS + 1, "cut, with an ellipsis");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_saved_link_is_called_by_its_page_title(pool: PgPool) {
         let bookmark = |id: &'static str, url: &'static str, title: &'static str| {
             sqlx::query(

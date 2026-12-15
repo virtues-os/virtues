@@ -45,12 +45,12 @@ use virtues_document::Applied;
 /// What one read holds here, as `json_bytes` counts it: small, so lists,
 /// quotes and tables open in part and long paragraphs fit no read.
 const LIMIT: usize = 900;
-/// What a refusal and an edit's result show, in characters of HTML, each
-/// run: more than a read holds, so a refusal shows whole every block a read
-/// can, and less, as a box's are (`WRITTEN_HTML_CHARS` against a read's
-/// 64 KiB), so a refusal often cannot show what it is about and says what
-/// to read instead.
-const SHOWN: [usize; 2] = [WRITTEN_HTML_CHARS, 300];
+/// What a refusal and an edit's result show, in characters of HTML, in the
+/// test with less than a read holds, as a box's are (`WRITTEN_HTML_CHARS`
+/// against a read's 64 KiB): a refusal often cannot show what it is about
+/// and says what to read instead. The other test shows more than a read
+/// holds, so a refusal shows whole every block a read can.
+const SHOWN_LESS: usize = 300;
 /// The longest page a full read shows as HTML; a longer one is markdown.
 const PAGE_HTML: usize = 1_600;
 const SEEDS: u64 = 60;
@@ -521,7 +521,7 @@ enum Read {
 }
 
 struct World {
-    /// What a refusal and an edit's result show (`SHOWN`).
+    /// What a refusal and an edit's result show, in characters of HTML.
     shown: usize,
     rng: SmallRng,
     doc: yrs::Doc,
@@ -971,9 +971,14 @@ fn strip_comments(html: &str) -> String {
 /// a block read in part was taken with it.
 #[test]
 fn model_edits_of_partly_read_blocks_take_only_what_reads_showed() {
-    for shown in SHOWN {
-        edits_with_refusals_showing(shown);
-    }
+    edits_with_refusals_showing(WRITTEN_HTML_CHARS);
+}
+
+/// The same, with refusals that show less than a read holds. Its own test so
+/// the two halves run side by side.
+#[test]
+fn model_edits_of_partly_read_blocks_take_only_what_shorter_refusals_showed() {
+    edits_with_refusals_showing(SHOWN_LESS);
 }
 
 fn edits_with_refusals_showing(shown: usize) {

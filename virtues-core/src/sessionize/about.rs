@@ -861,7 +861,7 @@ mod db_tests {
     /// A link lists the conversation on the object's page with its reason; a
     /// removal takes it off and a later read does not put it back; a link the
     /// model no longer gives goes.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_link_is_listed_removed_and_not_made_again(pool: PgPool) {
         conversation(&pool).await;
         let subjects = Subjects::load(&pool).await.unwrap();
@@ -889,7 +889,7 @@ mod db_tests {
 
     /// A link from a recorded conversation lists it on the subject's page, opening
     /// on its day, and Remove finds it by its own id.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_recorded_conversation_opens_on_its_day_and_can_be_removed(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider) \
@@ -916,7 +916,7 @@ mod db_tests {
     /// conversation: shared group chats pick one Theo, a single shared chat is
     /// not enough, and a related name on a contact card settles it. Every
     /// name is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_shared_name_means_the_person_tied_to_the_conversation(pool: PgPool) {
         for (id, name) in [("person_theo_m", "Theo Marsh"), ("person_theo_a", "Theo Alvarez"), ("person_lena", "Lena Park"), ("person_nick", "Nick Abara")] {
             sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)").bind(id).bind(name).execute(&pool).await.unwrap();
@@ -966,7 +966,7 @@ mod db_tests {
     /// With no tie between anyone who has the name and the person in the
     /// conversation, nothing says who it means, so no question is asked.
     /// Every name is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_name_no_one_is_tied_to_is_not_asked_about(pool: PgPool) {
         for (id, name) in [("person_theo_a", "Theo Alvarez"), ("person_theo_b", "Theo Brandt"), ("person_nick", "Nick Abara")] {
             sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)").bind(id).bind(name).execute(&pool).await.unwrap();
@@ -977,7 +977,7 @@ mod db_tests {
 
     /// A question offers at most three people: the one with a tie first, then
     /// by name. Every name is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_question_offers_at_most_three_people(pool: PgPool) {
         for (id, name) in [
             ("person_theo_a", "Theo Alvarez"),
@@ -1007,7 +1007,7 @@ mod db_tests {
 
     /// A re-cut that finds the conversation gone takes its links and your
     /// removals with it.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_gone_conversation_takes_its_links(pool: PgPool) {
         conversation(&pool).await;
         assert_eq!(link(&pool).await, 1);

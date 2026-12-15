@@ -53,7 +53,7 @@
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
-	import { pinsStore } from "$lib/stores/pins.svelte";
+	import { pinIsAt, pinsStore } from "$lib/stores/pins.svelte";
 	import { loadRecentSources, recentRows, type RecentRow } from "$lib/sidebar/recents.svelte";
 	import { arrange, earlierDays, placeAll, placeNew, type Placement } from "$lib/sidebar/earlier";
 	import { hasRelated, relatedRoutes } from "$lib/sidebar/related";
@@ -117,7 +117,7 @@
 		const id = mainProject?.id;
 		if (id && !projectStore.getCached(id)) void projectStore.get(id).catch(() => {});
 	});
-	// Sites are out of the sidebar's Recents, and web pages are the Mac's.
+	// Skills are out of the sidebar's Recents, and web pages are the Mac's.
 	const recentsLive = $derived(
 		recentRows({ sidebar: true, project: mainProject?.id ?? null }).filter((r) => r.kind !== "skill" && r.kind !== "web"),
 	);
@@ -266,8 +266,8 @@
 			{@const title = pinTitle(pin)}
 			<button
 				class="row"
-				class:active={activeRoute === pin.url}
-				aria-current={activeRoute === pin.url ? "page" : undefined}
+				class:active={pinIsAt(pin, activeRoute)}
+				aria-current={pinIsAt(pin, activeRoute) ? "page" : undefined}
 				onclick={() => openPin(pin)}
 			>
 				<span class="mark"><AtlasIcon name={kindGlyph(pin.url)} size={18} bare /></span>

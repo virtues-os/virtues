@@ -140,7 +140,7 @@ rename, which nothing else can rewrite.
 | The old id in the schema slug | `scheduler::skills::skill_slug` | a row the id move could not rename keeps the schema its old id named |
 | Restore | `cli/restore.rs` | a backup taken before the rename keeps your skills under `applets/` |
 | The old run-file folder | `skill-folders` in `cli/system_repairs.rs` | removes `<data dir>/applet-env`, which a run killed by an upgrade can leave with a decrypted key in it |
-| `formerly` in the document contract | `crates/virtues-document/src/contract.rs` | a page saved under contract version 3 holds its site block as an `applet` element; it is read as `site` |
+| `formerly` in the document contract | `crates/virtues-document/src/contract.rs` | a page saved under contract version 3 holds a skill's view as an `applet` element, and one saved under version 4 as a `site` element; either is read as `skillView` |
 | The pairing record alias | `crates/virtues-reach-client/src/model.rs` | a phone's saved pairing record that says `applet_ids` |
 | The outbox column migration | `crates/virtues-reach-client/src/outbox.rs` | a phone's local outbox whose key column is still `applet_key` or `action_key` |
 | A gate written in `run` moved to `gate` | `skill_templates/skill_rename.rs` | skill files saved before `gate:` existed, with `run: sql …` or a `.sql` file in `run` |

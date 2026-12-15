@@ -593,8 +593,15 @@ fn install_archive(root: &Path, style: &str, archive: &Path, sha256: &str) -> st
     Ok(())
 }
 
+/// The first part of the setting for a skill's view, `view/<name>`
+/// (`parseSetting` in apps/web/src/lib/backgrounds/resolve.ts). No picture
+/// style may have it as its id, or that style's setting would be read as a
+/// skill's view.
+const RESERVED_STYLE_ID: &str = "view";
+
 fn is_style_id(id: &str) -> bool {
     !id.is_empty()
+        && id != RESERVED_STYLE_ID
         && id.len() <= 64
         && id
             .chars()
@@ -672,6 +679,22 @@ mod tests {
         let styles = installed_in(root).await.unwrap();
         let ids: Vec<_> = styles.iter().map(|s| s["style"].as_str().unwrap()).collect();
         assert_eq!(ids, ["paintings-a", "paintings-b"]);
+    }
+
+    /// `view/<name>` is the setting for a skill's view, so no style is
+    /// named `view`: not one a folder holds, and not one the catalog offers.
+    #[tokio::test]
+    async fn no_style_is_named_view() {
+        assert!(!is_style_id("view"));
+        assert!(is_style_id("views"));
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["view", "paintings-a"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+            std::fs::write(dir.path().join(folder).join("manifest.json"), manifest(folder, 1)).unwrap();
+        }
+        let styles = installed_in(dir.path()).await.unwrap();
+        let ids: Vec<_> = styles.iter().map(|s| s["style"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["paintings-a"]);
     }
 
     #[tokio::test]

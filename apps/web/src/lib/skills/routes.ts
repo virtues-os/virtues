@@ -9,7 +9,8 @@
  *
  * `/site/<name>` is the address a skill with a view had. It still opens,
  * because a link in a page's text or inside a view cannot be found and
- * rewritten, and the skill's page then corrects its own address.
+ * rewritten. It is read as `/skill/<name>`, so the window finds the tab that
+ * skill already has open and does not open a second one.
  */
 
 /** The Skills page, which the sidebar's Skills door opens. */
@@ -50,12 +51,14 @@ export interface Address {
 	side: 'home' | 'options';
 	/** The part of Options to open, when the address names one. */
 	open: 'history' | 'details' | null;
-	/** The address as it is written, without other query parameters. */
+	/** The address as it is written today, so `/site/` gives `/skill/`, without other query parameters. */
 	route: string;
 }
 
 /** Read a skill's or a server task's address, `/site/` included. Null for any other route. */
 export function readAddress(route: string): Address | null {
+	// A web page's URL can have the same path, and it is not a skill's page.
+	if (!route.startsWith('/')) return null;
 	const url = new URL(route, 'http://localhost');
 	const panel = url.searchParams.get('panel');
 	const open = panel === 'history' || panel === 'details' ? panel : null;
@@ -64,6 +67,18 @@ export function readAddress(route: string): Address | null {
 	const word = m[1] as AddressWord;
 	const id = decodeURIComponent(m[2]);
 	const side: Address['side'] = m[3] ? 'options' : 'home';
-	const home = `/${word}/${id}`;
+	// The window looks for an open tab by comparing routes as text.
+	const home = `/${word === 'site' ? 'skill' : word}/${id}`;
 	return { id, word, side, open, route: side === 'options' ? `${home}/options${open ? `?panel=${open}` : ''}` : home };
+}
+
+/**
+ * Whether two routes open the same side of one skill's page, whichever word
+ * each starts with. `/site/<name>` and `/skill/<name>` are one page, so a
+ * pin kept under the earlier address still matches.
+ */
+export function sameAddress(a: string, b: string): boolean {
+	const x = readAddress(a);
+	const y = readAddress(b);
+	return !!x && !!y && x.id === y.id && x.side === y.side && x.open === y.open;
 }

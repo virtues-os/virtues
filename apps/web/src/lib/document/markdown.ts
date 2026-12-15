@@ -352,7 +352,7 @@ function leafMd(n: PmNode, inTable: boolean): string {
 		}
 		case 'table':
 			return tableMd(n);
-		case 'site':
+		case 'skillView':
 			return nodeHtml(n);
 		default:
 			return `<!-- ${n.type.name} -->`;

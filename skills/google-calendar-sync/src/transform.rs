@@ -390,7 +390,7 @@ mod tests {
     /// A tombstone with no times deletes the event it names and keeps that
     /// event's title and times; a tombstone for an event never stored writes
     /// nothing, rather than a zero-length event at the moment of deletion.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_cancellation_without_times_only_marks_a_known_event(pool: PgPool) {
         let live = json!({"id": "evt1", "status": "confirmed", "summary": "Standup",
             "start": {"dateTime": "2026-09-29T15:00:00Z"},
@@ -417,7 +417,7 @@ mod tests {
 
     /// An instance of a series is stored when it is near and left out when it
     /// is far ahead. An event that happens once is stored however far ahead.
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn far_instances_of_a_series_are_not_stored(pool: PgPool) {
         let at = |days: i64| (Utc::now() + chrono::Duration::days(days)).to_rfc3339();
         let event = |id: &str, title: &str, days: i64, series: Option<&str>| {

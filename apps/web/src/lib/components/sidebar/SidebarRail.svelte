@@ -11,7 +11,7 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { sidebarDoors, type DoorId } from '$lib/stores/sidebarDoors.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { pinsStore } from '$lib/stores/pins.svelte';
+	import { pinIsAt, pinsStore } from '$lib/stores/pins.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { KEYED_PINS, openPin, pinIcon, pinTitle } from '$lib/pins/pinView';
 	import { dndManager, PROJECT_DROP_ATTR } from '$lib/stores/dndManager.svelte';
@@ -86,7 +86,7 @@
 			<button
 				type="button"
 				class="rail-icon"
-				class:active={route === pin.url}
+				class:active={pinIsAt(pin, route)}
 				class:drop-target={!!project && dndManager.projectTarget === project.id}
 				class:flashed={pinsStore.flashed === pin.url}
 				{...project ? { [PROJECT_DROP_ATTR]: project.id } : {}}

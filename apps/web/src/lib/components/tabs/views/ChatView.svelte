@@ -57,7 +57,7 @@
 	import { loadModelChoices, modelMenuItems } from "$lib/components/chat/modelMenu";
 	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { ToolSideEffects, isFullReplace } from "$lib/components/chat/state/toolSideEffects";
-	import { showBuiltSite } from "$lib/skills/sites.svelte";
+	import { showBuiltView } from "$lib/skills/viewBuilds.svelte";
 	import { toolErrorDetail, toolErrorSummary } from "$lib/components/chat/state/toolError";
 	import { observeComposerReserve } from "$lib/components/chat/state/composerReserve";
 	import { holdReadingPosition } from "$lib/components/chat/state/holdReadingPosition";
@@ -420,14 +420,14 @@
 	const tools = new ToolSideEffects();
 
 	// The tool results that act outside the transcript: auto-open a page
-	// create_page made or a site skill setup made, and run the presence
+	// create_page made or a view skill setup made, and run the presence
 	// animation for an edit_page. Only
 	// for calls made during this session, not when reopening old chats — so
 	// nothing runs during the initial load (see state/toolSideEffects).
 	$effect(() => {
 		if (!chat?.messages || isLoading) return;
-		for (const site of tools.collectNewSites(chat.messages)) {
-			showBuiltSite(site.skillId, site.name, tab.id);
+		for (const built of tools.collectNewViews(chat.messages)) {
+			showBuiltView(built.skillId, built.name, tab.id);
 		}
 		for (const page of tools.collectNewPages(chat.messages)) {
 			openCreatedPage(page.pageId, page.title, tab.id);
@@ -1246,7 +1246,7 @@
 	/** Home is showing: the day's headline and the composer, on the painting. */
 	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
 	/** The picture is the main view's: a new chat in the side pane is plain
-	 *  paper, so it draws no site and no picture label. */
+	 *  paper, so it draws no skill's view and no picture label. */
 	const pictured = $derived(windowShellStore.surfaceOf(tab.id) !== "side");
 	// The shell reads this instead of looking for `.home` with `:has()`.
 	$effect(() => {
@@ -2596,16 +2596,16 @@
 								</div>
 							{/if}
 						{/if}
-						<!-- A site of yours as the background fills the pane behind
+						<!-- A skill's view as the background fills the pane behind
 						     home and takes clicks wherever home has nothing of its
 						     own. It loads once home shows, and again with the theme,
-						     which the site reads when it opens. -->
-						{#if pictured && background.shown.kind === "site"}
-							{@const site = background.shown}
-							<div class="home-site" transition:fade={{ duration: 500 }}>
-								{#await import("$lib/components/skills/FaceFrame.svelte") then { default: FaceFrame }}
-									{#key `${site.skillId}:${background.appearance}`}
-										<FaceFrame skillId={site.skillId} fill />
+						     which the view reads when it opens. -->
+						{#if pictured && background.shown.kind === "view"}
+							{@const shown = background.shown}
+							<div class="home-view" transition:fade={{ duration: 500 }}>
+								{#await import("$lib/components/skills/SkillViewFrame.svelte") then { default: SkillViewFrame }}
+									{#key `${shown.skillId}:${background.appearance}`}
+										<SkillViewFrame skillId={shown.skillId} fill />
 									{/key}
 								{/await}
 							</div>
@@ -2861,10 +2861,10 @@
 		pointer-events: none;
 	}
 
-	/* A site of yours as the background: under the headline and tiles
+	/* A skill's view as the background: under the headline and tiles
 	   (z-index 2) and the composer (10), which pass clicks through their
 	   empty space to it. */
-	.home-site {
+	.home-view {
 		position: absolute;
 		inset: 0;
 		z-index: 1;
@@ -3347,8 +3347,9 @@
 
 
 	/* ── Essay layout (every chat but the interview) ──
-	   The reply is set like the Labs essay pages: the article serif at the
-	   article's size (17px at Medium), which Settings, Text size moves for
+	   The reply is set like the Labs essay pages: the article's face (the
+	   serif when Settings, Body is Serif, the body font otherwise) at the
+	   article's size (17px at Medium in the serif), which Text size moves for
 	   chat replies, pages and the wiki together (stores/pageDisplay.svelte.ts),
 	   the chat's name as one title with a details line, and figures,
 	   tables and page cards in the card-in-card frame. Your turns keep their
@@ -3430,11 +3431,11 @@
 	}
 	/* A reply's bold and its tables are prose.css's, under `.prose--essay`,
 	   which the reply's wrapper carries in this layout. */
-	/* Your turn reads in the same serif and size as the reply, in its bubble,
+	/* Your turn reads in the same face and size as the reply, in its bubble,
 	   so a name you mention is the same size as the reply's mention of it.
-	   The size follows Settings, Text size. */
+	   The face follows Settings, Body and the size follows Text size. */
 	.page-container.essay .message-wrapper[data-role="user"] :global(.user-message-content) {
-		font-family: var(--font-serif);
+		font-family: var(--md-article-family);
 		font-size: var(--md-article-size);
 		line-height: 1.45;
 	}

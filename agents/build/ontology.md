@@ -52,6 +52,8 @@ this page said earlier that day.
 | **Chat** | An exchange of messages between you and your assistant. | `app_chats` |
 | **File** | Something you uploaded or saved. | `app_drive_files` |
 | **Source** | A connection that brings records in, such as your calendar or your phone. | the sync and import skills that `skills/sources.toml` lists |
+| **Skill** | Something your server does for you the same way each time. It can follow written instructions, start on a schedule, when new data arrives or when you type `/` and its name, and have a view. A skill with a view was called a site until 2026-12-13 (owner). | A folder with a `SKILL.md`: under `skills/` when it ships with the server, and in the state root when it is yours. The skills API still sends `kind`, which is `site` for a skill with a view and `server_task` for one that runs a program. The web app reads it only in `isServerTask` (`lib/skills/kind.ts`). |
+| **View** | A skill's own screen: a chart, a tracker, a list. The skill's page opens to it, and it can sit in a page, behind a new chat, or at a link you share. Away from a skill's own page it is written "skill view", because the Inbox's layouts are also called views. | `view.html` beside `SKILL.md`, or the older `face/` folder. The server module is `server/skill_views.rs` and the web frame is `SkillViewFrame.svelte`. |
 | **Conversation** | A session where people talk: messages, an email thread, a recording, or a chat from another assistant. It is the word people see for a session. | `data_message_session`, `data_email_session`, `data_ai_chat_session` and `data_audio_session`. `data_browsing_session` is a session and not a conversation. |
 | **Inbox** | Where everything that waits on you is, your tasks included. Pills at the top filter it by kind, and one pill, Virtues, holds what your server raises: questions, suggestions, insights and problems only you can fix (owner, 2026-12-02). A thing leaves when you answer it, set it for later, or life answers for you. A filter on the left shows everything, including what you set for later, so your tasks can still be reached when nothing is waiting (owner, 2026-12-02). | open `app_suggestions` and `app_tasks`, with `app_inbox_marks` and `app_inbox_rules`. The Inbox draws the List, Table, Calendar and Map. The pills and the filter on the left are not built. |
 | **Pin** | A shortcut you keep. Pins are the first rows of Recents in the sidebar, each with a filled pin mark, and there is no Pinned section (owner, 2026-12-02). | `app_pins`; the sidebar draws them at the top of Recents. |
@@ -64,6 +66,9 @@ as a state); a folder in Pinned (a general interest is a
 project); aim and end as words beside goal; telos for a project's end;
 entity for a subject; subject for a day, year, chapter or life page; topic;
 and home, also about, parent and child, and involves for a connection.
+
+Site is not used for a skill that has a view (since 2026-12-13). It means
+a website you visit or sign in to.
 
 ## Principles the data and the app rest on
 
@@ -262,7 +267,7 @@ is how fine a view is.
 | **Name resolution** | Deciding who a first name in a conversation means. A name only one person has means that person. A name several people share is scored by their ties to the people in the conversation, and a tie becomes a question. No model decides. | `sessionize/about.rs` for the scoring, `ask_who` in `sessionize/summaries.rs` for the question |
 | **Question** | A suggestion that asks the person something only they know: who a name means, or what a place is. | `app_suggestions` with the kind `who`. Place questions are in `api/place_review.rs` and are not suggestions yet. |
 | **Suggestion gate** | The one function every suggestion passes through. It refuses a repeat, a task you already have, and a task worded again from the same conversation, among other checks. | `api::suggestions::propose` |
-| **Spoken request** | Words you say to your server by name, or with "remind me". They are the only words that act without a tap: a task, a note or an answered question. | the `spoken-requests` and `answer-resolution` skills. `transcription-resolution` makes the text they read. |
+| **Spoken request** | What you ask your assistant out loud in a live voice session, which the wake phrase or the voice button opens. It runs as a chat turn, and anything that sends or deletes waits for your yes. Words in an ordinary recording never act. | `ask_virtues` in `api/voice.rs` |
 
 The order is fixed: a source's sync, then entity resolution, then
 sessionizing, then semantic resolution an hour after a conversation goes

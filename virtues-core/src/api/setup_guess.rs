@@ -118,7 +118,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_name_is_the_one_on_the_mail_you_send_most(pool: PgPool) -> sqlx::Result<()> {
         sent(&pool, "e1", "Nick Ari", "sent").await;
         sent(&pool, "e2", "Nick Ari", "sent").await;
@@ -132,7 +132,7 @@ mod tests {
         Ok(())
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn without_mail_the_profile_name_is_used_and_nothing_else_is_made_up(pool: PgPool) -> sqlx::Result<()> {
         let g = guesses(&pool).await.unwrap();
         assert_eq!(g, Guesses { name: None, home: None });

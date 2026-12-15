@@ -65,7 +65,7 @@ Earlier words of his that this plan has to respect:
   and a switch.
 - **The Skills page.** Yours lists everything you set up, a program of
   yours included. Virtues lists only the prompts that came with your
-  server (`cameWithServer` asks for the kind `skill`) and ends with one
+  server (`cameWithServer` leaves out a server task) and ends with one
   row, "Server tasks", that opens the Settings page.
 - **A source's page** lists that account's recent runs, with "All runs"
   opening the Settings page (`SourceDetail.svelte`).
@@ -80,10 +80,10 @@ Earlier words of his that this plan has to respect:
   screen draws that path for a skill, since the window's header no longer
   names the page. A feedback note sent from the page says it came from
   Settings (`currentPageName` in `stores/feedback.svelte.ts`).
-- **The word Task** is printed for a program in three places: "Open task"
-  on a right-click under Yours, "Delete task" in the delete dialog, and
-  "Server task" as a tab's label before the page loads (`KIND_WORD`,
-  `tabs/registry.ts`).
+- **The word Task** is printed for a program in two places: "Delete task"
+  in the delete dialog (`nounOf` in `lib/skills/kind.ts`), and "Server
+  task" as a tab's label before the page loads (`ADDRESS_LABEL` in
+  `tabs/registry.ts`). A right-click under Yours says Open.
 - **The Inbox.** An item about a run that did not finish links to the
   skill's page (`virtues-core/src/api/attention.rs`).
 
@@ -246,8 +246,8 @@ own commit and names what proves it.
    `cameWithServer` loses its check on the kind, `serverTasks` and
    `groupServerTasks` in `lib/skills/standing.ts` ask "came with your
    server and runs a program", and the turn-off question's branch and
-   `onePage` ask whether it runs a program. `KIND_WORD` and every reader
-   of `kind` go. Proof: `kind.test.ts`, `standing.test.ts` and
+   `onePage` ask whether it runs a program. `nounOf` and the one reader
+   of `kind`, `isServerTask`, go. Proof: `kind.test.ts`, `standing.test.ts` and
    `turnOff.test.ts`, each of which builds its rows with
    `kind: 'server_task'` today.
 2. **The list moves to the Skills page.** The groups and the fold under

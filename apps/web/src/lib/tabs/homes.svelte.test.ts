@@ -6,6 +6,13 @@ import { parseRoute } from './registry';
  * is in `tabRegistry` but missing from `parseRoute`'s order falls back to a
  * new chat, so each home is routed here.
  */
+describe("a skill's earlier address", () => {
+	it('opens as the address the skill has today, so a tab already open for it is found', () => {
+		expect(parseRoute('/site/water-log')).toMatchObject({ type: 'skill', entityId: 'water-log', normalizedRoute: '/skill/water-log' });
+		expect(parseRoute('/skill/water-log')).toMatchObject({ type: 'skill', entityId: 'water-log', normalizedRoute: '/skill/water-log' });
+	});
+});
+
 describe('the three homes route to their own tabs', () => {
 	it('opens the Inbox in its five views, and in its List for a view it does not have', () => {
 		expect(parseRoute('/inbox')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });

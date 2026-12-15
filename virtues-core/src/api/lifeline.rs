@@ -755,7 +755,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn density_is_dense_and_bucketed(pool: PgPool) {
         let to = chrono::Utc::now();
         let from = to - chrono::Duration::days(7);
@@ -777,7 +777,7 @@ mod tests {
     /// are interpolated SQL over columns nothing else in the codebase reads —
     /// `metadata->>'is_from_me'`, `sum(-amount)` — and an empty table still
     /// parses and plans the query, which is the half this catches.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_measure_executes(pool: PgPool) {
         let to = chrono::Utc::now();
         let from = to - chrono::Duration::days(30);
@@ -879,7 +879,7 @@ mod tests {
     /// Spend is purchases. A card payment pays for purchases already counted
     /// on the card, a transfer is your own money moving, and a FinanceKit row
     /// with no direction cannot be told from a deposit.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn spend_counts_purchases_once(pool: PgPool) {
         seed_transactions(&pool).await;
         let spend = measure_total(&pool, "financial", "spend").await;
@@ -889,7 +889,7 @@ mod tests {
 
     /// Income is earnings. Signing FinanceKit turns card payments and Daily
     /// Cash into credits, and none of them is income.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn income_counts_earnings_only(pool: PgPool) {
         seed_transactions(&pool).await;
         let income = measure_total(&pool, "financial", "income").await;
@@ -899,7 +899,7 @@ mod tests {
 
     /// The owner's sent rows carry '' as their handle, and so do short codes
     /// and blank senders. None of them is a person who messaged you.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn people_counts_senders_but_not_the_owner(pool: PgPool) {
         let at = chrono::Utc::now() - chrono::Duration::days(1);
         let rows: &[(Option<&str>, bool)] = &[
@@ -931,7 +931,7 @@ mod tests {
 
     /// A URL outlives the code it was written against. A view saved when
     /// `spend` existed must not 500 after `spend` is renamed.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unknown_measure_falls_back_rather_than_failing(pool: PgPool) {
         let to = chrono::Utc::now();
         let from = to - chrono::Duration::days(7);
@@ -981,7 +981,7 @@ mod tests {
         assert_eq!(msg.filter, Some("metadata->>'is_from_me' = 'true'"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_backwards_window_is_refused(pool: PgPool) {
         let now = chrono::Utc::now();
         assert!(
@@ -1001,7 +1001,7 @@ mod tests {
 
     /// A day page's numbers: the day, the days before it, and the difference
     /// between a day nothing was collected (null) and a day of zero.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn day_measures_tell_nothing_collected_from_zero(pool: PgPool) {
         for (id, at, from_me) in [
             ("m1", "2026-09-23T15:00:00Z", true),
@@ -1045,7 +1045,7 @@ mod tests {
     /// An app older than the catalog reads `measures` (its pins, in order,
     /// unknown ones skipped) and `available`. The answer grows; it never
     /// takes those away.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_older_app_still_reads_its_pins(pool: PgPool) {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 9, 23).unwrap();
         let pins = vec![
@@ -1071,7 +1071,7 @@ mod tests {
     /// The registry crate cannot reach a database, so a typo in a predicate
     /// would otherwise first show up as a 500 on a day page. One call answers
     /// for all of them: the picker draws every row.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn every_measure_executes_for_a_day(pool: PgPool) {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 9, 23).unwrap();
         let d = day_measures(&pool, date, &[UNUSUAL.to_string()]).await.unwrap();
@@ -1087,7 +1087,7 @@ mod tests {
 
     /// A day still under way holds half-finished totals, so it picks nothing
     /// unusual; the same record on a day that is over does.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_under_way_has_nothing_unusual(pool: PgPool) {
         let utc_today = chrono::Utc::now().date_naive();
         let tz: chrono_tz::Tz = crate::timezone::day_timezone(&pool, utc_today)
@@ -1131,7 +1131,7 @@ mod tests {
     /// measured: spend over unsigned FinanceKit rows reads as nothing
     /// recorded, not $0, and stays out of the usual. Collection starts at the
     /// first row the measure can judge, so a quiet day after it is $0.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rows_outside_coverage_read_as_not_measured(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_financial_account
@@ -1177,7 +1177,7 @@ mod tests {
 
     /// Nobody sleeps zero hours. A night with no sleep rows, after the record
     /// of sleep began and after it stopped, was not recorded.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_without_sleep_rows_is_not_recorded(pool: PgPool) {
         for (id, start, end, minutes) in [
             // Early-morning UTC starts, so each lands on one date in any US zone.
@@ -1213,7 +1213,7 @@ mod tests {
     /// Silent chunks are kept as rows with empty text. Speech heard counts the
     /// chunks with words in them; a day of only silent chunks heard nothing,
     /// and a day with no chunks at all was not recorded.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn speech_heard_counts_only_rows_with_words(pool: PgPool) {
         for (id, at, text, seconds) in [
             ("t1", "2026-09-23T15:00:00Z", "Nick, are you coming to dinner?", 60.0),

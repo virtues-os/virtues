@@ -197,7 +197,7 @@ mod tests {
     /// and then fails at the CHECK constraint, which is a 500 rather than a
     /// refusal. Neither is catchable by reading one file, which is why the
     /// test reads the constraint itself.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_registry_matches_the_schema(pool: sqlx::PgPool) {
         let clause: String = sqlx::query_scalar(
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint \

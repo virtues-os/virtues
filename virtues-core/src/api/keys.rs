@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(keys[2].updated_at, None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_key_is_set_revealed_and_removed(pool: PgPool) {
         ensure_test_key();
         set_key(&pool, "GITHUB_TOKEN", "ghp_test").await.unwrap();
@@ -163,7 +163,7 @@ mod tests {
         assert!(matches!(reveal_key(&pool, "GITHUB_TOKEN").await, Err(Error::NotFound(_))));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn names_the_box_uses_and_empty_values_are_refused(pool: PgPool) {
         ensure_test_key();
         for bad in ["DATABASE_URL", "VIRTUES_ENCRYPTION_KEY", "lower", ""] {

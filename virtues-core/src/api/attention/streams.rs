@@ -725,7 +725,7 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_report_is_stored_and_a_stopped_recorder_is_listed(pool: PgPool) {
         phone(&pool, "dev_phone", PHONE).await;
         let db = Database::from_pool(pool.clone());
@@ -759,7 +759,7 @@ mod tests {
 
     /// Only a phone is judged. A Mac or an agent that sends the header is
     /// stored and never listed.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_device_that_is_not_a_phone_is_never_listed(pool: PgPool) {
         phone(&pool, "dev_mac", "desktop_app").await;
         let db = Database::from_pool(pool.clone());
@@ -770,7 +770,7 @@ mod tests {
         assert!(items(&db).await.unwrap().is_empty());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_unchanged_report_is_written_again_only_after_a_minute(pool: PgPool) {
         phone(&pool, "dev_phone", PHONE).await;
         async fn stored(pool: &PgPool) -> Value {
@@ -800,7 +800,7 @@ mod tests {
     /// The app was closed in the night. The silence is an item first, and
     /// the phone's `down` in the morning is the same outage under the same
     /// key, named for when the last row ended.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn silence_and_the_down_that_follows_are_one_outage(pool: PgPool) {
         phone(&pool, "dev_phone", PHONE).await;
         let db = Database::from_pool(pool.clone());
@@ -831,7 +831,7 @@ mod tests {
 
     /// A fix that shows the phone moving keeps a pause for the car quiet
     /// until the phone reports, with no fix left to send, long after it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_drive_is_read_from_the_fixes(pool: PgPool) {
         phone(&pool, "dev_phone", PHONE).await;
         let db = Database::from_pool(pool.clone());

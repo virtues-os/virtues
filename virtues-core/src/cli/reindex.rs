@@ -187,7 +187,7 @@ mod tests {
     /// width, so bringup has nothing to size the columns to, and the re-embed
     /// writes into the old width unless its first step resizes. `rebuild` needs
     /// a live endpoint, so this runs its two database halves directly.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_width_is_sized_after_the_wipe(pool: PgPool) {
         // A box that has been running at 384: recorded, and sized by a boot.
         reconcile_index_geometry(&pool, "m", 384).await.unwrap();
@@ -207,7 +207,7 @@ mod tests {
 
     /// With the box's indexer mid-run, a rebuild refuses before it wipes
     /// anything, rather than wiping and then finding its re-embed locked out.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn rebuild_refuses_while_the_indexer_runs(pool: PgPool) {
         insert_vector(&pool, 256).await.unwrap();
         let _indexer = crate::search::indexer::IndexerLock::try_acquire(&pool)

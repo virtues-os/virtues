@@ -1,6 +1,6 @@
 // The addresses of skills and server tasks. Every name here is invented.
 import { describe, expect, it } from 'vitest';
-import { SKILLS_ROUTE, homeRoute, opensSkillsPage, optionsRoute, readAddress } from './routes';
+import { SKILLS_ROUTE, homeRoute, opensSkillsPage, optionsRoute, readAddress, sameAddress } from './routes';
 
 describe('a skill or server task address', () => {
 	it('says skill unless it is known to be a server task', () => {
@@ -14,14 +14,15 @@ describe('a skill or server task address', () => {
 
 	it('shows the id as it is, and reads it back as the whole id', () => {
 		expect(homeRoute('google-gmail-sync.cred_1a2b', true)).toBe('/server-task/google-gmail-sync.cred_1a2b');
-		// The address a skill with a view had still reads.
+		// The address a skill with a view had still reads, as the address it has today.
 		expect(readAddress('/site/water-log')).toEqual({
 			id: 'water-log',
 			word: 'site',
 			side: 'home',
 			open: null,
-			route: '/site/water-log',
+			route: '/skill/water-log',
 		});
+		expect(readAddress('/site/water-log/options?panel=history')?.route).toBe('/skill/water-log/options?panel=history');
 		expect(readAddress('/server-task/google-gmail-sync.cred_1a2b/options?panel=details')).toEqual({
 			id: 'google-gmail-sync.cred_1a2b',
 			word: 'server-task',
@@ -37,6 +38,19 @@ describe('a skill or server task address', () => {
 		expect(readAddress('/sites')).toBeNull();
 		expect(readAddress('/site/water-log/runs')).toBeNull();
 		expect(readAddress('/page/page_1')).toBeNull();
+		expect(readAddress('https://example.com/skill/tides')).toBeNull();
+	});
+
+	it('matches one side of a skill\'s page under any of its words', () => {
+		expect(sameAddress('/site/water-log', '/skill/water-log')).toBe(true);
+		expect(sameAddress('/skill/water-log/options?panel=history', '/site/water-log/options?panel=history')).toBe(true);
+		// Another skill, the other side of the page, and another part of Options are other addresses.
+		expect(sameAddress('/site/water-log', '/skill/tides')).toBe(false);
+		expect(sameAddress('/site/water-log', '/skill/water-log/options')).toBe(false);
+		expect(sameAddress('/skill/water-log/options', '/skill/water-log/options?panel=history')).toBe(false);
+		// Only skills\' pages are matched this way.
+		expect(sameAddress('/page/page_1', '/page/page_1')).toBe(false);
+		expect(sameAddress('https://example.com/site/water-log', '/skill/water-log')).toBe(false);
 	});
 });
 

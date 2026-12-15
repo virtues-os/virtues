@@ -33,6 +33,9 @@ describe('what a skill is', () => {
 	it('reads the view from the server\'s own fact, and a kind it does not know as a skill', () => {
 		expect(hasView(viewed())).toBe(true);
 		expect(hasView(parts())).toBe(false);
+		// `has_view` is the fact's current name, and it wins where both are sent.
+		expect(hasView(parts({ has_view: true }))).toBe(true);
+		expect(hasView(viewed({ has_view: false }))).toBe(false);
 		// A view decides nothing about the kind: the server sends both.
 		expect(hasView(parts({ kind: 'site' }))).toBe(false);
 		expect(isServerTask(parts({ kind: 'server_task' }))).toBe(true);

@@ -199,7 +199,7 @@ mod tests {
         assert!(err.contains("no Amazon orders"), "{err}");
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_second_import_of_the_same_orders_adds_nothing(pool: PgPool) {
         let path = temp_path("again.upload");
         std::fs::write(&path, ONE).unwrap();

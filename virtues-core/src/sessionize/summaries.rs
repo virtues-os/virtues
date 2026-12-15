@@ -31,11 +31,11 @@
 //! it plainly is about, each with a reason (`super::about`).
 //!
 //! **Tasks.** What a conversation you take part in leaves for you to do is
-//! offered in the Inbox and never added (`tools::heard::offer_task`). Other
+//! offered in the Inbox and never added (`tools::offers::offer_task`). Other
 //! people wrote much of it, so nothing in it is an instruction. Mail you never
 //! wrote in, a recording and a chat with an AI assistant offer none: a
 //! recording cannot say which voice is yours, and a request you make out loud
-//! reaches the `spoken-requests` skill instead.
+//! goes to the live voice agent.
 //!
 //! **Failure.** A call that fails (no Lite slot, a spending limit, an answer
 //! that is not the JSON asked for) marks `summary_tried_at`, and the pass asks
@@ -687,7 +687,7 @@ async fn offer_tasks(pool: &PgPool, kind: Kind, session_id: &str, ended_at: Date
     let source = format!("/record/{}/{session_id}", kind.record_type());
     let mut offered = 0;
     for t in tasks {
-        match crate::tools::heard::offer_task(pool, &t.title, t.due, &source, Some(ended_at), None).await {
+        match crate::tools::offers::offer_task(pool, &t.title, t.due, &source, ended_at, None).await {
             Ok(crate::api::suggestions::Proposed::Made(_)) => offered += 1,
             Ok(crate::api::suggestions::Proposed::Refused(why)) => {
                 tracing::debug!(session = %session_id, reason = why.reason(), "a task was not offered");
@@ -1295,7 +1295,7 @@ mod db_tests {
         }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn closed_conversations_with_three_turns_are_due_and_a_failure_waits(pool: PgPool) {
         let (first, second) = two_evenings(&pool).await;
         let all = at("2026-01-01T00:00:00Z");
@@ -1337,7 +1337,7 @@ mod db_tests {
     /// A conversation that has been quiet an hour is read even while it is
     /// open. One that grew after its read is read again, but not sooner than
     /// three hours after the last read, and not while it is still going.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_conversation_that_grows_is_read_again_after_a_while(pool: PgPool) {
         let (_, second) = two_evenings(&pool).await;
         let all = at("2026-01-01T00:00:00Z");
@@ -1368,7 +1368,7 @@ mod db_tests {
     /// A task read in a message conversation is offered once, resting on the
     /// conversation; a chat with an AI assistant and a recording offer none.
     /// Every line is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_task_is_offered_once_and_never_from_an_ai_chat(pool: PgPool) {
         let (_, second) = two_evenings(&pool).await;
         // The invented evenings are in March. The offer lasts a week from the
@@ -1392,7 +1392,7 @@ mod db_tests {
     /// A recording with one voice is a memo or something playing and is never
     /// read; one with two voices is, from the transcripts inside its span.
     /// Every line is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_recording_needs_two_voices_and_is_read_from_its_transcripts(pool: PgPool) {
         sqlx::query(
             "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider) \
@@ -1431,7 +1431,7 @@ mod db_tests {
         assert!(due_now(&pool, Kind::Audio).await.unwrap().is_empty(), "a failed call waits its day");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn one_voice_is_not_a_conversation_and_gets_no_title(pool: PgPool) {
         // Three texts nobody answered that day, and a later one so the day closes.
         for (id, at) in [("a1", "2026-03-03T19:00:00Z"), ("a2", "2026-03-03T19:05:00Z"), ("a3", "2026-03-03T19:06:00Z")] {
@@ -1458,7 +1458,7 @@ mod db_tests {
     /// A match adds the conversation to the project the model named. An
     /// archived project is not shown to the call and gets nothing added,
     /// and nothing is suggested for any project.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_match_files_into_an_open_project_and_no_other(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_projects (id, name, sort_order, archived_at) VALUES \
@@ -1505,7 +1505,7 @@ mod db_tests {
         assert_eq!(back, 0, "a filing you took out stays out, for any part of the conversation");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_automated_thread_is_never_due(pool: PgPool) {
         for (id, from) in [("e1", "noreply@shop.example.com"), ("e2", "david@example.com")] {
             sqlx::query(
@@ -1533,7 +1533,7 @@ mod db_tests {
     /// A question about a name is asked only in a conversation you take
     /// part in: an email thread you wrote in, and not mail you only received.
     /// Every name and line is invented.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn you_take_part_in_an_email_thread_you_wrote_in(pool: PgPool) {
         for (id, thread, from, direction) in [
             ("e1", "thread-news", "hello@shop.example.com", "received"),
@@ -1594,7 +1594,7 @@ mod db_tests {
         assert_eq!(asked, 0);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_lost_message_clears_the_reason_and_a_gone_session_its_link(pool: PgPool) {
         let (first, second) = two_evenings(&pool).await;
         write(&pool, &first, "Planning dinner", None).await;

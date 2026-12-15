@@ -43,9 +43,9 @@ owner answered "accept the picks".
    time, would make every reader filter it.
 7. **Names.** The per-conversation skill takes `semantic-resolution`, which
    decision 34 of the semantic resolution plan gives to the stage that reads
-   "all semantic things". The fast path for spoken requests becomes
-   `spoken-requests`. A shipped skill's rename carries its former id, as
-   migration 0125 did for applets.
+   "all semantic things". The fast path for spoken requests became
+   `spoken-requests`, retired on 2026-12-14. A shipped skill's rename
+   carries its former id, as migration 0125 did for applets.
 8. **Spoken requests stay separate from the per-conversation pass.** They act
    and must be fast. Everything they do not act on goes through step 3. This
    is how decision 2's "concat'd" is built: the written half and the
@@ -76,7 +76,7 @@ one-line reason (migration 0136).
 | Sessionize: messages, email and AI chats cut into conversations, audio cut from a finished day | the `session-cut` skill (slice 2; a tokio loop every 15 minutes before it) | after entity resolution, after a chat import, and every 15 minutes | none |
 | Titles, summaries, headings, `continues` links, filing into projects, and the tasks a message or email conversation may hold | the `semantic-resolution` skill (slice 3; before it, the conversation loop titled and the skill `semantic-resolution-written` looked for tasks) | an hour after a conversation goes quiet, and again as it grows, 25 of each kind every 15 minutes | Lite, one call with no tools; tasks are only offered |
 | Filing single records into projects with Smart folder on: calendar events, transactions, saved links, documents and photo favorites | the `semantic-resolution` skill, in a second step after its conversation reads (`api::smart_folder::file_new_records`, 2026-12-03) | every 15 minutes, for records search indexed since the last run, 100 a run | Lite, one call for each 25 records with no tools; only a record clearly about a project is added |
-| Requests said out loud ("Virtues, …", "remind me") | the skill `spoken-requests` (named `semantic-resolution` before slice 3) | each new transcript | Lite agent, may add tasks |
+| Requests said out loud | the live voice agent (`api/voice.rs`); the transcript skill `spoken-requests` was retired on 2026-12-14 | in the session | the chat's own model |
 | Audio conversations | cut from a finished day (`sessionize/audio.rs`); since slice 5 the `semantic-resolution` skill reads each one with two or more voices like a written conversation; the day pass reads their stitched chunk summaries | nightly, then the next 15-minute pass | Lite, once cut |
 | Article upkeep | the skill `wiki-maintainer` | hourly, and shipped switched off | Standard |
 
@@ -295,7 +295,8 @@ catalog and the delete prompt say what `about` means.
 talking to your server. They have to act within minutes, and they are the
 only words allowed to act, because you said them to it. The current skill
 keeps doing this on each transcript chunk, with its gate, its tools and its
-limits, renamed `spoken-requests` (decisions 7 and 8).
+limits, renamed `spoken-requests` (decisions 7 and 8). It was retired on
+2026-12-14: a request said out loud now goes to the live voice agent.
 
 Everything else said aloud reaches step 3 once the day pass has cut the day's
 audio into conversations. That covers the "no phrase" suggestions the

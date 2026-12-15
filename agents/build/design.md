@@ -903,7 +903,7 @@ The sidebar is one list (`HomePanel`):
    on).
    - A pinned thing is listed once, under Pinned.
    - **A row starts with its kind's glyph** where a door's glyph stands,
-     as on the phone (`kindGlyph`): a chat, a page, a project, a site, and
+     as on the phone (`kindGlyph`): a chat, a page, a project, a skill, and
      the globe for a web page. Earlier's rows do the same in quieter ink.
    - **Chats and pages**: chats in no project or in the main item's
      project, and pages (`lib/sidebar/recents.svelte.ts`). Rows related to
@@ -995,7 +995,7 @@ them, or on a new chat when the set is empty (`toggleSidePane`).
 - **What opens beside**: Open beside in the menu of a row, a link or a
   mention (`openMenuItems`, with ⌘-click as its shortcut), ⌘-click on a
   project or Recents row, what you pick in search opened from the strip's
-  +, and a page or site the assistant makes in a chat, which opens in that
+  +, and a page or a skill's view the assistant makes in a chat, which opens in that
   chat's side pane and opens the pane by itself (`openBesideChat`). A link
   inside the side pane opens there. A press in the sidebar or the main view
   acts on the main item. Opening beside leaves focus where it was, and
@@ -1255,7 +1255,7 @@ gap is open work.
 | `Input`, `Textarea` | Text fields with label, help and validation. | 34px, 44px on touch; 14px text, 16px on touch. 12 and 3 files, beside about 100 raw fields. | Kept; the raw fields move onto them. |
 | `Switch`, `Select` | A toggle and a choice among named options. | `Select` (`lib/components`) is 34px on the field edge and opens a menu of `MenuItem` rows on `lib/floating`, with keyboard, typeahead and groups; `variant="bare"` sits in a sentence or an underlined form. No native `<select>` is left: it draws the operating system's menu, which ignores the theme. `Switch` lives under `settings/`. | Promote `Switch` to `lib/components`. |
 | Checkbox | A box you tick. | None: `TaskCheck` and `TaskCard` each build `role=checkbox`, beside about 10 native ones. | Add one. |
-| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Four older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker). | Move the four onto it. |
+| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the switch on a skill's page and Bookmarks. Four older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker). | Move the four onto it. |
 | `PillTabs` | Tabs that choose what a list shows. | `lib/components/PillTabs.svelte`: fully rounded pills, the chosen one on `--fill-bg`, a tablist moved with Left and Right. Used by the Inbox's tabs and kinds, a project's kinds (All, Tasks, Records, Story), the Projects page's Active and Archived, and the Skills page's Yours and Virtues. `stretch` gives each tab an equal share of the row at 36px, as on the phone's Skills page. `scroll` keeps the row on one line that scrolls sideways and brings the chosen tab into view, as the phone's Inbox kinds do; the caller sets `--pill-tabs-inset` when the row runs out to the screen's edges. | Kept; a list's other tab rows move onto it. |
 | `Chip` | A small label, filter or step. | `lib/components/Chip.svelte`: a filter button (`selected` is the selected wash), a step (`variant`: `primary` fills with ink, at most one in a row; `secondary` has an edge), a link in the accent, or a label on the fill. Used by Bookmarks and by the next steps under a chat reply (`ReplyFoot`). Beside it still: `Badge`, `LinkChip`, `ProjectChip`, `DataGridFilterChip`, `ref-badge.css`, and `.chip` in 13 files. | Move those onto `Chip`. |
 | `MenuItem`, context menu | A row in a menu. A row with a `description` is two lines, label over a muted 13px line, with more padding than a one-line row (8px above, 9px below). | `MenuItem` in 22 files, the context menu and its submenus among them; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |

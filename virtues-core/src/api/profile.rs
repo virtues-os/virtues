@@ -402,7 +402,7 @@ pub async fn ensure_home_timezone(db: &PgPool) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn units_default_to_us_take_metric_and_refuse_anything_else(pool: PgPool) {
         assert_eq!(get_units(&pool).await.unwrap(), Units::Us);
         update_profile(&pool, UpdateProfileRequest { units: Some("metric".into()), ..Default::default() }).await.unwrap();
@@ -412,14 +412,14 @@ mod tests {
         assert_eq!(get_units(&pool).await.unwrap(), Units::Metric);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_cleared_text_field_is_stored_as_nothing(pool: PgPool) {
         update_profile(&pool, UpdateProfileRequest { employer: Some("Northwind".into()), ..Default::default() }).await.unwrap();
         let p = update_profile(&pool, UpdateProfileRequest { employer: Some("  ".into()), ..Default::default() }).await.unwrap();
         assert_eq!(p.employer, None);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_sidebar_doors_round_trip_and_junk_is_refused(pool: PgPool) {
         assert_eq!(get_profile(&pool).await.unwrap().sidebar_doors, None, "shipped arrangement");
         let doors = SidebarDoors {
@@ -439,7 +439,7 @@ mod tests {
         assert!(matches!(refused, Err(Error::InvalidInput(_))), "{refused:?}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn birth_date_round_trips_as_a_real_date(pool: PgPool) {
         // The column is a Postgres `date`. As Option<String> this round-trip
         // failed on BOTH legs — the bind was rejected at prepare (text vs date)
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(fetched.birth_date, Some(d));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn home_city_is_kept_and_tells_the_assistant_where_home_is(pool: PgPool) {
         // Setup always sent the city; with no field for it the update
         // dropped it silently and the assistant's home line stayed empty.
@@ -479,7 +479,7 @@ mod tests {
         assert!(block.contains("They are: home is Lisbon."), "{block}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn what_brings_them_is_kept_cleared_and_kept_out_of_the_prompt(pool: PgPool) {
         assert_eq!(get_profile(&pool).await.unwrap().start_with, None, "nothing said yet");
         let circumstances = || async {

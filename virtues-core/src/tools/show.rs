@@ -1896,7 +1896,7 @@ mod tests {
     /// The whole call against a scratch database: the query runs through
     /// sql_query's executor, then the picker and the shape. Requires a live
     /// Postgres (`#[sqlx::test]` provisions and drops the database).
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_purpose_call_runs_the_query_and_picks_the_chart(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(std::sync::Arc::new(pool));
         let weeks = r#"SELECT d::date AS "Week", n AS "Steps" FROM (VALUES ('2026-09-01', 4100), ('2026-09-08', 5200), ('2026-09-15', 4800)) v(d, n)"#;
@@ -2357,7 +2357,7 @@ mod tests {
         assert!(err(shape_series("Average", &cols(&["Night", "Hours"]), two)).contains("and figure"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_cumulative_comparison_with_a_row_per_day_is_told_to_put_the_periods_side_by_side(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(std::sync::Arc::new(pool));
         let long = "SELECT g AS step, g * 10 AS \"This month\", g * 9 AS \"Last month\" FROM generate_series(1, 40) g";
@@ -2369,7 +2369,7 @@ mod tests {
         assert!(m.contains("side by side"), "{m}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn numbers_carry_a_series_per_figure_and_spark_needs_one(pool: sqlx::PgPool) {
         let tool = SqlQueryTool::new(std::sync::Arc::new(pool));
         let figure = r#"SELECT 7.2 AS "Average night""#;

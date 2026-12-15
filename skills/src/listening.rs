@@ -296,7 +296,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn an_account_download_replaces_the_recent_row_for_the_same_play(pool: PgPool) {
         let uri = Some("spotify:track:0000000000000000000001");
         let recent = play("2024-03-05T08:15:30.874Z", uri, "The Example Band, The Sample Choir", Writer::Recent);
@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(total, 2, "the play in another minute stays");
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn the_sync_passes_over_a_play_an_earlier_download_holds(pool: PgPool) {
         let imported = play("2024-03-05T08:15:00Z", None, "The Example Band", Writer::Import);
         let id = imported.source_stream_id.clone();

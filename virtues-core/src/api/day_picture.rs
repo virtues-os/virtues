@@ -2226,7 +2226,7 @@ mod tests {
     }
 
     /// The day's names leave out its animals, which the cover reads apart.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_days_names_leave_its_animals_out(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name, is_animal) VALUES ('person_r', 'Rufus', true), ('person_n', 'Nick Halden', false)")
             .execute(&pool)
@@ -2401,7 +2401,7 @@ mod tests {
             .unwrap()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_picture_on_the_servers_page_moves_its_edition(pool: PgPool) {
         let page = day_with_page(&pool, NaiveDate::from_ymd_opt(2026, 9, 10).unwrap(), PAGE).await;
         let yjs = YjsState::new(pool.clone());
@@ -2437,7 +2437,7 @@ mod tests {
         assert!(now.contains("f_2/download") && !now.contains("f_1/download"), "{now}");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_picture_on_an_edited_page_leaves_the_edition(pool: PgPool) {
         let page = day_with_page(&pool, NaiveDate::from_ymd_opt(2026, 9, 11).unwrap(), PAGE).await;
         let edited = PAGE.replace("then lunch.", "then a long lunch.");
@@ -2477,7 +2477,7 @@ mod tests {
         assert!(declined.is_empty(), "the old decline is forgotten");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_recent_days_without_a_cover_are_painted_newest_first(pool: PgPool) {
         let today = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
         let yesterday = day_with_page(&pool, today - Duration::days(1), PAGE).await;
@@ -2613,7 +2613,7 @@ mod tests {
     /// A cover set into a day page that holds blocks is one new block: every
     /// block already there keeps its id, and the figure lands after the
     /// Abstract.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_picture_on_a_tree_page_is_one_insert(pool: PgPool) {
         let page = day_with_page(&pool, NaiveDate::from_ymd_opt(2026, 9, 12).unwrap(), PAGE).await;
         let yjs = YjsState::with_tree_articles(pool.clone(), true);
@@ -2648,7 +2648,7 @@ mod tests {
     /// shows as it stands is left alone, suggestion and all. Read as a
     /// writer's, the suggestion came back accepted, deciding it for the
     /// owner with no model involved.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_picture_leaves_a_pending_suggestion_as_it_was(pool: PgPool) {
         let with = PAGE.replace(
             "You walked back along the river.[^ev-4]",
@@ -2675,7 +2675,7 @@ mod tests {
     /// The edition follows a picture on a page that holds blocks whenever
     /// the page is the edition as this server writes both, whatever the
     /// spelling the edition was recorded in.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_edition_follows_on_a_tree_page(pool: PgPool) {
         let page = day_with_page(&pool, NaiveDate::from_ymd_opt(2026, 9, 13).unwrap(), PAGE).await;
         let yjs = YjsState::with_tree_articles(pool.clone(), true);

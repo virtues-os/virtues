@@ -1,6 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
-	skillDestination,
 	skillGlyph,
 	describeSchedule,
 	describeTriggers,
@@ -106,22 +105,6 @@ describe('skillGlyph', () => {
 		expect(skillGlyph(a({ config: { delivers: { kind: 'page' }, chat_id: 'chat_1' } }))).toBe('pages');
 		expect(skillGlyph(a({ config: { delivers: { kind: 'dashboard' } } }))).toBe('dashboard');
 		expect(skillGlyph(a({ config: { delivers: { kind: 'text' } } }))).toBe('skills');
-	});
-});
-
-describe('skillDestination', () => {
-	const a = (over: Record<string, unknown>) =>
-		({ origin: 'user', has_face: false, config: {}, ...over }) as Parameters<typeof skillDestination>[0];
-
-	it('says where the work goes in the words the icon means', () => {
-		expect(skillDestination(a({ config: { delivers: { kind: 'page', title: 'Morning Examen pages' } } }))).toBe(
-			'Morning Examen pages'
-		);
-		expect(skillDestination(a({ config: { delivers: { kind: 'page' } } }))).toBe('Pages');
-		expect(skillDestination(a({ origin: 'system' }))).toBe('-');
-		expect(skillDestination(a({ has_face: true }))).toBe('Its dashboard');
-		expect(skillDestination(a({ config: { chat_id: 'c' } }))).toBe('Its conversation');
-		expect(skillDestination(a({}))).toBe('-');
 	});
 });
 

@@ -210,7 +210,7 @@ pub(crate) async fn write_archive(
     }
 
     // Authored skills are user data with no other copy: the manifest, the
-    // schema DDL, and the face HTML the model wrote. The DB row and the
+    // schema DDL, and the view HTML the model wrote. The DB row and the
     // skill's Postgres schema survive on their own, but these files don't —
     // losing them leaves exactly the half-state of a row with no folder.
     println!(

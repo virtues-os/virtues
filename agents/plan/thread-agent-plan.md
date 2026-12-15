@@ -141,9 +141,10 @@ filing of conversations stands beside magnets and never becomes one.
   pattern needs about eight events, and the abstract states the sample.
   Its action button waits for
   [document-contract-plan.md](document-contract-plan.md).
-- **6. Same-day loose ends.** `skills/spoken-requests` now catches an
-  explicit request said aloud as transcripts arrive. "I should do laundry
-  this afternoon" is still missed, and speaker attribution is parked.
+- **6. Same-day loose ends.** An explicit request said aloud goes to the
+  live voice agent. Nothing reads transcripts for requests since
+  2026-12-14, so "I should do laundry this afternoon" is missed, and
+  speaker attribution is parked.
 
 Suggestion kinds planned and not built: reply, magnet, thread, where.
 

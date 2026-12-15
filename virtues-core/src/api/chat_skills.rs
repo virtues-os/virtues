@@ -292,7 +292,7 @@ mod tests {
 
     /// A `/name` turn gets its settings filled in: the default with no
     /// value, and the person's own value once they set one.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_turn_fills_its_settings(pool: sqlx::PgPool) {
         let skill = crate::skill_templates::chat_skill_named("clarity-review").expect("clarity-review ships");
         let turn = with_settings(&pool, turn_named("clarity-review").unwrap()).await;

@@ -804,7 +804,7 @@ mod image_pass_tests {
     /// The claim is the whole policy: an image still in Drive is read, every
     /// other asset is held — untouched, with no attempt spent — so a future
     /// pass for video or audio picks them straight up.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn images_are_claimed_and_every_other_asset_is_held(pool: PgPool) {
         // (id, drive file id, mime, trashed)
         for (fid, mime, trashed) in [

@@ -518,7 +518,7 @@ mod tests {
 
     /// A day annotated before the owner was left out of `entities` still
     /// lists them; the day page drew them as a companion in their own event.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_day_never_lists_the_owner_among_its_events_subjects(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_me', 'David Okafor'), ('person_nick', 'Nick')")
             .execute(&pool)

@@ -1743,7 +1743,7 @@ mod tests {
         Answer { kind: "name".into(), name: Some(name.into()), category: Some("dining".into()), lat: None, lon: None, undoes: None }
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_name_is_written_to_the_place_and_never_asked_again(pool: PgPool) {
         let id = sea_place(&pool).await;
         let r = review(&pool, false).await.unwrap();
@@ -1759,7 +1759,7 @@ mod tests {
         assert_eq!(titles(&pool, &[id.clone()]).await.unwrap()[&id].title, "The Boathouse");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn passing_through_is_kept_and_reopening_asks_again(pool: PgPool) {
         let id = sea_place(&pool).await;
         answer(&pool, &id, &Answer { kind: "passing".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
@@ -1773,7 +1773,7 @@ mod tests {
         assert!(review(&pool, false).await.unwrap().questions.iter().any(|q| q.id == id));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn home_is_asked_until_the_person_answers_and_a_no_is_kept(pool: PgPool) {
         let id = sea_place(&pool).await;
         sqlx::query(
@@ -1802,7 +1802,7 @@ mod tests {
     /// Undo reverses only the answer it undoes: Home set on a place the
     /// person named and then undone leaves the name, and an old client's
     /// Undo without `undoes` never touches a name either.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn undoing_home_keeps_the_name_the_person_gave(pool: PgPool) {
         let id = sea_place(&pool).await;
         answer(&pool, &id, &named("Cedar Cabin")).await.unwrap();
@@ -1817,7 +1817,7 @@ mod tests {
         assert!(answer(&pool, &id, &undo("home_here")).await.is_err(), "a tap is undone as its two answers");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn no_and_a_tap_on_the_map_sets_home_there(pool: PgPool) {
         let id = sea_place(&pool).await;
         let tap = |kind: &str, at: Option<(f64, f64)>| Answer {
@@ -1856,7 +1856,7 @@ mod tests {
         assert_eq!(day(28).hours, 0.0);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn not_now_sets_a_question_aside_for_a_week(pool: PgPool) {
         let id = sea_place(&pool).await;
         let later = Answer { kind: "later".into(), name: None, category: None, lat: None, lon: None, undoes: None };
@@ -1876,7 +1876,7 @@ mod tests {
         assert!(review(&pool, false).await.unwrap().questions.iter().any(|q| q.id == id), "Undo brings it back at once");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_wrong_match_is_kept_and_an_answer_needs_a_name(pool: PgPool) {
         let id = sea_place(&pool).await;
         answer(&pool, &id, &Answer { kind: "not_this".into(), name: Some("Riverside".into()), category: None, lat: None, lon: None, undoes: None }).await.unwrap();
@@ -1992,7 +1992,7 @@ mod tests {
             .unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn one_is_shown_and_the_rest_wait_without_a_count(pool: PgPool) {
         for (i, id) in ["sea_a", "sea_b", "sea_c"].iter().enumerate() {
             sea_stay(&pool, id, -30.0 - i as f64, 1 + i as i32, 4).await;
@@ -2021,7 +2021,7 @@ mod tests {
         assert_eq!(stamped, 1);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn only_purchases_with_a_time_during_a_stay_are_read(pool: PgPool) {
         sea_stay(&pool, "sea_lunch", -33.0, 2, 3).await;
         sqlx::query(
@@ -2063,7 +2063,7 @@ mod tests {
         assert_eq!(paid.get("sea_lunch"), Some(&vec!["Harbor Grill".to_string()]), "a refund, a date with no time and a later purchase are left out");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn not_now_twice_and_a_place_is_not_asked_about_again(pool: PgPool) {
         let id = sea_place(&pool).await;
         let later = Answer { kind: "later".into(), name: None, category: None, lat: None, lon: None, undoes: None };
@@ -2078,7 +2078,7 @@ mod tests {
         assert!(review(&pool, false).await.unwrap().questions.iter().any(|q| q.id == id), "reopened: asked again");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_calendar_location_alone_does_not_mark_a_place(pool: PgPool) {
         // A one-hour stay passes no test, and a calendar event is no test.
         sea_stay(&pool, "sea_meeting", -32.0, 3, 1).await;
@@ -2120,7 +2120,7 @@ mod tests {
         assert_eq!(visit_stay(&place("none", 0, 0, 0), None, now), None);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_visit_brings_what_else_happened_in_order_of_time(pool: PgPool) {
         let id = sea_place(&pool).await;
         let visit_row = "FROM data_location_visit v WHERE v.id = 'visit_sea'";
@@ -2167,7 +2167,7 @@ mod tests {
         assert_eq!(visit.clues[3].name.as_deref(), Some("Lunch with Nick"));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn photos_are_a_clue_with_their_count_and_favorites(pool: PgPool) {
         let id = sea_place(&pool).await;
         sqlx::query(
@@ -2200,7 +2200,7 @@ mod tests {
         assert!(same_place("Grandma's house", &here, &all).is_empty(), "a name the map does not have names nothing else");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn naming_a_place_as_one_close_by_joins_it(pool: PgPool) {
         let id = sea_place(&pool).await;
         for q in [
@@ -2223,7 +2223,7 @@ mod tests {
         assert_eq!(name, "Corner Bakery");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_name_with_a_note_is_asked_about_once(pool: PgPool) {
         let id = sea_place(&pool).await;
         sqlx::query("UPDATE wiki_places SET name = 'that bakery by the ferry', is_named = true, metadata = '{\"source\": \"user\"}' WHERE id = $1")
@@ -2244,7 +2244,7 @@ mod tests {
         assert_eq!((name.as_str(), is_named), ("that bakery by the ferry", true));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_name_you_give_is_not_asked_about_again(pool: PgPool) {
         let id = sea_place(&pool).await;
         answer(&pool, &id, &named("the bakery / by the ferry")).await.unwrap();

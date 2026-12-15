@@ -49,9 +49,8 @@ link is in [threads-plan.md](threads-plan.md#the-rule-for-task-homes).
 - **Order.** A task dragged within a section of the list keeps its place
   (`reorderValues` in `lib/inbox/items.ts`, `moveTask` in
   `InboxView.svelte`).
-- **Tasks from what you say or write.** `skills/spoken-requests` adds a
-  task when you ask aloud ("remind me to …") with the recording as its
-  source, and offers one as a suggestion when it is unsure.
+- **Tasks from what you say or write.** A task you ask for out loud is
+  added by the live voice agent, as a chat turn.
   `skills/semantic-resolution` offers a task from a message or email
   conversation when it reads it, and never adds one itself.
 - **The chat prompt.** `tasks_line` in `api/circumstances.rs` tells the model

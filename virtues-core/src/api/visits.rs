@@ -222,7 +222,7 @@ mod tests {
     use super::*;
 
     /// A visit is kept under its kind, and an unknown kind is refused.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_visit_is_kept_under_its_kind(pool: PgPool) {
         record_visit(&pool, RecordVisitRequest { kind: "skill".into(), record_id: "tea-log".into() }).await.unwrap();
         let kind: String = sqlx::query_scalar("SELECT kind FROM app_visits").fetch_one(&pool).await.unwrap();
@@ -231,7 +231,7 @@ mod tests {
     }
 
     /// Every kind ⌘K finds is scored, but Recent gets only the kinds it lists.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn recent_lists_only_its_kinds(pool: PgPool) {
         record_visit(&pool, RecordVisitRequest { kind: "person".into(), record_id: "person_nick".into() }).await.unwrap();
         record_visit(&pool, RecordVisitRequest { kind: "page".into(), record_id: "pg1".into() }).await.unwrap();
@@ -248,7 +248,7 @@ mod tests {
 
     /// A pick keeps the typed text normalized, counts once a minute, and skips
     /// text that is empty or too long to be a name.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_pick_is_kept_by_its_text(pool: PgPool) {
         record_pick(&pool, pick("  Ma ", "person", "person_maya")).await.unwrap();
         record_pick(&pool, pick("ma", "person", "person_maya")).await.unwrap();

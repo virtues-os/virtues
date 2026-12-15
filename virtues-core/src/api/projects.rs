@@ -1557,7 +1557,7 @@ mod tests {
 
     /// The sidebar lists pins and no projects of its own, so a new project
     /// is pinned, after the pins already there.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_project_is_pinned(pool: PgPool) {
         let first = create_project(&pool, named("Garden plan")).await.expect("create");
         let second = create_project(&pool, named("Half marathon")).await.expect("create");
@@ -1568,7 +1568,7 @@ mod tests {
         assert_eq!(urls, [format!("/project/{}", first.id), format!("/project/{}", second.id)]);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_tracked_project_shows_unseen_until_its_page_is_opened(pool: PgPool) {
         let tracked = create_project(&pool, named("Half marathon")).await.expect("create");
         // Made an hour ago, so what is filed a minute ago comes after it.
@@ -1608,7 +1608,7 @@ mod tests {
         assert_eq!(holding.projects.len(), 1, "a record names the projects it is in");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_chat_moved_between_projects_leaves_the_first(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
         let b = create_project(&pool, named("B")).await.expect("create B");
@@ -1625,7 +1625,7 @@ mod tests {
         assert!(chat_rows(&pool, "chat_move").await.is_empty());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn removing_a_chat_from_its_project_unfiles_it(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
         seed_chat(&pool, "chat_rm").await;
@@ -1638,7 +1638,7 @@ mod tests {
         assert_eq!(chat_project(&pool, "chat_rm").await, None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_detail_lists_every_chat_filed_there(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
         for i in 0..30 {
@@ -1650,7 +1650,7 @@ mod tests {
         assert_eq!(detail.chats.len(), 30);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn setup_and_the_interview_are_never_filed(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
         for id in [
@@ -1667,7 +1667,7 @@ mod tests {
 
     /// The app shows an added item from the add's own answer, so that answer
     /// names it. Without the name the list showed "Person" until a reload.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn an_added_item_comes_back_named(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_1', 'Nick')")
             .execute(&pool)
@@ -1680,7 +1680,7 @@ mod tests {
         assert_eq!((added.title.as_deref(), added.kind.as_deref()), (Some("Nick"), Some("person")));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_detail_names_its_members(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
         add_project_item(&pool, &a.id, AddProjectItemRequest { url: "https://www.example.com/quotes".into() })
@@ -1701,7 +1701,7 @@ mod tests {
         assert_eq!(detail.items[0].title.as_deref(), Some("Quotes worth keeping"));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_page_lists_the_projects_it_is_in(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
         let b = create_project(&pool, named("B")).await.expect("create B");
@@ -1719,7 +1719,7 @@ mod tests {
         assert_eq!(ids, want);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn item_count_does_not_count_chats_twice(pool: PgPool) {
         let a = create_project(&pool, named("A")).await.expect("create A");
         seed_chat(&pool, "chat_count").await;
@@ -1736,7 +1736,7 @@ mod tests {
     /// A block page's `content` is its export, and a mention exports as the
     /// ref the graph reads, so a person a block page mentions is on the
     /// graph of a project the page is in.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_block_page_puts_who_it_mentions_on_the_graph(pool: PgPool) {
         use crate::api::pages::{create_page_as, CreatePageRequest, PageFormat};
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_1', 'Nick')")
@@ -1771,7 +1771,7 @@ mod tests {
 
     /// The owner's order is the order projects list in. A project left out of
     /// a reorder keeps its place, and an unknown id changes nothing.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn projects_list_in_the_order_the_owner_gives(pool: PgPool) {
         let hall = create_project(&pool, named("Repaint the hallway")).await.unwrap();
         let bike = create_project(&pool, named("Fix the bike")).await.unwrap();
@@ -1794,7 +1794,7 @@ mod tests {
     /// A new project has a name and nothing else: no goal, tracking off,
     /// nothing archived. A request that still sends a state or a status
     /// changes nothing, since a project has neither.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_new_project_is_a_folder_with_tracking_off(pool: PgPool) {
         let p = create_project(&pool, named("Model trains")).await.unwrap();
         assert!(p.goal.is_none() && p.archived_at.is_none());
@@ -1827,7 +1827,7 @@ mod tests {
     /// A goal does not turn tracking on, at creation or later. A request
     /// turns it on and off, and it needs no end date. Taking the goal away
     /// turns it off.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_goal_leaves_tracking_off_until_asked_for(pool: PgPool) {
         let made = CreateProjectRequest { goal: Some("  Hold a ten minute conversation  ".into()), ..named("Spanish lessons") };
         let p = create_project(&pool, made).await.unwrap();
@@ -1856,7 +1856,7 @@ mod tests {
     /// Tracking needs a goal, and the table refuses it without one too. A
     /// request from an older app that still sends the Smart folder switch is
     /// read without it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn tracking_needs_a_goal(pool: PgPool) {
         let p = create_project(&pool, named("Model trains")).await.unwrap();
         let track = || UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
@@ -1874,7 +1874,7 @@ mod tests {
     /// A project is archived and unarchived. Archived, it leaves the working
     /// list and takes nothing new; archiving again keeps the first day, and
     /// tracking is as it was when it is unarchived.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_project_is_archived_and_unarchived(pool: PgPool) {
         let made = CreateProjectRequest { goal: Some("Both coats on".into()), ..named("Repaint the hallway") };
         let p = create_project(&pool, made).await.unwrap();
@@ -1900,7 +1900,7 @@ mod tests {
 
     /// A cover is set and removed through an edit, and a page in the project
     /// previews with its first words, its markdown marks left off.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_cover_and_a_preview(pool: PgPool) {
         let t = create_project(&pool, named("Read about tides")).await.unwrap();
         let set = UpdateProjectRequest { cover_url: Some(Some("/api/drive/files/file_tide/download".into())), ..Default::default() };
@@ -1921,7 +1921,7 @@ mod tests {
 
     /// A kept piece in a project previews with what it holds, the page's
     /// title, and your reason for keeping it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_kept_piece_previews_with_its_words(pool: PgPool) {
         use crate::api::bookmarks::{save_bookmark, Piece, SaveBookmarkRequest};
         let t = create_project(&pool, named("Tides")).await.unwrap();
@@ -1960,7 +1960,7 @@ mod tests {
         assert_eq!(target_start(day(2027, 3, 1), "week"), day(2027, 3, 1), "a Monday is its own week's start");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_main_subject_is_set_kept_and_taken_away(pool: PgPool) {
         let t = create_project(&pool, named("Garden")).await.expect("create");
         sqlx::query("INSERT INTO wiki_places (id, name) VALUES ('place_1', 'The allotment')").execute(&pool).await.unwrap();
@@ -1976,7 +1976,7 @@ mod tests {
         assert_eq!(fell_back.main_subject_url.as_deref(), Some("/place/place_1"), "still its only link, so still the main one");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_thing_filed_in_a_project_is_on_its_graph(pool: PgPool) {
         sqlx::query("INSERT INTO wiki_objects (id, title) VALUES ('thing_1', 'The old greenhouse')")
             .execute(&pool)
@@ -1998,7 +1998,7 @@ mod tests {
         assert_eq!(target_words(day(2026, 12, 1), "season"), "December 2026 to February 2027");
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_target_is_set_widened_kept_and_removed(pool: PgPool) {
         let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
         let t = create_project(&pool, named("Race")).await.expect("create");
@@ -2030,7 +2030,7 @@ mod tests {
 
     /// A link filed in a project is saved as a bookmark, so it gets indexed
     /// and the project's chats can search it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_filed_link_is_saved_as_a_bookmark(pool: PgPool) {
         let t = create_project(&pool, named("Read about tides")).await.unwrap();
         let url = "https://example.com/tides";
@@ -2045,7 +2045,7 @@ mod tests {
 
     /// A new project's name is matched against the names the wiki already
     /// has, whole and ignoring case, and against nothing else.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_project_name_matches_a_subject_by_its_whole_name(pool: PgPool) {
         let house = crate::api::things::create_thing(&pool, "The house").await.unwrap();
         sqlx::query("INSERT INTO wiki_places (id, name) VALUES ('place_lake', 'Lake cabin')").execute(&pool).await.unwrap();
@@ -2064,7 +2064,7 @@ mod tests {
     /// The main link follows the rule: none with no links, the one subject
     /// linked, the first of several until the person chooses, and the first
     /// again when the chosen one is removed.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_main_link_follows_the_links(pool: PgPool) {
         let house = crate::api::things::create_thing(&pool, "The house").await.unwrap();
         let house_url = format!("/object/{}", house.id);

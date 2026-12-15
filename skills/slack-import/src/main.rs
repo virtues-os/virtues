@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(err, NOT_AN_EXPORT);
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_second_import_of_the_same_export_adds_nothing(pool: PgPool) {
         let path = temp_path("again.zip");
         export(&path, "");

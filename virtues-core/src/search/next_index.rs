@@ -509,7 +509,7 @@ mod tests {
     /// the live table is the one built beside it, at the new width with its
     /// HNSW index; the next table is empty and ready for another change; and
     /// the index records the new model, so search accepts its embedder.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn the_swap_makes_the_next_index_live(pool: PgPool) {
         reconcile_index_geometry(&pool, "m", 384).await.unwrap();
         insert_vector(&pool, 384).await.unwrap();
@@ -573,7 +573,7 @@ mod tests {
 
     /// A build for one model, then the next endpoint changes to another: the
     /// first build's vectors are in the wrong geometry, so it starts over.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_different_next_model_starts_over(pool: PgPool) {
         reconcile_index_geometry(&pool, "m", 384).await.unwrap();
         insert_vector(&pool, 384).await.unwrap();
@@ -588,7 +588,7 @@ mod tests {
     }
 
     /// A change called off (its endpoint removed) drops the partial build.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_called_off_change_drops_its_build(pool: PgPool) {
         reconcile_index_geometry(&pool, "m", 384).await.unwrap();
         insert_vector(&pool, 384).await.unwrap();

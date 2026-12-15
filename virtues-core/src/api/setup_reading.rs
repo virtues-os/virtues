@@ -205,7 +205,7 @@ mod tests {
 
     /// Each record lands on its own local day at its local minute, and the
     /// week leaves out what falls outside it.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn records_land_on_their_local_day_and_minute(pool: PgPool) {
         message(&pool, "m_before", at("2026-12-05 23:59")).await;
         message(&pool, "m_tue", at("2026-12-08 09:30")).await;
@@ -231,7 +231,7 @@ mod tests {
 
     /// A day of readings every minute keeps its true count and sends a
     /// bounded number of times, spread across the whole day.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_dense_day_sends_its_count_and_a_spread_of_times(pool: PgPool) {
         let start = at("2026-12-08 00:00");
         let mut tx = pool.begin().await.unwrap();

@@ -368,7 +368,7 @@ mod tests {
         .unwrap()
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn an_edited_photo_is_described_again_and_a_removed_one_keeps_only_its_note(pool: PgPool) {
         let mut first = photo("f1");
         first["asset_id"] = json!("file_1");
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!((r.0, r.1.as_deref(), r.5), (true, Some("file_1"), false));
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn an_unfavorited_photo_keeps_its_date_and_place_and_loses_its_picture(pool: PgPool) {
         let mut fav = photo("u1");
         fav["asset_id"] = json!("file_1");
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!((r.0, r.1.as_deref(), r.4.as_str()), (true, Some("file_2"), "pending"));
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn the_last_record_for_a_photo_decides_it(pool: PgPool) {
         let fav = |n: &str| {
             let mut p = photo(&format!("A1B2/L0/001#{n}"));
@@ -476,7 +476,7 @@ mod tests {
         assert!(!row(&pool, "A1B2/L0/001").await.5);
     }
 
-    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    #[sqlx::test(migrator = "virtues::database::EMBEDDED_MIGRATIONS")]
     async fn a_photo_deleted_on_the_server_does_not_store_its_picture_again(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_tombstones (source_table, source_stream_id, source_id) VALUES ('data_content_photo', $1, 'x')",

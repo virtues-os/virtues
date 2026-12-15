@@ -9,11 +9,12 @@
 //! Read-only. Editing is a separate surface with a separate lifecycle (a fork
 //! into the state root); nothing here writes.
 //!
-//! ## Why this is more careful than the face server
+//! ## Why this is more careful than the view server
 //!
-//! `faces.rs` serves from `<skill>/face/`, a directory that ships with the
-//! box. This serves from the skill folder itself, which for an authored or
-//! imported package lives in the **writable** state root — so the file tree is
+//! `skill_views.rs` serves one file, `view.html`, or the earlier
+//! `<skill>/face/` directory. This serves from the skill folder itself,
+//! which for an authored or imported package lives in the **writable**
+//! state root — so the file tree is
 //! partly attacker-influenced and the guards have to hold against a hostile
 //! layout, not just a careless path:
 //!

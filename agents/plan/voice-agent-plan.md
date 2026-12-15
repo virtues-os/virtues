@@ -11,12 +11,14 @@ voice agent in the chat on Grok Voice 3.0, a short spoken greeting after
 back-and-forth that can do what a chat can do ("add a task", "look this
 up", "find out and let me know"). Everything else here is proposed.
 
-This plan extends [request-feedback-plan.md](request-feedback-plan.md). That
-plan covers the silent path: the phone hears "Hey Virtues", buzzes, cuts the
-recording early, and `skills/spoken-requests` acts on the transcript a
-minute later. This plan adds a second path that answers out loud while you
-are still talking. The silent path stays as it is for anyone who leaves
-talk back off.
+This plan extended [request-feedback-plan.md](request-feedback-plan.md),
+whose silent path had the phone hear "Hey Virtues", buzz, cut the recording
+early, and `skills/spoken-requests` act on the transcript a minute later.
+That path was retired on 2026-12-14: a live session is now the only way a
+spoken request acts. With talk back off, the phone still buzzes and cuts
+the recording on the phrase, but nothing reads that recording for a
+request. The phone should stop listening for the phrase when talk back is
+off; that needs an iOS release.
 
 ## What it is for
 
@@ -195,12 +197,8 @@ With talk back on, the wake goes like this:
    model answers the request.
 5. The conversation continues until it ends (step 5 above).
 6. The recording chunk is still cut and uploaded as it is today. A chunk a
-   conversation ran in is marked `voice`, the mark is copied to its
-   transcript, and `skills/spoken-requests` skips that transcript, so the
-   request is not acted on twice. The whole chunk is skipped, up to five
-   minutes, and not only the conversation's span (gap 8).
-
-With talk back off, nothing changes from today's silent path.
+   conversation ran in is marked `voice` on its recording row. Nothing reads
+   transcripts for requests, so the request is not acted on twice.
 
 ### Greetings
 
@@ -500,7 +498,6 @@ Written 2026-12-09. Command surface 28.
 - **The span** (gap 8). A claimed wake is not cut and uploaded as a spoken
   request, and every chunk a voice session ran in carries `voice: true`,
   which `ios-ingest` copies into the stream row's metadata.
-  `skills/spoken-requests` does not read it yet.
 
 What is not built: a native session request over reach (gap 10), so a
 locked phone whose web view is asleep keeps the silent path.
@@ -592,11 +589,6 @@ Built and compiled for the simulator:
   recognition, and a session the wake phrase opened may hold anyone in the
   room, with nobody looking at the chat's undo card. Everything else a voice
   turn does can be undone in the app and runs as before.
-- **Spoken requests skip a recording a conversation ran in.** The phone
-  already marked the chunk and your server stored the mark; nothing read
-  it. Transcription now copies it to the transcript row and the
-  spoken-requests gate leaves that row out. A session still running when a
-  chunk is cut marks the next chunk too.
 - **The phrase does nothing during a session.** `WakePhrase` used to tap,
   buzz and cut a spoken request when it heard the phrase mid-session, the
   assistant's own voice from the speaker included.
@@ -729,12 +721,10 @@ Each has a proposed answer.
    counts as watched until it finishes, and its reply becomes an `answer`
    notice when no session is waiting for it.
 8. **The same request twice.** The recorder keeps recording during a
-   conversation, and the chunk then holds both sides of it. Built
-   2026-12-10 for the whole chunk: it is marked, and
-   `skills/spoken-requests` skips its transcript. Still to do: mark the
-   conversation's span, so a request said outside the conversation in the
-   same chunk is still read, and have transcription label the assistant's
-   voice so the day page does not quote it as yours.
+   conversation, and the chunk then holds both sides of it. Nothing reads
+   transcripts for requests since 2026-12-14, so it cannot be acted on
+   twice. Still to do: have transcription label the assistant's voice so
+   the day page does not quote it as yours.
 9. **False greetings.** Count spoken false greetings per hour of ordinary
    audio with the on-device check in place. Talk back is on by default
    (decision 4), so a high rate means tightening the check.
@@ -811,8 +801,7 @@ Each has a proposed answer.
    reach (gap 10), the composer button and the status bar. In the
    foreground only.
 4. **Talk back after "Hey Virtues".** Written 2026-12-09 ("What slice 4
-   built"). Left: `spoken-requests` skipping chunks marked `voice`, and
-   the locked phone (gap 10).
+   built"). Left: the locked phone (gap 10).
 5. **Greetings.** Built 2026-12-09 on your server, `api.virtues.com` and
    the phone (slice 4). Written and rendered on your server, downloaded to the
    phone, and rewritten when the name, style notes or voice change.
