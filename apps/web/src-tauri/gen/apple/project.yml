@@ -105,6 +105,8 @@ targets:
         # Both keys (Apple's documented one + the one the prod app used) for safety.
         NSFinancialDataUsageDescription: "Virtues reads your Apple Card, Apple Cash and connected account transactions to add them to your timeline."
         NSFinanceUsageDescription: "Virtues reads your Apple Card, Apple Cash and connected account transactions to add them to your timeline."
+        # The Lock Screen card (VirtuesControls/RecordingActivity.swift).
+        NSSupportsLiveActivities: true
         UIBackgroundModes:
           - location
           - audio
