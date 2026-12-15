@@ -574,6 +574,20 @@ public final class AudioRecorder: NSObject {
     if #available(iOS 18.0, *) {
       ControlCenter.shared.reloadControls(ofKind: Self.controlKind)
     }
+    syncActivity()
+  }
+
+  /// Bring the Lock Screen card in line (RecordingActivity.swift). It reads
+  /// the app state, so it always runs on the main thread.
+  private func syncActivity(heartbeat: Bool = false) {
+    guard #available(iOS 17.0, *) else { return }
+    if Thread.isMainThread {
+      RecordingActivity.sync(groupDefaults, heartbeat: heartbeat)
+    } else {
+      DispatchQueue.main.async { [weak self] in
+        RecordingActivity.sync(self?.groupDefaults, heartbeat: heartbeat)
+      }
+    }
   }
 
   // MARK: - Today's stretches (the widget's strip)
@@ -626,7 +640,11 @@ public final class AudioRecorder: NSObject {
   private func observeOverrideNote() {
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque(),
-      { _, _, _, _, _ in AudioRecorder.shared.reloadOverride(source: "control") },
+      { _, _, _, _, _ in
+        AudioRecorder.shared.reloadOverride(source: "control")
+        // The card's own buttons land here too: redraw it with the new state.
+        AudioRecorder.shared.syncActivity()
+      },
       AudioRecorder.overrideChangedNote as CFString, nil, .deliverImmediately)
   }
 
@@ -1646,6 +1664,7 @@ public final class AudioRecorder: NSObject {
       cachedLastGood = now.timeIntervalSince1970
       UserDefaults.standard.set(now.timeIntervalSince1970, forKey: lastGoodKey)
       groupDefaults?.set(now.timeIntervalSince1970, forKey: Self.heartbeatKey)
+      syncActivity(heartbeat: true)
       persistListening()
     }
     if nudgeFired {
@@ -2323,6 +2342,8 @@ public final class AudioRecorder: NSObject {
 
   @objc private func handleForeground() {
     interruptionHoldUntil = nil
+    // The one moment iOS lets the card start (RecordingActivity.swift).
+    syncActivity()
     // The one deliberate negative route read (see `pausePorts`): a missed
     // disconnect edge must not strand a user at home on "Paused · CarPlay".
     // If the read is wrong and the car is in fact there, the cost is one

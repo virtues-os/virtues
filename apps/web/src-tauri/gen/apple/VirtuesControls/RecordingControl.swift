@@ -75,6 +75,7 @@ struct VirtuesControls: WidgetBundle {
   var body: some Widget {
     RecordingControl()
     RecordingWidget()
+    RecordingActivityWidget()
   }
 }
 
