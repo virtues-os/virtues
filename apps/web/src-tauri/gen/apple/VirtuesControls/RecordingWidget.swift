@@ -2,14 +2,13 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// The Virtues widget: one sentence about recording, how current your server
-/// is, and today as a strip.
+/// The Virtues widget: the Lock Screen card's circle, words and button
+/// (RecordingCard in RecordingActivity.swift), on the Home Screen and as
+/// Lock Screen widgets.
 ///
-/// It reads like a log entry, not a dashboard: a serif line ("Recording since
-/// 7:02"), times instead of counts ("Up to date through 3:38", because a count
-/// of queued records means nothing to a person), and at most one action. On
-/// the Lock Screen a ring shows how much of today is accounted for, kept or
-/// muted by choice, so only a gap leaves it short.
+/// Small is the card stacked; medium adds today as a strip; large adds the
+/// pause lengths and one line on how current your server is. Like the card,
+/// it shows state and the action, never anything about the day.
 ///
 /// It runs in this extension's process and never touches the box or the
 /// outbox. It reads what the app writes into the App Group: the recorder's
@@ -18,7 +17,7 @@ import WidgetKit
 /// snapshot (`uploads.json`, reach/src/widget.rs).
 ///
 /// A recorder that dies cannot say so, so each timeline carries an entry
-/// `staleAfter` past the last heartbeat that reads "No word since 3:40".
+/// `staleAfter` past the last heartbeat that reads "Virtues stopped".
 /// While the app is alive the heartbeat moves every minute and the widget's
 /// own refresh replaces that entry before it shows. Tapping the widget opens
 /// the app, and opening it is the one thing that can restart the mic.
@@ -28,7 +27,7 @@ struct RecordingWidget: Widget {
       StatusView(entry: entry)
     }
     .configurationDisplayName("Recording")
-    .description("See whether Virtues is recording and how current your server is, with today as a strip.")
+    .description("See whether Virtues is recording, and pause or resume it.")
     .supportedFamilies([
       .systemSmall, .systemMedium, .systemLarge,
       .accessoryCircular, .accessoryRectangular, .accessoryInline,
@@ -116,11 +115,6 @@ struct Stretch: Identifiable {
   }
 }
 
-extension Array where Element == Stretch {
-  var keptSeconds: TimeInterval { filter(\.kept).reduce(0) { $0 + $1.end.timeIntervalSince($1.start) } }
-  var mutedSeconds: TimeInterval { filter { !$0.kept }.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) } }
-}
-
 // MARK: - Uploads
 
 /// `uploads.json`: per stream, what is queued and when the box last took it.
@@ -188,20 +182,24 @@ struct UploadSnapshot {
 // MARK: - Intent
 
 enum OverrideAction: String, AppEnum {
+  case pauseQuarter
   case pauseHour
+  case pauseOpen
   case recordHour
   case end
 
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Recording change"
   static let caseDisplayRepresentations: [OverrideAction: DisplayRepresentation] = [
+    .pauseQuarter: "Pause for 15 minutes",
     .pauseHour: "Pause for 1 hour",
+    .pauseOpen: "Pause until I resume",
     .recordHour: "Record for 1 hour",
     .end: "Back to your hours and places",
   ]
 }
 
-/// The widget's one action. An hour, the control's default; the control is
-/// where "until I resume" lives.
+/// The buttons on the widget and the Lock Screen card. A pause or a record
+/// replaces whatever override is running.
 struct OverrideIntent: AppIntent {
   static let title: LocalizedStringResource = "Change recording"
   static let isDiscoverable = false
@@ -218,7 +216,9 @@ struct OverrideIntent: AppIntent {
   func perform() async throws -> some IntentResult {
     guard RecordingState.read(length: .oneHour).enabled else { return .result() }
     switch action {
+    case .pauseQuarter: OverrideStore.set("silence", minutes: 15)
     case .pauseHour: OverrideStore.set("silence", minutes: 60)
+    case .pauseOpen: OverrideStore.set("silence", minutes: nil)
     case .recordHour: OverrideStore.set("record", minutes: 60)
     case .end: OverrideStore.clear()
     }
@@ -228,20 +228,40 @@ struct OverrideIntent: AppIntent {
 
 // MARK: - Views
 
-/// The app's own faces, bundled in this extension (UIAppFonts).
-private enum Face {
-  static func serif(_ size: CGFloat, _ style: Font.TextStyle) -> Font {
-    .custom("EBGaramond-Regular", size: size, relativeTo: style)
-  }
-  static func mono(_ size: CGFloat, _ style: Font.TextStyle) -> Font {
-    .custom("IBMPlexMono-Regular", size: size, relativeTo: style)
-  }
-}
-
 /// A server out of reach this long is worth a sentence; shorter is a blip.
 private let unreachableNotice: TimeInterval = 30 * 60
 /// A stream this far behind gets named.
 private let behindNotice: TimeInterval = 2 * 3600
+
+extension StatusEntry {
+  /// This entry in the card's terms, so the widget and the card read alike.
+  var cardState: RecordingActivityAttributes.ContentState {
+    let s = state
+    if !s.enabled {
+      return .init(mode: "off", since: nil, until: nil, rule: nil, overridden: false)
+    }
+    if s.carPlay {
+      return .init(mode: "carplay", since: nil, until: nil, rule: nil, overridden: false)
+    }
+    if s.override == "silence" {
+      return .init(mode: "paused", since: nil, until: s.until, rule: nil, overridden: false)
+    }
+    if let rule = s.rule, s.override != "record" {
+      return .init(mode: "muted", since: nil, until: nil, rule: rule, overridden: false)
+    }
+    return .init(
+      mode: "recording", since: recordingSince, until: nil, rule: nil,
+      overridden: s.override == "record")
+  }
+
+  /// When the current kept stretch began, while it is still running.
+  private var recordingSince: Date? {
+    guard let last = day.last, last.kept, date.timeIntervalSince(last.end) < 5 * 60 else {
+      return nil
+    }
+    return last.start
+  }
+}
 
 struct StatusView: View {
   @Environment(\.widgetFamily) private var family
@@ -251,11 +271,15 @@ struct StatusView: View {
     content.containerBackground(.background, for: .widget)
   }
 
+  private var card: RecordingCard {
+    RecordingCard(state: entry.cardState, stale: entry.stale, glass: false)
+  }
+
   @ViewBuilder private var content: some View {
     switch family {
     case .accessoryCircular: circular
     case .accessoryRectangular: rectangular
-    case .accessoryInline: Label { line } icon: { Image("virtues.mark") }
+    case .accessoryInline: Label { Text(card.title) } icon: { card.icon }
     case .systemSmall: small
     case .systemMedium: medium
     default: large
@@ -265,22 +289,29 @@ struct StatusView: View {
   // MARK: Lock Screen
 
   private var circular: some View {
-    Gauge(value: coverage) {
-      EmptyView()
-    } currentValueLabel: {
-      Image("virtues.mark").font(.title3)
+    ZStack {
+      AccessoryWidgetBackground()
+      VStack(spacing: 1) {
+        card.icon.font(.title3)
+        Text(word).font(.system(size: 11, weight: .semibold))
+      }
     }
-    .gaugeStyle(.accessoryCircularCapacity)
     .widgetAccentable()
+  }
+
+  /// The circular widget's one word.
+  private var word: String {
+    if card.stale { return "Stopped" }
+    if card.off { return "Off" }
+    return card.recording ? "On" : "Paused"
   }
 
   private var rectangular: some View {
     VStack(alignment: .leading, spacing: 1) {
-      Label { line } icon: { Image("virtues.mark") }
-        .font(.headline)
-        .widgetAccentable()
-      uploadLine.font(.caption).foregroundStyle(.secondary)
+      Text(card.title).font(.headline).widgetAccentable()
+      card.detail.font(.caption).foregroundStyle(.secondary)
     }
+    .lineLimit(1)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -288,172 +319,71 @@ struct StatusView: View {
 
   private var small: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if let until = countdownEnd {
-        countdown(until)
-      } else {
-        HStack { Spacer(); mark }
-        Spacer(minLength: 4)
-        sentence(22)
-        if let d = detail { d.font(.caption).foregroundStyle(.secondary).padding(.top, 4) }
-        Spacer(minLength: 6)
-        // Stale needs its room for the sentence; uploads are not the news.
-        if let b = actionButton {
-          b
-        } else if !entry.stale {
-          uploadLine.font(.caption).foregroundStyle(.secondary)
-        }
-      }
+      card.circle(size: 44)
+      Spacer(minLength: 6)
+      card.lines
+      card.action(fill: true).padding(.top, 10)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
   }
 
+  private var row: some View {
+    HStack(spacing: 12) {
+      card.circle(size: 50)
+      card.lines
+      Spacer(minLength: 8)
+      card.button
+    }
+  }
+
   private var medium: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .firstTextBaseline) {
-        if let until = countdownEnd {
-          Text("Paused").font(Face.serif(22, .title2))
-          Text(timerInterval: entry.date...until, countsDown: true)
-            .font(Face.mono(15, .subheadline)).foregroundStyle(.secondary)
-        } else {
-          sentence(22)
-        }
-        Spacer(minLength: 8)
-        mark
-      }
-      (detail ?? totals).font(.caption).foregroundStyle(.secondary).padding(.top, 2)
+      row
       Spacer(minLength: 8)
       DayView(day: entry.day, now: entry.date)
-      HStack(alignment: .firstTextBaseline) {
-        uploadLine.font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        Spacer(minLength: 8)
-        actionButton
-      }
-      .padding(.top, 6)
     }
   }
 
   private var large: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .firstTextBaseline) {
-        if let until = countdownEnd {
-          Text("Paused").font(Face.serif(24, .title2))
-          Text(timerInterval: entry.date...until, countsDown: true)
-            .font(Face.mono(16, .subheadline)).foregroundStyle(.secondary)
-        } else {
-          sentence(24)
-        }
-        Spacer(minLength: 8)
-        mark
-      }
-      (detail ?? totals).font(.caption).foregroundStyle(.secondary).padding(.top, 3)
-      DayView(day: entry.day, now: entry.date).padding(.top, 14)
-      ledger.padding(.top, 16)
-      Spacer(minLength: 6)
-      HStack {
-        if let notice = behindSentence {
-          notice.font(.caption).foregroundStyle(.secondary).lineLimit(2)
-        }
-        Spacer(minLength: 8)
-        actionButton
-      }
-    }
-  }
-
-  // MARK: Pieces
-
-  private var mark: some View {
-    Image("virtues.mark")
-      .font(.body)
-      .foregroundStyle(entry.stale ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
-      .opacity(entry.state.keeping || entry.stale ? 1 : 0.35)
-      .widgetAccentable()
-  }
-
-  private func sentence(_ size: CGFloat) -> some View {
-    line
-      .font(Face.serif(size, .title2))
-      .lineLimit(2)
-      .minimumScaleFactor(0.8)
-  }
-
-  /// The one sentence. Fragments, so no period.
-  private var line: Text {
-    let s = entry.state
-    if entry.stale, let beat = s.heartbeat { return Text("No word since \(when(beat))") }
-    if !s.enabled { return Text("Recording is off") }
-    if s.carPlay { return Text("Paused for CarPlay") }
-    switch s.override {
-    case "silence":
-      return s.until.map { Text("Paused until \(when($0))") } ?? Text("Paused")
-    case "record":
-      return s.until.map { Text("Recording until \(when($0))") } ?? Text("Recording anyway")
-    default: break
-    }
-    switch s.rule {
-    case "schedule": return Text("Muted by your hours")
-    case "place": return Text("Muted at this place")
-    default: return recordingSince.map { Text("Recording since \(when($0))") } ?? Text("Recording")
-    }
-  }
-
-  private var detail: Text? {
-    let s = entry.state
-    if entry.stale { return Text("Open Virtues to start recording again") }
-    if !s.enabled { return Text("Turn it on in Virtues") }
-    if s.carPlay { return Text("Recording picks up again after CarPlay disconnects") }
-    if s.override == "silence", s.until == nil { return Text("Until you resume") }
-    if s.override == "record" { return Text("Through your hours and places") }
-    return nil
-  }
-
-  /// A running pause with an end: shown as a countdown, which ticks with no
-  /// refreshes at all.
-  private var countdownEnd: Date? {
-    let s = entry.state
-    guard !entry.stale, s.enabled, !s.carPlay, s.override == "silence",
-          let u = s.until, u > entry.date else { return nil }
-    return u
-  }
-
-  private func countdown(_ until: Date) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Text("Paused").font(.caption).foregroundStyle(.secondary)
-        Spacer()
-        mark
-      }
-      Spacer(minLength: 4)
-      Text(timerInterval: entry.date...until, countsDown: true)
-        .font(Face.mono(26, .title))
+      row
+      DayView(day: entry.day, now: entry.date).padding(.top, 18)
+      Spacer(minLength: 12)
+      choices
+      uploadLine
+        .font(.footnote)
+        .foregroundStyle(.secondary)
         .lineLimit(1)
-        .minimumScaleFactor(0.7)
-      Text("until \(when(until))").font(.caption).foregroundStyle(.secondary)
-      Spacer(minLength: 6)
-      actionButton
+        .padding(.top, 14)
     }
   }
 
-  /// When the current kept stretch began, while it is still running.
-  private var recordingSince: Date? {
-    guard let last = entry.day.last, last.kept,
-          entry.date.timeIntervalSince(last.end) < 5 * 60 else { return nil }
-    return last.start
+  /// The pause lengths, while recording or paused. Paused, a choice
+  /// replaces the running pause.
+  @ViewBuilder private var choices: some View {
+    let mode = entry.cardState.mode
+    if !entry.stale, mode == "recording" || mode == "paused" {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(mode == "paused" ? "Pause longer" : "Pause for")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+        if mode == "recording" {
+          HStack(spacing: 8) {
+            card.pill("15 min", .pauseQuarter, filled: false, fill: true)
+            card.pill("1 hour", .pauseHour, filled: false, fill: true)
+          }
+          card.pill("Until I resume", .pauseOpen, filled: false, fill: true)
+        } else {
+          HStack(spacing: 8) {
+            card.pill("1 hour", .pauseHour, filled: false, fill: true)
+            card.pill("Until I resume", .pauseOpen, filled: false, fill: true)
+          }
+        }
+      }
+    }
   }
 
-  private var totals: Text {
-    let kept = entry.day.keptSeconds, muted = entry.day.mutedSeconds
-    if kept < 60 && muted < 60 { return Text("Nothing kept yet today") }
-    let k = Text("\(span(kept)) kept today")
-    return muted >= 60 ? Text("\(k) · \(span(muted)) muted") : k
-  }
-
-  /// Share of today accounted for, kept or muted by choice. Only gaps cost.
-  private var coverage: Double {
-    let elapsed = entry.date.timeIntervalSince(Calendar.current.startOfDay(for: entry.date))
-    guard elapsed > 0 else { return 0 }
-    return Swift.min(1, (entry.day.keptSeconds + entry.day.mutedSeconds) / elapsed)
-  }
-
+  /// How current your server is, or the stream that is behind.
   private var uploadLine: Text {
     guard let u = entry.uploads, !u.streams.isEmpty else {
       return Text("Upload status shows after the next sync")
@@ -473,73 +403,11 @@ struct StatusView: View {
     return Text("Up to date through \(when(u.through))")
   }
 
-  private var ledger: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      Text("On your server through").font(.caption).foregroundStyle(.secondary)
-      Divider()
-      if let u = entry.uploads, !u.streams.isEmpty {
-        ForEach(u.streams.prefix(7)) { s in
-          let t = u.through(s)
-          HStack {
-            Text(s.name).font(.subheadline)
-            Spacer()
-            when(t)
-              .font(Face.mono(13, .subheadline))
-              .foregroundStyle(
-                entry.date.timeIntervalSince(t) >= behindNotice
-                  ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-          }
-        }
-      } else {
-        Text("Upload status shows after the next sync").font(.caption).foregroundStyle(.secondary)
-      }
-    }
-  }
-
-  /// The furthest-behind stream, named, when it is hours behind.
-  private var behindSentence: Text? {
-    guard let u = entry.uploads else { return nil }
-    if let since = u.unreachableSince, entry.date.timeIntervalSince(since) >= unreachableNotice {
-      return Text("Can't reach your server since \(when(since)).")
-    }
-    guard let worst = u.streams.min(by: { u.through($0) < u.through($1) }) else { return nil }
-    let t = u.through(worst)
-    guard entry.date.timeIntervalSince(t) >= behindNotice else { return nil }
-    return Text("\(worst.name) hasn't reached your server since \(when(t)).")
-  }
-
-  /// The one action, as plain text: Pause, Resume, Record, or Mute again.
-  private var actionButton: AnyView? {
-    let s = entry.state
-    guard !entry.stale, s.enabled, !s.carPlay else { return nil }
-    let (action, title): (OverrideAction, String)
-    switch (s.override, s.rule) {
-    case ("silence", _): (action, title) = (.end, "Resume")
-    case ("record", _): (action, title) = (.end, "Mute again")
-    case (_, .some): (action, title) = (.recordHour, "Record 1 hr")
-    default:
-      // Small has no room for Pause beside the sentence; the control has it.
-      if family == .systemSmall { return nil }
-      (action, title) = (.pauseHour, "Pause 1 hr")
-    }
-    return AnyView(
-      Button(intent: OverrideIntent(action)) {
-        Text(title).font(.caption.weight(.semibold))
-      }
-      .buttonStyle(.plain)
-      .foregroundStyle(.tint))
-  }
-
   /// A time today, or a date for anything older.
   private func when(_ d: Date) -> Text {
     Calendar.current.isDate(d, inSameDayAs: entry.date)
       ? Text(d, format: .dateTime.hour().minute())
       : Text(d, format: .dateTime.month(.abbreviated).day())
-  }
-
-  private func span(_ seconds: TimeInterval) -> String {
-    Duration.seconds(seconds).formatted(
-      .units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 2))
   }
 }
 
