@@ -22,6 +22,7 @@ pub mod feedback;
 pub mod imports;
 pub mod library;
 pub mod mcp;
+pub mod morning;
 pub mod pages;
 pub(crate) mod ranged;
 pub mod tasks;

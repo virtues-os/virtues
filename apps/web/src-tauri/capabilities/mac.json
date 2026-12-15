@@ -54,6 +54,8 @@
     "allow-server-install-start",
     "allow-server-install-status",
     "allow-finish-opening",
+    "allow-morning-card-size",
+    "allow-morning-card-done",
     "allow-move-to-applications",
     "core:default",
     "reach:default",

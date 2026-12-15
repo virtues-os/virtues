@@ -6,6 +6,7 @@
  */
 
 import type { BookmarkPiece } from '$lib/bookmarks/api';
+import type { Morning } from '$lib/morning/morning';
 import { sanitizeUrl } from '$lib/utils/urlUtils';
 
 import { noteRequestId } from '$lib/log';
@@ -3526,6 +3527,11 @@ export function updateUiPreferences(patch: Record<string, unknown>): Promise<voi
 	});
 	uiPreferencesWrite = write.catch(() => {});
 	return write;
+}
+
+/** Yesterday's page and today's calendar, for the Mac's morning card (`server/api/morning.rs`). */
+export function getMorning(): Promise<Morning> {
+	return apiGet<Morning>('/api/morning');
 }
 
 // ── Changed lately (Settings) ────────────────────────────────────────────────

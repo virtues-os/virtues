@@ -25,7 +25,8 @@
 	import Button from "$lib/components/Button.svelte";
 	import MacPermissions from "$lib/components/devices/MacPermissions.svelte";
 	import { createResource } from "$lib/utils/resource.svelte";
-	import { listDevices, mintCollectorToken } from "$lib/api/client";
+	import { getAssistantProfile, listDevices, mintCollectorToken, updateUiPreferences } from "$lib/api/client";
+	import Switch from "$lib/components/settings/Switch.svelte";
 	import { isTauri, isMacOS } from "$lib/utils/platform";
 	import WebPagesSection from "$lib/components/settings/WebPagesSection.svelte";
 	import { webPages } from "$lib/stores/webPages.svelte";
@@ -157,6 +158,27 @@
 
 	function relaunch() {
 		if (!uploadsHold("relaunch", () => void applyAppUpdate())) void applyAppUpdate();
+	}
+
+	// ── The morning card (src-tauri/src/morning_card.rs) ─────────────────────
+	// On unless turned off. Null until the profile is read; the switch waits.
+	let morningCard = $state<boolean | null>(null);
+	$effect(() => {
+		if (!localMac) return;
+		getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>()
+			.then((p) => (morningCard = p?.ui_preferences?.morning_card !== "off"))
+			.catch((e) => console.error("[device] could not read the morning card setting:", e));
+	});
+
+	async function setMorningCard(on: boolean) {
+		const before = morningCard;
+		morningCard = on;
+		try {
+			await updateUiPreferences({ morning_card: on ? "on" : "off" });
+		} catch (e) {
+			morningCard = before;
+			console.error("[device] could not save the morning card setting:", e);
+		}
 	}
 
 	const queued = $derived((status?.pendingEvents ?? 0) + (status?.pendingMessages ?? 0));
@@ -334,6 +356,17 @@
 			</section>
 
 			{#if webPages.available}<WebPagesSection />{/if}
+
+			<section class="group" id="setting-morning-card">
+				<h2 class="settings-label">Mornings</h2>
+				<div class="row">
+					<span>
+						Morning card
+						<span class="note">Once a morning, a card in the corner of your screen shows yesterday's page and today's calendar.</span>
+					</span>
+					<Switch checked={morningCard ?? false} label="Morning card" disabled={morningCard === null} onchange={setMorningCard} />
+				</div>
+			</section>
 
 			<section class="group" id="setting-the-app">
 				<h2 class="settings-label">The app</h2>

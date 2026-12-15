@@ -122,6 +122,10 @@ const APP_COMMANDS: &[&str] = &[
     // The first launch's opening hands over to the app's window (desktop,
     // opening.rs).
     "finish_opening",
+    // The morning card sizes its window and puts itself away (macOS,
+    // morning_card.rs).
+    "morning_card_size",
+    "morning_card_done",
     // Begin in the opening moves the app into Applications (macOS,
     // app_location.rs).
     "move_to_applications",

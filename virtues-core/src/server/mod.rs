@@ -753,6 +753,8 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         .merge(api::mcp::routes(state))
         .merge(api::settings::routes())
         .merge(api::wiki::routes())
+        // Yesterday's page and today's calendar, for the Mac's morning card.
+        .merge(api::morning::routes())
         .merge(api::chat::routes())
         .merge(api::drive::routes())
         .merge(api::feedback::routes())

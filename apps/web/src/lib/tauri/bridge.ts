@@ -1136,6 +1136,52 @@ export async function onSummon(handler: () => void): Promise<() => void> {
 	}
 }
 
+// ─── The morning card ───────────────────────────────────────────────────────
+//
+// A card in the corner of the Mac's screen once a morning: yesterday's page
+// and today's calendar (src-tauri/src/morning_card.rs, routes/(card)/morning-card).
+
+/**
+ * The card's size in points. The Mac keeps its window this size in the lower
+ * right corner of the screen, and shows it on the first call.
+ */
+export async function morningCardSize(width: number, height: number): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	try {
+		await invoke('morning_card_size', { width, height });
+	} catch (e) {
+		console.error('[tauri] could not size the morning card:', e);
+	}
+}
+
+/** Put the card away until tomorrow. With `route`, the app's window opens there. */
+export async function morningCardDone(route?: string): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	try {
+		await invoke('morning_card_done', { route: route ?? null });
+	} catch (e) {
+		console.error('[tauri] could not put the morning card away:', e);
+	}
+}
+
+/**
+ * Run `handler` with the route the morning card asks the app's window to
+ * open. The native side has shown and focused the window by then. Returns an
+ * unlisten function.
+ */
+export async function onOpenRoute(handler: (route: string) => void): Promise<() => void> {
+	if (!isTauri) return () => {};
+	try {
+		const { listen } = await import('@tauri-apps/api/event');
+		return await listen<string>('virtues://open-route', (e) => handler(e.payload));
+	} catch (e) {
+		console.error('[tauri] could not listen for routes to open:', e);
+		return () => {};
+	}
+}
+
 // ─── The pairing door ────────────────────────────────────────────────────────
 //
 // Pairing is structurally LAN-only (a device can't use iroh until it's

@@ -20,7 +20,7 @@ use std::time::Duration;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const LABEL: &str = "opening";
+pub(crate) const LABEL: &str = "opening";
 
 /// The file whose presence means the opening has played on this Mac.
 fn seen_marker() -> PathBuf {

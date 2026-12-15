@@ -56,6 +56,7 @@
 		canDictate,
 		canOpenInspector,
 		openInspector,
+		onOpenRoute,
 	} from "$lib/tauri/bridge";
 	import { beginDictation, endDictation, dictationListening } from "$lib/tauri/dictation";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
@@ -210,6 +211,19 @@
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks(openWebFromClick));
+	// The Mac's morning card opens yesterday's page here (src-tauri/src/morning_card.rs).
+	onMount(() => {
+		let stop: (() => void) | undefined;
+		let gone = false;
+		void onOpenRoute((route) => windowShellStore.open(route, { focusExisting: true })).then((unlisten) => {
+			if (gone) unlisten();
+			else stop = unlisten;
+		});
+		return () => {
+			gone = true;
+			stop?.();
+		};
+	});
 	// "Hey Virtues" is the iPhone app's, so its listener loads after the first paint.
 	onMount(() => {
 		let stop: (() => void) | undefined;

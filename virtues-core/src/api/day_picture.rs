@@ -408,8 +408,20 @@ pub(crate) fn holds_cover(md: &str) -> bool {
     cover_lines(&lines).is_some_and(|(start, end)| is_band(&lines[start..end]))
 }
 
+/// The page's cover image, `/api/drive/files/{id}/download`.
+pub fn cover_src(md: &str) -> Option<String> {
+    let lines: Vec<&str> = md.lines().collect();
+    let (start, end) = cover_lines(&lines)?;
+    lines[start..end]
+        .iter()
+        .filter_map(|l| figure_field(l.trim()))
+        .find(|(k, _)| k == "src")
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 /// The caption on the page's cover, as words.
-fn cover_caption(md: &str) -> Option<String> {
+pub(crate) fn cover_caption(md: &str) -> Option<String> {
     let lines: Vec<&str> = md.lines().collect();
     let (start, end) = cover_lines(&lines)?;
     lines[start..end]

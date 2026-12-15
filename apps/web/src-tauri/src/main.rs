@@ -15,6 +15,7 @@ mod browser_host;
 mod web_pages;
 mod chatgpt_plan;
 mod local_agents;
+mod morning_card;
 mod opening;
 mod server_install;
 #[cfg(target_os = "macos")]
@@ -35,6 +36,7 @@ use chatgpt_plan::chatgpt_sign_in;
 use local_agents::{local_agent_snapshot, local_agent_stores};
 use app_location::move_to_applications;
 use opening::finish_opening;
+use morning_card::{morning_card_done, morning_card_size};
 use server_install::{server_install_start, server_install_status};
 
 use serde::{Deserialize, Serialize};
@@ -1682,9 +1684,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         let mut last_visible = std::time::Instant::now();
         const HIDDEN_APPLY_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 3600);
         let mut notices = NoticeNotifier::default();
+        let mut morning = morning_card::MorningCard::default();
         loop {
             refresh_tray(&app, items.clone());
             notices.tick(&app);
+            morning.tick(&app);
             let any_visible = app
                 .webview_windows()
                 .values()
@@ -2035,6 +2039,8 @@ fn main() {
             server_install_start,
             server_install_status,
             finish_opening,
+            morning_card_size,
+            morning_card_done,
             move_to_applications,
         ])
         .setup(|app| {
