@@ -21,7 +21,8 @@ struct RecordingActivityAttributes: ActivityAttributes {
   /// this in the other process.
   struct ContentState: Codable, Hashable {
     /// "recording", "paused" (by you), "muted" (your hours or a place), or
-    /// "carplay".
+    /// "carplay". The Home Screen widget also draws "off"; the card ends
+    /// instead.
     var mode: String
     var since: Date?
     var until: Date?
@@ -60,9 +61,13 @@ private let paper = Color(red: 0.984, green: 0.980, blue: 0.969)
 private let claret = Color(red: 0.541, green: 0.169, blue: 0.227)
 private let ink = Color(red: 0.114, green: 0.141, blue: 0.200)
 
+/// The card's parts, shared by the Lock Screen card and the Home Screen
+/// widget (RecordingWidget.swift). `glass` is the Lock Screen's dark card;
+/// off it, the parts take the widget's own light or dark background.
 struct RecordingCard: View {
   let state: RecordingActivityAttributes.ContentState
   let stale: Bool
+  var glass = true
 
   var body: some View {
     HStack(spacing: 12) {
@@ -82,9 +87,10 @@ struct RecordingCard: View {
   // MARK: Pieces
 
   var recording: Bool { !stale && state.mode == "recording" }
+  var off: Bool { !stale && state.mode == "off" }
 
   var icon: Image {
-    Image(systemName: stale ? "mic.slash.fill" : recording ? "mic.fill" : "pause.fill")
+    Image(systemName: stale || off ? "mic.slash.fill" : recording ? "mic.fill" : "pause.fill")
   }
 
   var tint: Color { recording ? .red : .orange }
@@ -92,6 +98,7 @@ struct RecordingCard: View {
   func circle(size: CGFloat) -> some View {
     Circle()
       .fill(paper)
+      .overlay(Circle().strokeBorder(ink.opacity(0.08), lineWidth: 1))
       .frame(width: size, height: size)
       .overlay(icon.font(.system(size: size * 0.4)).foregroundStyle(claret))
   }
@@ -103,13 +110,14 @@ struct RecordingCard: View {
       detail
     }
     .font(.system(size: 15))
-    .foregroundStyle(.white.opacity(0.72))
-    .lineLimit(1)
+    .foregroundStyle(glass ? AnyShapeStyle(.white.opacity(0.72)) : AnyShapeStyle(.secondary))
+    .lineLimit(glass ? 1 : 2)
     .minimumScaleFactor(0.85)
   }
 
   var title: String {
     if stale { return "Virtues stopped" }
+    if off { return "Virtues is off" }
     return recording ? "Virtues recording" : "Virtues paused"
   }
 
@@ -130,6 +138,8 @@ struct RecordingCard: View {
         Text(state.rule == "place" ? "At this place" : "By your hours")
       case "carplay":
         Text("While CarPlay is connected")
+      case "off":
+        Text("Turn it on in Virtues")
       default:
         EmptyView()
       }
@@ -145,31 +155,58 @@ struct RecordingCard: View {
   }
 
   /// Pause while recording, Resume while paused, Record while your hours or
-  /// a place mute it. No button for CarPlay or a stopped recorder.
-  @ViewBuilder var button: some View {
+  /// a place mute it. No button for CarPlay, off, or a stopped recorder.
+  var button: some View { action() }
+
+  @ViewBuilder func action(fill: Bool = false) -> some View {
     if !stale {
       switch state.mode {
       case "recording":
-        pill("Pause", state.overridden ? .end : .pauseHour, filled: false)
+        pill("Pause", state.overridden ? .end : .pauseHour, filled: false, fill: fill)
       case "paused":
-        pill("Resume", .end, filled: true)
+        pill("Resume", .end, filled: true, fill: fill)
       case "muted":
-        pill("Record", .recordHour, filled: false)
+        pill("Record", .recordHour, filled: false, fill: fill)
       default:
         EmptyView()
       }
     }
   }
 
-  private func pill(_ label: String, _ action: OverrideAction, filled: Bool) -> some View {
+  /// One button. `filled` marks the way back to recording; `fill` stretches
+  /// it across a small widget.
+  func pill(_ label: String, _ action: OverrideAction, filled: Bool, fill: Bool = false)
+    -> some View
+  {
     Button(intent: OverrideIntent(action)) {
       Text(label)
-        .font(.system(size: 16, weight: .semibold))
+        .font(.system(size: glass ? 16 : 15, weight: .semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
         .padding(.horizontal, 16)
-        .frame(height: 50)
-        .background(Capsule().fill(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.2))))
-        .foregroundStyle(filled ? ink : .white)
+        .frame(maxWidth: fill ? .infinity : nil)
+        .frame(height: glass ? 50 : 40)
+        .background(Capsule().fill(pillFill(filled)))
+        .foregroundStyle(pillText(filled))
     }
     .buttonStyle(.plain)
+  }
+
+  private func pillFill(_ filled: Bool) -> AnyShapeStyle {
+    switch (glass, filled) {
+    case (true, true): return AnyShapeStyle(.white)
+    case (true, false): return AnyShapeStyle(.white.opacity(0.2))
+    case (false, true): return AnyShapeStyle(.primary)
+    case (false, false): return AnyShapeStyle(.primary.opacity(0.08))
+    }
+  }
+
+  private func pillText(_ filled: Bool) -> AnyShapeStyle {
+    switch (glass, filled) {
+    case (true, true): return AnyShapeStyle(ink)
+    case (true, false): return AnyShapeStyle(.white)
+    case (false, true): return AnyShapeStyle(.background)
+    case (false, false): return AnyShapeStyle(.primary)
+    }
   }
 }

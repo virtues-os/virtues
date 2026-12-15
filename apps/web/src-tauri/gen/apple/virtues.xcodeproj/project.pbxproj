@@ -27,7 +27,6 @@
 		7810E5F59C404B95A7196C5C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5B092C578E3C4905A6C7B720 /* Assets.xcassets */; };
 		A8823CA8E43746259E7EE9F0 /* RecordingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE8B08D6147A4A369FCCB3F9 /* RecordingWidget.swift */; };
 		EEC5400035696A08E9DDAEAA /* RecordingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A79821BD62870D2464870B5E /* RecordingActivity.swift */; };
-		3BC95B235C054DDE9F260395 /* EBGaramond-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 67122691240A465A872FD49E /* EBGaramond-Regular.ttf */; };
 		22771402F4294C17979E73EA /* IBMPlexMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5D2C27F950304B07949963F9 /* IBMPlexMono-Regular.ttf */; };
 /* End PBXBuildFile section */
 
@@ -84,7 +83,6 @@
 		5B092C578E3C4905A6C7B720 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CE8B08D6147A4A369FCCB3F9 /* RecordingWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingWidget.swift; sourceTree = "<group>"; };
 		A79821BD62870D2464870B5E /* RecordingActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingActivity.swift; sourceTree = "<group>"; };
-		67122691240A465A872FD49E /* EBGaramond-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = EBGaramond-Regular.ttf; sourceTree = "<group>"; };
 		5D2C27F950304B07949963F9 /* IBMPlexMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = IBMPlexMono-Regular.ttf; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -206,7 +204,6 @@
 			isa = PBXGroup;
 			children = (
 				5B092C578E3C4905A6C7B720 /* Assets.xcassets */,
-				67122691240A465A872FD49E /* EBGaramond-Regular.ttf */,
 				5D2C27F950304B07949963F9 /* IBMPlexMono-Regular.ttf */,
 				B90D139F7C49401F98465221 /* RecordingControl.swift */,
 				CE8B08D6147A4A369FCCB3F9 /* RecordingWidget.swift */,
@@ -311,7 +308,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				7810E5F59C404B95A7196C5C /* Assets.xcassets in Resources */,
-				3BC95B235C054DDE9F260395 /* EBGaramond-Regular.ttf in Resources */,
 				22771402F4294C17979E73EA /* IBMPlexMono-Regular.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
