@@ -2043,28 +2043,6 @@ mod tests {
         }
     }
 
-    /// The indexed unit is a DOCUMENT — the thing a human would call "a thing".
-    /// Never a piece of one, and never a measurement.
-    ///
-    /// This is the guard for the bug that made search bad: we indexed each chat
-    /// TURN as its own document, so nearly all of the corpus's chunks were
-    /// fragments. Asked whether the one-word message "theme" concerned a dentist
-    /// appointment, the cross-encoder had nothing to judge and hedged at +0.91 — a
-    /// hair under an unrelated address record at +0.99. A fragment cannot be judged, and no amount of
-    /// reranking rescues a corpus made of them.
-    #[test]
-    /// `extra_where` is spliced RAW after the WHERE clause, so it must carry its
-    /// own `AND`. Forget it, and Postgres says `syntax error at or near "t"` — at
-    /// runtime, on the box, where the caller logs a warning and carries on.
-    ///
-    /// That is not hypothetical. `activity_app_session` shipped without the `AND`,
-    /// so app sessions vanished from every day the moment they were added, and the
-    /// nightly cron reported success throughout. A day assembled from a hole is a
-    /// day the LLM then writes a confident account of.
-    ///
-    /// The template lives in `api::wiki_streams::get_day_sources`. This test is the only
-    /// thing standing between that convention and the next person who writes a
-    /// filter that reads perfectly well in isolation.
     /// `is_activation_signal` sat on all 22 record types, read by nobody, while the
     /// day summary asked an LLM to narrate every day that contained nothing but a
     /// heartbeat. A field with no reader is not a design; it is a comment that
@@ -2111,6 +2089,18 @@ mod tests {
         );
     }
 
+    /// `extra_where` is spliced RAW after the WHERE clause, so it must carry its
+    /// own `AND`. Forget it, and Postgres says `syntax error at or near "t"` — at
+    /// runtime, on the box, where the caller logs a warning and carries on.
+    ///
+    /// That is not hypothetical. `activity_app_session` shipped without the `AND`,
+    /// so app sessions vanished from every day the moment they were added, and the
+    /// nightly cron reported success throughout. A day assembled from a hole is a
+    /// day the LLM then writes a confident account of.
+    ///
+    /// The template lives in `api::wiki_streams::get_day_sources`. This test is the only
+    /// thing standing between that convention and the next person who writes a
+    /// filter that reads perfectly well in isolation.
     #[test]
     fn extra_where_carries_its_own_and() {
         for o in registered_record_types() {
@@ -2179,6 +2169,15 @@ mod tests {
         }
     }
 
+    /// The indexed unit is a DOCUMENT — the thing a human would call "a thing".
+    /// Never a piece of one, and never a measurement.
+    ///
+    /// This is the guard for the bug that made search bad: we indexed each chat
+    /// TURN as its own document, so nearly all of the corpus's chunks were
+    /// fragments. Asked whether the one-word message "theme" concerned a dentist
+    /// appointment, the cross-encoder had nothing to judge and hedged at +0.91 — a
+    /// hair under an unrelated address record at +0.99. A fragment cannot be judged, and no amount of
+    /// reranking rescues a corpus made of them.
     #[test]
     fn the_indexed_unit_is_a_document() {
         let indexed: Vec<&str> = get_searchable_record_types()
