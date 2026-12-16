@@ -3,7 +3,7 @@ name = "virtues-iroh-ffi"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+license = "MIT"
 
 # uniffi wrapper that exposes `virtues-iroh`'s VirtuesIrohClient to Swift (the
 # Mac collector, apps/mac-source) and Kotlin (Android later). It reuses the Rust

@@ -2,7 +2,7 @@
 name = "virtues-loader"
 version = "0.1.0"
 edition = "2021"
-license = "BUSL-1.1"
+license = "MIT"
 publish = false
 
 # The page every shared link opens: iroh compiled to WebAssembly, dialing the

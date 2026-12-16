@@ -3,7 +3,7 @@ name = "virtues-door"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+license = "MIT"
 
 # The door: the one process on a box that strangers can reach. It serves
 # published bundles from a directory, as its own iroh endpoint with its own

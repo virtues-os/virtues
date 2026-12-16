@@ -3,7 +3,7 @@ name = "virtues-iroh"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+license = "MIT"
 
 # The shared iroh 1.x reach layer: build an Endpoint, serve the box's existing
 # axum app over iroh streams (via hyper), and dial the box from clients.

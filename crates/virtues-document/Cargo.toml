@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 authors = ["Virtues Team <team@virtues.com>"]
 description = "The page document contract: a Yjs XML tree, strict HTML ingest, block-id edits, canonical HTML and markdown"
-license.workspace = true
+license = "MIT"
 repository = "https://github.com/virtues-os/virtues"
 
 [features]

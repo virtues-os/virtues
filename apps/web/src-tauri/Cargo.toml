@@ -9,6 +9,7 @@ name = "virtues"
 # (`apps/web/package.json` says 0.0.1 and is likewise unread by either.)
 version = "1.0.0"
 description = "Virtues Desktop App"
+license = "MIT"
 authors = ["Virtues"]
 edition = "2021"
 

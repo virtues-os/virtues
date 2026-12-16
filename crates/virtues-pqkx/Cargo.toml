@@ -3,7 +3,7 @@ name = "virtues-pqkx"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+license = "MIT"
 
 # X25519MLKEM768, the hybrid post-quantum TLS key exchange, as a rustls group
 # on top of the `ring` provider (src/lib.rs says why). Its own crate so every

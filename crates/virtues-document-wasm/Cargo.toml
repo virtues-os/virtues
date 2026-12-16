@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 authors = ["Virtues Team <team@virtues.com>"]
 description = "The page converter (virtues-document) as the WebAssembly module the editor runs"
-license.workspace = true
+license = "MIT"
 repository = "https://github.com/virtues-os/virtues"
 
 # A workspace member, so it builds from the root Cargo.lock: the same

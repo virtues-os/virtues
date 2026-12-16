@@ -3,7 +3,10 @@ Business Source License 1.1
 Parameters
 
 Licensor:             Jace Studios, Inc. dba Virtues
-Licensed Work:        Virtues
+Licensed Work:        Virtues: the virtues-core and services directories of
+                      the Virtues repository. Every other file in the
+                      repository is under the MIT License in LICENSE-MIT,
+                      unless it carries its own license.
                       The Licensed Work is (c) 2025-2026 Jace Studios, Inc. dba Virtues
 Additional Use Grant: You may make production use of the Licensed
                       Work, provided that you do not use the Licensed

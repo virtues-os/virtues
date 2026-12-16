@@ -3,7 +3,7 @@ name = "virtues-helpers"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+license = "MIT"
 description = "The single shared utility crate for Virtues. Used by core HTTP handlers and by all action subprocess binaries. Submodules: crypto (AES/HMAC/OAuth state), auth (sign/exchange/Vault writes), contract (ActionInput/ActionOutput), db, http, dedup, ids, ios, entity."
 
 [lib]
