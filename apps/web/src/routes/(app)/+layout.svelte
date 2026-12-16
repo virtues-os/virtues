@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { KEYED_PINS, openPin } from "$lib/pins/pinView";
 	import "../../app.css";
-	import { Toaster, toast, useSonner } from "svelte-sonner";
+	import { Toaster, toast } from "svelte-sonner";
 	import "$lib/icons"; // Pre-load all icons
 	import { UnifiedSidebar } from "$lib/components/sidebar";
 	import { SplitContainer } from "$lib/components/tabs";
@@ -214,10 +214,10 @@
 
 	// One toast at a time: a new toast replaces the one on screen, so a quick
 	// run through the Inbox never leaves a pile behind. Sonner keeps the
-	// newest first.
-	const sonner = useSonner();
+	// newest first. `useSonner()` would need the Toaster's context, which only
+	// its descendants get, and this layout renders the Toaster itself.
 	$effect(() => {
-		for (const t of sonner.toasts.slice(1)) if (!t.dismiss) toast.dismiss(t.id);
+		for (const t of toast.getActiveToasts().slice(1)) toast.dismiss(t.id);
 	});
 	// The Mac's morning card opens yesterday's page here (src-tauri/src/morning_card.rs).
 	onMount(() => {
