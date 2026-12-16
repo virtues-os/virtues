@@ -14,6 +14,7 @@
 /.github/workflows/                  @aajaces
 /.github/CODEOWNERS                  @aajaces
 /LICENSE                             @aajaces
+/LICENSE-MIT                         @aajaces
 /apps/mac-source/LICENSE             @aajaces
 /apps/web/plugins/LICENSE            @aajaces
 /crates/virtues-registry/LICENSE     @aajaces
