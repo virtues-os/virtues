@@ -1749,6 +1749,21 @@ mod tests {
         Answer { kind: "name".into(), name: Some(name.into()), category: Some("dining".into()), lat: None, lon: None, undoes: None, person_id: None }
     }
 
+    /// "Someone's home": the place is named for them and their page lists
+    /// it, until a plain name takes the link back. Names invented.
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
+    async fn someones_home_is_listed_on_their_page(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").execute(&pool).await.unwrap();
+        let id = sea_place(&pool).await;
+        let homes = || async { crate::api::wiki::get_person(&pool, "person_nick".into()).await.unwrap().homes };
+        let home = Answer { person_id: Some("person_nick".into()), category: None, ..named("Nick's place") };
+        answer(&pool, &id, &home).await.unwrap();
+        let listed = homes().await;
+        assert_eq!(listed.iter().map(|h| (h.id.as_str(), h.name.as_str())).collect::<Vec<_>>(), [(id.as_str(), "Nick's place")]);
+        answer(&pool, &id, &named("The Boathouse")).await.unwrap();
+        assert!(homes().await.is_empty(), "a plain name takes the link back");
+    }
+
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_name_is_written_to_the_place_and_never_asked_again(pool: PgPool) {
         let id = sea_place(&pool).await;

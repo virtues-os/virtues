@@ -38,6 +38,8 @@ export interface WikiPersonApi {
 	notes: string | null;
 	/** Surfaces this entity also answers to (migration 0037). */
 	aliases: string[];
+	/** The places you said are their home ("Nick's place"). A server older than this field leaves it out. */
+	homes?: { id: string; name: string }[];
 	/** Is the record keeping this article up to date? Off unless asked. */
 	article_maintained?: boolean;
 	created_at: string;

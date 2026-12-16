@@ -106,7 +106,8 @@
 				page.instagram
 		)
 	);
-	const hasAbout = $derived(Boolean(birthday || diedOn));
+	const homes = $derived(page.homes ?? []);
+	const hasAbout = $derived(Boolean(birthday || diedOn || homes.length));
 
 	/** Died, at the precision the person gave — never more exact than they said. */
 	function formatDeath(date: Date, precision?: string): string {
@@ -554,6 +555,14 @@
 							<dd>{formatDeath(diedOn, page.died_precision ?? undefined)}</dd>
 						</div>
 					{/if}
+					{#if homes.length}
+						<div class="info-row">
+							<dt>{homes.length > 1 ? "Their places" : "Their place"}</dt>
+							<dd>
+								{#each homes as home, i (home.id)}{#if i > 0}, {/if}<a class="home-link" href={subjectHref(home.id) ?? `/place/${home.id}`}>{home.name}</a>{/each}
+							</dd>
+						</div>
+					{/if}
 				</dl>
 			</section>
 			{/if}
@@ -809,6 +818,15 @@
 		color: var(--color-foreground-muted);
 	}
 
+	.home-link {
+		color: inherit;
+		text-decoration: underline;
+		text-decoration-color: var(--color-border);
+		text-underline-offset: 3px;
+	}
+	.home-link:hover {
+		text-decoration-color: currentColor;
+	}
 	.info-row dd {
 		flex: 1;
 		margin: 0;

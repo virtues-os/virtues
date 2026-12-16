@@ -68,8 +68,19 @@ pub struct WikiPerson {
     /// The aliases that hold everywhere (`api::aliases`). Read alongside
     /// write, or an editor cannot show what is already there.
     pub aliases: Vec<String>,
+    /// The places you said are their home ("Nick's place"), from a place
+    /// question's "Someone's home" (`metadata.home_of`).
+    #[serde(default)]
+    pub homes: Vec<PersonHome>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// A place that is a person's home, as their page links to it.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PersonHome {
+    pub id: String,
+    pub name: String,
 }
 
 /// A place wiki page
@@ -266,6 +277,12 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
     // the column.
     let is_animal: bool =
         sqlx::query_scalar("SELECT is_animal FROM wiki_people WHERE id = $1").bind(&row.id).fetch_one(pool).await?;
+    let homes: Vec<PersonHome> = sqlx::query_as(
+        "SELECT id, name FROM wiki_places WHERE metadata->>'home_of' = $1 ORDER BY updated_at DESC",
+    )
+    .bind(&row.id)
+    .fetch_all(pool)
+    .await?;
 
     Ok(WikiPerson {
         id: row.id,
@@ -279,6 +296,7 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
         emails: serde_json::from_value(row.emails).unwrap_or_default(),
         phones: serde_json::from_value(row.phones).unwrap_or_default(),
         aliases,
+        homes,
         birthday: row.birthday,
         died_on: row.died_on,
         died_precision: row.died_precision,
