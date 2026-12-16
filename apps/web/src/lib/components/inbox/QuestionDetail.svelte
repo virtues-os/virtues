@@ -41,6 +41,7 @@
 	} from '$lib/inbox/questions';
 	import { questionsStore } from '$lib/stores/questions.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { listPeople, type WikiPersonListItem } from '$lib/wiki/api';
 
 	let {
 		question,
@@ -91,6 +92,7 @@
 			name = question.prefill;
 			found = null;
 			saved = null;
+			whose = null;
 		});
 	});
 	onDestroy(sendWaiting);
@@ -183,6 +185,24 @@
 		else if (match && exact) answer({ kind: 'name', name: match.name, category: match.category });
 		else if (typed) answer({ kind: 'name', name: typed });
 	}
+	/** "Someone's home": the words typed to find whose, or null while it is closed. */
+	let whose = $state<string | null>(null);
+	let people = $state<WikiPersonListItem[]>([]);
+	/** The people your words find, best known first. */
+	const whoseMatches = $derived.by(() => {
+		const q = (whose ?? '').trim().toLowerCase();
+		if (!q) return [];
+		return people.filter((p) => p.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || p.name.toLowerCase().startsWith(q)).slice(0, 5);
+	});
+	function openWhose() {
+		whose = '';
+		if (!people.length) listPeople().then((list) => (people = [...list].sort((a, b) => b.ref_count - a.ref_count))).catch(() => (people = []));
+	}
+	/** The place is their home: "Nick's place", linked to their page. */
+	function homeOf(p: WikiPersonListItem) {
+		const first = p.name.trim().split(/\s+/)[0] ?? p.name;
+		answer({ kind: 'name', name: `${first}${first.endsWith('s') ? '’' : '’s'} place`, person_id: p.id });
+	}
 	function openDay() {
 		const day = visit ? visitDay(visit).date : place.best_day;
 		if (day) windowShellStore.open(`/day/${day}`, { focusExisting: true });
@@ -239,6 +259,23 @@
 							{/each}
 						</div>
 					{/if}
+					{#if whose !== null}
+						<div class="own">
+							<Input bind:value={whose} label="Whose home?" placeholder="Type a name" />
+							{#if whoseMatches.length}
+								<div class="picks" role="list" aria-label="People">
+									{#each whoseMatches as p (p.id)}
+										<button type="button" class="pick" onclick={() => homeOf(p)}>
+											<span class="letter" aria-hidden="true">{p.name.slice(0, 1)}</span>
+											<span class="pick-name">{p.name}</span>
+										</button>
+									{/each}
+								</div>
+							{:else if whose.trim()}
+								<p class="note">No one in your People by that name.</p>
+							{/if}
+						</div>
+					{/if}
 					{#if question.typed}
 						<div class="own">
 							<Input
@@ -259,6 +296,7 @@
 					<div class="actions">
 						<Button type="submit" variant="primary" disabled={!pick && !typed}>{saveLabel}</Button>
 						<TextAction onclick={() => answer({ kind: 'later' })}>Not now</TextAction>
+						{#if question.someone && whose === null}<TextAction onclick={openWhose}>Someone’s home</TextAction>{/if}
 						{#if question.passing}<TextAction onclick={() => answer({ kind: 'passing' })}>Not important</TextAction>{/if}
 						{#if question.keep}<TextAction onclick={() => answer({ kind: 'keep_name' })}>Keep this name</TextAction>{/if}
 					</div>

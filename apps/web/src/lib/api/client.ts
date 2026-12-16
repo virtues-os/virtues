@@ -1216,6 +1216,11 @@ export interface AttentionItem {
 	body: string;
 	/** The in-app page that shows or fixes it. */
 	route: string;
+	/** How it can be hidden: `later` for a while, `off` until its condition
+	 *  changes. Absent when it can't be, and from servers before this. */
+	hide?: ('later' | 'off')[];
+	/** What the button that opens `route` says, when it has a better word than Open. */
+	action?: string;
 }
 
 /** What your server noticed about your tasks and projects (`api/notes.rs`).
@@ -1416,6 +1421,11 @@ export function removeInboxRule(id: string): Promise<void> {
 
 export async function getAttention(): Promise<AttentionItem[]> {
 	return apiGet<AttentionItem[]>('/attention');
+}
+
+/** Hide an item from the list: `later` for a while, `off` until its condition changes. */
+export function hideAttention(key: string, how: 'later' | 'off'): Promise<void> {
+	return apiSend<void>('POST', '/attention/hide', { key, how });
 }
 
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { KEYED_PINS, openPin } from "$lib/pins/pinView";
 	import "../../app.css";
-	import { Toaster, toast } from "svelte-sonner";
+	import { Toaster, toast, useSonner } from "svelte-sonner";
 	import "$lib/icons"; // Pre-load all icons
 	import { UnifiedSidebar } from "$lib/components/sidebar";
 	import { SplitContainer } from "$lib/components/tabs";
@@ -36,7 +36,7 @@
 	import { setupStateStore } from "$lib/stores/setupState.svelte";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { appOpening } from "$lib/stores/appOpening";
-	import { DESK_GAP_PX, MAIN_HEADER_PX, sidebarState } from "$lib/stores/sidebarState.svelte";
+	import { MAIN_HEADER_PX, sidebarState } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import { startProjectTime } from "$lib/projects/timeTracker.svelte";
@@ -211,6 +211,14 @@
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks(openWebFromClick));
+
+	// One toast at a time: a new toast replaces the one on screen, so a quick
+	// run through the Inbox never leaves a pile behind. Sonner keeps the
+	// newest first.
+	const sonner = useSonner();
+	$effect(() => {
+		for (const t of sonner.toasts.slice(1)) if (!t.dismiss) toast.dismiss(t.id);
+	});
 	// The Mac's morning card opens yesterday's page here (src-tauri/src/morning_card.rs).
 	onMount(() => {
 		let stop: (() => void) | undefined;
@@ -623,15 +631,17 @@
 	<mini.default />
 {/await}
 
-<!-- Top-center on the desktop, as onboarding and auth already are: the offset
-     drops the toast just below the window's top row (the main header), so it
-     reads as falling out of the chrome rather than sitting on it. On the phone
-     it rises from the bottom, above the door bar and the field docked over
-     it, where the thumb that caused it is, and clear of the menu button. -->
+<!-- Bottom-center everywhere, away from the list and the page title where
+     the pointer works: a toast under the pointer pauses its timer and never
+     leaves. On the phone it rises above the door bar and the field docked
+     over it. One toast shows at a time (`oneToast` below), and each has a
+     close button. -->
 <Toaster
-	position={mobileLayout.isMobile ? "bottom-center" : "top-center"}
-	offset="{DESK_GAP_PX + 1 + MAIN_HEADER_PX + 8}px"
+	position="bottom-center"
+	offset={{ bottom: "24px" }}
 	mobileOffset={{ bottom: "calc(var(--shell-dock-inset, 0px) + 64px)" }}
+	closeButton
+	visibleToasts={1}
 	toastOptions={{
 		style: `
 			background: var(--surface);

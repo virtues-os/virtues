@@ -99,7 +99,135 @@ pub async fn attention(db: &Database) -> Result<Vec<AttentionItem>> {
         Err(e) => tracing::warn!("attention: search model change unreadable: {e}"),
     }
 
+    if let Err(e) = drop_hidden(db.pool(), &mut items, chrono::Utc::now()).await {
+        tracing::warn!("attention: hidden items unreadable: {e}");
+    }
+
     Ok(items)
+}
+
+/// How an item can be put out of sight, if it can.
+pub fn hide_choices(kind: &str) -> &'static [&'static str] {
+    match kind {
+        // You may decide not to use a backup drive. The Backup page still
+        // says so, and a new condition (a drive that then fails) comes back.
+        "backup" => &["later", "off"],
+        // A full disk stops new data and a failed update stays failed, so
+        // these can wait a day but can't be turned off.
+        "disk" | "update" => &["later"],
+        // What a skill made for you: Done clears it, for this run only.
+        "skill_new" => &["off"],
+        _ => &[],
+    }
+}
+
+/// How long Later hides an item of `kind`.
+fn later_for(kind: &str) -> chrono::Duration {
+    match kind {
+        "backup" => chrono::Duration::days(7),
+        _ => chrono::Duration::days(1),
+    }
+}
+
+/// The button that opens an item's page, named for what you do there.
+pub fn action_label(kind: &str) -> Option<&'static str> {
+    match kind {
+        "backup" => Some("Set up backup"),
+        "disk" => Some("See what's using space"),
+        "update" => Some("See what happened"),
+        _ => None,
+    }
+}
+
+/// An item as the list sends it: with how it can be hidden and what its
+/// button says. Clients that don't read the extra fields see the item as before.
+#[derive(Debug, Clone, Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub item: AttentionItem,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub hide: &'static [&'static str],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<&'static str>,
+}
+
+pub async fn listed(db: &Database) -> Result<Vec<Listed>> {
+    Ok(attention(db)
+        .await?
+        .into_iter()
+        .map(|item| Listed {
+            hide: hide_choices(item.kind),
+            action: action_label(item.kind),
+            item,
+        })
+        .collect())
+}
+
+/// Hide the item with `key` from the list: `off` until its condition
+/// changes, `later` for a while. Only the kinds in [`hide_choices`] can be
+/// hidden, and only the ways listed there.
+pub async fn hide(db: &Database, key: &str, how: &str) -> Result<()> {
+    let kind = key.split(':').next().unwrap_or_default();
+    if !hide_choices(kind).contains(&how) {
+        return Err(crate::Error::InvalidInput(format!("this item can't be hidden with {how}")));
+    }
+    let until = (how == "later").then(|| chrono::Utc::now() + later_for(kind));
+    sqlx::query(
+        "INSERT INTO app_attention_hidden (key, until) VALUES ($1, $2) \
+         ON CONFLICT (key) DO UPDATE SET until = EXCLUDED.until, hidden_at = now()",
+    )
+    .bind(key)
+    .bind(until)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+/// Take hidden items out of `items`. A hidden key whose condition no longer
+/// holds is forgotten, so the same condition coming back later is shown again.
+async fn drop_hidden(
+    pool: &sqlx::PgPool,
+    items: &mut Vec<AttentionItem>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
+    let hidden: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> =
+        sqlx::query_as("SELECT key, until FROM app_attention_hidden")
+            .fetch_all(pool)
+            .await?;
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let shown: Vec<String> = items.iter().map(|i| i.key.clone()).collect();
+    let (gone, hide) = sort_hidden(&shown, hidden, now);
+    items.retain(|i| !hide.contains(&i.key));
+    if !gone.is_empty() {
+        sqlx::query("DELETE FROM app_attention_hidden WHERE key = ANY($1)")
+            .bind(&gone)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Which hidden keys to forget (their condition is over, or their Later
+/// ended) and which to keep out of the list.
+fn sort_hidden(
+    shown: &[String],
+    hidden: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> (Vec<String>, Vec<String>) {
+    let mut gone = Vec::new();
+    let mut hide = Vec::new();
+    for (key, until) in hidden {
+        let holds = shown.contains(&key);
+        let waiting = until.is_none_or(|u| u > now);
+        if holds && waiting {
+            hide.push(key);
+        } else {
+            gone.push(key);
+        }
+    }
+    (gone, hide)
 }
 
 /// How long the stream items are reused. Reading them scans every `data_*`
@@ -240,7 +368,7 @@ fn failed_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String,
     }
 }
 
-/// `(skill id, name, run id, page title, what the run said)` for each skill
+/// `(skill id, name, run id, page id, page title, what the run said)` for each skill
 /// with an unattended run since the owner last opened it that has something
 /// to read: a page it wrote, or what a prompt skill said. A sync's or a
 /// shipped skill's own report is left out, and so is a page a shipped
@@ -248,9 +376,11 @@ fn failed_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String,
 /// that only keeps things current never lights the Inbox. A shipped prompt
 /// skill's page, such as a weekly review, still does. One row per skill, its
 /// latest such run.
-async fn new_from_skills(db: &Database) -> Result<Vec<(String, String, String, Option<String>, Option<String>)>> {
+type NewFromSkill = (String, String, String, Option<String>, Option<String>, Option<String>);
+
+async fn new_from_skills(db: &Database) -> Result<Vec<NewFromSkill>> {
     Ok(sqlx::query_as(
-        "SELECT DISTINCT ON (a.id) a.id, a.name, r.id, p.title, r.result_summary \
+        "SELECT DISTINCT ON (a.id) a.id, a.name, r.id, p.id, p.title, r.result_summary \
            FROM app_skills a \
            JOIN app_skill_runs r ON r.skill_id = a.id \
            LEFT JOIN app_skill_run_outputs o ON o.run_id = r.id AND o.kind = 'page' \
@@ -266,25 +396,32 @@ async fn new_from_skills(db: &Database) -> Result<Vec<(String, String, String, O
     .await?)
 }
 
-fn new_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, String, Option<String>, Option<String>)>) {
-    for (id, name, run_id, page, said) in rows {
-        let (title, body) = match page {
-            Some(page) => (format!("{name} wrote {page}"), "Open it to read the page.".to_string()),
-            None => {
-                let said = said.unwrap_or_default();
-                let line = said.lines().next().unwrap_or_default().trim();
-                let body = if line.chars().count() > 160 {
-                    format!("{}…", line.chars().take(159).collect::<String>())
-                } else {
-                    line.to_string()
-                };
-                (format!("{name} has something for you"), body)
-            }
+/// A page a skill wrote opens the page, titled for the page and not for the
+/// skill: "Wiki maintainer wrote Sam" read as if it wrote to Sam. The Inbox
+/// shows the page itself on the right; `body` is for the notification.
+fn new_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<NewFromSkill>) {
+    for (id, name, run_id, page_id, page, said) in rows {
+        if let (Some(page_id), Some(page)) = (page_id, page) {
+            items.push(AttentionItem {
+                key: format!("skill_new:{run_id}"),
+                kind: "skill_new",
+                title: format!("New page: {page}"),
+                body: format!("From {name}."),
+                route: format!("/page/{page_id}"),
+            });
+            continue;
+        }
+        let said = said.unwrap_or_default();
+        let line = said.lines().next().unwrap_or_default().trim();
+        let body = if line.chars().count() > 160 {
+            format!("{}…", line.chars().take(159).collect::<String>())
+        } else {
+            line.to_string()
         };
         items.push(AttentionItem {
             key: format!("skill_new:{run_id}"),
             kind: "skill_new",
-            title,
+            title: format!("{name} has something for you"),
             body,
             route: format!("/skill/{id}"),
         });
@@ -350,7 +487,7 @@ fn backup_items(items: &mut Vec<AttentionItem>, state: &str, _age_seconds: Optio
     let (title, body) = match state {
         "none" => (
             "Your server has no backup".to_string(),
-            "Everything is on one disk. Open Backup to set up a drive.".to_string(),
+            "If this disk fails, you lose everything on it.".to_string(),
         ),
         "never" => (
             "Your server hasn't backed up to the drive yet".to_string(),
@@ -672,6 +809,44 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_item_stays_hidden_while_its_condition_holds_and_its_later_runs() {
+        let now = chrono::Utc::now();
+        let shown = vec!["backup:none".to_string(), "disk:low".to_string()];
+        let hidden = vec![
+            ("backup:none".to_string(), None),
+            ("disk:low".to_string(), Some(now + chrono::Duration::hours(3))),
+        ];
+        let (gone, hide) = sort_hidden(&shown, hidden, now);
+        assert!(gone.is_empty(), "{gone:?}");
+        assert_eq!(hide, ["backup:none", "disk:low"]);
+    }
+
+    #[test]
+    fn a_hidden_item_is_forgotten_when_its_later_ends_or_its_condition_does() {
+        let now = chrono::Utc::now();
+        let shown = vec!["disk:low".to_string()];
+        let hidden = vec![
+            ("disk:low".to_string(), Some(now - chrono::Duration::minutes(1))),
+            // The drive was plugged in: "Don't back up" no longer applies,
+            // so a later "backup:none" is shown again.
+            ("backup:none".to_string(), None),
+        ];
+        let (gone, hide) = sort_hidden(&shown, hidden, now);
+        assert_eq!(gone, ["disk:low", "backup:none"]);
+        assert!(hide.is_empty(), "{hide:?}");
+    }
+
+    #[test]
+    fn only_backup_and_a_skill_result_can_be_turned_off_and_a_key_cannot_be_hidden() {
+        assert_eq!(hide_choices("backup"), ["later", "off"]);
+        assert_eq!(hide_choices("disk"), ["later"]);
+        assert_eq!(hide_choices("update"), ["later"]);
+        assert_eq!(hide_choices("skill_new"), ["off"]);
+        assert!(hide_choices("key").is_empty());
+        assert!(hide_choices("source").is_empty());
+    }
+
+    #[test]
     fn a_source_needing_sign_in_is_named() {
         let mut items = vec![];
         source_items(
@@ -858,12 +1033,14 @@ mod tests {
         let mut items = vec![];
         failed_skill_items(&mut items, vec![("tides".into(), "Tides".into(), Some("its SQL failed: relation does not exist\nmore".into()))]);
         new_skill_items(&mut items, vec![
-            ("evening-notes".into(), "Evening notes".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
-            ("garden".into(), "Garden".into(), "run_3".into(), None, Some("The tomatoes are ready.\nAnd more.".into())),
+            ("evening-notes".into(), "Evening notes".into(), "run_2".into(), Some("page_9".into()), Some("Tuesday, 3 March".into()), None),
+            ("garden".into(), "Garden".into(), "run_3".into(), None, None, Some("The tomatoes are ready.\nAnd more.".into())),
         ]);
         assert_eq!(items[0].route, "/skill/tides");
         assert_eq!(items[0].body, "its SQL failed: relation does not exist. Open it to see what happened.");
-        assert_eq!(items[1].title, "Evening notes wrote Tuesday, 3 March");
+        assert_eq!(items[1].title, "New page: Tuesday, 3 March");
+        assert_eq!(items[1].route, "/page/page_9", "a written page opens the page, not the skill");
+        assert_eq!(items[2].route, "/skill/garden");
         assert_eq!((items[2].title.as_str(), items[2].body.as_str()), ("Garden has something for you", "The tomatoes are ready."));
         assert_ne!(items[1].key, items[2].key);
 

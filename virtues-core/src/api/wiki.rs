@@ -741,9 +741,17 @@ pub async fn get_wiki_place(pool: &PgPool, id: String) -> Result<WikiPlace> {
     .await
     .map_err(|e| Error::Database(format!("Failed to count visits: {e}")))?;
 
+    // The same title the list gives it (`list_wiki_places`), so a place
+    // nobody named opens under Home, the map's match or its city, not its
+    // coordinates.
+    let name = crate::api::place_review::titles(pool, std::slice::from_ref(&row.id))
+        .await?
+        .remove(&row.id)
+        .map_or(row.name.clone(), |t| t.title);
+
     Ok(WikiPlace {
         id: row.id,
-        name: row.name.clone(),
+        name,
         content: row.content.clone(),
         article,
         article_updated_at,

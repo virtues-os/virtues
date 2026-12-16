@@ -72,7 +72,7 @@ export function periodsDone(events: Date[], each: Period, count = 8, now: Date =
 /**
  * A project's tasks as moments: when each finished one was done, the
  * project's first day (when it or its first task was made, whichever came
- * first), and how many tasks are open or done. A task put away counts in
+ * first), and how many tasks are open or done. An archived task counts in
  * neither.
  */
 export function taskEvents(open: Task[], closed: Task[], madeAt: string): { events: Date[]; start: Date; total: number } {

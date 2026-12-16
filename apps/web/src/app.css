@@ -824,6 +824,30 @@ h6 {
 	white-space: pre-line;
 }
 
+/* A toast that confirms an action ("Done", "Archived") is one line each for
+   its title and its subject, so it stays short and out of the way. An error
+   keeps every line, since it says what went wrong and how to fix it. */
+[data-sonner-toast]:not([data-type="error"]) [data-content] {
+	min-width: 0;
+}
+[data-sonner-toast]:not([data-type="error"]) [data-title],
+[data-sonner-toast]:not([data-type="error"]) [data-description] {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* The close button sits on the toast's top-left corner. Sonner draws it from
+   its own light colors, so it takes ours here. */
+[data-sonner-toast] [data-close-button] {
+	background: var(--surface) !important;
+	color: var(--foreground-muted) !important;
+	border-color: var(--border) !important;
+}
+[data-sonner-toast] [data-close-button]:hover {
+	color: var(--foreground) !important;
+}
+
 /* Toast buttons — Undo on a delete, Details on the update notice.
    Sonner styles these from its own --normal-bg/--normal-text, which it sets
    from its theme prop and not from ours; left alone, the button on a dark

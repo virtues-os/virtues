@@ -5,7 +5,7 @@
 	 *   To-dos    grouped Today, Tomorrow, Later this week, Later and No
 	 *             date. A task whose day has passed stays under Today and is
 	 *             never marked late.
-	 *   Done      folded: finished tasks and ones put away.
+	 *   Done      folded: finished tasks and archived ones.
 	 *
 	 * A row is a ring, the title, the icons of what else the task is about,
 	 * its home, and its due day. The home's name opens the home. Pointing at
@@ -37,7 +37,7 @@
 	import TaskCheck from "$lib/components/tasks/TaskCheck.svelte";
 	import VirtuesMark from "$lib/components/projects/VirtuesMark.svelte";
 	import { TextAction } from "$lib";
-	import { deleteTaskWithUndo, isClosed, putAwayTask, toggleTaskDone } from "$lib/tasks/actions";
+	import { deleteTaskWithUndo, archiveTask, isClosed, toggleTaskDone } from "$lib/tasks/actions";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { dueGroup, isoDay, taskDay, taskWhen, type DueGroup } from "$lib/tasks/due";
 	import { homeOf, subjectIcon, subjectName, subjectUrl } from "$lib/tasks/homes";
@@ -196,7 +196,7 @@
 	}
 
 	function dayText(t: Task): string {
-		if (t.status === "dismissed") return "Put away";
+		if (t.status === "dismissed") return "Archived";
 		if (isClosed(t)) return "";
 		// On a project's page a task is dated as the rows beside it are, with no weekday.
 		return taskWhen(t, new Date(), serif);
@@ -288,7 +288,7 @@
 				: { id: "done", label: "Mark done", icon: "mynaui:check", action: () => void toggleTaskDone(t) },
 		];
 		if (!isClosed(t)) {
-			menu.push({ id: "away", label: "Put away", description: "You won't do it. It leaves your lists.", icon: "mynaui:archive", action: () => void putAwayTask(t) });
+			menu.push({ id: "archive", label: "Archive", description: "It leaves your lists. Search still finds it.", icon: "mynaui:archive", action: () => void archiveTask(t) });
 		}
 		menu.push(
 			{ id: "open", label: "Open on its own", icon: "mynaui:arrow-up-right", shortcut: "↵", dividerBefore: true, action: () => openPage(t) },

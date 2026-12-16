@@ -70,6 +70,9 @@ pub struct Subjects {
     scoped: Vec<Scoped>,
     /// Capitalized first names two or more people have, and who has them.
     shared: std::collections::HashMap<String, Vec<String>>,
+    /// `(name, person id)`: a name you said means you in conversations with
+    /// that person, so it is never asked about there.
+    yours_with: Vec<(String, String)>,
 }
 
 /// A capitalized first name in a conversation that several people have, and
@@ -157,7 +160,7 @@ impl Subjects {
                 shared.entry(first).or_default().push(n.candidate.id.clone());
             }
         }
-        Self { named, objects, scoped: Vec::new(), shared }
+        Self { named, objects, scoped: Vec::new(), shared, yours_with: Vec::new() }
     }
 
     /// Leave out your own first name. Someone writing to you uses it, so in
@@ -183,6 +186,10 @@ impl Subjects {
             .shared
             .iter()
             .filter(|(word, ids)| first_word_match(text, word).is_some() && !ids.iter().any(|id| people_in_it.contains(id)))
+            .filter(|(word, _)| {
+                let word = word.to_lowercase();
+                !self.yours_with.iter().any(|(name, with)| *name == word && people_in_it.contains(with))
+            })
             .map(|(word, ids)| SharedName { word: word.clone(), people: ids.clone() })
             .collect();
         out.sort_by(|a, b| a.word.cmp(&b.word));
@@ -192,6 +199,17 @@ impl Subjects {
     /// Add aliases that hold only with one person, as `(subject id, alias,
     /// person id)`. One whose subject is not among these subjects is ignored.
     pub fn with_scoped(mut self, scoped: Vec<(String, String, String)>) -> Self {
+        self.with_scoped_and_you(scoped, None)
+    }
+
+    /// As [`Self::with_scoped`], and an alias that holds for you (`you`, the
+    /// person id that is you) means the name is yours with that person.
+    pub fn with_scoped_and_you(mut self, scoped: Vec<(String, String, String)>, you: Option<&str>) -> Self {
+        self.yours_with = scoped
+            .iter()
+            .filter(|(id, _, _)| Some(id.as_str()) == you)
+            .map(|(_, alias, with)| (alias.trim().to_lowercase(), with.clone()))
+            .collect();
         self.scoped = scoped
             .into_iter()
             .filter(|(id, alias, _)| alias.trim().chars().count() >= ALIAS_MIN_CHARS && self.named.iter().any(|n| &n.candidate.id == id))
@@ -253,15 +271,18 @@ impl Subjects {
         )
         .fetch_all(pool)
         .await?;
-        // absent-ok: no row means you have no person page yet, so there is no
-        // name of yours to leave out.
-        let your_name: Option<String> = sqlx::query_scalar(
-            "SELECT name FROM wiki_people WHERE id = (SELECT self_person_id FROM app_user_profile LIMIT 1)",
+        // Your name is your person page's, or, before you have one, the name
+        // on your profile. Without either there is no name of yours to leave
+        // out.
+        let (you, your_name): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT u.self_person_id, COALESCE(p.name, u.preferred_name, u.full_name) \
+               FROM app_user_profile u LEFT JOIN wiki_people p ON p.id = u.self_person_id LIMIT 1",
         )
         .fetch_optional(pool)
         .await?
-        .flatten();
-        Ok(Self::new(named, objects).with_scoped(scoped).without_your_name(your_name.as_deref()))
+        // absent-ok: no profile row is a box nobody has set up yet, with no name of yours.
+        .unwrap_or_default();
+        Ok(Self::new(named, objects).with_scoped_and_you(scoped, you.as_deref()).without_your_name(your_name.as_deref()))
     }
 
     /// The candidates for a conversation whose words are `text` and whose
@@ -483,6 +504,7 @@ pub async fn choose(pool: &PgPool, shared: &[SharedName], people_in_it: &[String
             })
             .collect();
         options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.cmp(&b.1.name)));
+        let options = one_each(options);
         out.unsure.push(Unsure {
             word: name.word.clone(),
             with_person_id: with_id.clone(),
@@ -490,6 +512,16 @@ pub async fn choose(pool: &PgPool, shared: &[SharedName], people_in_it: &[String
         });
     }
     Ok(out)
+}
+
+/// Keep one option per person: two pages whose names are the same before a
+/// note ("Sam Reyes" and "Sam Reyes (work)") are one person written twice, and
+/// picking between them would be a guess. The higher scored stays; `options`
+/// comes sorted best first. Merging the pages is left to the wiki's own
+/// cleanup.
+fn one_each(options: Vec<(i64, crate::api::suggestions::WhoOption)>) -> Vec<(i64, crate::api::suggestions::WhoOption)> {
+    let mut seen = std::collections::HashSet::new();
+    options.into_iter().filter(|(_, o)| seen.insert(crate::entity_resolution::place_merge::name_key(&o.name))).collect()
 }
 
 /// Read again the recent conversations with `with_person_id` that named
@@ -711,6 +743,31 @@ mod tests {
         let text = "Mira Chen: Priya Nair got the job\nYou: Great news";
         let offered: Vec<String> = subjects.candidates(text, &["person_mira".into()]).into_iter().map(|c| c.id).collect();
         assert_eq!(offered, ["person_priya"]);
+    }
+
+    /// Once you answered that a name means you with someone, it is not asked
+    /// about in conversations with them, and still is with anyone else.
+    /// Every name is invented.
+    #[test]
+    fn a_name_you_said_is_you_is_not_asked_about_with_that_person() {
+        let c = |id: &str, name: &str| (Candidate { kind: "person", id: id.into(), name: name.into(), sentence: None }, vec![]);
+        let people = || vec![c("person_sam_a", "Sam Reyes"), c("person_sam_b", "Sam Ortiz")];
+        let scoped = vec![("person_me".to_string(), "Sam".to_string(), "person_lena".to_string())];
+        let subjects = Subjects::new(people(), vec![]).with_scoped_and_you(scoped, Some("person_me"));
+        let text = "Lena Park: Hi Sam, are you free?";
+        assert!(subjects.shared_first_names(text, &["person_lena".into()]).is_empty());
+        assert_eq!(subjects.shared_first_names(text, &["person_theo".into()]).len(), 1);
+    }
+
+    /// Two pages for one person, one with a note after the name, are offered
+    /// once: the better tied one. Every name is invented.
+    #[test]
+    fn a_person_with_two_pages_is_offered_once() {
+        use crate::api::suggestions::WhoOption;
+        let o = |id: &str, name: &str| WhoOption { person_id: id.into(), name: name.into(), why: String::new() };
+        let options = vec![(4, o("person_a", "Sam Reyes")), (2, o("person_b", "Sam Reyes (work)")), (1, o("person_c", "Sam Ortiz"))];
+        let kept: Vec<String> = one_each(options).into_iter().map(|(_, o)| o.person_id).collect();
+        assert_eq!(kept, ["person_a", "person_c"]);
     }
 
     /// Your own first name offers no one and is not asked about, whoever else

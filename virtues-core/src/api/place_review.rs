@@ -1218,6 +1218,10 @@ pub struct Answer {
     /// name. Without it, every answer flag and Home are cleared and the name
     /// is kept.
     pub undoes: Option<String>,
+    /// For `name`: whose home the place is, a person's page. The place is
+    /// linked to them (`metadata.home_of`).
+    #[serde(default)]
+    pub person_id: Option<String>,
 }
 
 /// The place an answer set Home or Work on, when it wasn't the one asked
@@ -1271,10 +1275,10 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
     if let ("home_here" | "work_here", Some(lat), Some(lon)) = (a.kind.as_str(), a.lat, a.lon) {
         // Not this place: it's the one tapped on the map.
         let role = &a.kind[..4];
-        let no = Answer { kind: format!("not_{role}"), name: None, category: None, lat: None, lon: None, undoes: None };
+        let no = Answer { kind: format!("not_{role}"), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None };
         Box::pin(answer(pool, id, &no)).await?;
         let there = place_at(pool, lat, lon).await?;
-        let yes = Answer { kind: role.to_string(), name: None, category: None, lat: None, lon: None, undoes: None };
+        let yes = Answer { kind: role.to_string(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None };
         Box::pin(answer(pool, &there, &yes)).await?;
         return Ok(Answered { place_id: Some(there) });
     }
@@ -1284,13 +1288,15 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
     let q = match a.kind.as_str() {
         "name" => sqlx::query(
             "UPDATE wiki_places SET name = $2, category = COALESCE($3, category), is_named = true, \
-             metadata = (COALESCE(metadata, '{}'::jsonb) - 'passing_through' - 'rejected_match' - 'named_with' - 'name_before') \
-                 || '{\"source\": \"user\", \"name_checked\": true}'::jsonb, \
+             metadata = (COALESCE(metadata, '{}'::jsonb) - 'passing_through' - 'rejected_match' - 'named_with' - 'name_before' - 'home_of') \
+                 || '{\"source\": \"user\", \"name_checked\": true}'::jsonb \
+                 || CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('home_of', $4::text) END, \
              updated_at = NOW() WHERE id = $1",
         )
         .bind(id)
         .bind(name)
-        .bind(a.category.as_deref().filter(|c| !c.trim().is_empty())),
+        .bind(a.category.as_deref().filter(|c| !c.trim().is_empty()))
+        .bind(a.person_id.as_deref().filter(|p| !p.trim().is_empty())),
         "keep_name" => sqlx::query(
             "UPDATE wiki_places SET metadata = COALESCE(metadata, '{}'::jsonb) || '{\"name_checked\": true}'::jsonb, \
              updated_at = NOW() WHERE id = $1",
@@ -1371,7 +1377,7 @@ pub async fn answer(pool: &PgPool, id: &str, a: &Answer) -> Result<Answered> {
                     .ok_or_else(|| Error::NotFound(format!("No place {id}")))?;
                 sqlx::query(
                     "UPDATE wiki_places SET name = $2, is_named = false, \
-                     metadata = COALESCE(metadata, '{}'::jsonb) - 'source', updated_at = NOW() WHERE id = $1",
+                     metadata = COALESCE(metadata, '{}'::jsonb) - 'source' - 'home_of', updated_at = NOW() WHERE id = $1",
                 )
                 .bind(id)
                 .bind(stub(lat, lon))
@@ -1737,10 +1743,10 @@ mod tests {
         .unwrap()
     }
     fn undo(kind: &str) -> Answer {
-        Answer { kind: "reopen".into(), name: None, category: None, lat: None, lon: None, undoes: Some(kind.into()) }
+        Answer { kind: "reopen".into(), name: None, category: None, lat: None, lon: None, undoes: Some(kind.into()), person_id: None }
     }
     fn named(name: &str) -> Answer {
-        Answer { kind: "name".into(), name: Some(name.into()), category: Some("dining".into()), lat: None, lon: None, undoes: None }
+        Answer { kind: "name".into(), name: Some(name.into()), category: Some("dining".into()), lat: None, lon: None, undoes: None, person_id: None }
     }
 
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
@@ -1762,7 +1768,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn passing_through_is_kept_and_reopening_asks_again(pool: PgPool) {
         let id = sea_place(&pool).await;
-        answer(&pool, &id, &Answer { kind: "passing".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
+        answer(&pool, &id, &Answer { kind: "passing".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None }).await.unwrap();
         assert_eq!(row(&pool, &id).await.4.as_deref(), Some("true"));
         assert!(review(&pool, false).await.unwrap().questions.iter().all(|q| q.id != id));
 
@@ -1787,10 +1793,10 @@ mod tests {
         assert_eq!(asked(&review(&pool, false).await.unwrap()), Some("home"), "the most nights: asked, not assumed");
         assert_eq!(titles(&pool, &[id.clone()]).await.unwrap()[&id].title, "Unnamed place", "no Home until the person says so");
 
-        answer(&pool, &id, &Answer { kind: "not_home".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
+        answer(&pool, &id, &Answer { kind: "not_home".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None }).await.unwrap();
         assert_eq!(asked(&review(&pool, false).await.unwrap()), Some("place"), "a no is kept: asked what it was instead");
 
-        answer(&pool, &id, &Answer { kind: "home".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
+        answer(&pool, &id, &Answer { kind: "home".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None }).await.unwrap();
         let r = review(&pool, false).await.unwrap();
         assert!(r.questions.iter().all(|q| q.id != id), "Home: nothing left to ask");
         assert_eq!(titles(&pool, &[id.clone()]).await.unwrap()[&id].title, "Home");
@@ -1806,13 +1812,13 @@ mod tests {
     async fn undoing_home_keeps_the_name_the_person_gave(pool: PgPool) {
         let id = sea_place(&pool).await;
         answer(&pool, &id, &named("Cedar Cabin")).await.unwrap();
-        answer(&pool, &id, &Answer { kind: "home".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
+        answer(&pool, &id, &Answer { kind: "home".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None }).await.unwrap();
         answer(&pool, &id, &undo("home")).await.unwrap();
         let (name, is_named, _, source, _) = row(&pool, &id).await;
         assert_eq!((name.as_str(), is_named, source.as_deref()), ("Cedar Cabin", true, Some("user")));
         assert_eq!(set_home(&pool).await.unwrap(), None);
 
-        answer(&pool, &id, &Answer { kind: "reopen".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
+        answer(&pool, &id, &Answer { kind: "reopen".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None }).await.unwrap();
         assert_eq!(row(&pool, &id).await.0, "Cedar Cabin");
         assert!(answer(&pool, &id, &undo("home_here")).await.is_err(), "a tap is undone as its two answers");
     }
@@ -1827,6 +1833,7 @@ mod tests {
             lat: at.map(|a| a.0),
             lon: at.map(|a| a.1),
             undoes: None,
+            person_id: None,
         };
         assert!(answer(&pool, &id, &tap("home_here", None)).await.is_err(), "a tap needs where");
         let set = answer(&pool, &id, &tap("home_here", Some((0.0, -30.0)))).await.unwrap();
@@ -1859,7 +1866,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn not_now_sets_a_question_aside_for_a_week(pool: PgPool) {
         let id = sea_place(&pool).await;
-        let later = Answer { kind: "later".into(), name: None, category: None, lat: None, lon: None, undoes: None };
+        let later = Answer { kind: "later".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None };
         answer(&pool, &id, &later).await.unwrap();
         let r = review(&pool, false).await.unwrap();
         assert!(r.questions.iter().all(|q| q.id != id), "set aside");
@@ -1879,15 +1886,15 @@ mod tests {
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn a_wrong_match_is_kept_and_an_answer_needs_a_name(pool: PgPool) {
         let id = sea_place(&pool).await;
-        answer(&pool, &id, &Answer { kind: "not_this".into(), name: Some("Riverside".into()), category: None, lat: None, lon: None, undoes: None }).await.unwrap();
+        answer(&pool, &id, &Answer { kind: "not_this".into(), name: Some("Riverside".into()), category: None, lat: None, lon: None, undoes: None, person_id: None }).await.unwrap();
         let rejected: Option<String> = sqlx::query_scalar("SELECT metadata->>'rejected_match' FROM wiki_places WHERE id = $1")
             .bind(&id)
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(rejected.as_deref(), Some("Riverside"));
-        assert!(answer(&pool, &id, &Answer { kind: "name".into(), name: Some("  ".into()), category: None, lat: None, lon: None, undoes: None }).await.is_err());
-        assert!(answer(&pool, &id, &Answer { kind: "shrug".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.is_err());
+        assert!(answer(&pool, &id, &Answer { kind: "name".into(), name: Some("  ".into()), category: None, lat: None, lon: None, undoes: None, person_id: None }).await.is_err());
+        assert!(answer(&pool, &id, &Answer { kind: "shrug".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None }).await.is_err());
         assert!(answer(&pool, "place_none", &named("X")).await.is_err());
     }
 
@@ -2066,7 +2073,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
     async fn not_now_twice_and_a_place_is_not_asked_about_again(pool: PgPool) {
         let id = sea_place(&pool).await;
-        let later = Answer { kind: "later".into(), name: None, category: None, lat: None, lon: None, undoes: None };
+        let later = Answer { kind: "later".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None };
         let expire = "UPDATE wiki_places SET metadata = metadata || '{\"ask_after\": \"2000-01-01 00:00:00+00\"}'::jsonb WHERE id = $1";
         answer(&pool, &id, &later).await.unwrap();
         sqlx::query(expire).bind(&id).execute(&pool).await.unwrap();
@@ -2074,7 +2081,7 @@ mod tests {
         answer(&pool, &id, &later).await.unwrap();
         sqlx::query(expire).bind(&id).execute(&pool).await.unwrap();
         assert!(review(&pool, false).await.unwrap().questions.iter().all(|q| q.id != id), "twice: not asked again");
-        answer(&pool, &id, &Answer { kind: "reopen".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
+        answer(&pool, &id, &Answer { kind: "reopen".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None }).await.unwrap();
         assert!(review(&pool, false).await.unwrap().questions.iter().any(|q| q.id == id), "reopened: asked again");
     }
 
@@ -2235,7 +2242,7 @@ mod tests {
         let q = r.questions.iter().find(|q| q.id == id).expect("asked about the name");
         assert_eq!(q.reason.as_ref().map(|r| r.test), Some("name"));
         assert_eq!(q.title, "that bakery by the ferry");
-        answer(&pool, &id, &Answer { kind: "keep_name".into(), name: None, category: None, lat: None, lon: None, undoes: None })
+        answer(&pool, &id, &Answer { kind: "keep_name".into(), name: None, category: None, lat: None, lon: None, undoes: None, person_id: None })
             .await
             .unwrap();
         let r = review(&pool, true).await.unwrap();

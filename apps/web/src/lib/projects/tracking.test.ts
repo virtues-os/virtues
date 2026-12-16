@@ -22,7 +22,7 @@ function task(over: Partial<Task>): Task {
 }
 
 describe('taskEvents', () => {
-	it('counts open and done tasks, and leaves out the ones put away', () => {
+	it('counts open and done tasks, and leaves out the archived ones', () => {
 		const open = [task({ id: 'a' }), task({ id: 'b' })];
 		const closed = [
 			task({ id: 'c', status: 'done', closed_at: '2027-02-10T12:00:00' }),

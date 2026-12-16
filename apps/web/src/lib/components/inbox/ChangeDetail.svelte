@@ -9,15 +9,17 @@
 	 * A task shows its project and due date as properties, then Add task.
 	 * A question after you took a few similar records out of a project
 	 * (`description`) shows the project, then Stop adding them.
-	 * A question about a name (`who`) offers up to two people who have it,
-	 * each with why, and "Someone new". Choosing one means the name stands
-	 * for them in conversations with that person from now on.
+	 * A question about a name (`who`) shows the texts it asks about, then
+	 * offers up to two people who have it, each with why, then "Me" and
+	 * "Someone new". Choosing one means the name stands for them in
+	 * conversations with that person from now on.
 	 */
 	import { Button, TextAction } from '$lib';
 	import type { Suggestion } from '$lib/api/client';
 	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
 	import { dueLabel } from '$lib/tasks/due';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import NameInTexts from './NameInTexts.svelte';
 
 	let {
 		change,
@@ -39,6 +41,8 @@
 	} = $props();
 
 	const who = $derived(change.kind === 'who');
+	/** The answer that says the name means you (`api::suggestions::ME`). */
+	const ME = 'me';
 	/** Whether records like the ones you removed should stop being added. */
 	const stops = $derived(change.kind === 'description');
 	const title = $derived(change.kind === 'task' ? (change.payload.title ?? change.sentence) : change.sentence);
@@ -47,6 +51,8 @@
 	const [first, ...rest] = $derived(change.evidence);
 	/** Up to two people, as the question shows them. */
 	const people = $derived((change.payload.options ?? []).slice(0, 2));
+	/** The conversation a `who` question was heard in: its route is `/record/<type>/<session id>`. */
+	const conversationId = $derived(who && change.payload.route ? (change.payload.route.split('/')[3] ?? null) : null);
 
 	function open(route: string) {
 		windowShellStore.open(route, { focusExisting: true });
@@ -67,6 +73,7 @@
 		</p>
 	{/if}
 	{#if why}<p class="why-line">{why}</p>{/if}
+	{#if who && conversationId && change.payload.word && !compact}<NameInTexts {conversationId} word={change.payload.word} />{/if}
 
 	{#if !who && (change.project_id || change.payload.due_on)}
 		<dl class="props" aria-label="Properties">
@@ -93,6 +100,10 @@
 					<span class="person-words"><span class="person-name">{o.name}</span><span class="person-why">{o.why}</span></span>
 				</button>
 			{/each}
+			<button type="button" class="person" onclick={() => onAnswer(ME)}>
+				<span class="initial" aria-hidden="true">{change.payload.word?.slice(0, 1) ?? 'M'}</span>
+				<span class="person-words"><span class="person-name">Me</span><span class="person-why">They were writing to you.</span></span>
+			</button>
 			<button type="button" class="person" onclick={() => onAnswer(null)}>
 				<span class="initial" aria-hidden="true">+</span>
 				<span class="person-words"

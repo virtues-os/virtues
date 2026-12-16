@@ -33,7 +33,7 @@
 	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
-	import type { Note, ProjectSummary, Suggestion, Task } from '$lib/api/client';
+	import type { AttentionItem, Note, ProjectSummary, Suggestion, Task } from '$lib/api/client';
 	import { SNAPPY } from '$lib/utils/springEasing';
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
@@ -101,12 +101,13 @@
 	import { openExternal } from '$lib/tauri/bridge';
 	import { dontBringChoices } from '$lib/inbox/rules';
 	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
+	import PagePeek from '$lib/components/inbox/PagePeek.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { insightRoute } from '$lib/components/projects/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
-	import { deleteTaskWithUndo, isClosed, putAwayTask, toggleTaskDone } from '$lib/tasks/actions';
+	import { deleteTaskWithUndo, archiveTask, isClosed, toggleTaskDone } from '$lib/tasks/actions';
 	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { newProject, openProject } from '$lib/utils/projectActions';
@@ -530,9 +531,9 @@
 		}, 600);
 	}
 	/** Put a task away from the Inbox, with its row closing up. */
-	function putAway(task: Task) {
+	function archive(task: Task) {
 		slideRow(`task:${task.id}`);
-		void putAwayTask(task);
+		void archiveTask(task);
 	}
 	/** Take or leave a change your server suggests, with its row closing up. */
 	function acceptChange(c: Suggestion) {
@@ -601,7 +602,7 @@
 	 * from what the thing is and where it stands, so each one is a step
 	 * your server can take.
 	 *
-	 *   a task          a time on the calendar when it has none, then Later
+	 *   a task          a time on the calendar when it has none, Later, then Archive
 	 *   a message, mail or invite
 	 *                   where to answer it, Done, then Later
 	 *   a suggestion    its answer, then the way to turn it down
@@ -634,7 +635,7 @@
 		if (it.asking) {
 			return [
 				{ label: 'Keep', primary: true, run: () => void keepAsking(task) },
-				{ label: 'Put away', icon: 'mynaui:archive', run: () => putAway(task) },
+				{ label: 'Archive', icon: 'mynaui:archive', run: () => archive(task) },
 			];
 		}
 		const tomorrow = remindChoices(new Date()).find((c) => c.name === 'Tomorrow' || c.name === 'Sunday');
@@ -649,7 +650,8 @@
 						.catch((e) => toast.error("Your server couldn't plan that task", { description: e instanceof Error ? e.message : undefined })),
 			});
 		}
-		return [...steps, ...laterSteps(it)];
+		// Archive is always here, so letting a task go never waits for it to come back three times.
+		return [...steps, ...laterSteps(it), { label: 'Archive', icon: 'mynaui:archive', run: () => archive(task) }];
 	}
 	/** What the thing on show is, as the sentence that tells Virtues what you are talking about. */
 	function aboutOf(it: InboxItem): string {
@@ -676,6 +678,11 @@
 		if (it.waiting) {
 			slideRow(it.key);
 			return waitingStore.done(it.waiting);
+		}
+		// What a skill made: Done (X) clears it.
+		if (it.attention?.kind === 'skill_new' && it.attention.hide?.includes('off')) {
+			slideRow(it.key);
+			return attention.hide(it.attention, 'off');
 		}
 		const task = it.task;
 		if (!task) return;
@@ -791,9 +798,19 @@
 			const notNow = { label: 'Not now', run: () => changeNotNow(c) };
 			return c.kind === 'who' ? [notNow] : [{ label: c.kind === 'description' ? 'Stop' : 'Add', run: () => acceptChange(c) }, notNow];
 		}
-		if (it.attention) return [{ label: 'Open', run: () => openItem(it) }];
+		if (it.attention) {
+			const a = it.attention;
+			const hide = a.hide ?? [];
+			return [
+				{ label: a.action ?? 'Open', run: () => openItem(it) },
+				...(hide.includes('later') ? [{ label: 'Later', run: () => void attention.hide(a, 'later') }] : []),
+				...(a.kind === 'skill_new' && hide.includes('off') ? [{ label: 'Done', run: () => void finish(it) }] : []),
+			];
+		}
 		return [];
 	}
+	/** The button that turns an item off until its condition changes: Don't back up, or Done on what a skill made. */
+	const offLabel = (a: AttentionItem) => (a.kind === 'backup' ? "Don't back up" : a.kind === 'skill_new' ? 'Done' : 'Turn off');
 	/** The first thing a row offers, which E gives. A question about who a name means has none. */
 	const answerOf = (it: InboxItem): RowAct | null => (it.change?.kind === 'who' || it.reminded ? null : (actsOf(it)[0] ?? null));
 
@@ -816,7 +833,7 @@
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
 		if (it.kind === 'task' && it.task && it.task.status !== 'dismissed') {
 			const t = it.task;
-			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => putAway(t) });
+			menu.push({ id: 'archive', label: 'Archive', description: 'It leaves your lists. Search still finds it.', icon: 'mynaui:archive', action: () => archive(t) });
 		}
 		if (it.change) {
 			const c = it.change;
@@ -826,6 +843,11 @@
 				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => suggestionsStore.remove(c) },
 			);
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
+		if (it.attention) {
+			const a = it.attention;
+			if (a.hide?.includes('later')) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', action: () => void attention.hide(a, 'later') });
+			if (a.hide?.includes('off')) menu.push({ id: 'off', label: offLabel(a), icon: 'mynaui:x', action: () => void attention.hide(a, 'off') });
+		}
 		menu.push(...dontBring);
 		if (it.kind === 'task' && it.task) {
 			const t = it.task;
@@ -1069,6 +1091,8 @@
 	}
 
 	function openItem(it: InboxItem) {
+		// What a skill made is read once you open it.
+		if (it.attention?.kind === 'skill_new' && it.attention.hide?.includes('off')) void attention.hide(it.attention, 'off');
 		const to = itemRoute(it);
 		if (to) windowShellStore.open(to.route, { label: to.label, focusExisting: true });
 		else if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
@@ -1363,7 +1387,7 @@
 			// Keep a task in Triage as it is.
 			e.preventDefault();
 			void keepAsIs(current.task);
-		} else if (e.key === 'x' && current && ((current.kind === 'task' && current.task) || current.waiting)) {
+		} else if (e.key === 'x' && current && ((current.kind === 'task' && current.task) || current.waiting || current.attention?.kind === 'skill_new')) {
 			e.preventDefault();
 			void finish(current);
 		} else if (e.key === 'c') {
@@ -1788,9 +1812,17 @@
 				{:else if current?.attention}
 					{@const a = current.attention}
 					<div class="block">
-						<h2 class="h2">{a.title}</h2>
-						<p class="para">{a.body}</p>
-						<Button variant="secondary" onclick={() => openItem(current)} tip="Open the page that shows it" tipKey="enter">Open</Button>
+						{#if a.kind === 'skill_new' && a.route.startsWith('/page/')}
+							<PagePeek pageId={a.route.slice('/page/'.length)} from={a.body} />
+						{:else}
+							<h2 class="h2">{a.title}</h2>
+							<p class="para">{a.body}</p>
+						{/if}
+						<div class="row-btns">
+							<Button variant="secondary" onclick={() => openItem(current)} tip="Open the page that shows it" tipKey="enter">{a.action ?? 'Open'}</Button>
+							{#if a.hide?.includes('later')}<Button variant="ghost" onclick={() => void attention.hide(a, 'later')}>Later</Button>{/if}
+							{#if a.hide?.includes('off')}<Button variant="ghost" onclick={() => void attention.hide(a, 'off')}>{offLabel(a)}</Button>{/if}
+						</div>
 					</div>
 				{:else if placesDone}
 					<div class="block">
@@ -2363,6 +2395,12 @@
 	.block > :global(section),
 	.block > :global(ul) {
 		align-self: stretch;
+	}
+	/* A server item's buttons: what fixes it, then the ways to hide it. */
+	.row-btns {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 	.h2 {
 		margin: 0;

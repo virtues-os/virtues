@@ -20,6 +20,7 @@
 	import 'leaflet/dist/leaflet.css';
 	import Icon from '$lib/components/Icon.svelte';
 	import { compactCredit, detailZoomAt, themedBasemap } from '$lib/map/atlas';
+	import { wheelSource } from '$lib/map/wheel';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 
 	let {
@@ -125,14 +126,45 @@
 			setTimeout(arrive, 1600);
 		}
 	}
-	const zoomBy = (d: number) => map?.setZoom(map.getZoom() + d);
+	const zoomBy = (d: number) => map?.setZoom(Math.round(map.getZoom()) + d);
+
+	/** Zoom change per pixel of a pinch, so the map follows the fingers. */
+	const PINCH_RATE = 0.01;
+	/** A mouse notch moves this many zoom levels. */
+	const NOTCH_ZOOM = 0.5;
+	/** A line of a line-counted wheel (Firefox), in pixels. */
+	const LINE_PX = 16;
+	const source = wheelSource();
+	/**
+	 * Two fingers pan and a pinch zooms, as in Apple Maps; a mouse wheel
+	 * zooms, since a mouse can't pinch. A Mac browser sends a pinch as a
+	 * wheel event with `ctrlKey` set. Leaflet's own scroll zoom is off
+	 * because it would zoom on a two-finger swipe too.
+	 */
+	function onWheel(e: WheelEvent) {
+		if (!map || !container) return;
+		e.preventDefault();
+		const scale = e.deltaMode === 1 ? LINE_PX : 1;
+		const box = container.getBoundingClientRect();
+		const around = map.containerPointToLatLng([e.clientX - box.left, e.clientY - box.top]);
+		const clamp = (z: number) => Math.min(map.getMaxZoom(), Math.max(map.getMinZoom(), z));
+		if (e.ctrlKey) {
+			map.setZoomAround(around, clamp(map.getZoom() - e.deltaY * scale * PINCH_RATE), { animate: false });
+		} else if (source(e) === 'mouse') {
+			if (e.deltaY !== 0) map.setZoomAround(around, clamp(map.getZoom() - Math.sign(e.deltaY) * NOTCH_ZOOM), { animate: false });
+		} else {
+			map.panBy([e.deltaX * scale, e.deltaY * scale], { animate: false });
+		}
+	}
 
 	onMount(async () => {
 		if (!browser || !container) return;
 		const leaflet = await import('leaflet');
 		L = (leaflet as any).default ?? leaflet;
 		if (!container) return;
-		map = L.map(container, { zoomControl: false, attributionControl: true, scrollWheelZoom: false });
+		// zoomSnap 0 lets a pinch rest between levels; the buttons still step whole levels.
+		map = L.map(container, { zoomControl: false, attributionControl: true, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, zoomSnap: 0 });
+		container.addEventListener('wheel', onWheel, { passive: false });
 		map.attributionControl.setPrefix(false);
 		compactCredit(map);
 		map.on('move zoom resize', place);
@@ -165,6 +197,7 @@
 	});
 
 	onDestroy(() => {
+		container?.removeEventListener('wheel', onWheel);
 		unfollow?.();
 		resize?.disconnect();
 		layer?.remove();

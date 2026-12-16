@@ -4,11 +4,12 @@
  *
  * Every item is a condition the server observes (a stream stopped, the
  * backup is missing). It stays while the condition holds and goes when the
- * server sees it fixed, so nothing here is dismissed: the list is simply
- * re-read.
+ * server sees it fixed. A few kinds can also be hidden (`hide`): for a
+ * while, or until their condition changes.
  */
+import { toast } from 'svelte-sonner';
 import { sameData } from '$lib/utils/sameData';
-import { getAttention, type AttentionItem } from '$lib/api/client';
+import { getAttention, hideAttention, type AttentionItem } from '$lib/api/client';
 
 const POLL_MS = 60_000;
 
@@ -36,6 +37,22 @@ class AttentionStore {
 			}
 		})();
 		return this.inflight;
+	}
+
+	/** Hide `item`: Later for a while, `off` until its condition changes. It
+	 *  leaves the list now, and comes back if your server can't save that. */
+	async hide(item: AttentionItem, how: 'later' | 'off'): Promise<void> {
+		this.items = this.items.filter((i) => i.key !== item.key);
+		try {
+			await hideAttention(item.key, how);
+		} catch (e) {
+			toast.error("Your server couldn't hide that", { description: e instanceof Error ? e.message : undefined });
+			void this.refresh();
+			return;
+		}
+		// Done on what a skill made needs no word back; hiding a warning does.
+		if (how === 'later') toast(`Back ${item.kind === 'backup' ? 'in a week' : 'tomorrow'}`, { description: item.title });
+		else if (item.kind === 'backup') toast('Hidden until your backup changes', { description: item.title });
 	}
 
 	/** Poll while a view shows the list and the window is showing. The

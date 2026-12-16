@@ -131,6 +131,7 @@ pub fn routes() -> Router<AppState> {
         // Everything that needs the owner, in one list: the Mac app turns a
         // new item into a notification (api/attention.rs).
         .route("/api/attention", get(attention_handler))
+        .route("/api/attention/hide", post(hide_attention_handler))
         .route("/api/streams/days", get(stream_days_handler))
         // Subscription & Billing API
         .route("/api/subscription", get(get_subscription_handler))
@@ -470,7 +471,21 @@ pub async fn stream_health_handler(State(state): State<AppState>) -> Response {
 }
 
 pub async fn attention_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::attention::attention(&state.db).await)
+    api_response(crate::api::attention::listed(&state.db).await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HideAttention {
+    pub key: String,
+    /// `later` or `off` (`api::attention::hide_choices`).
+    pub how: String,
+}
+
+pub async fn hide_attention_handler(
+    State(state): State<AppState>,
+    Json(req): Json<HideAttention>,
+) -> Response {
+    api_response(crate::api::attention::hide(&state.db, &req.key, &req.how).await)
 }
 
 #[derive(Debug, Deserialize)]

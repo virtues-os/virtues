@@ -8,9 +8,9 @@
 	 * the description's last line. The page is one column at any width, and
 	 * each chip opens its choices.
 	 *
-	 * The first chip is the task's state: Open, Done or Put away. Choosing
+	 * The first chip is the task's state: Open, Done or Archived. Choosing
 	 * Done finishes it. A right-click on the title holds the other moves:
-	 * Later, Put away, Reopen, Delete. A closed task is read-only until it is
+	 * Later, Archive, Reopen, Delete. A closed task is read-only until it is
 	 * reopened.
 	 */
 	import type { Task, TaskPatch } from '$lib/api/client';
@@ -193,7 +193,7 @@
 
 	/** The task's state as the first chip says it. A task being worked on is still open. */
 	const stateOf = (t: Task): 'open' | 'done' | 'dismissed' => (t.status === 'done' || t.status === 'dismissed' ? t.status : 'open');
-	const STATE_LABEL = { open: 'Open', done: 'Done', dismissed: 'Put away' } as const;
+	const STATE_LABEL = { open: 'Open', done: 'Done', dismissed: 'Archived' } as const;
 	const STATE_ICON = { open: 'mynaui:circle', done: 'mynaui:check-circle', dismissed: 'mynaui:archive' } as const;
 	/** Move the task to the state chosen from its chip. */
 	function setState(to: 'open' | 'done' | 'dismissed') {
@@ -323,7 +323,7 @@
 	/**
 	 * The moves the title's right-click holds. An open task can be set for
 	 * later, which takes it out of the Inbox until then, or brought back if it
-	 * already is; it can be marked done or put away. A closed one reopens.
+	 * already is; it can be marked done or archived. A closed one reopens.
 	 * Either can be deleted.
 	 */
 	function titleMenu(e: MouseEvent, t: Task) {
@@ -347,7 +347,7 @@
 		}
 		menu.push(
 			{ id: 'done', label: 'Mark done', icon: 'mynaui:check', dividerBefore: true, action: () => void toggle() },
-			{ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: dismiss },
+			{ id: 'archive', label: 'Archive', description: 'It leaves your lists. Search still finds it.', icon: 'mynaui:archive', action: dismiss },
 			remove,
 		);
 		contextMenu.show(at, menu);
@@ -356,9 +356,9 @@
 	function dismiss() {
 		const id = task?.id;
 		if (!id) return;
-		void save({ status: 'dismissed' }, "Your server couldn't put that away", id).then((kept) => {
+		void save({ status: 'dismissed' }, "Your server couldn't archive that", id).then((kept) => {
 			if (!kept) return;
-			toast('Put away', {
+			toast('Archived', {
 				action: { label: 'Undo', onClick: () => void save({ status: 'open' }, "Your server couldn't bring that back", id) },
 			});
 		});

@@ -117,7 +117,8 @@ export interface PlaceDay {
 }
 
 export type PlaceAnswer =
-	| { kind: 'name'; name: string; category?: string | null }
+	/** `person_id`: the place is that person's home ("Nick's place"). */
+	| { kind: 'name'; name: string; category?: string | null; person_id?: string }
 	| { kind: 'passing' }
 	| { kind: 'not_this'; name: string }
 	| { kind: 'home' | 'not_home' | 'work' | 'not_work' }
@@ -159,6 +160,8 @@ export interface Question {
 	prefill: string;
 	/** "Keep this name" is offered. */
 	keep: boolean;
+	/** "Someone's home" is offered: you pick whose, and the place is named for them. */
+	someone: boolean;
 	place: PlaceQuestion;
 }
 
@@ -179,7 +182,7 @@ export function distance(m: number): string {
 
 /** The question your server asks about a place, with what to pick from. */
 export function placeQuestion(q: PlaceQuestion): Question {
-	const base = { key: `place:${q.id}`, about: q.title, place: q, picks: [], preselect: null, passing: false, prefill: '', keep: false };
+	const base = { key: `place:${q.id}`, about: q.title, place: q, picks: [], preselect: null, passing: false, prefill: '', keep: false, someone: false };
 	const yesNo = (yes: PlaceAnswer, no: PlaceAnswer): Reply[] => [
 		{ label: 'Yes', answer: yes },
 		{ label: 'No', answer: no },
@@ -228,12 +231,14 @@ export function placeQuestion(q: PlaceQuestion): Question {
 		for (const h of q.naming.hotels ?? []) add(h, distance(h.meters));
 		return {
 			...base,
-			text: 'Where did you stay that night?',
+			// Your server already knows where you were. What it doesn't know is whose place it was.
+			text: 'Whose place were you at?',
 			context: `${about(q.hours, 'hour')} there`,
 			replies: [],
 			picks,
 			preselect,
 			typed: { label: picks.length ? 'Somewhere else? Say it your way' : 'Where you stayed, in your words' },
+			someone: true,
 		};
 	}
 	const fromCalendar = q.suggested ? q.naming.candidates.find((c) => c.name === q.suggested && ok(c)) : undefined;
@@ -244,13 +249,14 @@ export function placeQuestion(q: PlaceQuestion): Question {
 	for (const c of q.naming.candidates) add(c, distance(c.meters));
 	return {
 		...base,
-		text: 'Where were you?',
+		text: 'What was this place?',
 		context: fromCalendar ? `Your calendar says ${fromCalendar.name}` : `${about(q.hours, 'hour')} there`,
 		replies: [],
 		picks,
 		preselect,
 		typed: { label: picks.length ? 'Somewhere else? Say it your way' : 'Say it your way' },
 		passing: true,
+		someone: true,
 	};
 }
 

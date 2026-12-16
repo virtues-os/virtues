@@ -528,7 +528,7 @@ where
 pub async fn add_reminder(pool: &PgPool, task_id: &str, remind_at: Timestamp) -> Result<Task> {
     let task = get_task(pool, task_id).await?;
     if task.closed_at.is_some() {
-        return Err(Error::InvalidInput("a task that is finished or put away takes no reminders".into()));
+        return Err(Error::InvalidInput("a task that is finished or archived takes no reminders".into()));
     }
     // The clock that decides "still to come" is the database's, the same one
     // every later read compares against.

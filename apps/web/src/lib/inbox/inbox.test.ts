@@ -606,7 +606,7 @@ describe('server questions', () => {
 
 	it('offers the close places to pick from, nearest first, and never one you turned down', () => {
 		const q = placeQuestion(place({ naming: { candidates: [cafe, shop], lodging: null } }));
-		expect(q.text).toBe('Where were you?');
+		expect(q.text).toBe('What was this place?');
 		expect(q.picks.map((p) => [p.name, p.note])).toEqual([
 			['Corner Cup', '20 m'],
 			['Reed Hardware', '40 m'],
@@ -639,7 +639,7 @@ describe('server questions', () => {
 	it('asks where you stayed after a night, and never offers passing through', () => {
 		const far = { name: 'Harbor Inn', meters: 180, category: 'lodging', lat: 29.95, lon: -90.07 };
 		const open = placeQuestion(place({ overnight: true, naming: { candidates: [cafe], lodging: far } }));
-		expect(open.text).toBe('Where did you stay that night?');
+		expect(open.text).toBe('Whose place were you at?');
 		expect(open.picks.map((p) => p.name)).toEqual(['Harbor Inn']);
 		expect(open.preselect).toBeNull();
 		expect(open.passing).toBe(false);
