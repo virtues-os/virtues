@@ -47,8 +47,9 @@
 	/** The first day of the earliest year your server has, once known. */
 	let earliest: string | null = null;
 	let done = $state(false);
-	let loading = $state(false);
 	let failed = $state(false);
+	/** The load that is out, if one is. */
+	let inFlight: Promise<void> | null = null;
 	let body = $state<HTMLElement | null>(null);
 
 	const rows = $derived(dayRows(days, today, until));
@@ -58,10 +59,21 @@
 		return getLocalDateSlug(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
 	}
 
-	/** Load from the day before `until` back to `from`, or a season when `from` is not given. */
-	async function loadMore(from?: string) {
-		if (loading || done) return;
-		loading = true;
+	/**
+	 * Load from the day before `until` back to `from`, or a season when `from`
+	 * is not given. While a load is out, asking again returns that load. A
+	 * caller that waits and then asks again (`fill`, `reach`) therefore waits
+	 * for your server's answer each time. A promise that resolved at once
+	 * would let such a caller loop in microtasks, where the answer is never
+	 * read and the page stops.
+	 */
+	function loadMore(from?: string): Promise<void> {
+		if (done) return Promise.resolve();
+		inFlight ??= loadSeason(from).finally(() => (inFlight = null));
+		return inFlight;
+	}
+
+	async function loadSeason(from?: string) {
 		failed = false;
 		try {
 			const end = until === today && days.length === 0 ? today : addDays(until, -1);
@@ -82,8 +94,6 @@
 		} catch (e) {
 			console.error("Failed to load your days:", e);
 			failed = true;
-		} finally {
-			loading = false;
 		}
 	}
 
@@ -103,19 +113,44 @@
 		})();
 	});
 
+	/** One `fill` runs at a time: every scroll asks for one. */
+	let filling = false;
+
 	/** Keep loading while the list is shorter than its pane. */
-	function fill() {
-		if (!body || done || failed || query) return;
-		if (body.scrollHeight - body.scrollTop - body.clientHeight < LOAD_AHEAD_PX) void loadMore().then(() => tick().then(fill));
+	async function fill() {
+		if (filling) return;
+		filling = true;
+		try {
+			while (body && !done && !failed && !query && body.scrollHeight - body.scrollTop - body.clientHeight < LOAD_AHEAD_PX) {
+				await loadMore();
+				await tick();
+			}
+		} finally {
+			filling = false;
+		}
 	}
 
 	// A day opened from elsewhere (the page's own arrows, a link) that is older
 	// than the list reaches: load down to it.
 	$effect(() => {
 		const c = current;
-		if (!c || c >= untrack(() => until) || untrack(() => done)) return;
-		void untrack(() => loadMore(c)).then(() => tick().then(() => reveal("center")));
+		if (c) void untrack(() => reach(c));
 	});
+
+	/**
+	 * Load until the list reaches `day`, as long as it is still the open day.
+	 * Opening a day asks again after an earlier load failed; a load that fails
+	 * here ends it.
+	 */
+	async function reach(day: string) {
+		if (day >= until || done) return;
+		while (current === day && day < until && !done) {
+			await loadMore(day);
+			if (failed) return;
+		}
+		await tick();
+		if (current === day) reveal("center");
+	}
 
 	// The open day stays in view.
 	$effect(() => {
