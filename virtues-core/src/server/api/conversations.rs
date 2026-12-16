@@ -28,10 +28,24 @@ pub fn routes() -> Router<AppState> {
         .route("/api/browsing/:id", get(get_browsing_handler).patch(rename_browsing_handler))
 }
 
+#[derive(Deserialize)]
+struct Get {
+    /// Shown outside its page, so it is not marked opened.
+    #[serde(default)]
+    peek: bool,
+}
+
 /// GET /api/conversations/:id — one conversation, whole. An id a re-cut
 /// merged away answers with the conversation that holds its messages.
-async fn get_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(crate::api::conversations::get_conversation(state.db.pool(), &id).await)
+/// `?peek=true` reads it without marking it opened.
+async fn get_handler(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<Get>) -> Response {
+    let pool = state.db.pool();
+    let c = if q.peek {
+        crate::api::conversations::peek_conversation(pool, &id).await
+    } else {
+        crate::api::conversations::get_conversation(pool, &id).await
+    };
+    api_response(c)
 }
 
 #[derive(Deserialize)]

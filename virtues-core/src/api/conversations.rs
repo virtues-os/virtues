@@ -321,12 +321,22 @@ impl Zones {
 /// One conversation, whole, for its page. Opening it marks it opened, which
 /// keeps its title from changing if a backfill later adds messages to it.
 pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
+    load_conversation(pool, id, true).await
+}
+
+/// One conversation, whole, shown somewhere other than its page (the texts
+/// under an Inbox question). You haven't opened it, so it isn't marked.
+pub async fn peek_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
+    load_conversation(pool, id, false).await
+}
+
+async fn load_conversation(pool: &PgPool, id: &str, mark: bool) -> Result<Conversation> {
     let (kind, id) = resolve(pool, id).await?;
     let mut tx = pool.begin().await?;
     // While a re-cut holds the conversation the page opens without the mark;
     // the next open sets it.
     let (id, held) = hold(&mut tx, kind, &id, crate::sessionize::carry::Wait::Not).await?;
-    if held {
+    if held && mark {
         sqlx::query(&format!("UPDATE {} SET opened_at = COALESCE(opened_at, now()) WHERE id = $1", kind.table()))
             .bind(&id)
             .execute(&mut *tx)

@@ -634,7 +634,7 @@
 <!-- Bottom-center everywhere, away from the list and the page title where
      the pointer works: a toast under the pointer pauses its timer and never
      leaves. On the phone it rises above the door bar and the field docked
-     over it. One toast shows at a time (`oneToast` below), and each has a
+     over it. One toast shows at a time (the effect above), and each has a
      close button. -->
 <Toaster
 	position="bottom-center"

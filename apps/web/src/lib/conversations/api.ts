@@ -111,8 +111,9 @@ async function said<T>(call: Promise<T>, what: string, sentence: (status: number
 	}
 }
 
-export function getConversation(id: string): Promise<Conversation> {
-	const path = `/conversations/${encodeURIComponent(id)}`;
+/** `peek`: shown outside its page, so your server doesn't mark it opened. */
+export function getConversation(id: string, { peek = false }: { peek?: boolean } = {}): Promise<Conversation> {
+	const path = `/conversations/${encodeURIComponent(id)}${peek ? '?peek=true' : ''}`;
 	return said(request<Conversation>(path, { cache: 'no-store' }), path, (status) =>
 		status === 404
 			? "That conversation isn't on your server. Its messages may have been deleted."

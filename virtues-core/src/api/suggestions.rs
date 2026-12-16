@@ -593,13 +593,6 @@ pub const ME: &str = "me";
 /// name is not asked about with them again. With none, it was someone else,
 /// and nothing is written.
 pub async fn answer(pool: &PgPool, id: &str, person_id: Option<&str>) -> Result<Answered> {
-    let you = match person_id {
-        Some(ME) => Some(crate::api::me::ensure_self_person(pool).await?.ok_or_else(|| {
-            Error::InvalidInput("Your server doesn't know your name yet. Add it in Settings, then answer again.".into())
-        })?),
-        _ => None,
-    };
-    let person_id = you.as_deref().or(person_id);
     let s = get_open(pool, id).await?;
     if s.kind != Kind::Who.as_str() {
         return Err(Error::InvalidInput("Only a question about a name is answered with a choice.".into()));
@@ -607,6 +600,14 @@ pub async fn answer(pool: &PgPool, id: &str, person_id: Option<&str>) -> Result<
     let (Some(word), Some(with)) = (s.payload.word.clone(), s.payload.with_person_id.clone()) else {
         return Err(Error::InvalidInput("The question has no name to answer.".into()));
     };
+    // Your page is made only for a question that can be answered.
+    let you = match person_id {
+        Some(ME) => Some(crate::api::me::ensure_self_person(pool).await?.ok_or_else(|| {
+            Error::InvalidInput("Your server doesn't know your name yet. Add it in Settings, then answer again.".into())
+        })?),
+        _ => None,
+    };
+    let person_id = you.as_deref().or(person_id);
     if let Some(pid) = person_id.filter(|_| you.is_none()) {
         if !s.payload.options.iter().any(|o| o.person_id == pid) {
             return Err(Error::InvalidInput("Choose one of the people the question offers.".into()));

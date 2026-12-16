@@ -15,16 +15,16 @@
 	let at = $state<string | null>(null);
 
 	/** The word as a whole word, so "Paul" doesn't match "Paula". */
-	const names = (body: string | null, w: string) => !!body && new RegExp(`(^|[^\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'u').test(body);
+	const names = (body: string | null, w: string) => !!body && new RegExp(`(^|[^\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu').test(body);
 
 	$effect(() => {
 		const id = conversationId;
 		const w = word;
 		turns = null;
 		at = null;
-		getConversation(id)
+		getConversation(id, { peek: true })
 			.then((c) => {
-				if (id !== conversationId) return;
+				if (id !== conversationId || w !== word) return;
 				const all = c.exchanges.flatMap((e) => e.turns);
 				let i = -1;
 				for (let k = all.length - 1; k >= 0; k--) if (names(all[k].body, w)) { i = k; break; }
