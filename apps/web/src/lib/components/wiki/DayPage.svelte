@@ -2238,7 +2238,7 @@
 		color: var(--color-foreground);
 		margin: 0 0 0.4rem;
 		line-height: 1.1;
-		letter-spacing: -0.01em;
+		letter-spacing: var(--tracking-serif);
 	}
 
 	/* Sections */

@@ -33,7 +33,7 @@
 		font-weight: 400;
 		font-size: 28px;
 		line-height: 1.1;
-		letter-spacing: -0.012em;
+		letter-spacing: var(--tracking-serif);
 		color: var(--on-scene, var(--color-foreground));
 		text-shadow: var(--on-scene-shade, none);
 	}

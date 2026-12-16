@@ -208,7 +208,7 @@
 		font-family: var(--font-serif, Georgia, serif);
 		font-size: 2rem;
 		font-weight: 400;
-		letter-spacing: -0.01em;
+		letter-spacing: var(--tracking-serif);
 		color: var(--color-foreground);
 		margin: 0 0 0.625rem;
 	}

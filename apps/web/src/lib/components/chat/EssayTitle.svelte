@@ -236,7 +236,7 @@
 		font-size: 1.875rem;
 		font-weight: 400;
 		line-height: 1.2;
-		letter-spacing: -0.01em;
+		letter-spacing: var(--tracking-serif);
 		color: var(--color-foreground);
 		transform-origin: left top;
 	}

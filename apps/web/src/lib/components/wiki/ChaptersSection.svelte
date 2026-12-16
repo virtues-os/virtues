@@ -345,7 +345,7 @@
 		font-size: var(--text-title);
 		font-weight: 400;
 		line-height: 1.1;
-		letter-spacing: -0.01em;
+		letter-spacing: var(--tracking-serif);
 		color: var(--color-foreground);
 		margin: 0 0 0.75rem;
 	}
