@@ -222,7 +222,7 @@ CDN or a system font.
 | `--font-serif` | EB Garamond | 400 only | Reading text and titles. |
 | `--font-serif-ui` | EB Garamond UI | 400 only | The serif in a row beside an icon or a control. |
 | `--font-serif-lead` | EB Garamond Lead | 600, Latin only | The first word of a day's Abstract, and bold in a chat reply set in the essay layout. Nothing else. |
-| `--font-sans` | Avenir | 400, 500, 700 | The chrome: labels, buttons, menus, captions. |
+| `--font-sans` | Mulish | 200 to 1000, roman and italic | The chrome: labels, buttons, menus, captions. |
 | `--font-mono` | IBM Plex Mono | 400, 500, 600 | Code, and a chart's own labels. |
 | `--font-hand` | Nothing You Could Do | 400 | The owner's notes in a day page's margin, and nothing else. |
 
@@ -308,8 +308,8 @@ Measure it, since the line box does not show it: put a zero-height
 inline-block at the start of the line to find the baseline, and take the cap
 height from `measureText('A').actualBoundingBoxAscent` on a canvas in the
 same font. Move the text with the box's top and bottom padding, keeping
-their sum, so the box's height does not change. In Avenir at 16px the
-capitals center with even padding.
+their sum, so the box's height does not change. In Mulish at 16px the
+capitals sit 0.4px below center with even padding.
 
 #### In the chrome
 
@@ -325,10 +325,10 @@ two tokens themselves on the root, so a surface follows by using the tokens
 and never names the setting. Use `--font-sans` and `--font-serif` in new
 code; a literal family name opts a surface out.
 
-The faces have different x-heights at one size (Avenir 0.468, EB Garamond
+The faces have different x-heights at one size (Mulish 0.500, EB Garamond
 0.405, IBM Plex Mono 0.516), so a face that takes another's place is a
 second registration of the same file with `size-adjust` (app.css): 'EB
-Garamond Text' and 'IBM Plex Mono Text' in the sans's place, 'Avenir Title'
+Garamond Text' and 'IBM Plex Mono Text' in the sans's place, 'Mulish Title'
 and 'IBM Plex Mono Title' in the serif's. No size changes anywhere, and the
 swapped text reads as large as what it replaced. 'EB Garamond Text' answers
 every weight with its one cut.
@@ -338,13 +338,12 @@ and wiki articles. Labels and menus keep their size. The preview on the
 Appearance page (`LabPreview`) is home, so it shows the two fonts and not
 the text size, which home has no reading text to show.
 
-#### The Avenir license is unresolved
+#### Every face is free to ship
 
-Avenir is a commercial Monotype face. EB Garamond and IBM Plex Mono are OFL.
-The repo has no license information for the three Avenir files either way,
-and only a human can settle it. Until then, don't add weights, don't copy the
-files into another product, and don't remove them: swapping the sans is a
-design decision.
+Mulish, EB Garamond, IBM Plex Mono and Nothing You Could Do are under the SIL
+Open Font License, so the app and every box can carry them. Mulish's license
+text is `apps/web/static/fonts/Mulish-OFL.txt`. A commercial face can't go
+in, because the apps are open source.
 
 ### Spacing
 

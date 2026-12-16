@@ -247,58 +247,41 @@
 	}
 }
 
-/* Avenir (sans) — self-hosted so it renders off-Apple (Jetson/Linux), not just
-   where it's a system font. Three static weights cover regular/medium/bold.
-   Regular and medium also have their drawn obliques, so emphasis is Avenir's
-   own slant and the browser does not fake one. There is no bold oblique.
-
-   ⚠ LICENSE UNVERIFIED — A HUMAN MUST ANSWER THIS. Avenir is a commercial
-   Linotype/Monotype family. Every other face we self-host is free to
-   redistribute (IBM Plex Mono is OFL); these .woff2 files are not
-   obviously covered by anything on record. Self-hosting redistributes the
-   webfont from a PUBLIC repo and from every box we ship, which is a heavier
-   use than "it happens to be installed on this Mac." Nobody on the build side
-   can settle this by reading code, so do not treat the files' presence as
-   evidence that a web license exists. The two obliques were cut from macOS's
-   Avenir.ttc at the owner's call (2026-12-11), with the license still
-   unconfirmed. Until a human confirms one: do not add more weights, do not
-   copy these files into another repo or another product, and
-   do not remove them either — swapping the sans is a design decision, not a
-   cleanup. See agents/build/design.md, "Type". */
+/* Mulish (sans), self-hosted so it renders on every box, including Linux,
+   with no network. One variable file per style and subset covers every
+   weight from 200 to 1000, and the italic is drawn. Mulish is under the SIL
+   Open Font License (static/fonts/Mulish-OFL.txt). */
 @font-face {
-	font-family: 'Avenir';
-	src: url('/fonts/Avenir-Regular.woff2') format('woff2');
-	font-weight: 400;
+	font-family: 'Mulish';
+	src: url('/fonts/Mulish-latin.woff2') format('woff2');
+	font-weight: 200 1000;
 	font-style: normal;
 	font-display: swap;
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-	font-family: 'Avenir';
-	src: url('/fonts/Avenir-Medium.woff2') format('woff2');
-	font-weight: 500;
+	font-family: 'Mulish';
+	src: url('/fonts/Mulish-latin-ext.woff2') format('woff2');
+	font-weight: 200 1000;
 	font-style: normal;
 	font-display: swap;
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-	font-family: 'Avenir';
-	src: url('/fonts/Avenir-Bold.woff2') format('woff2');
-	font-weight: 700;
-	font-style: normal;
-	font-display: swap;
-}
-@font-face {
-	font-family: 'Avenir';
-	src: url('/fonts/Avenir-Oblique.woff2') format('woff2');
-	font-weight: 400;
+	font-family: 'Mulish';
+	src: url('/fonts/Mulish-Italic-latin.woff2') format('woff2');
+	font-weight: 200 1000;
 	font-style: italic;
 	font-display: swap;
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-	font-family: 'Avenir';
-	src: url('/fonts/Avenir-MediumOblique.woff2') format('woff2');
-	font-weight: 500;
+	font-family: 'Mulish';
+	src: url('/fonts/Mulish-Italic-latin-ext.woff2') format('woff2');
+	font-weight: 200 1000;
 	font-style: italic;
 	font-display: swap;
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 /* IBM Plex Mono (mono) — self-hosted (OFL) so code/terminal UIs render off-Apple
@@ -498,7 +481,7 @@ body {
 }
 
 /* Grayscale antialiasing for all text. On macOS, WebKit's default thickens
-   each glyph's strokes, which makes Avenir look heavy at the chrome's 14px. */
+   each glyph's strokes, which makes the sans look heavy at the chrome's 14px. */
 html {
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
@@ -520,11 +503,11 @@ html.native-mobile * {
 
 /* ── The fonts fitted to each other's sizes ───────────────────────────────
    Settings, Appearance lets you pick the face for body text and for titles
-   (stores/pageDisplay.svelte.ts). The app's sizes are drawn for Avenir as
+   (stores/pageDisplay.svelte.ts). The app's sizes are drawn for Mulish as
    the text face and EB Garamond as the title face, and the three faces have
-   different x-heights at one font size: Avenir 0.468, EB Garamond 0.405,
+   different x-heights at one font size: Mulish 0.500, EB Garamond 0.405,
    IBM Plex Mono 0.516. Swapped in at the same size, the serif would read
-   13% smaller than the sans it replaces and the mono 10% larger.
+   19% smaller than the sans it replaces and the mono 3% larger.
 
    So each face is registered again under a second name with `size-adjust`
    set to the ratio of the x-heights. A fitted face takes the other's place
@@ -534,7 +517,7 @@ html.native-mobile * {
    its one cut, since the chrome asks the sans for 500 and 700 and a missing
    weight would be faked. Its vertical metrics put the capitals on the
    middle of the line box, as 'EB Garamond UI' does: ascent - descent is
-   the fitted cap height (0.754). */
+   the fitted cap height (0.806). */
 @font-face {
 	font-family: 'EB Garamond Text';
 	src: url('/fonts/EBGaramond-Regular-latin.woff2') format('woff2');
@@ -542,9 +525,9 @@ html.native-mobile * {
 	font-style: normal;
 	font-display: swap;
 	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-	size-adjust: 115.5%;
-	ascent-override: 108.9%;
-	descent-override: 33.5%;
+	size-adjust: 123.5%;
+	ascent-override: 116.4%;
+	descent-override: 35.8%;
 	line-gap-override: 0%;
 }
 
@@ -555,9 +538,9 @@ html.native-mobile * {
 	font-style: normal;
 	font-display: swap;
 	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-	size-adjust: 115.5%;
-	ascent-override: 108.9%;
-	descent-override: 33.5%;
+	size-adjust: 123.5%;
+	ascent-override: 116.4%;
+	descent-override: 35.8%;
 	line-gap-override: 0%;
 }
 
@@ -568,7 +551,7 @@ html.native-mobile * {
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
-	size-adjust: 90.7%;
+	size-adjust: 96.9%;
 }
 
 @font-face {
@@ -577,7 +560,7 @@ html.native-mobile * {
 	font-weight: 500;
 	font-style: normal;
 	font-display: swap;
-	size-adjust: 90.7%;
+	size-adjust: 96.9%;
 }
 
 @font-face {
@@ -586,35 +569,45 @@ html.native-mobile * {
 	font-weight: 600 900;
 	font-style: normal;
 	font-display: swap;
-	size-adjust: 90.7%;
+	size-adjust: 96.9%;
 }
 
 /* The sans and the mono in the serif's place, for titles. */
 @font-face {
-	font-family: 'Avenir Title';
-	src: url('/fonts/Avenir-Regular.woff2') format('woff2');
-	font-weight: 300 400;
+	font-family: 'Mulish Title';
+	src: url('/fonts/Mulish-latin.woff2') format('woff2');
+	font-weight: 200 1000;
 	font-style: normal;
 	font-display: swap;
-	size-adjust: 86.5%;
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+	size-adjust: 81%;
 }
-
 @font-face {
-	font-family: 'Avenir Title';
-	src: url('/fonts/Avenir-Medium.woff2') format('woff2');
-	font-weight: 500;
+	font-family: 'Mulish Title';
+	src: url('/fonts/Mulish-latin-ext.woff2') format('woff2');
+	font-weight: 200 1000;
 	font-style: normal;
 	font-display: swap;
-	size-adjust: 86.5%;
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+	size-adjust: 81%;
 }
-
 @font-face {
-	font-family: 'Avenir Title';
-	src: url('/fonts/Avenir-Bold.woff2') format('woff2');
-	font-weight: 600 900;
-	font-style: normal;
+	font-family: 'Mulish Title';
+	src: url('/fonts/Mulish-Italic-latin.woff2') format('woff2');
+	font-weight: 200 1000;
+	font-style: italic;
 	font-display: swap;
-	size-adjust: 86.5%;
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+	size-adjust: 81%;
+}
+@font-face {
+	font-family: 'Mulish Title';
+	src: url('/fonts/Mulish-Italic-latin-ext.woff2') format('woff2');
+	font-weight: 200 1000;
+	font-style: italic;
+	font-display: swap;
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+	size-adjust: 81%;
 }
 
 @font-face {
@@ -655,7 +648,7 @@ html.native-mobile * {
 	--font-body: var(--font-sans);
 	--font-fit-serif-text: 'EB Garamond Text', ui-serif, Georgia, 'Times New Roman', serif;
 	--font-fit-mono-text: 'IBM Plex Mono Text', monospace;
-	--font-fit-sans-title: 'Avenir Title', sans-serif;
+	--font-fit-sans-title: 'Mulish Title', sans-serif;
 	--font-fit-mono-title: 'IBM Plex Mono Title', monospace;
 	/* The serif itself, for the article's text when titles are in another face. */
 	--face-serif: 'EB Garamond', ui-serif, Georgia, 'Times New Roman', serif;

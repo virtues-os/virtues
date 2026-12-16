@@ -474,7 +474,7 @@ export const TOKENS = Object.freeze({
   page: ['--vk-page', '--color-page', '#FFFFFF'],
   highlight: ['--vk-highlight', '--color-highlight', 'rgba(246, 222, 120, 0.55)'],
   focus: ['--vk-focus', '--color-border-focus', '#1D4572'],
-  sans: ['--vk-sans', '--font-sans', "'Avenir Next', Avenir, 'Helvetica Neue', system-ui, sans-serif"],
+  sans: ['--vk-sans', '--font-sans', "Mulish, system-ui, sans-serif"],
   serif: ['--vk-serif', '--font-serif', "'EB Garamond', Georgia, serif"],
   mono: ['--vk-mono', '--font-mono', "ui-monospace, 'SF Mono', Menlo, monospace"],
 });

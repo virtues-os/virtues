@@ -71,8 +71,8 @@
 
 	/* Font Families */
 	--font-mono: 'IBM Plex Mono', monospace;
-	--font-sans: 'Avenir', sans-serif;
-	/* Every Avenir label you click in the chrome: sidebar rows, menu items,
+	--font-sans: 'Mulish', sans-serif;
+	/* Every label you click in the chrome: sidebar rows, menu items,
 	   the slash menu, picker rows and search fields, the project chip. */
 	--chrome-label-font-size: var(--text-label);
 	/* EB Garamond is regular 400 here: no bold, no italic. That is a technical

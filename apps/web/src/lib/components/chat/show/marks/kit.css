@@ -19,7 +19,7 @@
   --vk-page: var(--color-page, #FFFFFF);
   --vk-highlight: var(--color-highlight, rgba(246, 222, 120, 0.55));
   --vk-focus: var(--color-border-focus, #1D4572);
-  --vk-sans: var(--font-sans, 'Avenir Next', Avenir, 'Helvetica Neue', system-ui, sans-serif);
+  --vk-sans: var(--font-sans, Mulish, system-ui, sans-serif);
   --vk-serif: var(--font-serif, 'EB Garamond', Georgia, serif);
   --vk-mono: var(--font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
   --vk-radius-sm: var(--radius-sm, 4px);

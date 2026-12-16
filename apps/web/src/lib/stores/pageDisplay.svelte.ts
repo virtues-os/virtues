@@ -32,8 +32,8 @@ export type HeadingMode = "sized" | "flat";
 const STORAGE_KEY = "virtues-page-display";
 
 // Serif is the article's face, at the article's size (below): the serif drawn
-// at the sans's 16px reads about 13% smaller, its x-height being 0.405 of its
-// size against Avenir's 0.468.
+// at the sans's 16px reads about 19% smaller, its x-height being 0.405 of its
+// size against Mulish's 0.500.
 const FONT_FAMILY: Record<FontMode, string> = {
 	sans: "var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif)",
 	serif: "var(--md-article-family)",

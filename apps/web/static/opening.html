@@ -15,9 +15,9 @@
 -->
 <style>
 @font-face { font-family: 'EB Garamond'; src: url('/fonts/EBGaramond-Regular-latin.woff2') format('woff2'); font-weight: 400; font-display: block; }
-@font-face { font-family: 'Avenir'; src: url('/fonts/Avenir-Medium.woff2') format('woff2'); font-weight: 500; font-display: block; }
+@font-face { font-family: 'Mulish'; src: url('/fonts/Mulish-latin.woff2') format('woff2'); font-weight: 200 1000; font-display: block; }
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-body { color: #f6f4ee; font-family: 'Avenir', 'Avenir Next', system-ui, sans-serif; cursor: default; user-select: none; -webkit-user-select: none; }
+body { color: #f6f4ee; font-family: 'Mulish', system-ui, sans-serif; cursor: default; user-select: none; -webkit-user-select: none; }
 #dim { position: fixed; inset: 0; background: rgb(8, 10, 16); opacity: 0; transition: opacity 1.4s ease; }
 #pool { position: fixed; inset: 0; opacity: 0; transition: opacity 1.6s ease; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .4s ease; }
@@ -27,7 +27,7 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; t
 #words.on > :nth-child(2) { transition-delay: .5s; }
 #name { font-family: 'EB Garamond', Georgia, serif; font-size: 30px; line-height: 1; }
 h1 { margin: 0; max-width: 620px; font-family: 'EB Garamond', Georgia, serif; font-weight: 400; font-size: 44px; line-height: 1.15; text-wrap: balance; }
-#begin { font: 500 17px 'Avenir', 'Avenir Next', system-ui, sans-serif; color: #141a26; background: #f6f4ee; border: 0; border-radius: 9999px; padding: 13px 38px; min-height: 46px; cursor: pointer; text-shadow: none; box-shadow: 0 0 0 0 rgba(246, 244, 238, 0); }
+#begin { font: 500 17px 'Mulish', system-ui, sans-serif; color: #141a26; background: #f6f4ee; border: 0; border-radius: 9999px; padding: 13px 38px; min-height: 46px; cursor: pointer; text-shadow: none; box-shadow: 0 0 0 0 rgba(246, 244, 238, 0); }
 #words.ready > #begin:hover { background: #ffffff; transform: translateY(-1px); box-shadow: 0 0 0 6px rgba(246, 244, 238, .16); transition: transform .18s ease-out, box-shadow .18s ease-out, background-color .18s ease-out; }
 #words.ready > #begin:active { transform: none; box-shadow: 0 0 0 3px rgba(246, 244, 238, .2); }
 #begin:focus { outline: none; }
@@ -41,7 +41,7 @@ h1 { margin: 0; max-width: 620px; font-family: 'EB Garamond', Georgia, serif; fo
 #controls { position: fixed; top: 52px; right: 28px; display: flex; gap: 8px; opacity: 0; transition: opacity .6s ease; }
 #controls.on { opacity: 1; }
 #controls.gone { opacity: 0; pointer-events: none; }
-#controls button { font: 500 13px 'Avenir', 'Avenir Next', system-ui, sans-serif; color: rgba(246, 244, 238, .82); background: rgba(8, 10, 16, .34); border: 0; border-radius: 8px; padding: 7px 12px; min-height: 30px; cursor: pointer; }
+#controls button { font: 500 13px 'Mulish', system-ui, sans-serif; color: rgba(246, 244, 238, .82); background: rgba(8, 10, 16, .34); border: 0; border-radius: 8px; padding: 7px 12px; min-height: 30px; cursor: pointer; }
 #controls button:hover { color: #f6f4ee; background: rgba(8, 10, 16, .5); }
 #controls button:focus { outline: none; }
 #controls .key { margin-left: 6px; color: rgba(246, 244, 238, .55); }

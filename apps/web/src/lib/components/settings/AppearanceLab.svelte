@@ -74,7 +74,7 @@
 	// Each font option is set in the face it picks, whatever is chosen now:
 	// the fitted faces (app.css) read as large as the sans at one size.
 	const FACE: Record<FontMode, string> = {
-		sans: "font-family: 'Avenir', sans-serif",
+		sans: "font-family: 'Mulish', sans-serif",
 		serif: 'font-family: var(--font-fit-serif-text)',
 		mono: 'font-family: var(--font-fit-mono-text)',
 	};
@@ -277,7 +277,7 @@
 
 	const FAMILY: Record<FontMode, string> = {
 		serif: 'var(--face-serif)',
-		sans: "'Avenir', sans-serif",
+		sans: "'Mulish', sans-serif",
 		mono: 'var(--font-mono)', // design-ok: a specimen of the mono face on a look's card
 	};
 

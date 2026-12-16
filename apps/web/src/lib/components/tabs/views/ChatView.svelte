@@ -2972,7 +2972,7 @@
 	}
 
 	/* The reading measure is the TEXT column, 42rem (672px): about 85
-	   characters of 16px Avenir a line, and the same column a page's text
+	   characters of 16px Mulish a line, and the same column a page's text
 	   takes, so switching between a chat and a page leaves the left edge
 	   where it was. The 1.5rem side gutter sits outside it, so a narrow pane
 	   loses gutter before it loses measure. The composer below matches. */

@@ -1151,7 +1151,7 @@
 
 	/* The field around the message as typed. The text itself is prose.css's
 	   (`prose prose--compact`), so it reads as it will in the chat. */
-	/* Even padding puts the middle of Avenir's capitals on the box's middle
+	/* Even padding puts the middle of the sans's capitals on the box's middle
 	   line, as design.md's "Center text by its capitals" asks. */
 	.chat-input :global(.composer-field) {
 		padding: 2px 0.25rem;
