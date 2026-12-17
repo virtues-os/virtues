@@ -159,6 +159,13 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
     if tmpdir.path().join("BUILD.json").is_file() {
         let _ = fs::copy(tmpdir.path().join("BUILD.json"), slot.join("BUILD.json"));
     }
+    // The license texts stay beside the server they cover. A tarball built
+    // before they shipped has none, so a missing file is skipped.
+    for name in LICENSE_FILES {
+        if tmpdir.path().join(name).is_file() {
+            let _ = fs::copy(tmpdir.path().join(name), slot.join(name));
+        }
+    }
     // Directories, each staged under its slot name from the tarball's folder
     // of the same name.
     let staged_bins;
@@ -499,6 +506,10 @@ fn newest_stable_server_tag(releases: &[serde_json::Value], arch: &str, os: &str
 
 /// The darwin release's PDF library, at the top of its tarball.
 pub(crate) const PDFIUM_DYLIB: &str = "libpdfium.dylib";
+
+/// The license texts at the top of a release tarball: the server's, and the
+/// one for the files around it.
+const LICENSE_FILES: [&str; 2] = ["LICENSE", "LICENSE-MIT"];
 
 const PIN_HINT: &str = "Name the release with --version vX.Y.Z.";
 

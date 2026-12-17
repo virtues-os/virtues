@@ -15,6 +15,7 @@
 /.github/CODEOWNERS                  @aajaces
 /LICENSE                             @aajaces
 /LICENSE-MIT                         @aajaces
+/TRADEMARKS.md                       @aajaces
 /apps/mac-source/LICENSE             @aajaces
 /apps/web/plugins/LICENSE            @aajaces
 /crates/virtues-registry/LICENSE     @aajaces

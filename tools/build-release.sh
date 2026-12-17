@@ -7,8 +7,9 @@
 # sidecar in the format `<hex>  <name>`:
 #
 #   virtues-<tag>-<arch>-<os>.tar.gz        the server: virtues, llama-server,
-#                                           web/, skills/, skills-bin/ and
-#                                           BUILD.json, plus libpdfium.dylib on
+#                                           web/, skills/, skills-bin/,
+#                                           BUILD.json, LICENSE and
+#                                           LICENSE-MIT, plus libpdfium.dylib on
 #                                           macOS (a Linux box downloads pdfium
 #                                           when it installs)
 #   virtues-installer-<tag>-<arch>-<os>     the installer, a bare binary
@@ -318,7 +319,11 @@ cmd_stage() {
   #   skills-bin/    the skill programs and virtues-door →
   #                  /usr/local/libexec/virtues/ (VIRTUES_SKILLS_BIN_DIR)
   #   BUILD.json     the build's identity
+  #   LICENSE, LICENSE-MIT
+  #                  the terms the server and the files around it are under,
+  #                  so a copy of the tarball carries them
   cp "$rel/virtues" "$server/virtues"
+  cp LICENSE LICENSE-MIT "$server/"
   cp -R apps/web/build "$server/web"
   cp -R skills "$server/skills"
   # Ship only what the server reads at run time: manifests, views, schemas
@@ -479,10 +484,11 @@ cmd_pack() {
   if [ "$OS" = darwin ]; then
     # No AppleDouble files or extended attributes in the archive.
     COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$dist/$tar_name" -C "$stage/server" \
-      virtues llama-server libpdfium.dylib web skills skills-bin BUILD.json
+      virtues llama-server libpdfium.dylib web skills skills-bin BUILD.json \
+      LICENSE LICENSE-MIT
   else
     tar -czf "$dist/$tar_name" -C "$stage/server" \
-      virtues llama-server web skills skills-bin BUILD.json
+      virtues llama-server web skills skills-bin BUILD.json LICENSE LICENSE-MIT
   fi
   cp "$stage/virtues-installer" "$dist/$installer_name"
   # Postgres is its own tarball, and its name carries the major instead of
@@ -521,6 +527,8 @@ cmd_verify() {
   tar -xzf "$tarball" -C "$work"
   "$work/virtues" --version
   "$work/llama-server" --version
+  [ -s "$work/LICENSE" ] && [ -s "$work/LICENSE-MIT" ] \
+    || die "the tarball carries no LICENSE or LICENSE-MIT"
   rm -rf "$work"
   "$REPO_ROOT/tools/build-postgres.sh" check "$dist/$POSTGRES_ASSET"
   echo "✓ the assets in $dist start"

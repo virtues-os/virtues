@@ -196,7 +196,8 @@ undermines every true claim next to it.
 > a prepaid card.
 
 **Q: Is it open source? Can I verify this?**
-> Yes. Both Billing and the API are in the public repository — you can read the
+> The API is open source, under the MIT License. Billing's code is public under
+> the Elastic License 2.0. Both are in the public repository — you can read the
 > exact code that handles your subscription and your usage, including the ledger
 > schema that shows what we store and the proxy that shows what we don't. A lint
 > rule keeps customer-identity columns (email, Stripe ids) out of the API's

@@ -15,9 +15,13 @@ the name is the one thing we keep.
 
 ## What counts as an official build
 
-An official build is one we published and nobody has changed. It was installed
-with the command on [virtues.com](https://virtues.com), or downloaded from this
-repository's [releases page](https://github.com/virtues-os/virtues/releases).
+An official build is one we published and nobody has changed. It came from one
+of three places:
+
+- the install command on [virtues.com](https://virtues.com)
+- this repository's
+  [releases page](https://github.com/virtues-os/virtues/releases)
+- the Virtues listing on the App Store
 
 ## What you can do without asking
 

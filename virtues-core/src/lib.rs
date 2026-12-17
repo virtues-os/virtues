@@ -1,4 +1,4 @@
-//! Virtues - Open Source Personal Data Ecosystem
+//! Virtues - Personal Data Server
 //!
 //! High-performance data pipeline for personal data collection, storage, and analysis.
 

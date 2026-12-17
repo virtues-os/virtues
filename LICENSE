@@ -2,7 +2,8 @@ Copyright (c) 2025-2026 Jace Studios, Inc. dba Virtues
 
 The licensor is Jace Studios, Inc. dba Virtues. The software is the
 virtues-core and services/virtues-atlas directories of the Virtues
-repository. Every other file in the repository is under the MIT License in
+repository, except the third-party files in them that carry their own
+license. Every other file in the repository is under the MIT License in
 LICENSE-MIT, unless it carries its own license.
 
 Elastic License 2.0
