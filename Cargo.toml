@@ -60,9 +60,10 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 authors = ["Virtues Team <team@virtues.com>"]
-# BUSL-1.1, the root LICENSE, which covers virtues-core and services/ only.
-# Every other crate is MIT (LICENSE-MIT) and says so in its own manifest.
-license = "BUSL-1.1"
+# Elastic License 2.0, the root LICENSE, which covers virtues-core and
+# services/virtues-atlas only. Every other crate is MIT (LICENSE-MIT) and
+# says so in its own manifest.
+license = "Elastic-2.0"
 repository = "https://github.com/virtues-os/virtues"
 
 [profile.release]

@@ -11,7 +11,7 @@
 - [A page for every person and place in your life](#wiki)
 
 [![CI](https://github.com/virtues-os/virtues/actions/workflows/ci.yml/badge.svg)](https://github.com/virtues-os/virtues/actions/workflows/ci.yml)
-[![License: MIT + BUSL-1.1](https://img.shields.io/badge/License-MIT%20%2B%20BUSL--1.1-blue.svg)](#license)
+[![License: MIT + Elastic-2.0](https://img.shields.io/badge/License-MIT%20%2B%20Elastic--2.0-blue.svg)](#license)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Us-7289da?logo=discord&logoColor=white)](https://discord.gg/sSQKzDWqgv)
 
 <picture>
@@ -196,13 +196,15 @@ starts a request, and the answer comes back the same way.
 - **The apps and everything around the server** are MIT
   ([LICENSE-MIT](LICENSE-MIT)). That covers the iPhone and Mac apps and their
   interface (`apps/`), the shared crates (`crates/`), the skills (`skills/`),
-  the installer and tools, and the docs.
-- **The server and our hosted services** are under [BUSL-1.1](LICENSE): the
-  server in `virtues-core/`, and the services we run in `services/`. You can
-  self-host the server for free for personal or internal organizational use.
-  The license doesn't allow offering it as a hosted service or selling hardware
-  with Virtues installed on it. Each version becomes Apache 2.0 four years
-  after its first public release.
+  the installer and tools, the docs, and the service your server's AI requests
+  go through (`services/virtues-api`).
+- **The server and our account service** are under the
+  [Elastic License 2.0](LICENSE): the server in `virtues-core/`, and the
+  account and billing service in `services/virtues-atlas`. You can run, read
+  and change the server for free. The license doesn't allow offering it to
+  other people as a hosted or managed service.
+- **The Virtues name and logo** are not covered by either license. See
+  [TRADEMARKS.md](TRADEMARKS.md) for how you can use them.
 - **Third-party files keep their own licenses.** That includes the fonts, the
   models and the sounds. For the third-party models and libraries your server
   includes or downloads, see [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).

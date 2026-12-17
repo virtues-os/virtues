@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 authors = ["Virtues Team <team@virtues.com>"]
 description = "Anonymous-bearer entitlement gate fronting OAuth, lite utilities, and AI for Virtues."
-license.workspace = true
+license = "MIT"
 repository = "https://github.com/virtues-os/virtues"
 keywords = ["api-proxy", "rate-limiting", "budget", "entitlement"]
 

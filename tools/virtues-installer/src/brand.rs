@@ -32,7 +32,7 @@ const MISSION: &str = "   This is technology that helps you be the person you ou
 
 /// The brand badges — claims, not instructions, so they live here in the
 /// installer (discovery mode) rather than on the pair screen (task mode).
-const BADGES: &str = "   ◆ Source Available    ◆ 100% Yours    ◆ $0 Venture Funding    ◆ Public Benefit Co";
+const BADGES: &str = "   ◆ Open Source Apps    ◆ 100% Yours    ◆ $0 Venture Funding    ◆ Public Benefit Co";
 
 /// The single brand header, printed once at the top of the installer.
 pub fn print_header() {

@@ -1,6 +1,6 @@
 This license covers every file in this repository outside the virtues-core/
-and services/ directories, which are under the Business Source License in
-LICENSE. Files that carry their own license keep it: third-party fonts, models,
+and services/virtues-atlas/ directories, which are under the Elastic License
+2.0 in LICENSE. Files that carry their own license keep it: third-party fonts, models,
 sounds and vendored code are distributed under their own terms, not this one.
 
 MIT License
