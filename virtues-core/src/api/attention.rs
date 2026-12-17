@@ -303,12 +303,20 @@ fn search_rebuild_items(items: &mut Vec<AttentionItem>, model: Option<String>) {
 /// The latest run is the newest by `created_at`, which the runs index
 /// `(skill_id, created_at DESC)` answers without sorting a skill's whole
 /// history. A run is inserted when it starts, so the two times agree.
+///
+/// A failure because the service a skill reads from was briefly down waits
+/// for a second failed run in a row. Such an outage usually ends before the
+/// next run, and a notice for it only asks the owner to look at something
+/// that fixes itself.
 async fn failed_skills(db: &Database) -> Result<Vec<(String, String, Option<String>)>> {
-    Ok(sqlx::query_as(
-        "SELECT a.id, a.name, r.error FROM app_skills a \
+    let rows: Vec<(String, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT a.id, a.name, r.error, coalesce(p.status = 'error', false) FROM app_skills a \
          JOIN LATERAL (SELECT id, status, error FROM app_skill_runs \
                         WHERE skill_id = a.id AND status IN ('success', 'error', 'budget_exceeded') \
                         ORDER BY created_at DESC LIMIT 1) r ON true \
+         LEFT JOIN LATERAL (SELECT status FROM app_skill_runs \
+                        WHERE skill_id = a.id AND status IN ('success', 'error', 'budget_exceeded') \
+                        ORDER BY created_at DESC OFFSET 1 LIMIT 1) p ON true \
          WHERE a.enabled AND a.archived_at IS NULL AND r.status = 'error' \
            AND NOT EXISTS (SELECT 1 FROM credentials c \
                             WHERE c.id = a.credential_id AND c.kind = 'source' \
@@ -316,7 +324,28 @@ async fn failed_skills(db: &Database) -> Result<Vec<(String, String, Option<Stri
          ORDER BY a.name",
     )
     .fetch_all(db.pool())
-    .await?)
+    .await?;
+    Ok(worth_a_notice(rows))
+}
+
+/// Drops a failure that only says the service was down, unless the run
+/// before it failed too.
+fn worth_a_notice(rows: Vec<(String, String, Option<String>, bool)>) -> Vec<(String, String, Option<String>)> {
+    rows.into_iter()
+        .filter(|(_, _, error, previous_failed)| *previous_failed || !error.as_deref().is_some_and(is_outage))
+        .map(|(id, name, error, _)| (id, name, error))
+        .collect()
+}
+
+/// True when a run failed because the service behind it answered that it
+/// was unavailable: a 502, 503 or 504, or api.virtues.com's `upstream_error`
+/// for a vendor that did the same.
+fn is_outage(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    e.contains("upstream_error")
+        || e.contains("502 bad gateway")
+        || e.contains("503 service unavailable")
+        || e.contains("504 gateway timeout")
 }
 
 /// A failure the owner can act on, in plain words, for the errors that
@@ -333,6 +362,8 @@ fn plain_failure(error: &str) -> Option<&'static str> {
         Some("It ran out of time")
     } else if e.contains("invalid_grant") || e.contains("unauthorized") || e.contains(" 401") {
         Some("Its sign-in has expired. Connect the source again")
+    } else if is_outage(error) {
+        Some("The service it reads from isn't answering. It tries again on its own")
     } else if e.contains("connection refused") || e.contains("dns error") || e.contains("error sending request") {
         Some("It couldn't reach the service it needs")
     } else {
@@ -1059,6 +1090,25 @@ mod tests {
         let mut items = vec![];
         failed_skill_items(&mut items, vec![("m".into(), "Evening notes".into(), Some("Connection failed: no virtues_api key — link a subscription first".into()))]);
         assert_eq!(items[0].body, "AI isn't connected. Connect it in Settings. Open it to see what happened.");
+
+        // A vendor that was down is said in plain words, never as its JSON.
+        let mut items = vec![];
+        let outage = r#"Error: Gmail history returned 502 Bad Gateway: {"code":"upstream_error","upstream_status":503}"#;
+        failed_skill_items(&mut items, vec![("g".into(), "Gmail sync".into(), Some(outage.into()))]);
+        assert_eq!(items[0].body, "The service it reads from isn't answering. It tries again on its own. Open it to see what happened.");
+    }
+
+    #[test]
+    fn an_outage_waits_for_a_second_failed_run() {
+        let outage = Some(r#"Error: Gmail history returned 502 Bad Gateway: {"code":"upstream_error","upstream_status":503}"#.to_string());
+        let other = Some("its SQL failed: relation does not exist".to_string());
+        let rows = vec![
+            ("once".into(), "Once".into(), outage.clone(), false),
+            ("twice".into(), "Twice".into(), outage, true),
+            ("sql".into(), "Sql".into(), other, false),
+        ];
+        let ids: Vec<String> = worth_a_notice(rows).into_iter().map(|r| r.0).collect();
+        assert_eq!(ids, ["twice", "sql"]);
     }
 
     /// A scheduled run with something to read is in the Inbox until the

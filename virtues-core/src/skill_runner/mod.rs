@@ -1714,10 +1714,10 @@ async fn run_subprocess(
         if !stderr.trim().is_empty() {
             emit_subprocess_stderr(&action.id, &stderr);
         }
-        return Err(Error::Other(if stderr.is_empty() {
+        return Err(Error::Other(if stderr.trim().is_empty() {
             format!("subprocess exited with status {}", output.status)
         } else {
-            stderr
+            run_error_text(&stderr)
         }));
     }
 
@@ -1761,6 +1761,24 @@ async fn run_subprocess(
         summary,
         records: skill_output.records,
     })
+}
+
+/// The error a failed run records: its stderr without the structured log
+/// records it wrote along the way. Those are already in the journal through
+/// [`emit_subprocess_stderr`]. Left in, a skill that logged a warning before
+/// it failed put that JSON line first, and the Inbox and the phone notification
+/// quote the error's first line. When the skill wrote nothing but records,
+/// the whole stderr stays, so the run still says something.
+fn run_error_text(stderr: &str) -> String {
+    let plain: Vec<&str> = stderr
+        .lines()
+        .filter(|l| !l.trim().is_empty() && parse_skill_line(l).is_none())
+        .collect();
+    if plain.is_empty() {
+        stderr.trim().to_string()
+    } else {
+        plain.join("\n")
+    }
 }
 
 /// Re-emit a subprocess's stderr into the box's own log, one line per line,
@@ -2000,6 +2018,15 @@ pub(crate) fn resolve_program(argv0: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_run_error_leaves_out_the_log_records_before_it() {
+        let stderr = "{\"timestamp\":\"2026-01-01T00:00:00Z\",\"level\":\"WARN\",\"message\":\"calendar sync failed\",\"calendar\":\"c_1\"}\n\
+                      Error: all 2 calendars failed: c_1: 503\n";
+        assert_eq!(super::run_error_text(stderr), "Error: all 2 calendars failed: c_1: 503");
+        let only_records = "{\"level\":\"ERROR\",\"message\":\"gave up\"}\n";
+        assert_eq!(super::run_error_text(only_records), only_records.trim(), "a run with only records still says something");
+    }
+
     #[test]
     fn signals_that_find_a_skill_running_add_up_to_one_owed_run() {
         let id = "google-calendar-sync.cred_owed_test";
