@@ -1,11 +1,13 @@
 ---
-title: Install Virtues on a Mac mini
-description: Install your Virtues server on a Mac mini, or any Mac with Apple silicon you leave on, such as a Mac Studio or an iMac.
+title: Install Virtues on a Mac Mini
+description:
+  Install your Virtues server on a Mac  Mini, or any Mac with Apple silicon you
+  leave on, such as a Mac Studio or an iMac.
 updated: 2026-12-08
 reviewed: 2026-12-08
 ---
 
-## Check your Mac
+## Install requirements
 
 Your Mac needs Apple silicon (M1 or later) and macOS 26.2 or later. To check
 each one, follow
@@ -33,9 +35,9 @@ your [Mac](/docs/setup/devices/mac) or [iPhone](/docs/setup/devices/iphone).
 
 ## Your Mac as a server
 
-Note: if FileVault is on and the power goes out, your server stays off when
-the Mac starts up again, until someone logs in. The installer and
-`virtues doctor` both tell you whether FileVault is on.
+Note: if FileVault is on and the power goes out, your server stays off when the
+Mac starts up again, until someone logs in. The installer and `virtues doctor`
+both tell you whether FileVault is on.
 
 Virtues keeps your data in two places. The database, in
 `/usr/local/var/virtues-postgres`, holds your records, chats, pages, projects
