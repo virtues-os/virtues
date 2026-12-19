@@ -44,5 +44,7 @@ func initPlugin() -> Plugin {
   // Shares made from the share sheet while the app was closed leave on the
   // next foreground; see ShareInbox.swift.
   ShareInbox.observeForeground()
+  // When the collectors may send history; see HistoryPolicy.swift.
+  HistoryPolicy.start()
   return ReachPlugin()
 }

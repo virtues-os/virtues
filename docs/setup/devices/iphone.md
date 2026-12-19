@@ -42,6 +42,11 @@ The Virtues iPhone app needs iOS 26.2 or later.
    **Turn on** for each thing you want to share: Location, Health, Microphone,
    Photos, Contacts and Calendar. Allow each one when iOS asks. Before the
    microphone turns on, confirm what it records.
+   Your last two weeks of Health and photos go to your server right away.
+   Older history, such as earlier years of Health and the rest of your photo
+   library, goes while your iPhone charges on Wi-Fi, usually overnight. If
+   it hasn't finished after a few days, your iPhone also sends small batches
+   while Virtues is open.
 6. **Pair your Mac.** At **Add your Mac**, choose **Pair a Mac** to see the
    address and code to type into the Mac app.
 7. **Add your accounts.** At **Add your accounts**, choose **Connect** beside

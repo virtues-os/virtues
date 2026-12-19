@@ -23,6 +23,11 @@ private func writeStreamState(_ state: String, _ buffer: UnsafeMutablePointer<CC
   }
 }
 
+// When history may go (the reach plugin's HistoryPolicy.swift): 0 wait,
+// 1 slow, 2 full.
+@_silgen_name("virtues_history_allowance")
+private func virtues_history_allowance() -> Int32
+
 private let iso: ISO8601DateFormatter = {
   let f = ISO8601DateFormatter()
   f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -64,6 +69,12 @@ private struct QType {
 /// 3-year predicate. First run pages through all history (persisting the anchor
 /// after each page → resumable); later runs return only new samples. Enqueue is
 /// idempotent (id = HKSample.uuid), so re-fetching after a crash dedups at the box.
+///
+/// The backfill is history, and it pages only when `HistoryPolicy` allows:
+/// while the phone charges on an unmetered network, or one page a pass once
+/// it has waited a few days and the app is open. Until it is done,
+/// `sendRecent` sends the last two weeks and everything new at every pass, so
+/// nothing recent waits on a charge.
 public final class HealthCollector {
   public static let shared = HealthCollector()
 
@@ -83,6 +94,10 @@ public final class HealthCollector {
   /// answer can also arrive late, after iOS suspended the app mid-pass. The
   /// pass given up on then finishes the type it was on and stops.
   private let passQuietLimit: TimeInterval = 600
+  /// Backfill pages one pass may read when history is allowed only slowly.
+  private let slowPagesPerPass = 1
+  /// What is left of that in the current pass.
+  private var slowPagesLeft = 0
 
   /// How far back to backfill (user-expandable later).
   private let backfillYears = 3
@@ -305,8 +320,15 @@ public final class HealthCollector {
     collectAll()  // immediate
 
     // Ask iOS for a periodic background window (stationary catch-up); the
-    // handler self-chains thereafter.
+    // handler self-chains thereafter. The history window waits for a charge.
     BackgroundSync.shared.schedule()
+    if historyPending() { BackgroundSync.shared.scheduleHistory() }
+
+    // History may go now (the phone went on charge, or the app came on screen
+    // after history waited): start rather than wait for the next timer pass.
+    NotificationCenter.default.addObserver(
+      forName: Notification.Name("virtues.history.open"), object: nil, queue: nil
+    ) { [weak self] _ in self?.collectAll() }
 
     // While the process is alive, poll every 5 min for new samples. Background
     // catch-up comes from BGProcessingTask / any wake calling collectAll().
@@ -407,6 +429,29 @@ public final class HealthCollector {
     return d.string(forKey: backfillKey(type.identifier)) == "running"
   }
 
+  /// Whether any general type still has history to send. The background
+  /// history window asks this to decide whether to ask iOS for another.
+  public func historyPending() -> Bool {
+    optedIn() && generalTypes().contains { backfillPending($0.type) }
+  }
+
+  /// Whether the next backfill page may be read now (`HistoryPolicy`). A
+  /// slow allowance gives each pass `slowPagesPerPass` pages.
+  private func mayPageHistory() -> Bool {
+    switch virtues_history_allowance() {
+    case 2:
+      return true
+    case 1:
+      passLock.lock()
+      defer { passLock.unlock() }
+      guard slowPagesLeft > 0 else { return false }
+      slowPagesLeft -= 1
+      return true
+    default:
+      return false
+    }
+  }
+
   private func anchorKey(_ identifier: String) -> String { "virtues.health.anchor." + identifier }
   private func backfillKey(_ identifier: String) -> String { "virtues.health.backfill." + identifier }
   private func recentSentKey(_ identifier: String) -> String { "virtues.health.recentSent." + identifier }
@@ -429,6 +474,7 @@ public final class HealthCollector {
     currentPass += 1
     passRunning = true
     passPageAt = Date()
+    slowPagesLeft = slowPagesPerPass
     return currentPass
   }
 
@@ -685,6 +731,13 @@ public final class HealthCollector {
     type: HKSampleType, fullHistory: Bool = false, done: @escaping () -> Void,
     handle: @escaping ([HKSample]) -> Bool
   ) {
+    // A backfill page is history. It waits for HistoryPolicy, and `sendRecent`
+    // covers the last two weeks and anything new meanwhile. Cycle types are
+    // small, so their whole history goes at once.
+    if !fullHistory && backfillPending(type) && !mayPageHistory() {
+      done()
+      return
+    }
     let key = anchorKey(type.identifier)
     let anchor = loadAnchor(key)
     // A backfill starting from nothing is running until a short page.

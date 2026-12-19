@@ -27,3 +27,16 @@ class PhotosPlugin: Plugin {
 func initPlugin() -> Plugin {
   return PhotosPlugin()
 }
+
+/// Run a pass now, for the health plugin's background history window. Does
+/// nothing without library access.
+@_cdecl("virtues_photos_collect")
+public func virtues_photos_collect() {
+  PhotosCollector.shared.collect()
+}
+
+/// 1 while the last pass left history unsent.
+@_cdecl("virtues_photos_history_held")
+public func virtues_photos_history_held() -> Int32 {
+  PhotosCollector.shared.historyHeld() ? 1 : 0
+}

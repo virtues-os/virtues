@@ -1,6 +1,5 @@
 import CoreLocation
 import Foundation
-import Network
 import Photos
 import UIKit
 
@@ -31,6 +30,15 @@ private func virtues_outbox_queued(_ stream: UnsafePointer<CChar>) -> Int64
 private func virtues_pairing_key(_ buffer: UnsafeMutablePointer<CChar>, _ length: Int) -> Int32
 @_silgen_name("virtues_drain_blocking")
 private func virtues_drain_blocking(_ timeoutSecs: Int32) -> Int32
+// When history may go, and whether the phone charges on an unmetered network
+// (the reach plugin's HistoryPolicy.swift).
+@_silgen_name("virtues_history_allowance")
+private func virtues_history_allowance() -> Int32
+@_silgen_name("virtues_power_unmetered")
+private func virtues_power_unmetered() -> Int32
+// Ask iOS for a background window on charge (the health plugin's BackgroundSync).
+@_silgen_name("virtues_history_schedule")
+private func virtues_history_schedule()
 
 // RFC 3339 in UTC, ending in Z: the formatter's default time zone is GMT.
 private let iso: ISO8601DateFormatter = {
@@ -52,6 +60,13 @@ private let iso: ISO8601DateFormatter = {
 /// the library no longer offers (deleted, hidden, or left out of Limited
 /// access) is sent as removed. The ledger names the pairing it belongs to, so a
 /// phone paired again sends everything again.
+///
+/// History, a photo older than two weeks that the ledger has never had, waits
+/// for `HistoryPolicy`: it goes while the phone charges on an unmetered
+/// network, or a small batch a pass once it has waited a few days and the app
+/// is open. Everything newer, every edit and every removal goes at once. A
+/// favorite's picture is fetched from iCloud only while the phone charges on
+/// an unmetered network; until then a picture not on the phone waits.
 public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
   public static let shared = PhotosCollector()
 
@@ -76,6 +91,14 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
   private static let pictureWeight = 50
   /// How long one picture may take, including its download from iCloud.
   private static let pictureTimeout: TimeInterval = 60
+  /// The last days always sent, as HistoryPolicy's `recentDays`.
+  private static let recentDays = 14
+  /// History work one pass may send when history is allowed only slowly, in
+  /// the same units as `saveEvery`.
+  private static let slowWork = 200
+  /// Whether the last pass left history unsent, kept across launches so a
+  /// background window started cold knows whether to ask for another.
+  private static let historyHeldKey = "virtues.photos.historyHeld"
 
   /// Every pass runs here, one at a time, so a launch, a "Sync now" and a
   /// library change can never read the library twice at once.
@@ -87,10 +110,6 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
   private var changeDebounce: DispatchWorkItem?
   private var retry: DispatchWorkItem?
 
-  /// Wi-Fi or another connection that is not metered. A favorite kept only in
-  /// iCloud is downloaded only on one of these.
-  private let pathMonitor = NWPathMonitor()
-  private var onCheapNetwork = false
   /// The last pass left out a favorite whose picture was not available.
   private var picturesMissing = false
 
@@ -173,16 +192,19 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     lock.unlock()
     if already { return }
     PHPhotoLibrary.shared().register(self)
-    pathMonitor.pathUpdateHandler = { [weak self] path in
+    // History may go now (the phone went on charge, or the app came on screen
+    // after history waited): send what was waiting.
+    NotificationCenter.default.addObserver(
+      forName: Notification.Name("virtues.history.open"), object: nil, queue: nil
+    ) { [weak self] _ in
       guard let self = self else { return }
-      let cheap = path.status == .satisfied && !path.isExpensive && !path.isConstrained
-      self.lock.lock()
-      let retry = cheap && !self.onCheapNetwork && self.picturesMissing
-      self.onCheapNetwork = cheap
-      self.lock.unlock()
-      if retry { self.schedule() }
+      if self.picturesMissing || self.historyHeld() { self.schedule() }
     }
-    pathMonitor.start(queue: DispatchQueue.global(qos: .utility))
+  }
+
+  /// Whether a pass has left history unsent.
+  public func historyHeld() -> Bool {
+    UserDefaults.standard.bool(forKey: Self.historyHeldKey)
   }
 
   /// A library change while the app runs. PhotoKit calls this on a background
@@ -239,9 +261,7 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
   // MARK: The pass
 
   private func pass(_ pairing: String) {
-    lock.lock()
-    let startedOnCheapNetwork = onCheapNetwork
-    lock.unlock()
+    let startedUnmetered = virtues_power_unmetered() == 1
     var ledger = loadLedger(pairing)
     let photos = fetchPhotos()
 
@@ -249,10 +269,31 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
 
     var unsaved = 0
     var missing = false
+    let recentFloor = Date().addingTimeInterval(-TimeInterval(Self.recentDays) * 86_400)
+    // Asked at the first photo that is history, so a pass with none asks
+    // nothing. Nil until then.
+    var allowance: Int32? = nil
+    var slowLeft = Self.slowWork
+    var held = false
     for index in 0..<photos.count {
       let asset = photos.object(at: index)
       let stamp = Self.stamp(asset)
       if ledger[asset.localIdentifier] == stamp { continue }
+      // History: never sent, and older than two weeks. An edit or a new
+      // favorite on an old photo is in the ledger already, so it goes now.
+      if ledger[asset.localIdentifier] == nil, let created = asset.creationDate, created < recentFloor {
+        if allowance == nil { allowance = virtues_history_allowance() }
+        let work = asset.isFavorite ? Self.pictureWeight : 1
+        switch allowance {
+        case 2:
+          break
+        case 1 where slowLeft >= work:
+          slowLeft -= work
+        default:
+          held = true
+          continue
+        }
+      }
       guard makeRoom(Self.limit(asset)) else {
         // The queue is full and the server did not take any of it. What is
         // left goes on a later pass: the next launch, library change, sync or
@@ -283,13 +324,19 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
       }
     }
     saveLedger(ledger, pairing)
+    UserDefaults.standard.set(held, forKey: Self.historyHeldKey)
+    if held {
+      // Ask iOS for a window on charge, and while history goes slowly come
+      // back for the next batch in a few minutes.
+      virtues_history_schedule()
+      if allowance == 1 { retryLater() }
+    }
     lock.lock()
     picturesMissing = missing
-    // The network became unmetered during the pass, after some pictures were
-    // already left out.
-    let again = missing && onCheapNetwork && !startedOnCheapNetwork
     lock.unlock()
-    if again { schedule() }
+    // The phone went on charge on an unmetered network during the pass, after
+    // some pictures or some history were already left out.
+    if (missing || held) && !startedUnmetered && virtues_power_unmetered() == 1 { schedule() }
   }
 
   /// Run another pass in a few minutes. A pass that asks again replaces the
@@ -423,7 +470,7 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
 
   /// One photo's record. Nil for a photo with no creation date, and for a
   /// favorite whose picture is not available now: it is only in iCloud and the
-  /// phone is offline or on a metered connection. Nothing goes in the ledger
+  /// phone is not charging on an unmetered network. Nothing goes in the ledger
   /// then, so the next pass tries again.
   private func record(_ a: PHAsset) -> [String: Any]? {
     guard let created = a.creationDate else { return nil }
@@ -468,9 +515,9 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     let factor = min(1, Self.pictureMaxPixel / longest)
     let target = CGSize(width: (w * factor).rounded(), height: (h * factor).rounded())
 
-    lock.lock()
-    let network = onCheapNetwork
-    lock.unlock()
+    // A picture kept only in iCloud is downloaded only while the phone
+    // charges on an unmetered network.
+    let network = virtues_power_unmetered() == 1
     let opts = PHImageRequestOptions()
     opts.deliveryMode = .highQualityFormat
     opts.resizeMode = .exact

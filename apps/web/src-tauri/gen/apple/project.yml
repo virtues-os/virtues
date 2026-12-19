@@ -114,6 +114,7 @@ targets:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:
           - com.virtues.ios.sync
+          - com.virtues.ios.history
         # Permit the WKWebView to load the in-process iroh loopback
         # (http://127.0.0.1:7117) and its WebSocket — otherwise ATS blocks it.
         NSAppTransportSecurity:
