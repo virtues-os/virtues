@@ -36,6 +36,14 @@
 	              again) and Back. The sidebar can leave the step mid-install, so a
 	              page that opens while an install runs opens here and follows
 	              it, unless this device already used that install's code.
+	  waiting     a phone's page for someone with no server, in place of where
+	              and command: a phone can never be the server, so it never
+	              shows an install. It says Virtues starts on a computer,
+	              sends the downloads page there through the share sheet (or
+	              copies it), and says what comes next: the computer's Setup
+	              installs the server and shows a code at Add your phone. The
+	              page searches the network every few seconds meanwhile, and a
+	              server that comes up turns the main button into Connect.
 	  scan        on an iPhone that can scan (`prePair.canJoinExisting`): the
 	              QR code the installer printed. The camera is the connect
 	              page's (`prePair.joinExisting`), which reads a server's code
@@ -75,7 +83,8 @@
 	sidebar's "Connect to my server instead", opens on finding the server
 	(`via` "connect", `pairFirst` or `pairInstead()`). The route draws that
 	path without the sidebar, as "Pair this Mac", and its Back returns to
-	Welcome's two ways to start (`onstart`). A phone always connects.
+	Welcome's two ways to start (`onstart`). A phone always connects, and
+	"I don't have a server yet" takes it to waiting.
 
 	The page names no model of computer: the server for macOS is not
 	released, and the second choice is where it will appear. It never says
@@ -147,6 +156,9 @@
 		void openExternal(SERVER_GUIDE_URL);
 	}
 	const INSTALL_LINE = "curl -sSL https://virtues.com/sh | sudo sh";
+	/** Where a phone sends someone with no server: the page with the apps
+	 *  for each computer and the install line. */
+	const DOWNLOADS_URL = "https://virtues.com/downloads";
 	/** The server an install on this Mac puts there, as this Mac reaches it. */
 	const LOCAL_SERVER = "http://127.0.0.1:8000";
 	/** How often the page asks how the install is going. */
@@ -204,7 +216,7 @@
 			(typeof location === "undefined" ? null : servedFrom(location.href, getBackendOrigin())),
 	);
 
-	type Phase = "where" | "command" | "installing" | "scan" | "looking" | "choose" | "address" | "pairing" | "paired";
+	type Phase = "where" | "command" | "installing" | "waiting" | "scan" | "looking" | "choose" | "address" | "pairing" | "paired";
 	/** After "Find my server" an iPhone that can scan opens on the code the
 	 *  installer printed: scanning it is what the person expects to do, and
 	 *  it needs nothing typed. */
@@ -524,13 +536,61 @@
 	 *  there it is the way on for someone with no server. */
 	const backLabel = phone ? "I don't have a server yet" : "Back";
 
-	/** Back to where Virtues runs, for someone who has no server yet. */
+	/** Back to where Virtues runs, for someone who has no server yet. A phone
+	 *  goes to its waiting page instead: it can never be the server. */
 	function toWhere() {
 		gen++;
 		error = null;
 		tried = false;
 		via = "install";
+		if (phone) {
+			network = [];
+			phase = "waiting";
+			void waitForServer(gen);
+			return;
+		}
 		phase = "where";
+	}
+
+	/** While the waiting page shows, search the network every few seconds,
+	 *  so the server the computer's Setup installs appears here by itself. */
+	async function waitForServer(my: number) {
+		while (my === gen && phase === "waiting") {
+			const found = await prePair.serversOnNetwork();
+			if (my !== gen || phase !== "waiting") return;
+			network = found;
+			await new Promise((r) => setTimeout(r, 4000));
+		}
+	}
+
+	/** The server the waiting page offers to connect to: a new one first,
+	 *  since that is the one the computer just installed. */
+	const waitingFound = $derived(network.find((n) => n.claimed === false) ?? network[0] ?? null);
+
+	/** The downloads link was copied, where the share sheet isn't there. */
+	let linkCopied = $state(false);
+	/** Send the downloads page to a computer: the share sheet where there is
+	 *  one (AirDrop, Messages, Mail), else a copy to paste. */
+	async function sendLink() {
+		if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+			try {
+				await navigator.share({ title: "Virtues", text: "Set up Virtues on this computer.", url: DOWNLOADS_URL });
+				return;
+			} catch (e) {
+				// Closing the sheet is a choice, not a failure.
+				if (e instanceof DOMException && e.name === "AbortError") return;
+				console.info("[setup] the share sheet did not open, copying the link instead", e);
+			}
+		}
+		try {
+			await copyText(DOWNLOADS_URL);
+		} catch (e) {
+			console.error("[setup] could not copy the downloads link", e);
+			return;
+		}
+		linkCopied = true;
+		clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => (linkCopied = false), 1600);
 	}
 
 	/** Back from finding the server: on the connect path of a computer, to
@@ -755,7 +815,9 @@
 	});
 
 	const title = $derived(
-		phase === "where"
+		phase === "waiting"
+			? "Virtues starts on a computer"
+			: phase === "where"
 			? "Where should Virtues run?"
 			: phase === "command"
 				? "Install Virtues on your server"
@@ -777,7 +839,9 @@
 		"If your iPhone already uses your server, it can make a code for you. In Virtues on the iPhone, open Devices and choose Add a device.";
 	/** The one sentence under the title. */
 	const subtitle = $derived(
-		phase === "where"
+		phase === "waiting"
+			? `Your server runs on a computer that stays on, and ${here} connects to it. Set it up there first.`
+			: phase === "where"
 			? paired
 				? `${cap(here)} is paired with your server${knownAt ? ` at ${knownAt}` : ""}.`
 				: "Pick the computer your server lives on. You can move it later."
@@ -800,7 +864,33 @@
 </script>
 
 <StepFrame {title} {subtitle} ownBack>
-	{#if phase === "where"}
+	{#if phase === "waiting"}
+		<div class="server-waiting">
+			<ol class="server-steps">
+				<li>
+					<span class="server-step-n">1</span>
+					<span>Send yourself the link, then open it on your computer and get Virtues there.</span>
+				</li>
+				<li>
+					<span class="server-step-n">2</span>
+					<span>Its Setup installs your server. Keep {here} nearby.</span>
+				</li>
+				<li>
+					<span class="server-step-n">3</span>
+					<span>When it reaches Add your phone, scan the code it shows.</span>
+				</li>
+			</ol>
+			<p class="server-waiting-status" aria-live="polite">
+				{#if waitingFound}
+					<Icon icon="mynaui:check-circle-solid" width="16" height="16" class="server-waiting-found" />
+					<span>{serverLabel(waitingFound.name)} is on this network.</span>
+				{:else}
+					<span class="server-waiting-dot" aria-hidden="true"></span>
+					<span>Looking for your server on this network</span>
+				{/if}
+			</p>
+		</div>
+	{:else if phase === "where"}
 		<SetupSplit>
 			{#snippet choices()}
 				<SetupChoices label="Where Virtues runs" name="server" choices={whereChoices} value={where} onchange={(id) => (where = id as Where)} />
@@ -1068,6 +1158,12 @@
 		{#if checking && !gather}
 			<TextAction quiet onclick={notMyServer}>They don't match</TextAction>
 			<Button onclick={theyMatch}>They match</Button>
+		{:else if phase === "waiting" && waitingFound}
+			<TextAction quiet onclick={haveServer}>Scan a code</TextAction>
+			<Button onclick={() => toAddress(waitingFound.origin)}>Connect</Button>
+		{:else if phase === "waiting"}
+			<TextAction quiet onclick={haveServer}>I have a server</TextAction>
+			<Button onclick={sendLink}>{linkCopied ? "Link copied" : "Send the link"}</Button>
 		{:else if phase === "where" && paired}
 			<Button onclick={() => oncontinue?.()}>Continue</Button>
 		{:else if phase === "where" && where === "mini"}
@@ -1457,6 +1553,42 @@
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
+	}
+	/* A phone with no server: what to do on the computer, and the search
+	   that runs meanwhile. */
+	.server-waiting {
+		max-width: 600px;
+	}
+	.server-waiting-status {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 24px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.server-waiting-status :global(.server-waiting-found) {
+		color: var(--color-success);
+	}
+	.server-waiting-dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		margin: 0 4px;
+		border-radius: var(--radius-full);
+		background: var(--color-foreground-subtle);
+		animation: server-waiting-pulse 1600ms var(--ease-in-out-quad) infinite;
+	}
+	@keyframes server-waiting-pulse {
+		50% {
+			opacity: 0.3;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.server-waiting-dot {
+			animation: none;
+		}
 	}
 	@media (max-width: 1100px) {
 		.server-command {

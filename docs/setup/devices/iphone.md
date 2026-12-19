@@ -12,8 +12,7 @@ The Virtues iPhone app needs iOS 26.2 or later.
 > Not yet tested on real hardware.
 
 1. **Install the app.** Install the Virtues iPhone app from the App Store and
-   open it. At **How do you want to start?**, choose
-   **Connect to my server**.
+   open it. It opens on **Scan your server's code**.
 2. **Connect to your server.** At **Scan your server's code**:
    - Choose **Open the camera** and point it at the QR code the installer
      printed.
@@ -25,8 +24,12 @@ The Virtues iPhone app needs iOS 26.2 or later.
    - If the code didn't work, run `virtues pair` in a terminal on your server
      for a new one.
    - If you don't have a server yet, choose **I don't have a server yet**. Your
-     iPhone can't be your server, which needs a computer that stays on. To set
-     one up, see
+     iPhone can't be your server, which needs a computer that stays on. At
+     **Virtues starts on a computer**, choose **Send the link** to send the
+     downloads page to your computer, and set Virtues up there. Keep the
+     iPhone open on that page: it looks for your server on your network and
+     shows **Connect** when it finds it. You can also scan the code the
+     computer's Setup shows at **Add your phone**. For the install itself, see
      [Install Virtues on Linux](/docs/setup/install) or
      [Install Virtues on a Mac mini](/docs/setup/install-mac-mini).
 3. **Choose how Virtues looks.** At **How should Virtues look?**, pick the

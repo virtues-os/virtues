@@ -3,7 +3,7 @@
  * opening plays only until Welcome is passed, an answer is handed to Setup,
  * the sheet takes no focus while the opening hides it, and the invented week
  * stays labelled as an example after a pick. On a computer with no server,
- * the step opens on the two ways to start.
+ * the step opens on the two ways to start. A phone never gets them.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,19 @@ const fakeSetup = vi.hoisted(() => ({
 vi.mock('../setup.svelte', async (orig) => ({ ...(await orig<Record<string, unknown>>()), setup: fakeSetup }));
 const prePair = vi.hoisted(() => ({ active: false }));
 vi.mock('../prepair.svelte', () => ({ prePair }));
+const platform = vi.hoisted(() => ({ isIOS: false, isMacOS: true, isPhoneBrowser: false }));
+vi.mock('$lib/utils/platform', async (orig) => ({
+	...(await orig<Record<string, unknown>>()),
+	get isIOS() {
+		return platform.isIOS;
+	},
+	get isMacOS() {
+		return platform.isMacOS;
+	},
+	get isPhoneBrowser() {
+		return platform.isPhoneBrowser;
+	},
+}));
 
 const { default: StepWelcome } = await import('./StepWelcome.svelte');
 const { START_WITH } = await import('$lib/settings/startWith');
@@ -40,6 +53,9 @@ beforeEach(() => {
 	fakeSetup.startWith = null;
 	fakeSetup.setStartWith.mockClear();
 	prePair.active = false;
+	platform.isIOS = false;
+	platform.isMacOS = true;
+	platform.isPhoneBrowser = false;
 	window.matchMedia = vi.fn((q: string) => ({ matches: false, media: q }) as MediaQueryList);
 });
 
@@ -159,6 +175,14 @@ describe('the two ways to start', () => {
 		flushSync();
 		expect(h1()).toBe('How do you want to start?');
 		expect(onbegin).not.toHaveBeenCalled();
+	});
+
+	it('leaves them out on a phone, which can never be the server', () => {
+		platform.isIOS = true;
+		platform.isMacOS = false;
+		open(true);
+		expect(h1()).toBe('What brings you here?');
+		expect(button('Install Virtues')).toBeUndefined();
 	});
 
 	it('leaves them out once this device has a server', () => {

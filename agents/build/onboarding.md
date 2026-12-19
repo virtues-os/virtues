@@ -266,8 +266,14 @@ screens use the same frame. The rules:
   (Recommended, with the install command) and **This Mac, for now** ("The
   quickest start", with what sleep does to a server there as a plain fact,
   **Install on this Mac** and a choice between the released and the early
-  build). A phone gets the first card
-  only. **Find my server** scans the QR on an iPhone, or searches the
+  build). A phone is never shown Where, the install page or Welcome's two
+  ways to start, since it can never be the server. It opens on finding the
+  server, and **I don't have a server yet** goes to "Virtues starts on a
+  computer": three steps (send the link, set Virtues up on the computer,
+  scan the code at its Add your phone), **Send the link** (the share sheet
+  with virtues.com/downloads, else a copy), and a network search every few
+  seconds that turns the main button into **Connect** once a server shows
+  up. **Find my server** scans the QR on an iPhone, or searches the
   network (`plugin:reach|discover`, a subnet scan, so it works where mDNS
   does not) and falls back to typing the address and code. One line pasted
   from `virtues pair` fills both fields (`splitPasted`). Rules:

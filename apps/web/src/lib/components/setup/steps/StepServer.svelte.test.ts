@@ -1,8 +1,8 @@
 /**
  * The Server step. Where Virtues runs, before the search for a server: a card
  * per answer, a separate server and, on a Mac, this Mac for now (an iPhone
- * cannot be the server), and under them a band for a server you already
- * have. Its "Find my server" goes on to the scan or the search, and Back
+ * cannot be the server: with none it gets a page that sends it to a computer),
+ * and under them a band for a server you already have. Its "Find my server" goes on to the scan or the search, and Back
  * returns. On a device that is already paired, the same page says so
  * and goes on with Continue. Then the search, the address and code, pairing,
  * and the install on this Mac, including one already running when the step
@@ -230,7 +230,7 @@ describe('Where Virtues runs', () => {
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
 	});
 
-	it('opens an iPhone on the scan, with the server choices one press away', () => {
+	it('opens an iPhone on the scan, and with no server sends it to a computer', async () => {
 		platform.isIOS = true;
 		platform.isMacOS = false;
 		prePair.canJoinExisting = true;
@@ -242,16 +242,60 @@ describe('Where Virtues runs', () => {
 		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
 		button("I don't have a server yet")!.click();
 		flushSync();
-		expect(target.querySelector('h1')?.textContent).toBe('Where should Virtues run?');
-		expect(text()).toContain('A separate server');
-		expect(text()).not.toContain('for now');
-		expect(radio('here')).toBeNull();
-		expect(radio('mini')).not.toBeNull();
 
-		findMyServerFromWhere();
+		// A phone can never be the server, so it is shown no install.
+		expect(h1()).toBe('Virtues starts on a computer');
+		expect(text()).not.toContain('Where should Virtues run?');
+		expect(text()).not.toContain('curl');
+		expect(radio('mini')).toBeNull();
+		expect(radio('here')).toBeNull();
+		expect(text()).toContain('When it reaches Add your phone, scan the code it shows.');
+		expect(button('Send the link')).toBeDefined();
+		// It looks for the server the computer is about to install.
+		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
+		expect(text()).toContain('Looking for your server on this network');
+
+		button('I have a server')!.click();
 		flushSync();
-		expect(target.querySelector('h1')?.textContent).toBe("Scan your server's code");
-		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
+		expect(h1()).toBe("Scan your server's code");
+	});
+
+	it("sends the downloads page to a computer through the phone's share sheet", async () => {
+		platform.isIOS = true;
+		platform.isMacOS = false;
+		prePair.canJoinExisting = true;
+		const share = vi.fn(async (_data: ShareData) => {});
+		Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+		try {
+			mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
+			flushSync();
+			button("I don't have a server yet")!.click();
+			flushSync();
+			button('Send the link')!.click();
+			await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+			expect(share.mock.calls[0][0].url).toBe('https://virtues.com/downloads');
+		} finally {
+			delete (navigator as { share?: unknown }).share;
+		}
+	});
+
+	it('offers to connect once the server the computer installed is on the network', async () => {
+		platform.isIOS = true;
+		platform.isMacOS = false;
+		prePair.canJoinExisting = true;
+		prePair.serversOnNetwork.mockResolvedValue([
+			{ name: 'virtues-mini', origin: 'http://192.0.2.20:8000', claimed: false },
+		]);
+		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
+		flushSync();
+		button("I don't have a server yet")!.click();
+		flushSync();
+		await vi.waitFor(() => expect(button('Connect')).toBeDefined());
+		expect(text()).toContain('is on this network.');
+		expect(button('Send the link')).toBeUndefined();
+
+		button('Connect')!.click();
+		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));
 	});
 
 	it("never offers a phone's browser to be the server", () => {
@@ -681,7 +725,7 @@ describe('Finding the server', () => {
 
 		button("I don't have a server yet")!.click();
 		flushSync();
-		findMyServerFromWhere();
+		button('I have a server')!.click();
 		flushSync();
 		button('Type the address and code')!.click();
 		await vi.waitFor(() => expect(h1()).toBe('Enter your code'));

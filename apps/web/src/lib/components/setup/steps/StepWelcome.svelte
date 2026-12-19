@@ -6,7 +6,8 @@
 	rows. "Connect to my server" is for a server that already runs, and goes
 	to pairing (`onconnect`). "Install Virtues" goes on to the question, whose
 	Back returns to the two rows. A computer that has a server, and a phone,
-	which opens on pairing, go straight to the question.
+	which opens on pairing, go straight to the question. A phone never gets
+	the two rows: it can never be the server, so it has nothing to install.
 
 	Until Welcome is passed on this device it opens with "Welcome to
 	Virtues" in the middle of the window. That lifts away, the first question
@@ -49,7 +50,7 @@
 	import { openExternal } from "$lib/tauri/bridge";
 	import { setup } from "../setup.svelte";
 	import { prePair } from "../prepair.svelte";
-	import { isMacOS } from "$lib/utils/platform";
+	import { isIOS, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
 
 	interface Props {
 		onbegin: () => void;
@@ -64,7 +65,7 @@
 	/** The opening plays until Welcome is passed on this device. */
 	const intro = !setup.passed("welcome") && !reduced;
 	/** The two ways to start come first, on a computer with no server. */
-	const fork = $derived(!!onconnect && prePair.active);
+	const fork = $derived(!!onconnect && prePair.active && !isIOS && !isPhoneBrowser);
 	/** The question "What brings you here?" is on screen. */
 	let asking = $state(untrack(() => !fork));
 	/** When the line under the first heading arrives, in seconds. Nothing
