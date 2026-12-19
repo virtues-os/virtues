@@ -62,8 +62,10 @@ const LEGACY_UNITS: &[&str] = &[
     "virtues-captive-redirect.service",
     "virtues-firstboot.service",
     "virtues-wireguard.service",
-    // The one-off job the `data-disk-layout` repair starts.
+    // The job the `data-disk-layout` repair starts, and the unit that runs
+    // it again at boot while a move is unfinished.
     "virtues-data-disk.service",
+    "virtues-data-disk-boot.service",
 ];
 
 /// Files outside `/etc/systemd/system` that exist only because we put them
