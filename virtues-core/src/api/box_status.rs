@@ -138,7 +138,10 @@ pub async fn compute_status(pool: &PgPool) -> Result<BoxStatus> {
 ///
 /// The error is propagated, not defaulted. An empty list means "every live
 /// collector says it is fine"; a failed query must never be able to say that.
-async fn degraded_collectors(pool: &PgPool) -> Result<Vec<DegradedCollector>> {
+///
+/// The attention list reads this too (`api::attention`), so `virtues status`
+/// and the Inbox agree on which collectors are blocked.
+pub(crate) async fn degraded_collectors(pool: &PgPool) -> Result<Vec<DegradedCollector>> {
     let rows = sqlx::query(
         "SELECT id,
                 label,

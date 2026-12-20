@@ -1,8 +1,9 @@
 //! What needs the owner, in one list.
 //!
 //! The box already knows when something is wrong: a stream stopped arriving,
-//! the phone's recorder stopped (`streams`), recordings were left without
-//! text (`transcription`), a sign-in expired, the backup drive went missing,
+//! a Mac collector can no longer read Messages, the phone's recorder stopped
+//! (`streams`), recordings were left without text (`transcription`), a
+//! sign-in expired, the backup drive went missing,
 //! the disk is filling, an update failed and rolled back. Most of those were
 //! shown on their own pages (Sources, System, Software), and a person who
 //! doesn't open those pages never learned any of it. This gathers them so a
@@ -62,6 +63,11 @@ pub async fn attention(db: &Database) -> Result<Vec<AttentionItem>> {
         Err(e) => tracing::warn!("attention: credentials unreadable: {e}"),
     }
 
+    match blind_collectors(db).await {
+        Ok(rows) => collector_items(&mut items, rows),
+        Err(e) => tracing::warn!("attention: collector permissions unreadable: {e}"),
+    }
+
     match signed_out_connections(db).await {
         Ok(rows) => connection_items(&mut items, rows),
         Err(e) => tracing::warn!("attention: connections unreadable: {e}"),
@@ -83,6 +89,7 @@ pub async fn attention(db: &Database) -> Result<Vec<AttentionItem>> {
     }
 
     items.extend(stream_attention(db).await);
+    fold_explained_streams(&mut items);
 
     match transcription::items(db.pool()).await {
         Ok(found) => items.extend(found),
@@ -611,6 +618,167 @@ fn connection_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String)>)
     }
 }
 
+/// The Mac collector's grants that stop a stream, and the streams each stops.
+///
+/// Full Disk Access lists web browsing too: the collector reads Safari's
+/// history through the same switch, and a collector older than the
+/// `safari_library` field reports only `full_disk_access`.
+///
+/// Accessibility is left out because without it app use still arrives, only
+/// without window titles. The call-audio grants are left out because turning
+/// them off is often the owner's own choice, and a source the owner stopped
+/// gets no item.
+const COLLECTOR_GRANTS: &[(&str, &[&str])] = &[
+    ("full_disk_access", &["communication_message", "activity_web_browsing"]),
+    ("safari_library", &["activity_web_browsing"]),
+];
+
+/// A Mac collector that says it cannot read something it sends.
+#[derive(Debug, Clone)]
+struct BlindCollector {
+    device_id: String,
+    /// The device page that shows its permissions: its Mac app's row while
+    /// that app is paired, else the collector's own row.
+    page: String,
+    label: Option<String>,
+    /// Only grants in [`COLLECTOR_GRANTS`].
+    denied: Vec<String>,
+    /// The local day of the newest text from a Mac. `None` when no text has
+    /// ever arrived from one.
+    last_text_on: Option<chrono::NaiveDate>,
+}
+
+/// Collectors reporting now that a grant in [`COLLECTOR_GRANTS`] is off.
+///
+/// "Reporting now" is `box_status::degraded_collectors`'s window, so this
+/// list and `virtues status` name the same collectors. A stale self-report is
+/// left out: it says what the collector could read some time ago, and the
+/// silence rules below cover a collector that stopped reporting.
+async fn blind_collectors(db: &Database) -> Result<Vec<BlindCollector>> {
+    let pool = db.pool();
+    let mut out = Vec::new();
+    for d in crate::api::box_status::degraded_collectors(pool).await? {
+        if d.stale {
+            continue;
+        }
+        let denied: Vec<String> = d
+            .denied
+            .into_iter()
+            .filter(|g| COLLECTOR_GRANTS.iter().any(|(name, _)| name == g))
+            .collect();
+        if denied.is_empty() {
+            continue;
+        }
+        // absent-ok: a collector paired from the command line has no app row,
+        // and one whose app was removed has none left. Its own page then shows
+        // its permissions.
+        let app: Option<String> = sqlx::query_scalar(
+            "SELECT a.id FROM app_device c \
+               JOIN app_device a ON a.id = c.device_info->>'installed_by' \
+              WHERE c.id = $1 AND a.revoked_at IS NULL",
+        )
+        .bind(&d.device_id)
+        .fetch_optional(pool)
+        .await?;
+        let last_text_on = if denied.iter().any(|g| g == "full_disk_access") {
+            newest_mac_text_on(pool).await?
+        } else {
+            None
+        };
+        out.push(BlindCollector {
+            page: app.unwrap_or_else(|| d.device_id.clone()),
+            device_id: d.device_id,
+            label: d.label,
+            denied,
+            last_text_on,
+        });
+    }
+    Ok(out)
+}
+
+/// The local day of the newest text a Mac sent, in that day's own zone.
+/// Texts do not say which Mac read them, so with two Macs this is the newer
+/// of the two.
+async fn newest_mac_text_on(pool: &sqlx::PgPool) -> Result<Option<chrono::NaiveDate>> {
+    let at: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "SELECT max(occurred_at) FROM data_communication_message WHERE source_provider = 'mac'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let Some(at) = at else { return Ok(None) };
+    let zone = crate::sessionize::messages::zone_at(pool, at).await?;
+    Ok(Some(at.with_timezone(&zone).date_naive()))
+}
+
+/// One item per blocked stream, saying since when and the one step that
+/// fixes it.
+///
+/// The texts item needs a text to have arrived once. `canReadMessagesDB`
+/// reports `false` on a Mac with no Messages database at all, and that Mac
+/// has stopped nothing. Setup and the Sources page cover a collector that
+/// was never granted. Safari's item is left out when the texts item is
+/// raised, because the same switch brings both back and one problem is one
+/// item.
+fn collector_items(items: &mut Vec<AttentionItem>, rows: Vec<BlindCollector>) {
+    // The fix, as the collector's entry appears in System Settings. A build
+    // that replaced the binary keeps the old switch on, so the second
+    // sentence matters as much as the first.
+    let step = |label: &Option<String>| {
+        let on = label.as_deref().map(|l| format!(" on {l}")).unwrap_or_default();
+        format!(
+            "Turn on virtues-collector in System Settings → Privacy & Security → Full Disk Access{on}. \
+             If it already looks on, remove it and add it again."
+        )
+    };
+    for c in rows {
+        let has = |grant: &str| c.denied.iter().any(|g| g == grant);
+        let route = format!("/virtues/devices/{}", c.page);
+        let mut texts = false;
+        if has("full_disk_access") {
+            if let Some(day) = c.last_text_on {
+                texts = true;
+                items.push(AttentionItem {
+                    key: format!("collector:{}:full_disk_access", c.device_id),
+                    kind: "source",
+                    title: format!("Texts stopped arriving from your Mac on {}", day.format("%B %-d")),
+                    body: format!("{} Texts from the gap arrive on their own.", step(&c.label)),
+                    route: route.clone(),
+                });
+            }
+        }
+        if !texts && has("safari_library") {
+            items.push(AttentionItem {
+                key: format!("collector:{}:safari_library", c.device_id),
+                kind: "source",
+                title: "Safari history stopped arriving from your Mac".into(),
+                body: format!("{} Your Safari history catches up on its own.", step(&c.label)),
+                route,
+            });
+        }
+    }
+}
+
+/// Take out the quiet-stream items a collector item already explains.
+///
+/// "Messages stopped arriving" after three quiet days is a guess at a cause
+/// the collector named within minutes. Both would reach the Inbox and each
+/// would notify, so the one with the cause stays.
+fn fold_explained_streams(items: &mut Vec<AttentionItem>) {
+    let explained: std::collections::HashSet<String> = items
+        .iter()
+        .filter_map(|i| i.key.strip_prefix("collector:"))
+        .filter_map(|rest| rest.rsplit(':').next())
+        .flat_map(|grant| {
+            COLLECTOR_GRANTS
+                .iter()
+                .filter(move |(name, _)| *name == grant)
+                .flat_map(|(_, streams)| streams.iter())
+        })
+        .map(|stream| format!("stream-quiet:{stream}"))
+        .collect();
+    items.retain(|i| !explained.contains(&i.key));
+}
+
 /// How far ahead the owner hears that a sign-in is ending. Long enough to
 /// see it on a weekday, and the session still works until then.
 const EXPIRY_WARNING_DAYS: i64 = 3;
@@ -1028,6 +1196,138 @@ mod tests {
         assert!(bodies[3].contains("has ended"), "{}", bodies[3]);
         assert_eq!(items[0].title, "Grok needs you to sign in again soon");
         assert!(items[0].key.starts_with("source:cred_a:expiring:"));
+    }
+
+    fn blind(denied: &[&str], last_text_on: Option<chrono::NaiveDate>) -> BlindCollector {
+        BlindCollector {
+            device_id: "dev_collector".into(),
+            page: "dev_app".into(),
+            label: Some("office-imac.local".into()),
+            denied: denied.iter().map(|g| g.to_string()).collect(),
+            last_text_on,
+        }
+    }
+
+    #[test]
+    fn a_mac_that_lost_full_disk_access_says_when_texts_stopped_and_the_step() {
+        let day = chrono::NaiveDate::from_ymd_opt(2025, 3, 4).unwrap();
+        let mut items = vec![];
+        collector_items(&mut items, vec![blind(&["full_disk_access", "safari_library"], Some(day))]);
+        assert_eq!(items.len(), 1, "one switch, one item: {items:?}");
+        assert_eq!(items[0].title, "Texts stopped arriving from your Mac on March 4");
+        assert_eq!(items[0].key, "collector:dev_collector:full_disk_access");
+        assert_eq!(items[0].route, "/virtues/devices/dev_app");
+        assert!(items[0].body.starts_with("Turn on virtues-collector in System Settings"), "{}", items[0].body);
+        assert!(items[0].body.contains("on office-imac.local."), "{}", items[0].body);
+        // A notification body is cut at 200 characters; the step must fit.
+        assert!(items[0].body.chars().count() <= 200, "{}", items[0].body.chars().count());
+    }
+
+    #[test]
+    fn a_mac_with_no_texts_ever_or_a_report_without_a_stopping_grant_says_nothing() {
+        let mut items = vec![];
+        // No Messages database reads as no Full Disk Access, and stops nothing.
+        collector_items(&mut items, vec![blind(&["full_disk_access"], None)]);
+        assert!(items.is_empty(), "{items:?}");
+
+        collector_items(&mut items, vec![blind(&["safari_library"], None)]);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Safari history stopped arriving from your Mac");
+        assert_eq!(items[0].key, "collector:dev_collector:safari_library");
+    }
+
+    #[test]
+    fn a_quiet_stream_the_collector_explains_is_one_item() {
+        let quiet = |stream: &str| AttentionItem {
+            key: format!("stream-quiet:{stream}"),
+            kind: "stream",
+            title: format!("{stream} stopped arriving"),
+            body: String::new(),
+            route: "/sources".into(),
+        };
+        let day = chrono::NaiveDate::from_ymd_opt(2025, 3, 4).unwrap();
+        let mut items = vec![quiet("heart_rate"), quiet("communication_message"), quiet("activity_web_browsing")];
+        collector_items(&mut items, vec![blind(&["full_disk_access"], Some(day))]);
+        fold_explained_streams(&mut items);
+        let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
+        assert_eq!(keys, ["stream-quiet:heart_rate", "collector:dev_collector:full_disk_access"]);
+
+        // With no collector item, the quiet items stay.
+        let mut items = vec![quiet("communication_message")];
+        fold_explained_streams(&mut items);
+        assert_eq!(items.len(), 1);
+    }
+
+    /// The stopped feed end to end: a Mac collector reporting now that it
+    /// can't read Messages, after texts had been arriving from it, is an item
+    /// that opens its Mac's page and names the last day a text arrived. A
+    /// collector that stopped reporting, or whose report is stale, is not.
+    #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]
+    async fn a_collector_that_cannot_read_messages_reaches_the_attention_list(pool: sqlx::PgPool) {
+        let owner = crate::middleware::http::OWNER_USER_ID;
+        let denied = serde_json::json!({
+            "full_disk_access": false, "accessibility": true,
+            "denied": ["full_disk_access"], "stale": false,
+            "checked_at": "2025-03-06T12:00:00Z"
+        });
+        let stale = serde_json::json!({
+            "full_disk_access": false, "denied": ["full_disk_access"], "stale": true
+        });
+        for (id, label, info, seen) in [
+            ("dev_app", "Office iMac", serde_json::json!({}), "now()"),
+            ("dev_blind", "office-imac.local", serde_json::json!({"installed_by": "dev_app", "permissions": denied.clone()}), "now()"),
+            ("dev_old", "old-build.local", serde_json::json!({"permissions": denied}), "now() - interval '2 hours'"),
+            ("dev_stale", "stale.local", serde_json::json!({"permissions": stale}), "now()"),
+        ] {
+            sqlx::query(&format!(
+                "INSERT INTO app_device (id, user_id, kind, label, source_id, device_info, last_seen_at) \
+                 VALUES ($1, $2, 'desktop_app', $3, CASE WHEN $1 = 'dev_app' THEN NULL ELSE 'mac' END, $4, {seen})"
+            ))
+            .bind(id)
+            .bind(owner)
+            .bind(label)
+            .bind(info)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let db = Database::from_pool(pool.clone());
+
+        // Before any text has arrived, the report alone raises nothing.
+        let rows = blind_collectors(&db).await.unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| r.device_id.as_str()).collect();
+        assert_eq!(ids, ["dev_blind"], "only the live, fresh report: {rows:?}");
+        let mut items = vec![];
+        collector_items(&mut items, rows);
+        assert!(items.is_empty(), "{items:?}");
+
+        for (id, at) in [("msg_a", "2025-03-03T12:00:00Z"), ("msg_b", "2025-03-04T12:00:00Z")] {
+            sqlx::query(
+                "INSERT INTO data_communication_message \
+                   (id, message_id, channel, from_identifier, occurred_at, source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $1, 'imessage', '+15125550101', $2::timestamptz, $1, 'imessage', 'mac')",
+            )
+            .bind(id)
+            .bind(at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut items = vec![];
+        collector_items(&mut items, blind_collectors(&db).await.unwrap());
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].title, "Texts stopped arriving from your Mac on March 4");
+        assert_eq!(items[0].route, "/virtues/devices/dev_app", "the Mac's page, where its collector folds in");
+
+        // Granted again: the next report clears it.
+        sqlx::query(
+            "UPDATE app_device SET device_info = jsonb_set(device_info, '{permissions}', \
+               '{\"full_disk_access\": true, \"denied\": [], \"stale\": false}'::jsonb) WHERE id = 'dev_blind'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(blind_collectors(&db).await.unwrap().is_empty());
     }
 
     #[sqlx::test(migrator = "crate::database::EMBEDDED_MIGRATIONS")]

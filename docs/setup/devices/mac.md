@@ -85,3 +85,17 @@ If you've already paired another device and connected your AI there, Setup
 is shorter on this Mac: after you pair, it starts at **Add this Mac**. When
 it ends, choose **Open Virtues**. If your other device is still choosing its
 AI, this Mac waits at **Setup is open on another device** until it's done.
+
+---
+
+## If texts stop arriving from your Mac
+
+Your Mac's collector checks every few minutes whether macOS still lets it
+read Messages and Safari history. If it can't, your Inbox shows "Texts
+stopped arriving from your Mac" with the day of your last text, and the
+Virtues app sends you one notification.
+
+To fix it, open System Settings, then Privacy & Security, then
+Full Disk Access, and turn on `virtues-collector`. If it already looks on,
+select it, remove it with the minus button, and add it again. Texts and
+Safari history from the gap arrive on their own once it's on.
