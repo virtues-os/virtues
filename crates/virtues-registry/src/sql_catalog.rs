@@ -345,6 +345,15 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         join_hint: None,
         note: None,
     });
+    // What the owner opens inside Virtues (migration 0031), so the assistant
+    // and a skill can see what the owner comes to Virtues for, and when.
+    m.insert("app_visits", TableMetadata {
+        description: "Each time the owner opened something in the Virtues app by their own click, tap or ⌘K choice: kind is chat, page, project, skill, person, place, org, object, day, bookmark, photo, record, setting or command, and record_id names it. Tabs restored on reload and things the assistant opened are not logged. A repeat within a minute is one row; rows are kept 90 days",
+        category: "activity",
+        key_columns: &["kind", "record_id", "occurred_at"],
+        join_hint: Some("a chat: app_chats.id = record_id; a page: app_pages.id = record_id; a project: app_projects.id = record_id"),
+        note: None,
+    });
     m.insert("data_activity_web_browsing", TableMetadata {
         description: "Web browsing history",
         category: "activity",

@@ -742,8 +742,8 @@ pub(crate) async fn run_view_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 /// after each skill setup's schema apply.
 ///
 /// - `virtues_view_reader`: SELECT on `data_*` / `wiki_*` tables, every
-///   `skill_*` schema (the views' read-only bridge), pages, tasks and
-///   projects; on the columns of
+///   `skill_*` schema (the views' read-only bridge), pages, tasks,
+///   projects and the visits log; on the columns of
 ///   `app_skill_runs` that say when each skill ran, which a skill's
 ///   `gate` reads to wait between runs; and on the columns of
 ///   `app_chats` and `app_chat_messages` that say who wrote what, in which
@@ -790,6 +790,8 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
             -- sql_query to read the list, and this is the role it reads as.
             -- app_projects and app_project_items are the owner's projects and
             -- what is filed in each, which the SQL catalog describes.
+            -- app_visits is what the owner opened in the app and when, which
+            -- the SQL catalog describes.
             FOR t IN
                 SELECT n.nspname AS schemaname, c.relname AS tablename
                 FROM pg_class c
@@ -799,7 +801,8 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
                         AND (c.relname LIKE 'data\_%'
                              OR c.relname LIKE 'wiki\_%'
                              OR c.relname IN ('app_pages', 'app_tasks', 'app_task_links',
-                                             'app_projects', 'app_project_items')))
+                                             'app_projects', 'app_project_items',
+                                             'app_visits')))
                        OR n.nspname LIKE 'skill\_%')
             LOOP
                 EXECUTE format('GRANT SELECT ON %I.%I TO virtues_view_reader',
